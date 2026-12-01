@@ -578,6 +578,7 @@ fn overlay(frame: &mut Frame, inner: Rect, app: &App, overlay: &Overlay) {
     app.hits.wheel(inner, Wheel::Overlay);
     match overlay {
         Overlay::HostValues(page) => page.draw(frame, inner, app),
+        Overlay::Secrets(page) => page.draw(frame, inner, app),
         Overlay::Generated(report) => {
             report.draw(frame, inner, app);
             let review = if report.can_review_deployment() {

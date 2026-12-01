@@ -8,15 +8,13 @@ Local repositories, file links and recovery, Git inspection, manifest checks, an
 
 Generated files with literal or Jinja templates, explicit inputs, drift detection, and reviewed deployment and updates.
 
+Age-encrypted secrets with host keys, repository recipients, reviewed editing and deployment, and encrypted backups.
+
 ## Next
 
 ### Environments
 
 Persistent profile controls with clear semantics, cloning without deployment, one plan covering files and tools, dependency-ordered changes and resume after failure.
-
-### Secrets
-
-Age keys and recipients, encrypted backups before writes, redacted workflows, and protected deployment and editing.
 
 ### Portability and sync
 

@@ -21,7 +21,7 @@ Previews can show secrets:
 
 Review privately. Check screenshots and logs for secrets before sharing. Discovery filters can miss sensitive files.
 
-Do not put plaintext secrets in the repository, examples or command lines. Secret deployment is not available.
+Keep plaintext secrets out of the repository and command line. Use [Secrets](secrets.md) to save encrypted files and deploy private copies.
 
 ## Tool checks and installs
 
@@ -70,7 +70,7 @@ macOS, Linux and WSL use:
 - Repository records: `state/repositories/<id>/`
 - Tool install records: `state/tools-attempts/`
 
-Backups are private, not encrypted. Do not share state directories blindly.
+Secret backups are encrypted and stored in `state/secret-backups/`. Other backups are private but unencrypted. Keep all state private. See [Secrets](secrets.md) for private key backup and recovery.
 
 ## Common blockers
 

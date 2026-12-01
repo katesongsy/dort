@@ -114,6 +114,7 @@ pub fn local_catalog(group: usize) -> &'static [(&'static str, Place)] {
             ("3 Ignored paths", Place::Action(Action::ManageIgnored)),
             ("4 Generated", Place::Files(FilesPage::Generated)),
             ("5 Templates", Place::Files(FilesPage::Templates)),
+            ("6 Secrets", Place::Action(Action::Secrets)),
         ],
         4 => &[
             ("1 Manifest checks", Place::Manifest),
@@ -238,6 +239,9 @@ fn current(app: &App, group: usize) -> Place {
         {
             Place::Action(Action::ManageIgnored)
         }
+        Tab::Files if matches!(app.shell.overlay, Some(super::shell::Overlay::Secrets(_))) => {
+            Place::Action(Action::Secrets)
+        }
         Tab::Files if app.discovering() => Place::Action(Action::Discover),
         Tab::Files => Place::Files(app.files_page),
         Tab::Checks if app.showing_diagnostics => Place::Action(Action::Diagnostics),
@@ -266,7 +270,12 @@ pub fn local_available(app: &App) -> bool {
     if app.tab == Tab::Files && app.template_form().is_some() {
         return app.navigation_block().is_none();
     }
-    let ignored = matches!(app.shell.overlay, Some(Overlay::Ignored { .. }));
+    let files_page = app.tab == Tab::Files
+        && matches!(
+            app.shell.overlay,
+            Some(Overlay::Ignored { .. } | Overlay::Secrets(_))
+        )
+        && !app.entering_age_recipient();
     let overview = app.tab == Tab::Overview && app.registered_repository();
     if app.tab == Tab::Overview && !overview {
         return false;
@@ -276,10 +285,10 @@ pub fn local_available(app: &App) -> bool {
         || app.preview.is_some() && !(overview && app.environment_review_open())
         || app.show_result
         || app.batch_editor.as_ref().is_some_and(|editor| editor.open)
-        || app.shell.overlay.is_some() && !ignored
+        || app.shell.overlay.is_some() && !files_page
         || app.tab == Tab::Git && app.git_view.editing_root
         || app.page_title().is_some()
-            && !ignored
+            && !files_page
             && !(overview && (app.profiles.open || app.environment_review_open()))
             && !matches!(app.tab, Tab::Files | Tab::Git)
             && !(app.tab == Tab::Tools && app.tools_view.workspace_visible())

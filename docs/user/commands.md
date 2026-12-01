@@ -307,6 +307,21 @@ Add `--confirm-remove editor` for an extra guard.
 
 Remove supports ordinary-file links only.
 
+## Secrets
+
+Open **Files → Secrets** in the TUI. See [Secrets](secrets.md) for setup and key recovery.
+
+| Command | Effect |
+| --- | --- |
+| `dort --yes secrets init` | Set up a host age key and show its public recipient. |
+| `dort secrets recipients` | List public recipients for this repository. |
+| `dort --yes secrets recipients add [AGE_RECIPIENT]` | Add a public recipient. Omit it to use this host's public key. |
+| `dort secrets list` | List declared secret IDs and local paths. |
+| `dort secrets edit ID` | Open the editor, then review and save the encrypted file. |
+| `dort secrets deploy ID` | Review and deploy a private local copy. |
+
+Confirm at the prompt or use `--yes` in scripts. `--dry-run` previews without writing or opening the editor.
+
 ## Profiles
 
 ```sh

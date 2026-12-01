@@ -38,7 +38,7 @@ mode = "link"
 - `id`: unique name for this mapping.
 - `source`: file inside the repository. No absolute paths, `..`, `.git` or `dort.toml`.
 - `target`: absolute path or `~/...` under your HOME. Dort config, state, the repository and overlapping targets are refused.
-- `mode`: `link`, `template` or `secret`. Use `template` to preview generated files and deploy them to missing destinations.
+- `mode`: `link` or `template`. Use `template` to preview generated files and deploy them.
 - `profiles`: defaults to `["base"]`. An empty list is invalid.
 - `requires`: tool IDs this file needs. Missing or unverified prerequisites block the file plan.
 - `permissions`: links do not take one. Templates default to `"0600"` for first deployment; the mode cannot grant group or other users write access. Secrets require `"0600"`.
@@ -111,6 +111,18 @@ option = {{ value }}
 | `host.config_home` | Configuration base without Dort's subfolder |
 
 Jinja supports `if`, `elif`, `else`, and `for` over short lists. Use `is defined` before reading an optional value. A missing value stops the render only if the template tries to use it. Use `upper_ascii` and `lower_ascii` for text filters. Templates cannot read arbitrary environment variables or include other files.
+
+## Secrets
+
+Add a separate `[[secrets]]` entry for each private file:
+
+```toml
+[[secrets]]
+id = "credentials"
+target = "~/.config/my-app/credentials"
+```
+
+The ID gives the encrypted file its name (`secrets/credentials.age`). The target must start with `~/` and cannot overlap other managed files. See [Secrets](secrets.md) to set up a key and deploy the file.
 
 ## Profiles
 
@@ -186,4 +198,4 @@ dort --repo /absolute/path/to/dotfiles files plan apply --profile dev
 
 A valid manifest can still produce a blocked plan. Check the reported reason.
 
-Do not put plaintext secrets in the repository or on the command line. Secret deployment is not available yet.
+Keep plaintext out of the manifest. Use [Secrets](secrets.md) for private files.

@@ -112,6 +112,7 @@ pub enum Overlay {
     Form(Form),
     Profiles(Box<ProfilePicker>),
     About,
+    Secrets(Box<super::secrets::Page>),
     DraftAbout(Form),
     Generated(Box<super::generated::Report>),
     HostValues(Box<super::host_values::Page>),
@@ -183,6 +184,7 @@ pub enum Action {
     PreviewOnly,
     Diagnostics,
     About,
+    Secrets,
     Help,
 }
 impl Action {
@@ -218,6 +220,7 @@ impl Action {
             Self::BatchAdopt => "Adopt marked files (combined editable batch)",
             Self::PreviewGenerated => "Preview generated file",
             Self::HostValues => "Host values",
+            Self::Secrets => "Secrets",
             Self::ConvertGenerated => "Convert to generated file",
             Self::LocalInputs => "Local inputs",
             Self::NewGenerated => "New generated file",
@@ -576,6 +579,7 @@ impl Shell {
             self.scroll = 0;
         }
         match self.overlay.as_mut()? {
+            Overlay::Secrets(_) => (),
             Overlay::Ignored { paths, selected } => match key.code {
                 KeyCode::Esc => self.overlay = None,
                 KeyCode::Down | KeyCode::Char('j') => {

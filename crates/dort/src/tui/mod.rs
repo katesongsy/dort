@@ -101,6 +101,7 @@ mod recovery_tests;
 #[path = "tests/responsiveness.rs"]
 mod responsiveness_tests;
 mod review;
+mod secrets;
 mod shell;
 mod surface;
 #[cfg(test)]
@@ -224,7 +225,6 @@ fn template_draft_text(app: &App) -> Option<String> {
     }
 }
 fn edit_template(terminal: &mut DefaultTerminal, paste_enabled: bool, app: &mut App) -> Result<()> {
-    use ratatui::crossterm::{cursor, execute, terminal as tty};
     let Some(text) = template_draft_text(app) else {
         return Ok(());
     };
@@ -250,6 +250,18 @@ fn edit_template(terminal: &mut DefaultTerminal, paste_enabled: bool, app: &mut 
             return Ok(());
         }
     };
+    let result = suspend_for_editor(terminal, paste_enabled, &editor_tty, || edit.run())?;
+    app.finish_template_edit(result);
+    Ok(())
+}
+
+fn suspend_for_editor<T>(
+    terminal: &mut DefaultTerminal,
+    paste_enabled: bool,
+    editor_tty: &std::fs::File,
+    run: impl FnOnce() -> Result<T>,
+) -> Result<Result<T>> {
+    use ratatui::crossterm::{cursor, execute, terminal as tty};
     let _signals = template_editor::ForegroundSignals::retain_parent().map_err(terminal_error)?;
     let suspend = execute!(
         std::io::stdout(),
@@ -258,11 +270,11 @@ fn edit_template(terminal: &mut DefaultTerminal, paste_enabled: bool, app: &mut 
         cursor::Show
     )
     .and_then(|()| ratatui::try_restore())
-    .and_then(|()| rustix::termios::tcgetattr(&editor_tty).map_err(Into::into));
+    .and_then(|()| rustix::termios::tcgetattr(editor_tty).map_err(Into::into));
     let result = match suspend {
         Ok(cooked) => {
-            let result = edit.run();
-            rustix::termios::tcsetattr(&editor_tty, rustix::termios::OptionalActions::Now, &cooked)
+            let result = run();
+            rustix::termios::tcsetattr(editor_tty, rustix::termios::OptionalActions::Now, &cooked)
                 .map_err(|error| terminal_error(error.into()))?;
             result
         }
@@ -282,9 +294,39 @@ fn edit_template(terminal: &mut DefaultTerminal, paste_enabled: bool, app: &mut 
     }
     *terminal = DefaultTerminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout()))
         .map_err(terminal_error)?;
-    app.finish_template_edit(result);
+    Ok(result)
+}
+fn edit_secret(
+    terminal: &mut DefaultTerminal,
+    paste_enabled: bool,
+    host: &HostContext,
+    repository: PathBuf,
+    id: String,
+    app: &mut App,
+) -> Result<()> {
+    let prepared = (|| {
+        let mut command = crate::services::secrets::editor()?;
+        let tty = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/tty")
+            .and_then(|file| {
+                crate::services::secrets::attach_tty(&mut command, &file).map(|()| file)
+            })
+            .map_err(|_| Error::Invalid("Could not open the editor terminal.".into()))?;
+        Ok((tty, command))
+    })();
+    let result = match prepared {
+        Ok((tty, mut command)) => suspend_for_editor(terminal, paste_enabled, &tty, || {
+            eprintln!("{}", crate::services::secrets::EDITOR_NOTICE);
+            dort_core::secrets::PreparedSecretEdit::prepare(host, &repository, &id, &mut command)
+        })?,
+        Err(error) => Err(error),
+    };
+    app.finish_secret_edit(result);
     Ok(())
 }
+
 fn run_loop(
     terminal: &mut DefaultTerminal,
     host: &HostContext,
@@ -380,6 +422,7 @@ fn run_loop(
                     shell::Form::Generated | shell::Form::LocalInputs | shell::Form::TemplateFile
                 ))
             );
+            let generated_flow = generated_flow || app.entering_age_recipient();
             if generated_flow != bracketed_paste {
                 if generated_flow {
                     ratatui::crossterm::execute!(std::io::stdout(), event::EnableBracketedPaste)
@@ -428,10 +471,18 @@ fn run_loop(
                 }
                 Event::Paste(text) if bracketed_paste => {
                     let size = terminal.size().map_err(terminal_error)?;
-                    app.paste_generated(&text, size.width, size.height);
+                    if app.entering_age_recipient() {
+                        app.paste_age_recipient(&text);
+                    } else {
+                        app.paste_generated(&text, size.width, size.height);
+                    }
                 }
                 Event::Resize(width, height) => app.resize(width, height),
                 _ => (),
+            }
+            if let Some((root, id)) = app.open_secret_editor.take() {
+                edit_secret(terminal, bracketed_paste, host, root, id, &mut app)?;
+                break;
             }
             if std::mem::take(&mut app.shell.open_template_editor) {
                 edit_template(terminal, bracketed_paste, &mut app)?;

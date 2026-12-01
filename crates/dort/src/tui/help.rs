@@ -245,6 +245,7 @@ impl Topic {
                 Overlay::Ignored { .. } => Some(Self::Ignored),
                 Overlay::Generated(_) => Some(Self::Generated),
                 Overlay::HostValues(_) => Some(Self::GeneratedFiles),
+                Overlay::Secrets(_) => None,
                 Overlay::About | Overlay::DraftAbout(_) => Some(Self::About),
                 Overlay::Repositories { .. } => Some(Self::Repositories),
                 Overlay::Profiles(picker) if picker.standalone => Some(Self::StandaloneProfiles),

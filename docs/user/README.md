@@ -11,6 +11,8 @@ Dort is experimental. Start with a disposable HOME. Do not point it at real dotf
 3. [Command reference](commands.md): keys, commands, output and exit codes.
 4. [Safety and troubleshooting](safety.md): approvals, recovery, common blockers and state locations.
 
+[Secrets](secrets.md): set up age keys and deploy encrypted files.
+
 Upgrading? See [Upgrade from v0.1.0](manifest.md#upgrade-from-v010).
 
 ## What works
@@ -29,6 +31,6 @@ Upgrading? See [Upgrade from v0.1.0](manifest.md#upgrade-from-v010).
 | Add, edit or remove declarations | Tools `a` / `e` / `d`, `tools declare` / `edit` / `remove` |
 | Inspect or recover interrupted writes | `history`, `recovery list`, Recovery |
 
-Not implemented: secrets, Git sync, staging/commit/push, and general package upgrades.
+Not implemented: Git sync, staging/commit/push, and general package upgrades.
 
 Every write needs a preview and confirmation. `--dry-run` previews without writing. Run `dort --help` for command syntax.

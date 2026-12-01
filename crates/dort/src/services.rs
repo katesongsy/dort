@@ -14,6 +14,7 @@ pub mod installation;
 pub mod installed_tools;
 pub mod presentation;
 pub mod reconciliation;
+pub mod secrets;
 #[allow(dead_code, reason = "Template presentation is ready for the Files UI.")]
 pub mod template_files;
 pub mod tools;
@@ -220,6 +221,9 @@ fn manifest_report(
                 file.id
             ));
         }
+    }
+    for secret in &manifest.secrets {
+        unsupported.push(format!("{}: open Files / Secrets to deploy", secret.id));
     }
     let choices = ProfileChoices {
         known: manifest.profiles.known(),

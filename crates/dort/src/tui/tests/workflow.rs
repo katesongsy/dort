@@ -1574,7 +1574,7 @@ fn structural_check_reports_dependencies_and_capability_limits_without_observing
     let Output::Checked { report, standalone } = &output else {
         panic!("structural report")
     };
-    assert!(*standalone && report.selected_tools == 3 && report.selected_files == 3);
+    assert!(*standalone && report.selected_tools == 3 && report.selected_files == 2);
     assert_eq!(report.tool_dependency_order, ["git", "node", "pi"]);
     assert!(
         report
@@ -1586,7 +1586,7 @@ fn structural_check_reports_dependencies_and_capability_limits_without_observing
         report
             .unsupported_capabilities
             .iter()
-            .any(|s| s.contains("Secret"))
+            .any(|s| s.contains("example-secret") && s.contains("Files / Secrets"))
     );
     assert!(!report.filesystem_and_tools_inspected);
     let mut app = App::new(false);
