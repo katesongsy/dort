@@ -99,6 +99,13 @@ impl<'de> Deserialize<'de> for Ignored {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SecretEntry {
+    pub id: String,
+    pub target: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ManagedFile {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]

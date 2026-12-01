@@ -469,7 +469,7 @@ fn open_stage(directory: &File, name: &str, path: &Path) -> Result<File> {
     .map(File::from)
     .map_err(|error| io_error("open private update folder", path, error))?;
     #[cfg(target_os = "macos")]
-    super::deploy::acl::require_private_stage(&file, path)?;
+    crate::observation::acl::require_private_stage(&file, path)?;
     Ok(file)
 }
 
@@ -504,7 +504,7 @@ fn stage(
     .map(File::from)
     .map_err(|error| io_error("stage generated update", &artifact, error))?;
     #[cfg(target_os = "macos")]
-    super::deploy::acl::require_private_stage(&file, &artifact)?;
+    crate::observation::acl::require_private_stage(&file, &artifact)?;
     file.write_all(p.preview.rendered.as_bytes())
         .map_err(|error| io_error("write staged update", &artifact, error))?;
     fs::fchmod(&file, fs::Mode::from_bits_truncate(p.mode.0 as _))

@@ -38,10 +38,6 @@ source = "templates/gitconfig.j2"
 target = "~/.gitconfig"
 mode = "template"
 permissions = "0644"
-[[files]]
+[[secrets]]
 id = "example-secret"
-source = "secrets/example.age"
 target = "~/.config/example/credentials"
-mode = "secret"
-permissions = "0600"
-profiles = ["dev"]

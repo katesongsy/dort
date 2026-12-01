@@ -103,7 +103,14 @@ fn observe_inner(
     } else {
         manifest.validate_selection(host, &active, Some(repository))?;
     }
+    let protected = crate::secrets::protection::ProtectedPaths::load(host, Some(repository))?;
     if let Request::Adopt { mapping } = &request {
+        let path = host.target_path(&mapping.target, Some(repository))?;
+        if protected.path(&path) || protected.entry(&observation::inspect(&path, false)?) {
+            return Err(Error::Invalid(
+                "This path is protected. Use dort secrets to manage secret files.".into(),
+            ));
+        }
         validate_adoption(&manifest, mapping, host, &active, repository)?;
     }
     let mappings: Vec<_> = match &request {
@@ -137,7 +144,14 @@ fn observe_inner(
             ));
         }
         let hash = blockers.is_empty();
-        let mut capture = |path: &Path| match observation::inspect(path, hash) {
+        let mut capture = |path: &Path| match (|| {
+            if protected.path(path) || protected.entry(&observation::inspect(path, false)?) {
+                return Err(Error::Invalid(
+                    "Path overlaps a protected secret file.".into(),
+                ));
+            }
+            observation::inspect(path, hash)
+        })() {
             Ok(entry) => Some(entry),
             Err(error) => {
                 blockers.push(error.to_string());

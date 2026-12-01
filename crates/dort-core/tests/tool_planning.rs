@@ -37,6 +37,7 @@ fn manifest(tools: Vec<Tool>) -> Manifest {
         profiles: Default::default(),
         tools,
         files: vec![],
+        secrets: vec![],
     }
 }
 fn active() -> BTreeSet<String> {

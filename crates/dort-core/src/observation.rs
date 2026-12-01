@@ -12,6 +12,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[cfg(target_os = "macos")]
+pub(crate) mod acl;
 const MAX_CONTENT: u64 = 16 * 1024 * 1024;
 const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -168,6 +170,31 @@ pub(crate) fn parent_handle_with(
         parents,
         missing: false,
     })
+}
+
+pub(crate) fn checked_parent(path: &Path) -> Result<ParentHandle> {
+    #[cfg(target_os = "macos")]
+    let handle = parent_handle_with(path, acl::require_no_write_grants)?;
+    #[cfg(not(target_os = "macos"))]
+    let handle = parent_handle(path)?;
+    trusted_parents(&handle.parents)?;
+    Ok(handle)
+}
+
+pub(crate) fn trusted_parents(parents: &[Parent]) -> Result<()> {
+    let user = rustix::process::geteuid().as_raw();
+    for (index, parent) in parents.iter().enumerate() {
+        let fp = &parent.fingerprint;
+        let owned = fp.uid == user || fp.uid == 0;
+        let sticky_ancestor = fp.mode & 0o1000 != 0 && index + 1 < parents.len();
+        if !owned || (fp.mode & 0o022 != 0 && !sticky_ancestor) {
+            return Err(Error::Invalid(format!(
+                "Folder {} is not trusted. Use a folder owned by you or root and not writable by group or others.",
+                parent.path.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn parent_record(file: &File, path: &Path) -> Result<Parent> {

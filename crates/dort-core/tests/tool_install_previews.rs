@@ -29,6 +29,7 @@ fn manifest(tools: Vec<Tool>) -> Manifest {
         profiles: Default::default(),
         tools,
         files: vec![],
+        secrets: vec![],
     }
 }
 fn report(query: Query, values: &[(&str, &str)]) -> Report {

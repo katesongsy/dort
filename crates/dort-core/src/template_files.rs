@@ -91,7 +91,8 @@ impl<'a> Repository<'a> {
         {
             return Err(stale());
         }
-        let mut protected = vec![path, root.join("recipients.toml")];
+        let mut protected = vec![path, root.join("recipients.toml"), root.join("secrets")];
+        protected.extend(crate::secrets::protection::targets(host, root, &mappings));
         for file in &mappings.files {
             protected.push(
                 file.target

@@ -256,7 +256,7 @@ pub(super) fn check_file_access(
                 "The generated file changed. Open a new preview.".into(),
             ));
         }
-        super::deploy::acl::require_private_stage(&file, path)?;
+        crate::observation::acl::require_private_stage(&file, path)?;
     }
     #[cfg(not(target_os = "macos"))]
     let _ = (dir, name, path, fp);

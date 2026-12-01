@@ -370,25 +370,15 @@ fn overlaps_secret_target(
     stat: Option<&fs::Stat>,
 ) -> bool {
     let fp = stat.map(observation::Fingerprint::from_stat);
-    manifest
-        .files
-        .iter()
-        .filter(|file| file.mode == FileMode::Secret)
-        .any(|file| {
-            host.target_path(&file.target, Some(repository))
-                .ok()
-                .is_some_and(|secret| {
-                    paths_overlap(&secret, path)
-                        || fp.as_ref().is_some_and(|fp| {
-                            observation::inspect(&secret, false)
-                                .ok()
-                                .and_then(|e| e.fingerprint)
-                                .is_some_and(|other| {
-                                    fp.device == other.device && fp.inode == other.inode
-                                })
-                        })
-                })
-        })
+    crate::secrets::protection::targets(host, repository, manifest).any(|secret| {
+        paths_overlap(&secret, path)
+            || fp.as_ref().is_some_and(|fp| {
+                observation::inspect(&secret, false)
+                    .ok()
+                    .and_then(|e| e.fingerprint)
+                    .is_some_and(|other| fp.device == other.device && fp.inode == other.inode)
+            })
+    })
 }
 
 fn find_file<'a>(manifest: &'a Manifest, id: &str) -> Result<&'a ManagedFile> {

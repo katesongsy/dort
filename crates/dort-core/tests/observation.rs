@@ -429,11 +429,9 @@ fn discovery_never_recurses_into_directory_symlinks_or_protected_roots() {
     fs::write(repository.join("sentinel"), "x").unwrap();
     fs::create_dir_all(home.host.home.join(".config/dort")).unwrap();
     fs::set_permissions(&home.host.config_dir, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(
-        home.host.home.join(".config/dort/local.toml"),
-        "private config",
-    )
-    .unwrap();
+    let local = home.host.local_config_path();
+    fs::write(&local, "schema = 1\n").unwrap();
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o600)).unwrap();
     fs::create_dir(home.host.home.join(".config/app")).unwrap();
     symlink(&repository, home.host.home.join(".config/app/foreign")).unwrap();
     let report = discovery::discover(&home.host, Some(&repository)).unwrap();

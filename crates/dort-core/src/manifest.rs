@@ -1,7 +1,7 @@
 use crate::{
     Error, Result,
     context::HostContext,
-    model::{FileMode, InstallSpec, ManagedFile, Provider, Tool},
+    model::{FileMode, InstallSpec, ManagedFile, Provider, SecretEntry, Tool},
     platform::Platform,
     profiles::{Profiles, selected},
     tools::VersionPolicy,
@@ -22,6 +22,8 @@ pub struct Manifest {
     pub tools: Vec<Tool>,
     #[serde(default)]
     pub files: Vec<ManagedFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<SecretEntry>,
 }
 
 impl Manifest {
@@ -144,6 +146,29 @@ impl Manifest {
                 }
             }
         }
+        let mut secret_ids = BTreeSet::new();
+        for secret in &self.secrets {
+            if !valid_secret_id(&secret.id) {
+                issues.push("Secret IDs must be portable names (letters, numbers, dots, dashes or underscores).".into());
+            } else if !secret_ids.insert(secret.id.to_ascii_lowercase()) {
+                issues.push(format!("Duplicate secret ID: {}", secret.id));
+            }
+            if !secret.target.starts_with("~") || !valid_target(&secret.target) {
+                issues.push(format!(
+                    "{}: secret target must start with ~/ and have no traversal",
+                    secret.id
+                ));
+            }
+            for (other, target) in &targets {
+                if paths_overlap(target, &secret.target) {
+                    issues.push(format!(
+                        "Conflicting destinations: {other} and {}",
+                        secret.id
+                    ));
+                }
+            }
+            targets.push((&secret.id, &secret.target));
+        }
         // Runtime dependencies may differ by platform; do not combine mutually exclusive edges.
         for platform in [Platform::Macos, Platform::Linux] {
             let all: BTreeSet<_> = tool_ids.iter().map(|s| (*s).to_owned()).collect();
@@ -202,6 +227,7 @@ impl Manifest {
         repository: Option<&Path>,
         selected_tools: Option<&BTreeSet<String>>,
     ) -> Result<()> {
+        self.validate_secret_targets(host, repository)?;
         let mut targets: Vec<(&str, std::path::PathBuf)> = vec![];
         for file in self.files.iter().filter(|f| selected(&f.profiles, active)) {
             for dependency in &file.requires {
@@ -220,6 +246,26 @@ impl Manifest {
                 )));
             }
             targets.push((&file.id, path));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate_secret_targets(
+        &self,
+        host: &HostContext,
+        repository: Option<&Path>,
+    ) -> Result<()> {
+        for secret in &self.secrets {
+            let path = host.target_path(&secret.target, repository)?;
+            for file in &self.files {
+                let ordinary = host.target_path(&file.target, repository);
+                if ordinary.is_ok_and(|ordinary| paths_overlap(&path, &ordinary)) {
+                    return Err(Error::Invalid(format!(
+                        "Conflicting destinations: {} and {}",
+                        file.id, secret.id
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -381,6 +427,20 @@ fn identifier(text: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
+fn valid_secret_id(id: &str) -> bool {
+    let stem = id
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase();
+    identifier(id)
+        && id.len() <= 100
+        && !id.ends_with('.')
+        && !matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        && !((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit())
+}
 fn safe_components(path: &Path) -> bool {
     path.to_str().is_some_and(|s| {
         !s.is_empty()
@@ -396,6 +456,10 @@ fn valid_source(path: &Path) -> bool {
         && !path.components().any(|c| c.as_os_str() == ".git")
         && path != Path::new("dort.toml")
         && path != Path::new("recipients.toml")
+        && !path
+            .components()
+            .next()
+            .is_some_and(|part| part.as_os_str().eq_ignore_ascii_case("secrets"))
 }
 
 fn valid_target(path: &Path) -> bool {

@@ -26,6 +26,7 @@ pub mod planner;
 pub mod platform;
 pub mod profiles;
 pub mod recovery;
+pub mod secrets;
 pub mod state;
 pub mod template;
 pub mod template_files;

@@ -1,4 +1,8 @@
 use super::{DestinationStatus, DriftStatus, Mode, Preview, find_file, record};
+#[cfg(target_os = "macos")]
+use crate::observation::acl;
+pub(super) use crate::observation::checked_parent;
+use crate::observation::trusted_parents;
 use crate::{
     Error, Manifest, Result, adoption,
     context::HostContext,
@@ -11,7 +15,7 @@ use crate::{
     profiles,
     state::WriterLock,
 };
-use rustix::{fs, io::Errno, process};
+use rustix::{fs, io::Errno};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
@@ -19,8 +23,6 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-#[cfg(target_os = "macos")]
-pub(super) mod acl;
 
 pub struct Deployment {
     host: HostContext,
@@ -357,15 +359,6 @@ pub(super) fn destination_handle(
     Ok(handle)
 }
 
-pub(super) fn checked_parent(path: &Path) -> Result<ParentHandle> {
-    #[cfg(target_os = "macos")]
-    let handle = observation::parent_handle_with(path, acl::require_no_write_grants)?;
-    #[cfg(not(target_os = "macos"))]
-    let handle = observation::parent_handle(path)?;
-    trusted_parents(&handle.parents)?;
-    Ok(handle)
-}
-
 fn require_missing(path: &Path, handle: &ParentHandle, recorded: bool) -> Result<()> {
     let stat = if handle.missing {
         Err(Errno::NOENT)
@@ -391,22 +384,6 @@ fn require_missing(path: &Path, handle: &ParentHandle, recorded: bool) -> Result
         )),
         Err(error) => Err(io_error("inspect destination", path, error)),
     }
-}
-
-fn trusted_parents(parents: &[Parent]) -> Result<()> {
-    let user = process::geteuid().as_raw();
-    for (index, parent) in parents.iter().enumerate() {
-        let fp = &parent.fingerprint;
-        let owned = fp.uid == user || fp.uid == 0;
-        let sticky_ancestor = fp.mode & 0o1000 != 0 && index + 1 < parents.len();
-        if !owned || (fp.mode & 0o022 != 0 && !sticky_ancestor) {
-            return Err(invalid(format!(
-                "Folder {} is not trusted. Use a folder owned by you or root and not writable by group or others.",
-                parent.path.display()
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn publish(

@@ -22,6 +22,7 @@ fn manifest(names: &[&str]) -> Manifest {
         schema: 1,
         profiles: Default::default(),
         files: vec![],
+        secrets: vec![],
         tools: names
             .iter()
             .map(|name| Tool {

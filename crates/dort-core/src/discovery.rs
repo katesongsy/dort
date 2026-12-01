@@ -3,6 +3,7 @@ use crate::{
     Result,
     context::HostContext,
     observation::{self, Entry, Kind, LinkState},
+    secrets::protection::ProtectedPaths,
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -82,9 +83,12 @@ pub fn selected_content_path(
     repository: Option<&Path>,
     path: &Path,
 ) -> std::result::Result<SelectedContent, &'static str> {
-    let _ = (host, repository);
+    let protected = preview_protection(host, repository)?;
     let entry =
         observation::inspect(path, false).map_err(|_| "File unavailable; content withheld")?;
+    if protected.entry(&entry) {
+        return Err(SECRET_CONTENT);
+    }
     match entry.kind {
         Kind::Regular => preview(path, &entry),
         Kind::Symlink => {
@@ -92,6 +96,9 @@ pub fn selected_content_path(
                 observation::link_path(&entry).ok_or("Unreadable link; content withheld")?;
             let followed =
                 observation::inspect(&target, false).map_err(|_| "Link target unavailable")?;
+            if protected.entry(&followed) {
+                return Err(SECRET_CONTENT);
+            }
             if followed.kind != Kind::Regular {
                 return Err("Link target is not a regular file");
             }
@@ -110,7 +117,11 @@ pub fn selected_content(
     repository: Option<&Path>,
     expected: &Entry,
 ) -> std::result::Result<SelectedContent, &'static str> {
+    let protected = preview_protection(host, repository)?;
     let path = &expected.path;
+    if protected.entry(expected) {
+        return Err(SECRET_CONTENT);
+    }
     let relative = path.strip_prefix(&host.home).map_err(|_| "Outside HOME")?;
     if crate::discovery_ignore::Rules::load(host)
         .map_err(|_| "Discovery preferences unavailable; content withheld")?
@@ -152,6 +163,9 @@ pub fn selected_content(
                 observation::link_path(&current).ok_or("Unreadable link; content withheld")?;
             let followed =
                 observation::inspect(&target, false).map_err(|_| "Link target unavailable")?;
+            if protected.entry(&followed) {
+                return Err(SECRET_CONTENT);
+            }
             if followed.kind != Kind::Regular {
                 return Err("Link target is not a regular file");
             }
@@ -163,8 +177,19 @@ pub fn selected_content(
     }
 }
 
+const SECRET_CONTENT: &str = "Protected secret path; content withheld";
+
+fn preview_protection(
+    host: &HostContext,
+    repository: Option<&Path>,
+) -> std::result::Result<ProtectedPaths, &'static str> {
+    ProtectedPaths::load(host, repository)
+        .map_err(|_| "Could not check protected files; content withheld")
+}
+
 pub fn discover(host: &HostContext, repository: Option<&Path>) -> Result<Discovery> {
     let ignores = crate::discovery_ignore::Rules::load(host)?;
+    let protected = ProtectedPaths::load(host, repository)?;
     let mut report = Discovery {
         candidates: vec![],
         warnings: vec![],
@@ -180,6 +205,9 @@ pub fn discover(host: &HostContext, repository: Option<&Path>) -> Result<Discove
         &mut remaining,
         &mut report,
     )?;
+    report
+        .candidates
+        .retain(|candidate| !protected.entry(&candidate.entry));
     report
         .candidates
         .sort_by(|a, b| a.entry.path.cmp(&b.entry.path));
