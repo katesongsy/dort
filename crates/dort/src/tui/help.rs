@@ -27,6 +27,7 @@ pub(super) enum Topic {
     GeneratedContent,
     LocalInputs,
     Secrets,
+    SecretAdd,
     SecretRecipients,
     SecretReview,
     Recovery,
@@ -221,7 +222,9 @@ impl Topic {
             use super::full_check::Destination;
             return match &preview.pending {
                 Pending::LocalInput(_) => Self::LocalInputs,
-                Pending::Secret(_) | Pending::SecretSetup(..) => Self::SecretReview,
+                Pending::Secret(_) | Pending::SecretSetup(..) | Pending::AddSecret(..) => {
+                    Self::SecretReview
+                }
                 Pending::Environment(_) => Self::Environment,
                 Pending::FullCheck(check) => match check.destination {
                     Destination::Environment { .. } => Self::EnvironmentCheck,

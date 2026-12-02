@@ -1072,6 +1072,10 @@ impl App {
                     .and_then(|intent| self.intent(intent))
             }
             Target::FormControl(index, activate) => {
+                if self.entering_secret_input() {
+                    self.focus_secret_input(index);
+                    return None;
+                }
                 if self.form_page().is_none() && !self.template_form_visible() {
                     return None;
                 }
@@ -1370,8 +1374,8 @@ impl App {
     ) -> Option<Task> {
         if width >= 48
             && height >= 14
-            && self.entering_age_recipient()
-            && !matches!(key.code, KeyCode::F(1))
+            && self.entering_secret_input()
+            && !matches!(key.code, KeyCode::F(1 | 2))
             && !(key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL)
         {
             return self.secrets_key(key);

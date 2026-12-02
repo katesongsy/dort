@@ -102,6 +102,7 @@ fn batch_label(action: dort_core::batch::Action) -> &'static str {
 impl Activity {
     pub fn for_task(task: &Task, app: &App) -> Self {
         let operation = match task {
+            Task::Secrets(super::secrets::Request::Add(..)) => "Check secret settings",
             Task::Secrets(_) => "Read secrets",
             Task::ReviewSecretSetup(_, setup) => setup.label(),
             Task::ToolsInstalledPrepare(_) => "Prepare installed-package inspection (no execution)",
@@ -182,6 +183,7 @@ impl Activity {
                 }
                 match approved {
                     Approved::Secret(_) => "Write secret",
+                    Approved::AddSecret(..) => "Save secret settings",
                     Approved::SecretSetup(_, setup) => setup.label(),
                     Approved::ToolDeclaration(_) => "Tool declaration",
                     Approved::Environment(_) => "Run environment",
@@ -377,6 +379,7 @@ impl Activity {
     pub fn for_pending(pending: &Pending) -> Self {
         let (operation, scope) = match pending {
             Pending::Secret(prepared) => (prepared.label(), vec![]),
+            Pending::AddSecret(..) => (pending.confirmation_label(), vec![]),
             Pending::SecretSetup(_, setup) => (setup.label(), vec![]),
             Pending::Configuration(super::configuration::Preview::Repair(p)) => (
                 "Save repaired manifest",

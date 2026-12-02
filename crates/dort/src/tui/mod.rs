@@ -422,7 +422,7 @@ fn run_loop(
                     shell::Form::Generated | shell::Form::LocalInputs | shell::Form::TemplateFile
                 ))
             );
-            let generated_flow = generated_flow || app.entering_age_recipient();
+            let generated_flow = generated_flow || app.entering_secret_input();
             if generated_flow != bracketed_paste {
                 if generated_flow {
                     ratatui::crossterm::execute!(std::io::stdout(), event::EnableBracketedPaste)
@@ -471,8 +471,8 @@ fn run_loop(
                 }
                 Event::Paste(text) if bracketed_paste => {
                     let size = terminal.size().map_err(terminal_error)?;
-                    if app.entering_age_recipient() {
-                        app.paste_age_recipient(&text);
+                    if app.entering_secret_input() {
+                        app.paste_secret_input(&text);
                     } else {
                         app.paste_generated(&text, size.width, size.height);
                     }

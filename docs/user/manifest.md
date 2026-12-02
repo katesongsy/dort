@@ -114,7 +114,7 @@ Jinja supports `if`, `elif`, `else`, and `for` over short lists. Use `is defined
 
 ## Secrets
 
-Add a separate `[[secrets]]` entry for each private file:
+Each private file is stored as a `[[secrets]]` entry:
 
 ```toml
 [[secrets]]
@@ -122,7 +122,7 @@ id = "credentials"
 target = "~/.config/my-app/credentials"
 ```
 
-The ID gives the encrypted file its name (`secrets/credentials.age`). The target must start with `~/` and cannot overlap other managed files. See [Secrets](secrets.md) to set up a key and deploy the file.
+The ID gives the encrypted file its name (`secrets/credentials.age`). The target must start with `~/` and cannot overlap other managed files. See [Secrets](secrets.md) to register or deploy a secret.
 
 ## Profiles
 

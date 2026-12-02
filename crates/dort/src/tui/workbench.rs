@@ -743,8 +743,9 @@ fn scope_header(app: &App, width: u16) -> Option<(String, Option<String>)> {
 pub fn draw(frame: &mut Frame, app: &App) {
     let area = frame.area();
     app.hits.begin(area);
-    app.hits
-        .input_focus(app.dialog_title().is_none() && app.form_has_focus());
+    app.hits.input_focus(
+        app.dialog_title().is_none() && (app.form_has_focus() || app.entering_secret_input()),
+    );
     if area.width < 48 || area.height < 14 {
         ui::prose(
             frame,

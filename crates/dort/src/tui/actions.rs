@@ -358,6 +358,7 @@ fn generated_recovery(host: &HostContext) -> GeneratedRecovery {
 
 pub enum Pending {
     Secret(crate::services::secrets::Prepared),
+    AddSecret(PathBuf, Box<dort_core::manifest_edit::Preview>),
     SecretSetup(PathBuf, super::secrets::Setup),
     FullCheck(Box<super::full_check::Preview>),
     Configuration(super::configuration::Preview),
@@ -385,6 +386,7 @@ impl Pending {
     pub fn report(&self) -> Result<String> {
         Ok(match self {
             Self::Secret(prepared) => crate::services::secrets::review(prepared),
+            Self::AddSecret(_, preview) => preview.human(),
             Self::SecretSetup(root, setup) => setup.report(root),
             Self::ToolDeclaration(p) => crate::services::declaration::report(p),
             Self::Ignore(preview) => preview.human(),
@@ -455,6 +457,7 @@ impl Pending {
     pub fn confirmation_label(&self) -> &'static str {
         match self {
             Self::Secret(prepared) => prepared.label(),
+            Self::AddSecret(..) => "Save name and path",
             Self::SecretSetup(_, setup) => setup.label(),
             Self::Clone(_) => "Clone and register",
             Self::Environment(_) => "Run environment",
@@ -516,6 +519,14 @@ impl Pending {
     pub fn approve(self, removal: Option<&str>) -> Result<Approved> {
         match self {
             Self::Secret(prepared) => Ok(Approved::Secret(prepared.approve())),
+            Self::AddSecret(root, preview) => {
+                let id = preview
+                    .added_secret()
+                    .expect("secret declaration")
+                    .id
+                    .clone();
+                Ok(Approved::AddSecret(root, id, Box::new(preview.approve())))
+            }
             Self::SecretSetup(root, setup) => Ok(Approved::SecretSetup(root, setup)),
             Self::ToolDeclaration(p) => dort_core::tools::declaration::Approval::from_preview(*p)
                 .map(|a| Approved::ToolDeclaration(Box::new(a))),
@@ -569,6 +580,7 @@ impl Pending {
 
 pub enum Approved {
     Secret(crate::services::secrets::Approval),
+    AddSecret(PathBuf, String, Box<dort_core::manifest_edit::Approval>),
     SecretSetup(PathBuf, super::secrets::Setup),
     FullCheck(Box<super::full_check::Approval>),
     Configuration(super::configuration::Approval),
@@ -608,6 +620,12 @@ impl Approved {
     ) -> Result<Output> {
         let (operation, transaction_id, repository) = match self {
             Self::Secret(approval) => return approval.execute().map(Output::SecretSaved),
+            Self::AddSecret(root, id, approval) => {
+                approval.execute(host)?;
+                let mut page = super::secrets::Page::load(host, &root)?;
+                page.select_id(&id);
+                return Ok(Output::Secrets(Box::new(page)));
+            }
             Self::SecretSetup(root, setup) => return setup.execute(host, &root),
             Self::Configuration(super::configuration::Approval::Registry(p)) => {
                 ("Repository registration", None, p.execute(host)?)
@@ -1013,6 +1031,11 @@ pub fn perform_scoped_with_install_progress(
         Task::Secrets(super::secrets::Request::Open) => {
             let root = LocalConfig::load(host)?.select_repository(repository.as_deref())?;
             super::secrets::Page::load(host, &root).map(|page| Output::Secrets(Box::new(page)))
+        }
+        Task::Secrets(super::secrets::Request::Add(root, entry)) => {
+            use dort_core::manifest_edit::{Change, Preview};
+            let preview = Preview::prepare(host, &root, &Change::AddSecret(entry))?;
+            Ok(Output::Preview(Pending::AddSecret(root, Box::new(preview))))
         }
         Task::Secrets(super::secrets::Request::Deploy(root, id)) => {
             let prepared = dort_core::secrets::PreparedSecretDeployment::prepare(host, &root, &id)?;

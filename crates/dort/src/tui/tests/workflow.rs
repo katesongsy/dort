@@ -596,6 +596,59 @@ fn run_task(app: &mut App, fixture: &Fixture, task: Task) -> Option<Task> {
 }
 
 #[test]
+fn secrets_add_keeps_the_draft_until_the_review_is_approved() {
+    use super::{app::Tab, shell::Action};
+
+    for dry_run in [true, false] {
+        let fixture = Fixture::new(true);
+        let path = fixture.root.join("dort.toml");
+        let original = fs::read_to_string(&path).unwrap();
+        let mut app = onboarding_app(&fixture, dry_run);
+        super::tests::destination(&mut app, Tab::Files, 80, 24);
+        let task = app.activate(Action::Secrets).unwrap();
+        run_task(&mut app, &fixture, task);
+        assert!(render(&app, 80, 24).contains("Choose Add secret"));
+        key(&mut app, KeyCode::Char('n'));
+        let screen = render(&app, 80, 24);
+        assert!(screen.contains("Secret name") && screen.contains("~/.config/app/token"));
+        key(&mut app, KeyCode::F(1));
+        assert!(render(&app, 80, 24).contains("Add a secret"));
+        key(&mut app, KeyCode::Esc);
+        type_text(&mut app, "app-token");
+        key(&mut app, KeyCode::Tab);
+        type_text(&mut app, "~/.config/app/token");
+        let task = key(&mut app, KeyCode::Enter).unwrap();
+        run_task(&mut app, &fixture, task);
+        assert!(render(&app, 80, 24).contains("Save the name and path only."));
+        assert!(key(&mut app, KeyCode::Enter).is_none());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        if dry_run {
+            assert!(super::tests::approve_ready(&mut app, 80, 24).is_none());
+            assert_eq!(fs::read_to_string(&path).unwrap(), original);
+            continue;
+        }
+        key(&mut app, KeyCode::Esc);
+        let screen = render(&app, 80, 24);
+        assert!(screen.contains("Secret name") && screen.contains("app-token"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let task = key(&mut app, KeyCode::Enter).unwrap();
+        run_task(&mut app, &fixture, task);
+        let task = approve(&mut app);
+        run_task(&mut app, &fixture, task);
+        let screen = render(&app, 80, 24);
+        assert!(
+            screen.contains("app-token") && screen.contains("Choose Set up key"),
+            "{screen}"
+        );
+        let saved = fs::read_to_string(path).unwrap();
+        assert!(saved.contains(&original));
+        assert!(saved.contains("[[secrets]]\nid = \"app-token\""));
+        assert!(!fixture.host.home.join(".config/app").exists());
+        assert!(!fixture.root.join("secrets").exists());
+    }
+}
+
+#[test]
 fn create_retains_input_on_back_then_approves_and_switches_session() {
     use super::shell::{Form, Overlay};
     let fixture = Fixture::new(false);

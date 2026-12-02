@@ -275,7 +275,7 @@ pub fn local_available(app: &App) -> bool {
             app.shell.overlay,
             Some(Overlay::Ignored { .. } | Overlay::Secrets(_))
         )
-        && !app.entering_age_recipient();
+        && !app.entering_secret_input();
     let overview = app.tab == Tab::Overview && app.registered_repository();
     if app.tab == Tab::Overview && !overview {
         return false;

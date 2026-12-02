@@ -2,25 +2,20 @@
 
 ## Sub-features
 
+- Register a secret ID and Home path with a manifest review.
 - Host X25519 key, repeat-safe public recipient setup, and adding another recipient.
 - Edit a secret locally and review the encrypted save. Review deployment of a private copy.
 - Encrypted backups on replacement. Declared destinations stay out of file discovery, previews and adoption.
 
 ## How to get to it (user POV)
 
-Open **Files → Secrets** with the intended repository selected, or use `dort secrets`. Add a `[[secrets]]` declaration to `dort.toml` first. See [user guide](../../../../docs/user/secrets.md).
+Open **Files → Secrets** with the intended repository selected, then choose **Add secret**. In the CLI use `dort secrets add ID TARGET`. See the [Secrets guide](../../../../docs/user/secrets.md).
 
 ## Driving it with verify-dort
 
-Create a disposable run named `secrets` with `drive.py new`. From the checkout, save `ROOT=$PWD`, then load `drive.py env secrets` and seed the repository and test editor:
+Create a disposable run named `secrets` with `drive.py new`. From the checkout, save `ROOT=$PWD`, then load `drive.py env secrets` and create the test editor:
 
 ```sh
-cat >> "$DORT_REPO/dort.toml" <<'EOF'
-
-[[secrets]]
-id = "fixture"
-target = "~/.ordinary"
-EOF
 cat > "$HOME/fixture-editor" <<'EOF'
 #!/bin/sh
 printf 'synthetic-secret-marker' > "$1"
@@ -29,14 +24,24 @@ chmod 700 "$HOME/fixture-editor"
 cd "$ROOT"
 ```
 
-CLI setup: `dort --yes secrets init`, then `dort --yes secrets recipients add`. Set `VISUAL="$HOME/fixture-editor"` when running `dort --yes secrets edit fixture` directly in the disposable shell. Run `dort --json secrets deploy fixture` and assert `.ordinary` is still absent. Repeat with `--yes` to publish.
+CLI setup: run `dort --json --dry-run secrets add fixture '~/.ordinary'` and confirm the manifest is unchanged. Repeat with `--yes` instead of `--dry-run`. Confirm `dort secrets list` shows `fixture` with `~/.ordinary` and no local file, `.age` file, or key exists. Run `dort --yes secrets init`, then `dort --yes secrets recipients add`. Set `VISUAL="$HOME/fixture-editor"` when running `dort --yes secrets edit fixture` directly in the disposable shell. Run `dort --json secrets deploy fixture` and assert `.ordinary` is still absent. Repeat with `--yes` to publish.
 
-For TUI setup, start a fresh run and use these steps:
+For TUI setup, start a fresh run and create the test editor again. Register the secret first:
+
+```sh
+python3 .pi/skills/verify-dort/drive.py tui secrets \
+  'wait:loaded.' "send:'f'" 'wait:6 Secrets' 'click:6 Secrets' 'wait:Files / Secrets' \
+  "send:'n'" 'wait:Secret name' "send:'fixture\t~/.ordinary\r'" \
+  'wait:Save name and path' 'snap:add-review' "send:'y'" \
+  'wait:Choose Set up key' 'snap:registered'
+```
+
+Confirm the manifest has the new entry and contains its previous declarations. Check that the local file, `.age` file, and key are absent. Then set up the host and exercise edit and deploy:
 
 ```sh
 python3 .pi/skills/verify-dort/drive.py tui --visual "$HOME/fixture-editor" secrets \
   'wait:loaded.' "send:'f'" 'wait:6 Secrets' 'click:6 Secrets' 'wait:Files / Secrets' \
-  "send:'\x1bOP'" 'wait:Declare a secret' "send:'\x1b'" \
+  "send:'\x1bOP'" 'wait:Add a secret' "send:'\x1b'" \
   'wait:Set up key' "send:'k'" 'wait:Review changes' \
   "send:'\x1bOP'" 'wait:Review secret changes' "send:'\x1b'" "send:'y'" \
   'wait:This host' 'wait:Add this key' "send:'a'" 'wait:Review changes' "send:'y'" \

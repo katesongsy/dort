@@ -125,6 +125,51 @@ fn dry_run_and_noninteractive_missing_approval_never_create_state() {
     assert!(!s.repo.join("files").exists());
 }
 #[test]
+fn secrets_add_previews_without_approval_and_saves_only_the_declaration() {
+    let s = Sandbox::new();
+    s.init();
+    let manifest = s.repo.join("dort.toml");
+    let original = "schema = 1 # Keep this comment\n";
+    fs::write(&manifest, original).unwrap();
+    let target = s.home.join(".config/missing/token");
+    let run = |flags: &[&str]| {
+        let mut command = s.repo();
+        command
+            .args(flags)
+            .args(["secrets", "add", "app-token"])
+            .arg(&target);
+        command
+    };
+    for flags in [vec!["--json"], vec!["--json", "--yes", "--dry-run"]] {
+        let assertion = run(&flags).assert().success();
+        let review: serde_json::Value =
+            serde_json::from_slice(&assertion.get_output().stdout).unwrap();
+        assert_eq!(review["read_only"], true);
+        assert_eq!(review["entry"]["id"], "app-token");
+        assert_eq!(review["entry"]["target"], "~/.config/missing/token");
+        assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+    }
+    let assertion = run(&["--json", "--yes"]).assert().success();
+    let result: serde_json::Value = serde_json::from_slice(&assertion.get_output().stdout).unwrap();
+    assert_eq!(
+        fs::read_to_string(result["backup"].as_str().unwrap()).unwrap(),
+        original
+    );
+    let saved = fs::read_to_string(&manifest).unwrap();
+    assert!(saved.contains(original));
+    assert!(
+        saved.contains("[[secrets]]\nid = \"app-token\"\ntarget = \"~/.config/missing/token\"")
+    );
+    let duplicate = run(&["--yes"]).assert().code(2);
+    let error = std::str::from_utf8(&duplicate.get_output().stderr).unwrap();
+    assert!(error.contains("Duplicate secret ID"), "{error}");
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), saved);
+    assert!(!target.parent().unwrap().exists());
+    assert!(!s.home.join(".config/dort/age-identity.txt").exists());
+    assert!(!s.repo.join("secrets").exists());
+}
+
+#[test]
 fn attach_adopt_status_apply_keep_and_guarded_rollback_work_end_to_end() {
     let s = Sandbox::new();
     s.init();

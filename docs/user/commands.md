@@ -309,10 +309,11 @@ Remove supports ordinary-file links only.
 
 ## Secrets
 
-Open **Files → Secrets** in the TUI. See [Secrets](secrets.md) for setup and key recovery.
+Open **Files → Secrets → Add secret** to register an ID and local path. See [Secrets](secrets.md) for setup and key recovery.
 
 | Command | Effect |
 | --- | --- |
+| `dort secrets add ID TARGET` | Review and register a secret ID and local path. |
 | `dort --yes secrets init` | Set up a host age key and show its public recipient. |
 | `dort secrets recipients` | List public recipients for this repository. |
 | `dort --yes secrets recipients add [AGE_RECIPIENT]` | Add a public recipient. Omit it to use this host's public key. |

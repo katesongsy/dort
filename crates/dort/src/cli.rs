@@ -121,6 +121,8 @@ enum SecretsCommand {
     },
     /// List secret IDs and local paths from dort.toml.
     List,
+    /// Review and register a secret ID and local file path.
+    Add { id: String, target: PathBuf },
     /// Open a private editor and review saving the encrypted file.
     Edit { id: String },
     /// Review and deploy a private local copy.
@@ -1763,7 +1765,7 @@ fn secrets_command(
             if cli.json {
                 print_ascii_json(&entries, "could not encode secrets list")?;
             } else if entries.is_empty() {
-                println!("No secrets declared. Add a [[secrets]] entry to dort.toml.");
+                println!("No secrets registered. Run dort secrets add ID TARGET.");
             } else {
                 for entry in &entries {
                     println!(
@@ -1775,6 +1777,7 @@ fn secrets_command(
             }
             return Ok(ExitCode::SUCCESS);
         }
+        SecretsCommand::Add { id, target } => return add_secret(cli, host, root()?, id, target),
         SecretsCommand::Edit { id } => {
             let root = root()?;
             if cli.dry_run {
@@ -1782,9 +1785,7 @@ fn secrets_command(
                     .into_iter()
                     .find(|entry| &entry.id == id)
                     .ok_or_else(|| {
-                        Error::Invalid(
-                            "Secret is not declared. Add a [[secrets]] entry to dort.toml.".into(),
-                        )
+                        Error::Invalid("Secret not found. Run dort secrets add ID TARGET.".into())
                     })?;
                 if cli.json {
                     print_ascii_json(
@@ -1830,35 +1831,93 @@ fn secrets_command(
     if !cli.json {
         print!("{}", output::review(&prepared));
     }
-    if cli.dry_run || prepared.review().action == SecretAction::Unchanged {
+    if prepared.review().action == SecretAction::Unchanged || !confirm_secret_change(cli)? {
         if cli.json {
             print_ascii_json(prepared.review(), "could not encode secret review")?;
         }
         return Ok(ExitCode::SUCCESS);
-    }
-    if !cli.yes {
-        if !interactive(cli) {
-            if cli.json {
-                print_ascii_json(prepared.review(), "could not encode secret review")?;
-            } else {
-                println!("Preview only. Run again with --yes to write.");
-            }
-            return Ok(ExitCode::SUCCESS);
-        }
-        use std::io::Write;
-        std::io::stdout()
-            .flush()
-            .map_err(|_| Error::Invalid("Could not present the secret review.".into()))?;
-        if !confirmed("Write the reviewed changes? [y/N] ")? {
-            println!("Canceled. No changes saved.");
-            return Ok(ExitCode::SUCCESS);
-        }
     }
     let result = prepared.approve().execute()?;
     if cli.json {
         print_ascii_json(&result, "could not encode secret result")?;
     } else {
         println!("{}", output::receipt(&result));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn confirm_secret_change(cli: &Cli) -> dort_core::Result<bool> {
+    if cli.dry_run {
+        return Ok(false);
+    }
+    if cli.yes {
+        return Ok(true);
+    }
+    if !interactive(cli) {
+        if !cli.json {
+            println!("Preview only. Run again with --yes to write.");
+        }
+        return Ok(false);
+    }
+    use std::io::Write;
+    std::io::stdout()
+        .flush()
+        .map_err(|_| Error::Invalid("Could not present the secret review.".into()))?;
+    let confirmed = confirmed("Write the reviewed changes? [y/N] ")?;
+    if !confirmed {
+        println!("Canceled. No changes saved.");
+    }
+    Ok(confirmed)
+}
+
+fn add_secret(
+    cli: &Cli,
+    host: &HostContext,
+    root: PathBuf,
+    id: &str,
+    target: &std::path::Path,
+) -> dort_core::Result<ExitCode> {
+    use dort_core::{
+        manifest_edit::{Change, Preview},
+        model::SecretEntry,
+    };
+    use serde_json::json;
+
+    let preview = Preview::prepare(
+        host,
+        &root,
+        &Change::AddSecret(SecretEntry {
+            id: id.into(),
+            target: target.into(),
+        }),
+    )?;
+    if !cli.json {
+        println!("{}", presentation::safe(&preview.human()));
+    }
+    let entry = preview.added_secret().expect("secret declaration").clone();
+    if !confirm_secret_change(cli)? {
+        if cli.json {
+            print_ascii_json(
+                &json!({"action":"add", "entry":entry, "repository":root, "read_only":true}),
+                "could not encode secret declaration review",
+            )?;
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let backup = preview
+        .approve()
+        .execute(host)?
+        .expect("a new secret changes the manifest");
+    if cli.json {
+        print_ascii_json(
+            &json!({"action":"add", "entry":entry, "repository":root, "backup":backup}),
+            "could not encode secret declaration result",
+        )?;
+    } else {
+        println!(
+            "Registered {}. To continue, open Files / Secrets or see dort secrets --help.",
+            entry.id
+        );
     }
     Ok(ExitCode::SUCCESS)
 }

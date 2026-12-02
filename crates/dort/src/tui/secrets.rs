@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 pub enum Request {
     Open,
+    Add(PathBuf, SecretEntry),
     Deploy(PathBuf, String),
 }
 
@@ -71,6 +72,7 @@ enum Mode {
     Entries,
     Keys(usize),
     Recipient(String),
+    Add { fields: [String; 2], focus: usize },
 }
 
 impl Page {
@@ -85,6 +87,12 @@ impl Page {
         })
     }
 
+    pub fn select_id(&mut self, id: &str) {
+        if let Some(index) = self.entries.iter().position(|entry| entry.id == id) {
+            self.selected = index;
+        }
+    }
+
     fn ready(&self) -> bool {
         self.local
             .as_ref()
@@ -95,11 +103,12 @@ impl Page {
         match self.mode {
             Mode::Entries => super::help::Topic::Secrets,
             Mode::Keys(_) | Mode::Recipient(_) => super::help::Topic::SecretRecipients,
+            Mode::Add { .. } => super::help::Topic::SecretAdd,
         }
     }
 
-    pub fn entering_recipient(&self) -> bool {
-        matches!(self.mode, Mode::Recipient(_))
+    fn entering_input(&self) -> bool {
+        matches!(self.mode, Mode::Recipient(_) | Mode::Add { .. })
     }
 
     fn select(&mut self, row: usize) {
@@ -113,14 +122,14 @@ impl Page {
     pub fn draw(&self, frame: &mut Frame, body: Rect, app: &App) {
         match &self.mode {
             Mode::Entries => {
-                let guidance = if self.local.is_none() {
-                    "Set up a host key."
+                let guidance = if self.entries.is_empty() {
+                    "Choose Add secret to get started."
+                } else if self.local.is_none() {
+                    "Choose Set up key to start using secrets on this host."
                 } else if !self.ready() {
-                    "Add this key to the repository."
-                } else if self.entries.is_empty() {
-                    "Add a [[secrets]] entry to dort.toml."
+                    "Choose Add this key to use secrets in this repository."
                 } else {
-                    "Select a secret. Edit in a trusted terminal editor; disable swap, backups and history."
+                    "Choose Edit to save encrypted contents, or Deploy to write a private local copy."
                 };
                 let rows: Vec<_> = self
                     .entries
@@ -144,6 +153,7 @@ impl Page {
                     self.selected,
                     guidance,
                 );
+                button(app, "Add secret", 'n');
                 if !app.dry_run && self.local.is_none() {
                     button(app, "Set up key", 'k');
                 }
@@ -184,6 +194,41 @@ impl Page {
                     }
                     button(app, "Add recipient", 'p');
                 }
+            }
+            Mode::Add { fields, focus } => {
+                ui::prose(
+                    frame,
+                    Rect::new(body.x, body.y, body.width, 1),
+                    "Add secret",
+                    ui::heading(),
+                );
+                let area = Rect::new(
+                    body.x,
+                    body.y + 2,
+                    body.width,
+                    body.height.saturating_sub(2),
+                );
+                ui::field_page(
+                    frame,
+                    area,
+                    &[
+                        ("Secret name", &fields[0]),
+                        ("Local file path (e.g. ~/.config/app/token)", &fields[1]),
+                    ],
+                    *focus,
+                    &app.hits,
+                    |index| Target::FormControl(index, false),
+                    ui::FormActions {
+                        choices: &[],
+                        toggles: &[],
+                        buttons: &[ui::ActionButton {
+                            label: "Review changes",
+                            key: "Enter",
+                            target: Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                        }],
+                        feedback: None,
+                    },
+                );
             }
             Mode::Recipient(draft) => {
                 let shown = if draft.is_empty() {
@@ -241,6 +286,7 @@ fn list(
 
 fn button(app: &App, label: &'static str, code: char) {
     let key = match code {
+        'n' => "n",
         'k' => "k",
         'a' => "a",
         's' => "s",
@@ -270,30 +316,64 @@ impl App {
         }
     }
 
-    pub fn entering_age_recipient(&self) -> bool {
+    pub fn entering_secret_input(&self) -> bool {
         self.preview.is_none()
             && self.error.is_none()
             && !self.busy
             && !self.show_result
             && self.help.is_none()
-            && matches!(&self.shell.overlay, Some(Overlay::Secrets(page)) if page.entering_recipient())
+            && self.more.is_none()
+            && matches!(&self.shell.overlay, Some(Overlay::Secrets(page)) if page.entering_input())
     }
 
-    pub fn paste_age_recipient(&mut self, text: &str) {
-        if self.entering_age_recipient()
-            && let Some(page) = self.secrets_page()
-            && let Mode::Recipient(draft) = &mut page.mode
+    pub fn focus_secret_input(&mut self, index: usize) {
+        if let Some(page) = self.secrets_page()
+            && let Mode::Add { focus, .. } = &mut page.mode
         {
-            let text = text.trim();
-            if let Ok(public) = secrets::parse_public_recipient(text) {
-                *draft = public;
+            *focus = index.min(1);
+        }
+    }
+
+    pub fn paste_secret_input(&mut self, text: &str) {
+        if !self.entering_secret_input() {
+            return;
+        }
+        match self.secrets_page().map(|page| &mut page.mode) {
+            Some(Mode::Recipient(draft)) => {
+                if let Ok(public) = secrets::parse_public_recipient(text) {
+                    *draft = public;
+                }
             }
+            Some(Mode::Add { fields, focus }) if !text.chars().any(char::is_control) => {
+                let field = &mut fields[*focus];
+                if field.len() + text.len() <= 4096 {
+                    field.push_str(text);
+                }
+            }
+            _ => (),
         }
     }
 
     pub fn secrets_key(&mut self, key: KeyEvent) -> Option<Task> {
         let dry_run = self.dry_run;
         let page = self.secrets_page()?;
+        if let Mode::Add { fields, focus } = &mut page.mode {
+            match key.code {
+                KeyCode::Esc => page.mode = Mode::Entries,
+                KeyCode::Tab | KeyCode::BackTab => *focus ^= 1,
+                KeyCode::Enter if key.modifiers.is_empty() => {
+                    return Some(Task::Secrets(Request::Add(
+                        page.root.clone(),
+                        SecretEntry {
+                            id: fields[0].trim().into(),
+                            target: PathBuf::from(&fields[1]),
+                        },
+                    )));
+                }
+                _ => super::shell::edit_text(&mut fields[*focus], key),
+            }
+            return None;
+        }
         if let Mode::Recipient(draft) = &mut page.mode {
             match key.code {
                 KeyCode::Esc => page.mode = Mode::Keys(0),
@@ -327,7 +407,7 @@ impl App {
             KeyCode::Esc => match page.mode {
                 Mode::Entries => self.shell.back(),
                 Mode::Keys(_) => page.mode = Mode::Entries,
-                Mode::Recipient(_) => unreachable!(),
+                Mode::Recipient(_) | Mode::Add { .. } => unreachable!(),
             },
             KeyCode::Up
             | KeyCode::Down
@@ -340,13 +420,19 @@ impl App {
                 let (selected, len) = match &mut page.mode {
                     Mode::Entries => (&mut page.selected, page.entries.len()),
                     Mode::Keys(selected) => (selected, page.recipients.len() + 1),
-                    Mode::Recipient(_) => unreachable!(),
+                    Mode::Recipient(_) | Mode::Add { .. } => unreachable!(),
                 };
                 *selected = match key.code {
                     KeyCode::Up | KeyCode::PageUp | KeyCode::BackTab => selected.saturating_sub(1),
                     KeyCode::Home => 0,
                     KeyCode::End => len.saturating_sub(1),
                     _ => (*selected + 1).min(len.saturating_sub(1)),
+                };
+            }
+            KeyCode::Char('n') if matches!(page.mode, Mode::Entries) => {
+                page.mode = Mode::Add {
+                    fields: Default::default(),
+                    focus: 0,
                 };
             }
             KeyCode::Char('s') => page.mode = Mode::Keys(0),

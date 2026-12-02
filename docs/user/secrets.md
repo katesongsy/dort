@@ -2,26 +2,30 @@
 
 Use Secrets to keep a private file encrypted in your Dort repository and deploy a readable copy on this machine. Dort uses age X25519 keys. You do not need to install age to use Dort.
 
-## Declare and set up a secret
+## Add a secret
 
-Add an entry to the repository's `dort.toml`:
+1. Select your repository and open **Files → Secrets → Add secret**.
+2. Enter a unique ID, such as `credentials`, and a local file path, such as `~/.config/my-app/credentials`.
+3. Choose **Review changes**, then **Save name and path**.
 
-```toml
-[[secrets]]
-id = "credentials"
-target = "~/.config/my-app/credentials"
+For the CLI, quote the path and confirm the review:
+
+```sh
+dort secrets add credentials '~/.config/my-app/credentials'
 ```
 
-Use a unique ID with letters, numbers, dots, dashes or underscores. The ID sets the encrypted filename: `secrets/credentials.age`. The local path must start with `~/`, cannot overlap another managed path, and must be outside Git repositories and Dort config and state.
+Start the ID with a letter or number. Use letters, numbers, dots, dashes, or underscores. The ID sets the encrypted filename, such as `secrets/credentials.age`. Choose a path under your home folder, outside Git repositories and Dort config and state. It cannot overlap another managed path. Dort saves an absolute path under Home as `~/…`.
 
-Create a host key and add its public recipient to the repository:
+## Set up this host
+
+In **Files → Secrets**, choose **Set up key** and confirm. Then choose **Add this key** and confirm. **Recipients** shows the public key.
+
+For the CLI, create a host key and add its public recipient:
 
 ```sh
 dort --yes secrets init
 dort --yes secrets recipients add
 ```
-
-In the TUI, open **Files → Secrets**. Choose **Set up key**, confirm, then choose **Add this key** and confirm. You can see the public key under **Recipients** at any time.
 
 Add a public `age1…` recipient to let another host read future versions. In the CLI run `dort --yes secrets recipients add AGE_RECIPIENT`. In the TUI choose **Recipients → Add recipient**. Only share and paste public keys. Check the recipient list after pulling repository changes. Every listed recipient can read new saves. Adding a recipient leaves existing encrypted files and backups unchanged.
 

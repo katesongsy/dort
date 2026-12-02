@@ -109,10 +109,16 @@ impl Topic {
             }
             Self::Secrets => {
                 guide!("Secrets", "Keep an encrypted file in your repository and deploy a private copy to your home folder.";
-                    "Declare a secret" => "Add a [[secrets]] entry to dort.toml with an id and a target, such as ~/.config/my-app/credentials. Reopen Secrets to load the entry.",
+                    "Add a secret" => "Choose Add secret (n). Enter a unique name and a local file path under Home, then review and save.",
                     "Set up this host" => "Choose Set up key (k) and confirm. Choose Add this key (a) and confirm again. Only the public key goes in the repository.",
                     "Edit or deploy" => "Edit (e) opens VISUAL or EDITOR on a private copy. Use a trusted terminal editor with swap, backups and history turned off. Deploy (d) writes a private local copy after a separate review.",
                     "Keep a recovery copy" => "Back up your private age-identity.txt from the Dort config folder. Keep it out of Git. Without a matching private key, you cannot recover encrypted files or backups.",
+                )
+            }
+            Self::SecretAdd => {
+                guide!("Add a secret", "Register a name and local file path. Enter no secret contents.";
+                    "Fill in the fields" => "Use a unique ID such as app-token and a path such as ~/.config/app/token. Tab moves between fields.",
+                    "Review the declaration" => "Press Enter to review, then approve to save or press Esc to return without saving.",
                 )
             }
             Self::SecretRecipients => {
@@ -123,8 +129,8 @@ impl Topic {
             }
             Self::SecretReview => {
                 guide!("Review secret changes", "Check the action and paths. File contents stay hidden.";
-                    "Know what will change" => "Setup saves a host key or adds a public recipient. Edit saves the encrypted file in the repository. Deploy writes a private local file. Replacements save encrypted backups first.",
-                    "Confirm or cancel" => "Close Help, then confirm to write or press Esc to cancel. The receipt names any encrypted backup.",
+                    "Know what will change" => "Add secret saves only the name and path. Setup saves a host key or adds a public recipient. Edit saves the encrypted file. Deploy writes a private local copy.",
+                    "Confirm or cancel" => "Close Help, then confirm to write or press Esc to cancel. Edit and Deploy save encrypted backups before replacing a file.",
                 )
             }
             Self::LocalInputs => {
