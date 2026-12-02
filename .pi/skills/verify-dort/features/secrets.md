@@ -6,9 +6,10 @@ Open **Files → Secrets** with the intended repository selected. Choose **Add s
 
 ## CLI import
 
-Create a disposable run with `drive.py new secrets-cli`. Save `ROOT=$PWD` and load `drive.py env secrets-cli`. Seed a neutral-looking file outside the repository:
+Run `drive.py build` and create a disposable run with `drive.py new secrets-cli`. Save `ROOT=$PWD` and load `drive.py env secrets-cli`. Use the built binary and seed a neutral-looking file outside the repository:
 
 ```sh
+dort() { "$ROOT/target/debug/dort" --repo "$DORT_REPO" "$@"; }
 printf 'synthetic-secret-marker' > "$HOME/.ordinary"
 chmod 0644 "$HOME/.ordinary"
 dort --yes secrets add fixture '~/.ordinary'
