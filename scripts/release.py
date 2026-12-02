@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+from unittest import mock
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +27,16 @@ TARGETS = {
 }
 MEMBERS = {"dort", "LICENSE", "BUILD-INFO.json", "THIRD-PARTY-NOTICES.txt", "RUST-COPYRIGHT.html"}
 LIMIT = 64 * 1024 * 1024
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+FALLBACK_NOTICES = {
+    ("age", "0.11.5"): ("LICENSE-APACHE", "LICENSE-MIT"),
+    ("age-core", "0.11.0"): ("LICENSE-APACHE", "LICENSE-MIT"),
+    ("bech32", "0.9.1"): ("LICENSE-MIT",),
+    ("cookie-factory", "0.3.3"): ("LICENSE-MIT",),
+    ("fluent-langneg", "0.13.1"): ("LICENSE-APACHE", "LICENSE-MIT"),
+    ("intl_pluralrules", "7.0.2"): ("LICENSE-APACHE", "LICENSE-MIT"),
+    ("io_tee", "0.1.1"): ("LICENSE-APACHE", "NOTICE"),
+}
 
 
 def version():
@@ -89,13 +100,22 @@ def dependency_notices(target):
             ("license", "licence", "notice", "copying", "copyright"))}
         if package.get("license_file"):
             files.add(root / package["license_file"])
+        key = (package["name"], package["version"])
+        fallback = not files and package["source"] == CRATES_IO and key in FALLBACK_NOTICES
+        if fallback:
+            root = ROOT / "scripts" / "release-notices"
+            files = {root / "-".join(key) / name for name in FALLBACK_NOTICES[key]}
         if not package.get("license") or not files:
             raise ValueError("missing dependency license expression/notices: " + package["name"])
         sections.append(f"\n=== {package['name']} {package['version']} | {package['license']} ===\n")
         for path in sorted(files):
-            if not path.resolve().is_relative_to(root.resolve()) or path.stat().st_size > 2 * 1024 * 1024:
-                raise ValueError("unexpected dependency notice path/size")
-            sections.append("\n--- " + path.name + " ---\n" + path.read_text())
+            resolved = path.resolve()
+            if not resolved.is_relative_to(root.resolve()) or (fallback and resolved != path) or not resolved.is_file():
+                raise ValueError(f"missing or unexpected dependency notice path: {path}")
+            size = resolved.stat().st_size
+            if size > 2 * 1024 * 1024 or (fallback and size == 0):
+                raise ValueError(f"unexpected dependency notice size: {path}")
+            sections.append("\n--- " + path.name + " ---\n" + resolved.read_bytes().decode("utf-8"))
     return "\n".join(sections).encode()
 
 
@@ -288,6 +308,31 @@ def self_test():
                 with self.assertRaises(ValueError):
                     pack(Path(scope), "v0.1.0", "x86_64-apple-darwin", "a" * 40,
                          b"\xcf\xfa\xed\xfe" + struct.pack("<I", 0x1000007), "rustc 1.99.1 (fixture)", b"", b"")
+        def test_dependency_notice_fallback(self):
+            with tempfile.TemporaryDirectory() as scope:
+                crate = Path(scope) / "crate"
+                crate.mkdir()
+                package = {"id": "fixture", "name": "bech32", "version": "0.9.1", "source": CRATES_IO,
+                           "manifest_path": str(crate / "Cargo.toml"), "license": "MIT"}
+                nodes = [{"id": "dort", "deps": [{"pkg": "fixture", "dep_kinds": [{"kind": None}]}]},
+                         {"id": "fixture", "deps": []}]
+
+                def notices(**changes):
+                    packages = [{"id": "dort", "name": "dort", "source": None}, package | changes]
+                    metadata = json.dumps({"packages": packages, "resolve": {"nodes": nodes}})
+                    with mock.patch.object(subprocess, "check_output", return_value=metadata):
+                        return dependency_notices("aarch64-apple-darwin")
+
+                copyright_line = b"Copyright (c) 2017 Clark Moody"
+                self.assertIn(copyright_line, notices())
+                for changes in ({"version": "0.9.2"}, {"source": "registry+https://example.com/index"},
+                                {"license": None}, {"license_file": "missing.txt"}):
+                    with self.subTest(changes=changes), self.assertRaises(ValueError):
+                        notices(**changes)
+                (crate / "LICENSE").write_text("Bundled license fixture\n")
+                actual = notices()
+                self.assertIn(b"Bundled license fixture", actual)
+                self.assertNotIn(copyright_line, actual)
         def test_wrong_architecture(self):
             with self.assertRaises(ValueError): check_binary(b"not a binary", "x86_64-apple-darwin")
     result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromTestCase(Guards))
