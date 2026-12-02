@@ -5,9 +5,11 @@ use crate::{
     error::io_error,
     generated, journal,
     local::{LocalConfig, repository_state_path},
-    model::{FileMode, ManagedFile},
+    manifest::valid_target,
+    model::{FileMode, ManagedFile, SecretEntry},
     observation::{self, Entry},
     platform::Platform,
+    secrets,
     state::{PrivateDir, WriterLock},
 };
 use rustix::{fs, process};
@@ -15,7 +17,7 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
-use toml_edit::{Array, DocumentMut, Item, Table, Value, value};
+use toml_edit::{Array, ArrayOfTables, DocumentMut, InlineTable, Item, Table, Value, value};
 mod repair;
 use repair::verify_repair_scope;
 pub use repair::{RepairDraft, RepairPreview};
@@ -56,6 +58,7 @@ pub enum Change {
         new: String,
     },
     File(Box<FileChange>),
+    AddSecret(SecretEntry),
     /// Remove one generated file mapping from dort.toml.
     DeleteFile {
         id: String,
@@ -103,6 +106,11 @@ impl Content {
     }
 }
 
+struct SecretAddition {
+    entry: SecretEntry,
+    destination: PathBuf,
+}
+
 pub struct Preview {
     repository: PathBuf,
     backup_root: PathBuf,
@@ -112,6 +120,7 @@ pub struct Preview {
     watched_target: Option<Entry>,
     /// Template file read for the rendered output. Approval compares it again.
     watched_source: Option<Entry>,
+    secret: Option<SecretAddition>,
     original: Vec<u8>,
     replacement: String,
     description: String,
@@ -278,6 +287,27 @@ fn edit_file(doc: &mut DocumentMut, manifest: &Manifest, file: &ManagedFile) -> 
     Ok(())
 }
 
+fn add_secret(doc: &mut DocumentMut, id: &str, target: &str) -> Result<()> {
+    if !doc.contains_key("secrets") {
+        doc["secrets"] = Item::ArrayOfTables(ArrayOfTables::new());
+    }
+    let entries = &mut doc["secrets"];
+    if let Some(tables) = entries.as_array_of_tables_mut() {
+        let mut entry = Table::new();
+        entry.insert("id", value(id));
+        entry.insert("target", value(target));
+        tables.push(entry);
+    } else if let Some(array) = entries.as_array_mut() {
+        let mut entry = InlineTable::new();
+        entry.insert("id", Value::from(id));
+        entry.insert("target", Value::from(target));
+        array.push(entry);
+    } else {
+        return Err(invalid("Could not read the secret list in dort.toml."));
+    }
+    Ok(())
+}
+
 fn remove_file(doc: &mut DocumentMut, index: usize) -> Result<()> {
     let files = doc
         .get_mut("files")
@@ -333,6 +363,7 @@ impl Preview {
         let mut watched_target = None;
         let mut generated_id = None;
         let mut removal = None;
+        let mut added_secret = None;
         let description = match change {
             Change::Profile { .. } | Change::RenameProfile { .. } => {
                 let renamed;
@@ -518,6 +549,32 @@ impl Preview {
                     )
                 }
             }
+            Change::AddSecret(secret) => {
+                if !valid_target(&secret.target) {
+                    return Err(invalid(
+                        "Enter a file path under Home, such as ~/.config/app/token. Do not use . or .. components.",
+                    ));
+                }
+                let path = host.target_path(&secret.target, Some(repository))?;
+                let relative = path.strip_prefix(&host.home).expect("target is under Home");
+                let target = Path::new("~").join(relative);
+                let portable = target
+                    .to_str()
+                    .ok_or_else(|| invalid("Enter a UTF-8 file path."))?;
+                add_secret(&mut doc, &secret.id, portable)?;
+                let description = format!(
+                    "Add secret {:?}.\nLocal file: {portable:?}\nSave the name and path only.",
+                    secret.id
+                );
+                added_secret = Some(SecretAddition {
+                    entry: SecretEntry {
+                        id: secret.id.clone(),
+                        target,
+                    },
+                    destination: path,
+                });
+                description
+            }
             Change::DeleteFile { id } => {
                 let index = manifest
                     .files
@@ -572,6 +629,9 @@ impl Preview {
             error => error,
         })?;
         parsed.validate_file_targets(host, &parsed.profiles.known(), Some(repository), None)?;
+        if let Some(secret) = &added_secret {
+            secrets::validate_destination(host, repository, &secret.destination)?;
+        }
         let (generated, watched_source) = match generated_id {
             Some(id) => {
                 let (preview, source) = generated::Preview::from_manifest(
@@ -602,6 +662,7 @@ impl Preview {
             manifest: entry,
             watched_target,
             watched_source,
+            secret: added_secret,
             original,
             replacement,
             description,
@@ -666,6 +727,7 @@ impl Preview {
             config,
             manifest: entry,
             watched_target: None,
+            secret: None,
             watched_source: watched_source.map(|mut entry| {
                 entry.sha256 = None;
                 entry
@@ -692,6 +754,10 @@ impl Preview {
     /// The generated mapping this approval removes from dort.toml.
     pub fn removal(&self) -> Option<&FileRemoval> {
         self.removal.as_ref()
+    }
+
+    pub fn added_secret(&self) -> Option<&SecretEntry> {
+        self.secret.as_ref().map(|secret| &secret.entry)
     }
 
     pub fn unchanged(&self) -> bool {
@@ -738,6 +804,13 @@ impl Approval {
             let (_, current) = observation::read_manifest_bytes(path)?;
             if !same_entry(&p.manifest, &current) {
                 return Err(invalid("Manifest changed. Review again."));
+            }
+            if let Some(secret) = &p.secret {
+                let destination = host.target_path(&secret.entry.target, Some(&p.repository))?;
+                if destination != secret.destination {
+                    return Err(invalid("Home folder changed. Review again."));
+                }
+                secrets::validate_destination(host, &p.repository, &destination)?;
             }
             if let Some(before) = &p.watched_target
                 && !same_entry(before, &observation::inspect(&before.path, false)?)

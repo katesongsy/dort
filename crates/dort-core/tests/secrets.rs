@@ -3,6 +3,8 @@ use dort_core::{
     context::HostContext,
     discovery,
     local::RepositoryRegistry,
+    manifest_edit::{Change, Preview},
+    model::SecretEntry,
     observation,
     planner::{self, Request},
     platform::{Architecture, Platform},
@@ -35,7 +37,7 @@ impl Fixture {
         let home = root.join("home");
         let repo = root.join("repo");
         fs::create_dir(&home).unwrap();
-        fs::create_dir(&repo).unwrap();
+        fs::create_dir_all(repo.join(".git")).unwrap();
         fs::write(repo.join("dort.toml"), DECLARATION).unwrap();
         let host = HostContext::new(
             home,
@@ -109,6 +111,116 @@ impl Fixture {
             .unwrap();
         plaintext
     }
+}
+
+fn add_secret(f: &Fixture, id: &str, target: impl Into<PathBuf>) -> dort_core::Result<Preview> {
+    Preview::prepare(
+        &f.host,
+        &f.repo,
+        &Change::AddSecret(SecretEntry {
+            id: id.into(),
+            target: target.into(),
+        }),
+    )
+}
+
+#[test]
+fn register_secret_only_updates_manifest_after_approval() {
+    let f = Fixture::new();
+    let path = f.repo.join("dort.toml");
+    let original = format!("# Keep this heading\n{DECLARATION}# Keep this note\n");
+    fs::write(&path, &original).unwrap();
+    RepositoryRegistry::register(&f.host, &WriterLock::acquire(&f.host).unwrap(), &f.repo).unwrap();
+    let target = f.host.home.join(".config/app/token with \"quotes\"");
+    let preview = add_secret(&f, "app-token", &target).unwrap();
+    assert!(preview.human().contains("~/.config/app/token"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+    let backup = preview.approve().execute(&f.host).unwrap().unwrap();
+    assert_eq!(fs::read_to_string(backup).unwrap(), original);
+    let saved = fs::read_to_string(path).unwrap();
+    assert!(saved.contains(DECLARATION));
+    assert!(saved.contains("# Keep this heading"));
+    assert!(saved.contains("# Keep this note"));
+    assert_eq!(saved.matches("[[secrets]]").count(), 2);
+    assert_eq!(
+        secrets::list(&f.host, &f.repo).unwrap()[1],
+        SecretEntry {
+            id: "app-token".into(),
+            target: PathBuf::from("~/.config/app/token with \"quotes\""),
+        }
+    );
+    assert!(!target.parent().unwrap().exists());
+    assert!(!f.repo.join("secrets").exists());
+    assert!(!f.key().exists());
+}
+
+#[test]
+fn register_secret_rejects_invalid_or_unsafe_declarations() {
+    let f = Fixture::new();
+    let other = f.host.home.join("checkout");
+    fs::create_dir_all(other.join(".git")).unwrap();
+    fs::write(other.join("dort.toml"), "schema = 1\n").unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    RepositoryRegistry::register(&f.host, &lock, &other).unwrap();
+    RepositoryRegistry::register(&f.host, &lock, &f.repo).unwrap();
+    drop(lock);
+    fs::remove_dir(other.join(".git")).unwrap();
+    let original = format!(
+        "{DECLARATION}\n[[files]]\nid = 'linked'\nmode = 'link'\nsource = 'file'\ntarget = {:?}\n",
+        f.host.home.join(".linked")
+    );
+    let path = f.repo.join("dort.toml");
+    fs::write(&path, &original).unwrap();
+    fs::create_dir_all(f.host.home.join("project/.git")).unwrap();
+    symlink(&f.repo, f.host.home.join("redirect")).unwrap();
+    for (id, target, expected) in [
+        ("", "~/.token", "Enter a secret ID"),
+        ("bad name", "~/.token", "Enter a secret ID"),
+        ("SETTINGS", "~/.token", "Duplicate secret ID"),
+        ("new", "", "Enter a file path under Home"),
+        ("new", "/outside", "must be below HOME"),
+        ("new", "~/.config/../token", "Do not use . or .."),
+        ("new", "~/.ordinary/token", "Conflicting destinations"),
+        ("new", "~/.linked/token", "Conflicting destinations"),
+        ("new", "~/.config/dort/token", "Dort state"),
+        ("new", "~/checkout/token", "registered repositories"),
+        ("new", "~/project/token", "outside Git repositories"),
+        ("new", "~/.git/token", "Git metadata"),
+        ("new", "~/redirect/token", "symlink"),
+    ] {
+        let error = add_secret(&f, id, target).err().unwrap().to_string();
+        assert!(error.contains(expected), "{id:?} {target:?}: {error}");
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+fn secret_approval_rejects_manifest_changes_and_unsafe_parents() {
+    let f = Fixture::new();
+    let path = f.repo.join("dort.toml");
+    RepositoryRegistry::register(&f.host, &WriterLock::acquire(&f.host).unwrap(), &f.repo).unwrap();
+    let plan = add_secret(&f, "new", "~/parent/token").unwrap();
+    let changed = format!("# New comment\n{DECLARATION}");
+    fs::write(&path, &changed).unwrap();
+    let error = plan.approve().execute(&f.host).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("Manifest changed. Review again.")
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), changed);
+
+    let plan = add_secret(&f, "new", "~/parent/token").unwrap();
+    symlink(&f.repo, f.host.home.join("parent")).unwrap();
+    assert!(
+        plan.approve()
+            .execute(&f.host)
+            .unwrap_err()
+            .to_string()
+            .contains("symlink")
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), changed);
 }
 
 fn mode(path: &Path) -> u32 {
@@ -292,7 +404,6 @@ fn neutral_secret_and_its_link_cannot_be_previewed_or_adopted_in_any_registered_
     let active = f.repo.parent().unwrap().join("other-repo");
     fs::create_dir(&active).unwrap();
     fs::write(active.join("dort.toml"), "schema = 1\n").unwrap();
-    fs::create_dir(f.repo.join(".git")).unwrap();
     fs::create_dir(active.join(".git")).unwrap();
     let lock = WriterLock::acquire(&f.host).unwrap();
     RepositoryRegistry::register(&f.host, &lock, &f.repo).unwrap();

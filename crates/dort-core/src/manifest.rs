@@ -149,7 +149,7 @@ impl Manifest {
         let mut secret_ids = BTreeSet::new();
         for secret in &self.secrets {
             if !valid_secret_id(&secret.id) {
-                issues.push("Secret IDs must be portable names (letters, numbers, dots, dashes or underscores).".into());
+                issues.push("Enter a secret ID of up to 100 characters. Start with a letter or number. Use letters, numbers, dots, dashes, or underscores. Avoid reserved file names and trailing dots.".into());
             } else if !secret_ids.insert(secret.id.to_ascii_lowercase()) {
                 issues.push(format!("Duplicate secret ID: {}", secret.id));
             }
@@ -462,7 +462,7 @@ fn valid_source(path: &Path) -> bool {
             .is_some_and(|part| part.as_os_str().eq_ignore_ascii_case("secrets"))
 }
 
-fn valid_target(path: &Path) -> bool {
+pub(crate) fn valid_target(path: &Path) -> bool {
     safe_components(path)
         && (path.is_absolute() || path.starts_with("~"))
         && path

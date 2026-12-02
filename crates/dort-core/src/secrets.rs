@@ -371,7 +371,9 @@ impl Inputs {
             .iter()
             .find(|entry| entry.id == id)
             .ok_or_else(|| {
-                invalid("Secret is not declared. Add a [[secrets]] entry to dort.toml.")
+                invalid(
+                    "Secret not found. Use Add secret in Files / Secrets or run dort secrets add.",
+                )
             })?;
         let destination_path = host.target_path(&entry.target, Some(repo))?;
         validate_destination(host, repo, &destination_path)?;
@@ -431,7 +433,7 @@ impl Inputs {
     }
 }
 
-fn validate_destination(host: &HostContext, repo: &Path, path: &Path) -> Result<()> {
+pub(crate) fn validate_destination(host: &HostContext, repo: &Path, path: &Path) -> Result<()> {
     if path
         .components()
         .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))

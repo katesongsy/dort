@@ -223,6 +223,7 @@ impl RepairDraft {
             manifest: self.manifest.clone(),
             watched_target: None,
             watched_source: None,
+            secret: None,
             original: self.original.clone(),
             replacement,
             description: diff,
