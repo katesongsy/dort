@@ -79,8 +79,71 @@ pub struct Page {
 enum Mode {
     Entries,
     Keys(u16),
-    PublicKey(String),
+    PublicKey(PublicKeyDraft),
     Add { fields: [String; 2], focus: usize },
+}
+
+#[derive(Default)]
+struct PublicKeyDraft {
+    candidate: String,
+    feedback: Option<&'static str>,
+}
+
+impl PublicKeyDraft {
+    const MAX_LEN: usize = 63;
+
+    fn parse(text: &str) -> Option<String> {
+        let text = text.trim();
+        if text.len() > Self::MAX_LEN {
+            return None;
+        }
+        secrets::parse_public_recipient(text).ok()
+    }
+
+    fn shown(&self) -> String {
+        let len = self.candidate.len();
+        if len == 0 {
+            return String::new();
+        }
+        Self::parse(&self.candidate).unwrap_or_else(|| {
+            let unit = if len == 1 { "character" } else { "characters" };
+            format!("{} ({len} {unit})", "*".repeat(len.min(8)))
+        })
+    }
+
+    fn paste(&mut self, text: &str) {
+        if let Some(public) = Self::parse(text) {
+            self.candidate = public;
+            self.feedback = None;
+        } else {
+            self.candidate.clear();
+            self.feedback = Some(if text.trim_start().starts_with("AGE-SECRET-KEY-") {
+                "That is a private key. Copy the public key that starts with age1."
+            } else {
+                "Paste the complete public key that starts with age1."
+            });
+        }
+    }
+
+    fn edit(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Backspace => {
+                self.candidate.pop();
+            }
+            KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => self.candidate.clear(),
+            KeyCode::Char(c)
+                if !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                    && c.is_ascii_alphanumeric()
+                    && self.candidate.len() < Self::MAX_LEN =>
+            {
+                self.candidate.push(c);
+            }
+            _ => return,
+        }
+        self.feedback = None;
+    }
 }
 
 impl Page {
@@ -227,7 +290,7 @@ impl Page {
                     ""
                 };
                 let text = format!(
-                    "This computer's public key\n{}\n\nPrivate key path\n{}\n\nRepository public keys file\n{}\n\nPublic keys allowed to unlock new saves\n{allowed}{next}\n\nShare only public age1… keys. Back up your private key in a private place.",
+                    "This computer's public key\n{}\n\nPrivate key path\n{}\n\nRepository public keys file\n{}\n\nPublic keys allowed to unlock new saves\n{allowed}{next}\n\nShare only public keys that start with age1. Back up your private key in a private place.",
                     self.local.as_deref().unwrap_or("Set up a key first."),
                     safe_path(&self.private_key_path),
                     safe_path(&self.public_keys_path),
@@ -279,22 +342,46 @@ impl Page {
                 );
             }
             Mode::PublicKey(draft) => {
-                let shown = if draft.is_empty() {
-                    "Enter or paste a public key starting with age1.".into()
-                } else if secrets::parse_public_recipient(draft).is_ok() {
-                    super::views::safe(draft)
-                } else {
-                    "Enter the complete public key starting with age1.".into()
-                };
-                ui::report(
+                ui::prose(
                     frame,
-                    body,
+                    Rect::new(body.x, body.y, body.width, 1),
                     "Add public key",
-                    ui::review_text(&shown),
-                    0,
-                    false,
+                    ui::heading(),
                 );
-                button(app, "Review", KeyCode::Enter);
+                let area = Rect::new(
+                    body.x,
+                    body.y + 2,
+                    body.width,
+                    body.height.saturating_sub(2),
+                );
+                let shown = draft.shown();
+                ui::field_page(
+                    frame,
+                    area,
+                    &[("Public key (starts with age1)", &shown)],
+                    0,
+                    &app.hits,
+                    |index| Target::FormControl(index, false),
+                    ui::FormActions {
+                        choices: &[],
+                        toggles: &[],
+                        buttons: &[ui::ActionButton {
+                            label: "Review",
+                            key: "Enter",
+                            target: Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                        }],
+                        feedback: Some(match draft.feedback {
+                            Some(text) => ui::Feedback {
+                                text,
+                                tone: ui::design::Tone::Error,
+                            },
+                            None => ui::Feedback {
+                                text: "Type or paste the full public key.",
+                                tone: ui::design::Tone::Neutral,
+                            },
+                        }),
+                    },
+                );
             }
         }
     }
@@ -385,11 +472,7 @@ impl App {
             return;
         }
         match self.secrets_page().map(|page| &mut page.mode) {
-            Some(Mode::PublicKey(draft)) => {
-                if let Ok(public) = secrets::parse_public_recipient(text) {
-                    *draft = public;
-                }
-            }
+            Some(Mode::PublicKey(draft)) => draft.paste(text),
             Some(Mode::Add { fields, focus }) if !text.chars().any(char::is_control) => {
                 let field = &mut fields[*focus];
                 if field.len() + text.len() <= 4096 {
@@ -423,29 +506,19 @@ impl App {
         if let Mode::PublicKey(draft) = &mut page.mode {
             match key.code {
                 KeyCode::Esc => page.mode = Mode::Keys(0),
-                KeyCode::Backspace => {
-                    draft.pop();
-                }
-                KeyCode::Char('u') if key.modifiers == KeyModifiers::CONTROL => draft.clear(),
-                KeyCode::Char(c)
-                    if !key
-                        .modifiers
-                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-                        && (c.is_ascii_lowercase() || c.is_ascii_digit()) =>
-                {
-                    if draft.len() < 63 {
-                        draft.push(c);
-                    }
-                }
-                KeyCode::Enter if !dry_run => match secrets::parse_public_recipient(draft) {
-                    Ok(recipient) => {
+                KeyCode::Enter if !dry_run && key.modifiers.is_empty() => {
+                    if let Some(recipient) = PublicKeyDraft::parse(&draft.candidate) {
                         let root = page.root.clone();
                         page.mode = Mode::Keys(0);
                         return Some(Task::ReviewSecretSetup(root, Setup::Add(recipient)));
                     }
-                    Err(error) => self.status = error.to_string().into(),
-                },
-                _ => (),
+                    draft.feedback = Some(if draft.candidate.is_empty() {
+                        "Type or paste a public key that starts with age1."
+                    } else {
+                        "Enter the complete public key that starts with age1."
+                    });
+                }
+                _ => draft.edit(key),
             }
             return None;
         }
@@ -495,7 +568,7 @@ impl App {
                 ));
             }
             KeyCode::Char('p') if !dry_run && matches!(page.mode, Mode::Keys(_)) => {
-                page.mode = Mode::PublicKey(String::new());
+                page.mode = Mode::PublicKey(PublicKeyDraft::default());
             }
             KeyCode::Char('e') | KeyCode::Enter if key.modifiers.is_empty() => {
                 let (entry, stage, _) = page.selected_action()?;

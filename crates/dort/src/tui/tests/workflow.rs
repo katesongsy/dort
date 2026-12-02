@@ -649,6 +649,81 @@ fn secrets_add_keeps_the_draft_until_the_review_is_approved() {
 }
 
 #[test]
+fn secrets_public_key_form_masks_input_and_reviews_without_writing() {
+    use super::{app::Tab, shell::Action};
+    let fixture = Fixture::new(true);
+    let public = dort_core::secrets::init(&fixture.host).unwrap();
+    let keys_path = dort_core::secrets::public_keys_path(&fixture.root);
+    let mut app = onboarding_app(&fixture, false);
+    super::tests::destination(&mut app, Tab::Files, 80, 24);
+    let task = app.activate(Action::Secrets).unwrap();
+    run_task(&mut app, &fixture, task);
+    key(&mut app, KeyCode::Char('s'));
+    key(&mut app, KeyCode::Char('p'));
+    assert!(render(&app, 80, 24).contains("Public key (starts with age1)"));
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    assert!(render(&app, 80, 24).contains("Type or paste a public key"));
+
+    type_text(&mut app, "a");
+    assert!(render(&app, 48, 14).contains("* (1 character)"));
+    type_text(&mut app, "ge1");
+    assert!(render(&app, 48, 14).contains("**** (4 characters)"));
+    type_text(&mut app, "zxq7m");
+    let screen = render(&app, 48, 14);
+    assert!(screen.contains("(9 characters)") && !screen.contains("age1zxq7m"));
+    key(&mut app, KeyCode::Backspace);
+    assert!(render(&app, 48, 14).contains("(8 characters)"));
+    key(&mut app, KeyCode::F(1));
+    assert!(render(&app, 80, 24).contains("Add a computer"));
+    key(&mut app, KeyCode::Esc);
+    assert!(render(&app, 80, 24).contains("(8 characters)"));
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    let screen = render(&app, 80, 24);
+    assert!(screen.contains("Enter the complete public key") && !screen.contains("age1zxq7"));
+    app.key(
+        KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        80,
+        24,
+    );
+    let screen = render(&app, 80, 24);
+    assert!(!screen.contains("(8 characters)") && !screen.contains("Invalid input"));
+
+    app.paste_secret_input("not-a-public-key");
+    let screen = render(&app, 80, 24);
+    assert!(
+        screen.contains("Paste the complete public key") && !screen.contains("not-a-public-key")
+    );
+    type_text(&mut app, &public);
+    let task = key(&mut app, KeyCode::Enter).unwrap();
+    run_task(&mut app, &fixture, task);
+    let screen = render(&app, 120, 30);
+    assert!(screen.contains("Add public key:") && screen.contains(&public));
+    assert!(!keys_path.exists());
+    key(&mut app, KeyCode::Esc);
+
+    key(&mut app, KeyCode::Char('p'));
+    app.paste_secret_input(&public);
+    let private = fs::read_to_string(dort_core::secrets::private_key_path(&fixture.host)).unwrap();
+    app.paste_secret_input(&private);
+    let screen = render(&app, 80, 24);
+    assert!(!screen.contains(private.trim()) && !screen.contains("AGE-SECRET-KEY-"));
+    assert!(screen.contains("That is a private key. Copy the public key"));
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    key(&mut app, KeyCode::Esc);
+    assert!(render(&app, 80, 24).contains("This computer's public key"));
+
+    key(&mut app, KeyCode::Char('p'));
+    app.paste_secret_input(&format!(" \n{}\n", public.to_ascii_uppercase()));
+    let task = key(&mut app, KeyCode::Enter).unwrap();
+    run_task(&mut app, &fixture, task);
+    let screen = render(&app, 120, 30);
+    assert!(
+        screen.contains("Existing encrypted files stay unchanged.") && screen.contains(&public)
+    );
+    assert!(!keys_path.exists());
+}
+
+#[test]
 fn secrets_onboarding_labels_actions_and_imports_without_touching_local_file() {
     use super::{app::Tab, shell::Action};
     use std::os::unix::fs::PermissionsExt;
@@ -685,7 +760,8 @@ fn secrets_onboarding_labels_actions_and_imports_without_touching_local_file() {
         "{keys}"
     );
     assert!(
-        keys.contains("age1") && !keys.contains("AGE-SECRET-KEY"),
+        keys.contains("Share only public keys that start with age1.")
+            && !keys.contains("AGE-SECRET-KEY"),
         "{keys}"
     );
     assert!(
