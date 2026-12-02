@@ -371,12 +371,23 @@ impl App {
                 | Output::TemplatePreview(..)
                 | Output::RecoveryRequired(_),
             ) => unreachable!(),
-            Ok(Output::Secrets(page)) => {
+            Ok(Output::Secrets(mut page)) => {
+                if let Some(Overlay::Secrets(previous)) = &self.shell.overlay {
+                    page.restore_selection(previous);
+                }
                 self.shell.overlay = Some(Overlay::Secrets(page));
                 self.status = "".into();
                 None
             }
             Ok(Output::SecretSaved(result)) => {
+                if matches!(
+                    result.operation,
+                    dort_core::secrets::SecretOperation::Edit
+                        | dort_core::secrets::SecretOperation::Import
+                ) && let Some(Overlay::Secrets(page)) = &mut self.shell.overlay
+                {
+                    page.mark_selected_saved();
+                }
                 self.result = Some(crate::services::secrets::receipt(&result));
                 self.status = "".into();
                 self.show_result = true;

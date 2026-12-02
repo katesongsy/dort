@@ -123,6 +123,8 @@ enum SecretsCommand {
     List,
     /// Review and register a secret ID and local file path.
     Add { id: String, target: PathBuf },
+    /// Review saving an encrypted copy of an existing local file.
+    Import { id: String },
     /// Open a private editor and review saving the encrypted file.
     Edit { id: String },
     /// Review and deploy a private local copy.
@@ -1778,15 +1780,13 @@ fn secrets_command(
             return Ok(ExitCode::SUCCESS);
         }
         SecretsCommand::Add { id, target } => return add_secret(cli, host, root()?, id, target),
+        SecretsCommand::Import { id } => output::Prepared::Edit(Box::new(
+            PreparedSecretEdit::prepare_import(host, &root()?, id)?,
+        )),
         SecretsCommand::Edit { id } => {
             let root = root()?;
+            let entry = secrets::editable_entry(host, &root, id)?;
             if cli.dry_run {
-                let entry = secrets::list(host, &root)?
-                    .into_iter()
-                    .find(|entry| &entry.id == id)
-                    .ok_or_else(|| {
-                        Error::Invalid("Secret not found. Run dort secrets add ID TARGET.".into())
-                    })?;
                 if cli.json {
                     print_ascii_json(
                         &json!({"action":"edit", "entry":entry, "read_only":true}),

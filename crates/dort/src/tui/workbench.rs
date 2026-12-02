@@ -193,6 +193,7 @@ pub fn actions(app: &App) -> Vec<ui::ActionButton> {
     }
     if !app.busy
         && (app.page_title().is_some() || app.dialog_title().is_some())
+        && !matches!(&app.shell.overlay, Some(Overlay::Secrets(page)) if page.is_destination())
         && !(app.tab == Tab::Tools
             && app.tools_view.at_root()
             && app.error.is_none()
@@ -304,7 +305,11 @@ fn compact(label: &'static str) -> &'static str {
         "Local choice"
     } else if matches!(
         label,
-        "Review deployment" | "Review update" | "Review replacement" | "Review recreation"
+        "Review deploy"
+            | "Review deployment"
+            | "Review update"
+            | "Review replacement"
+            | "Review recreation"
     ) {
         label
     } else if label == "Review generated recovery" {
@@ -578,7 +583,10 @@ fn overlay(frame: &mut Frame, inner: Rect, app: &App, overlay: &Overlay) {
     app.hits.wheel(inner, Wheel::Overlay);
     match overlay {
         Overlay::HostValues(page) => page.draw(frame, inner, app),
-        Overlay::Secrets(page) => page.draw(frame, inner, app),
+        Overlay::Secrets(page) => {
+            page.draw(frame, inner, app);
+            return;
+        }
         Overlay::Generated(report) => {
             report.draw(frame, inner, app);
             let review = if report.can_review_deployment() {

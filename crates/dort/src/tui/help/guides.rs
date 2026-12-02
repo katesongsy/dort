@@ -108,11 +108,12 @@ impl Topic {
                 )
             }
             Self::Secrets => {
-                guide!("Secrets", "Keep an encrypted file in your repository and deploy a private copy to your home folder.";
+                guide!("Secrets", "Keep an encrypted copy in your repository.";
                     "Add a secret" => "Choose Add secret (n). Enter a unique name and a local file path under Home, then review and save.",
-                    "Set up this host" => "Choose Set up key (k) and confirm. Choose Add this key (a) and confirm again. Only the public key goes in the repository.",
-                    "Edit or deploy" => "Edit (e) opens VISUAL or EDITOR on a private copy. Use a trusted terminal editor with swap, backups and history turned off. Deploy (d) writes a private local copy after a separate review.",
-                    "Keep a recovery copy" => "Back up your private age-identity.txt from the Dort config folder. Keep it out of Git. Without a matching private key, you cannot recover encrypted files or backups.",
+                    "Set up this computer" => "Choose Set up key (k) and confirm. Then choose Add this key (a) so this computer can unlock new saves.",
+                    "Import or create" => "Select a secret and press Enter. Import existing file keeps the local file unchanged. Create new secret opens your terminal editor. Enter content before closing it.",
+                    "Edit or deploy a saved secret" => "Edit encrypted copy (e) opens VISUAL or EDITOR. Turn off swap, backups and history. Review deploy (Enter) lets you check before writing a private local copy.",
+                    "Keys" => "Choose Keys (s) to see the public keys and find your private key file. Keep a private backup.",
                 )
             }
             Self::SecretAdd => {
@@ -121,16 +122,16 @@ impl Topic {
                     "Review the declaration" => "Press Enter to review, then approve to save or press Esc to return without saving.",
                 )
             }
-            Self::SecretRecipients => {
-                guide!("Secret recipients", "A public recipient lets its owner decrypt future saves. Check this list after pulling repository changes.";
-                    "Add a host" => "Choose Add this key (a) for this host, or Add recipient (p) for another host. Enter or paste only a public key starting with age1, then press Enter to review.",
-                    "Keep old versions readable" => "Adding a recipient leaves existing encrypted files and backups unchanged. Keep the private keys used for those versions.",
+            Self::SecretKeys => {
+                guide!("Keys", "Your private key unlocks files and stays on this computer. The repository lists public keys that can unlock new saves.";
+                    "Add a computer" => "Choose Add this key (a) for this computer or Add public key (p) for another. Share and paste only public keys starting with age1.",
+                    "Keep old versions readable" => "Adding a key leaves existing encrypted files and backups unchanged. Keep the private keys used for those versions.",
                 )
             }
             Self::SecretReview => {
                 guide!("Review secret changes", "Check the action and paths. File contents stay hidden.";
-                    "Know what will change" => "Add secret saves only the name and path. Setup saves a host key or adds a public recipient. Edit saves the encrypted file. Deploy writes a private local copy.",
-                    "Confirm or cancel" => "Close Help, then confirm to write or press Esc to cancel. Edit and Deploy save encrypted backups before replacing a file.",
+                    "Know what will change" => "Add secret saves only the name and path. Import saves an encrypted copy and keeps the local file unchanged. Deploy writes a private local copy.",
+                    "Confirm or cancel" => "Close Help, then confirm to write or press Esc to cancel. Edit and deploy save encrypted backups before replacing a file.",
                 )
             }
             Self::LocalInputs => {

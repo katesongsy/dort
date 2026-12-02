@@ -305,6 +305,7 @@ fn edit_secret(
     app: &mut App,
 ) -> Result<()> {
     let prepared = (|| {
+        dort_core::secrets::editable_entry(host, &repository, &id)?;
         let mut command = crate::services::secrets::editor()?;
         let tty = std::fs::OpenOptions::new()
             .read(true)

@@ -170,6 +170,73 @@ fn secrets_add_previews_without_approval_and_saves_only_the_declaration() {
 }
 
 #[test]
+fn secrets_import_previews_and_saves_only_the_encrypted_copy() {
+    let s = Sandbox::new();
+    s.init();
+    let target = s.home.join(".ordinary");
+    let cipher = s.repo.join("secrets/settings.age");
+    let marker = "synthetic-credentials-42";
+    fs::write(&target, marker).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
+    let original = fs::metadata(&target).unwrap();
+    for args in [
+        vec!["secrets", "add", "settings", "~/.ordinary"],
+        vec!["secrets", "init"],
+        vec!["secrets", "recipients", "add"],
+    ] {
+        s.repo().arg("--yes").args(args).assert().success();
+    }
+    let refused = s
+        .repo()
+        .args(["--yes", "secrets", "edit", "settings"])
+        .assert()
+        .code(2);
+    assert!(
+        String::from_utf8_lossy(&refused.get_output().stderr)
+            .contains("dort secrets import settings")
+    );
+    for flags in [vec!["--json"], vec!["--json", "--dry-run", "--yes"]] {
+        let assertion = s
+            .repo()
+            .args(flags)
+            .args(["secrets", "import", "settings"])
+            .assert()
+            .success();
+        let text = String::from_utf8_lossy(&assertion.get_output().stdout);
+        assert!(!text.contains(marker));
+        let review: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(review["operation"], "import");
+        assert_eq!(review["action"], "create");
+        assert_eq!(review["source"], target.to_str().unwrap());
+        assert_eq!(review["destination"], cipher.to_str().unwrap());
+        assert!(!cipher.exists());
+    }
+    let assertion = s
+        .repo()
+        .args(["--yes", "secrets", "import", "settings"])
+        .assert()
+        .success();
+    let text = String::from_utf8_lossy(&assertion.get_output().stdout);
+    assert!(
+        text.contains("Local file (unchanged)")
+            && text.contains("Encrypted copy saved. Local file unchanged.")
+    );
+    assert!(!text.contains(marker));
+    let saved = fs::read(&cipher).unwrap();
+    assert!(saved.starts_with(b"age-encryption.org/v1\n"));
+    assert!(
+        !saved
+            .windows(marker.len())
+            .any(|bytes| bytes == marker.as_bytes())
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), marker);
+    let after = fs::metadata(&target).unwrap();
+    assert_eq!(after.ino(), original.ino());
+    assert_eq!(after.mode(), original.mode());
+    assert_eq!(after.modified().unwrap(), original.modified().unwrap());
+}
+
+#[test]
 fn attach_adopt_status_apply_keep_and_guarded_rollback_work_end_to_end() {
     let s = Sandbox::new();
     s.init();

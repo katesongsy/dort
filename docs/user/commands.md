@@ -314,11 +314,12 @@ Open **Files → Secrets → Add secret** to register an ID and local path. See 
 | Command | Effect |
 | --- | --- |
 | `dort secrets add ID TARGET` | Review and register a secret ID and local path. |
-| `dort --yes secrets init` | Set up a host age key and show its public recipient. |
-| `dort secrets recipients` | List public recipients for this repository. |
-| `dort --yes secrets recipients add [AGE_RECIPIENT]` | Add a public recipient. Omit it to use this host's public key. |
+| `dort --yes secrets init` | Set up this computer's private key and show its public key. |
+| `dort secrets recipients` | List the repository's public keys. |
+| `dort --yes secrets recipients add [PUBLIC_KEY]` | Add a public key. Omit it to use this computer's public key. |
 | `dort secrets list` | List declared secret IDs and local paths. |
-| `dort secrets edit ID` | Open the editor, then review and save the encrypted file. |
+| `dort secrets import ID` | Review and save an encrypted copy of an existing local file. The local file stays unchanged. |
+| `dort secrets edit ID` | Use the editor to create a new secret or edit an encrypted copy, then review the save. |
 | `dort secrets deploy ID` | Review and deploy a private local copy. |
 
 Confirm at the prompt or use `--yes` in scripts. `--dry-run` previews without writing or opening the editor.

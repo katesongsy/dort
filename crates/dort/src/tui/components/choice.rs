@@ -12,7 +12,7 @@ pub struct View<'a> {
     pub selected: usize,
     pub details: bool,
     pub scroll: u16,
-    pub note: Option<&'static str>,
+    pub note: Option<&'a str>,
     pub feedback: Option<&'static str>,
 }
 pub fn draw(frame: &mut Frame, area: Rect, hits: &Hits, view: View<'_>) {
@@ -44,7 +44,14 @@ pub fn draw(frame: &mut Frame, area: Rect, hits: &Hits, view: View<'_>) {
     let note_height = view
         .note
         .map_or(0, |note| {
-            1 + u16::from(note.len() > usize::from(area.width))
+            note.lines()
+                .map(|line| {
+                    unicode_width::UnicodeWidthStr::width(line)
+                        .max(1)
+                        .div_ceil(usize::from(area.width.max(1)))
+                })
+                .sum::<usize>()
+                .min(usize::from(u16::MAX)) as u16
         })
         .min(area.height - feedback_height);
     let table = Rect::new(

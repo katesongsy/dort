@@ -6,7 +6,12 @@ use super::{
     shell::Overlay,
 };
 use crate::services::secrets as service;
-use dort_core::{Result, context::HostContext, model::SecretEntry, secrets};
+use dort_core::{
+    Result,
+    context::HostContext,
+    model::SecretEntry,
+    secrets::{self, SecretStage},
+};
 use ratatui::{
     Frame,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
@@ -17,6 +22,7 @@ use std::path::{Path, PathBuf};
 pub enum Request {
     Open,
     Add(PathBuf, SecretEntry),
+    Import(PathBuf, String),
     Deploy(PathBuf, String),
 }
 
@@ -31,16 +37,16 @@ impl Setup {
         match self {
             Self::Key => "Set up key",
             Self::AddThisKey => "Add this key",
-            Self::Add(_) => "Add recipient",
+            Self::Add(_) => "Add public key",
         }
     }
 
     pub fn report(&self, repository: &Path) -> String {
-        let root = super::views::safe(&repository.display().to_string());
+        let path = safe_path(&secrets::public_keys_path(repository));
         match self {
-            Self::Key => "Set up a private host age key.\nDort shows only the public recipient.\nBack up the private key securely.".into(),
-            Self::AddThisKey => format!("Add this host's public key to:\n{root}/secrets/recipients.txt\n\nThe list applies the next time a secret is saved."),
-            Self::Add(recipient) => format!("Add public recipient:\n{recipient}\n\nFile: {root}/secrets/recipients.txt\nThe list applies the next time a secret is saved."),
+            Self::Key => "Your private key unlocks files and stays on this computer.\nBack it up in a private place. Share only the public key.".into(),
+            Self::AddThisKey => format!("Let this computer unlock new saves by adding its public key to:\n{path}"),
+            Self::Add(key) => format!("Add public key:\n{key}\n\nPublic keys file:\n{path}\n\nThis key can unlock new saves. Existing encrypted files stay unchanged."),
         }
     }
 
@@ -61,17 +67,19 @@ impl Setup {
 
 pub struct Page {
     root: PathBuf,
-    entries: Vec<SecretEntry>,
+    entries: Vec<(SecretEntry, SecretStage)>,
     local: Option<String>,
     recipients: Vec<String>,
+    private_key_path: PathBuf,
+    public_keys_path: PathBuf,
     selected: usize,
     mode: Mode,
 }
 
 enum Mode {
     Entries,
-    Keys(usize),
-    Recipient(String),
+    Keys(u16),
+    PublicKey(String),
     Add { fields: [String; 2], focus: usize },
 }
 
@@ -79,18 +87,53 @@ impl Page {
     pub fn load(host: &HostContext, root: &Path) -> Result<Self> {
         Ok(Self {
             root: root.to_owned(),
-            entries: secrets::list(host, root)?,
+            entries: secrets::stages(host, root)?,
             local: secrets::local_recipient(host)?,
             recipients: secrets::recipients(host, root)?,
+            private_key_path: secrets::private_key_path(host),
+            public_keys_path: secrets::public_keys_path(root),
             selected: 0,
             mode: Mode::Entries,
         })
     }
 
     pub fn select_id(&mut self, id: &str) {
-        if let Some(index) = self.entries.iter().position(|entry| entry.id == id) {
+        if let Some(index) = self.entries.iter().position(|(entry, _)| entry.id == id) {
             self.selected = index;
         }
+    }
+
+    pub(super) fn restore_selection(&mut self, previous: &Self) {
+        if self.root == previous.root
+            && !matches!(previous.mode, Mode::Add { .. })
+            && let Some((entry, _)) = previous.entries.get(previous.selected)
+        {
+            self.select_id(&entry.id);
+        }
+    }
+
+    pub(super) fn mark_selected_saved(&mut self) {
+        if let Some((_, stage)) = self.entries.get_mut(self.selected) {
+            *stage = SecretStage::Saved;
+        }
+    }
+
+    pub(super) fn is_destination(&self) -> bool {
+        matches!(self.mode, Mode::Entries)
+    }
+
+    fn selected_action(&self) -> Option<(&SecretEntry, &SecretStage, &'static str)> {
+        if !self.is_destination() || !self.ready() {
+            return None;
+        }
+        let (entry, stage) = self.entries.get(self.selected)?;
+        let label = match stage {
+            SecretStage::Saved => "Review deploy",
+            SecretStage::Import => "Import existing file",
+            SecretStage::New => "Create new secret",
+            SecretStage::Unavailable(_) => return None,
+        };
+        Some((entry, stage, label))
     }
 
     fn ready(&self) -> bool {
@@ -102,44 +145,48 @@ impl Page {
     pub(super) fn help_topic(&self) -> super::help::Topic {
         match self.mode {
             Mode::Entries => super::help::Topic::Secrets,
-            Mode::Keys(_) | Mode::Recipient(_) => super::help::Topic::SecretRecipients,
+            Mode::Keys(_) | Mode::PublicKey(_) => super::help::Topic::SecretKeys,
             Mode::Add { .. } => super::help::Topic::SecretAdd,
         }
     }
 
     fn entering_input(&self) -> bool {
-        matches!(self.mode, Mode::Recipient(_) | Mode::Add { .. })
+        matches!(self.mode, Mode::PublicKey(_) | Mode::Add { .. })
     }
 
     fn select(&mut self, row: usize) {
-        match &mut self.mode {
-            Mode::Entries if row < self.entries.len() => self.selected = row,
-            Mode::Keys(selected) if row <= self.recipients.len() => *selected = row,
-            _ => (),
+        if self.is_destination() && row < self.entries.len() {
+            self.selected = row;
         }
     }
 
     pub fn draw(&self, frame: &mut Frame, body: Rect, app: &App) {
         match &self.mode {
             Mode::Entries => {
-                let guidance = if self.entries.is_empty() {
-                    "Choose Add secret to get started."
+                let guidance = match self.entries.get(self.selected).map(|(_, stage)| stage) {
+                    None => "Choose Add secret to get started.".into(),
+                    Some(SecretStage::Saved) => "An encrypted copy exists.".into(),
+                    Some(SecretStage::Import) => "Local file found. No encrypted copy yet.".into(),
+                    Some(SecretStage::New) => "No local file or encrypted copy yet.".into(),
+                    Some(SecretStage::Unavailable(reason)) => {
+                        format!("Secret unavailable. {}", super::views::safe(reason))
+                    }
+                };
+                let guidance = if self.entries.is_empty() || app.dry_run {
+                    guidance
                 } else if self.local.is_none() {
-                    "Choose Set up key to start using secrets on this host."
+                    format!("{guidance}\nChoose Set up key to start.")
                 } else if !self.ready() {
-                    "Choose Add this key to use secrets in this repository."
+                    format!(
+                        "{guidance}\nChoose Add this key so this computer can unlock new saves."
+                    )
                 } else {
-                    "Choose Edit to save encrypted contents, or Deploy to write a private local copy."
+                    guidance
                 };
                 let rows: Vec<_> = self
                     .entries
                     .iter()
-                    .map(|entry| {
-                        (
-                            &entry.id,
-                            super::views::safe(&entry.target.display().to_string()),
-                        )
-                    })
+                    .map(|(entry, _)| (&entry.id, safe_path(&entry.target)))
                     .collect();
                 list(
                     frame,
@@ -151,48 +198,49 @@ impl Page {
                         .collect::<Vec<_>>(),
                     "LOCAL FILE",
                     self.selected,
-                    guidance,
+                    &guidance,
                 );
-                button(app, "Add secret", 'n');
+                if let Some((_, stage, label)) = self.selected_action() {
+                    button(app, label, KeyCode::Enter);
+                    if *stage == SecretStage::Saved {
+                        button(app, "Edit encrypted copy", KeyCode::Char('e'));
+                    }
+                }
+                button(app, "Add secret", KeyCode::Char('n'));
                 if !app.dry_run && self.local.is_none() {
-                    button(app, "Set up key", 'k');
+                    button(app, "Set up key", KeyCode::Char('k'));
                 }
                 if !app.dry_run && self.local.is_some() && !self.ready() {
-                    button(app, "Add this key", 'a');
+                    button(app, "Add this key", KeyCode::Char('a'));
                 }
-                if self.ready() && !self.entries.is_empty() {
-                    button(app, "Edit", 'e');
-                    button(app, "Deploy", 'd');
-                }
-                button(app, "Recipients", 's');
+                button(app, "Keys", KeyCode::Char('s'));
             }
-            Mode::Keys(selected) => {
-                let mut rows = vec![(
-                    "This host",
-                    self.local.as_deref().unwrap_or("Set up a key first"),
-                )];
-                rows.extend(
-                    self.recipients
-                        .iter()
-                        .map(|key| ("Repository", key.as_str())),
+            Mode::Keys(scroll) => {
+                let allowed = if self.recipients.is_empty() {
+                    "No public keys added yet.".into()
+                } else {
+                    self.recipients.join("\n")
+                };
+                let next = if self.local.is_some() && !self.ready() {
+                    "\n\nChoose Add this key so this computer can unlock new saves."
+                } else {
+                    ""
+                };
+                let text = format!(
+                    "This computer's public key\n{}\n\nPrivate key path\n{}\n\nRepository public keys file\n{}\n\nPublic keys allowed to unlock new saves\n{allowed}{next}\n\nShare only public age1… keys. Back up your private key in a private place.",
+                    self.local.as_deref().unwrap_or("Set up a key first."),
+                    safe_path(&self.private_key_path),
+                    safe_path(&self.public_keys_path),
                 );
-                list(
-                    frame,
-                    body,
-                    app,
-                    &rows,
-                    "PUBLIC AGE RECIPIENT",
-                    *selected,
-                    "Share public recipients. Keep the private key safe.",
-                );
+                ui::report(frame, body, "Keys", ui::review_text(&text), *scroll, false);
                 if !app.dry_run {
                     if self.local.is_none() {
-                        button(app, "Set up key", 'k');
+                        button(app, "Set up key", KeyCode::Char('k'));
                     }
                     if self.local.is_some() && !self.ready() {
-                        button(app, "Add this key", 'a');
+                        button(app, "Add this key", KeyCode::Char('a'));
                     }
-                    button(app, "Add recipient", 'p');
+                    button(app, "Add public key", KeyCode::Char('p'));
                 }
             }
             Mode::Add { fields, focus } => {
@@ -230,29 +278,23 @@ impl Page {
                     },
                 );
             }
-            Mode::Recipient(draft) => {
+            Mode::PublicKey(draft) => {
                 let shown = if draft.is_empty() {
-                    "Enter or paste a public age recipient.".into()
+                    "Enter or paste a public key starting with age1.".into()
                 } else if secrets::parse_public_recipient(draft).is_ok() {
                     super::views::safe(draft)
                 } else {
-                    "Checking public recipient…".into()
+                    "Enter the complete public key starting with age1.".into()
                 };
                 ui::report(
                     frame,
                     body,
-                    "Public age recipient",
-                    ui::review_text(&format!(
-                        "{shown}\n\nStarts with age1. Press Enter to review."
-                    )),
+                    "Add public key",
+                    ui::review_text(&shown),
                     0,
                     false,
                 );
-                app.presented(
-                    "Review",
-                    "Enter",
-                    Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-                );
+                button(app, "Review", KeyCode::Enter);
             }
         }
     }
@@ -265,7 +307,7 @@ fn list(
     rows: &[(&str, &str)],
     column: &'static str,
     selected: usize,
-    note: &'static str,
+    note: &str,
 ) {
     ui::choice::draw(
         frame,
@@ -284,21 +326,25 @@ fn list(
     );
 }
 
-fn button(app: &App, label: &'static str, code: char) {
+fn safe_path(path: &Path) -> String {
+    super::views::safe(&path.display().to_string())
+}
+
+fn button(app: &App, label: &'static str, code: KeyCode) {
     let key = match code {
-        'n' => "n",
-        'k' => "k",
-        'a' => "a",
-        's' => "s",
-        'p' => "p",
-        'e' => "e",
-        'd' => "d",
+        KeyCode::Char('n') => "n",
+        KeyCode::Char('k') => "k",
+        KeyCode::Char('a') => "a",
+        KeyCode::Char('s') => "s",
+        KeyCode::Char('p') => "p",
+        KeyCode::Char('e') => "e",
+        KeyCode::Enter => "Enter",
         _ => unreachable!(),
     };
     app.presented(
         label,
         key,
-        Target::Key(KeyEvent::new(KeyCode::Char(code), KeyModifiers::NONE)),
+        Target::Key(KeyEvent::new(code, KeyModifiers::NONE)),
     );
 }
 
@@ -339,7 +385,7 @@ impl App {
             return;
         }
         match self.secrets_page().map(|page| &mut page.mode) {
-            Some(Mode::Recipient(draft)) => {
+            Some(Mode::PublicKey(draft)) => {
                 if let Ok(public) = secrets::parse_public_recipient(text) {
                     *draft = public;
                 }
@@ -374,7 +420,7 @@ impl App {
             }
             return None;
         }
-        if let Mode::Recipient(draft) = &mut page.mode {
+        if let Mode::PublicKey(draft) = &mut page.mode {
             match key.code {
                 KeyCode::Esc => page.mode = Mode::Keys(0),
                 KeyCode::Backspace => {
@@ -403,12 +449,15 @@ impl App {
             }
             return None;
         }
+        if let Mode::Keys(scroll) = &mut page.mode
+            && ui::reader::ScrollKeys::DETAILS
+                .with_end()
+                .apply(scroll, key.code)
+        {
+            return None;
+        }
         match key.code {
-            KeyCode::Esc => match page.mode {
-                Mode::Entries => self.shell.back(),
-                Mode::Keys(_) => page.mode = Mode::Entries,
-                Mode::Recipient(_) | Mode::Add { .. } => unreachable!(),
-            },
+            KeyCode::Esc if matches!(page.mode, Mode::Keys(_)) => page.mode = Mode::Entries,
             KeyCode::Up
             | KeyCode::Down
             | KeyCode::PageUp
@@ -416,17 +465,17 @@ impl App {
             | KeyCode::Home
             | KeyCode::End
             | KeyCode::Tab
-            | KeyCode::BackTab => {
-                let (selected, len) = match &mut page.mode {
-                    Mode::Entries => (&mut page.selected, page.entries.len()),
-                    Mode::Keys(selected) => (selected, page.recipients.len() + 1),
-                    Mode::Recipient(_) | Mode::Add { .. } => unreachable!(),
-                };
-                *selected = match key.code {
-                    KeyCode::Up | KeyCode::PageUp | KeyCode::BackTab => selected.saturating_sub(1),
+            | KeyCode::BackTab
+                if page.is_destination() =>
+            {
+                let last = page.entries.len().saturating_sub(1);
+                page.selected = match key.code {
+                    KeyCode::Up | KeyCode::PageUp | KeyCode::BackTab => {
+                        page.selected.saturating_sub(1)
+                    }
                     KeyCode::Home => 0,
-                    KeyCode::End => len.saturating_sub(1),
-                    _ => (*selected + 1).min(len.saturating_sub(1)),
+                    KeyCode::End => last,
+                    _ => (page.selected + 1).min(last),
                 };
             }
             KeyCode::Char('n') if matches!(page.mode, Mode::Entries) => {
@@ -435,7 +484,7 @@ impl App {
                     focus: 0,
                 };
             }
-            KeyCode::Char('s') => page.mode = Mode::Keys(0),
+            KeyCode::Char('s') if page.is_destination() => page.mode = Mode::Keys(0),
             KeyCode::Char('k') if !dry_run && page.local.is_none() => {
                 return Some(Task::ReviewSecretSetup(page.root.clone(), Setup::Key));
             }
@@ -446,17 +495,23 @@ impl App {
                 ));
             }
             KeyCode::Char('p') if !dry_run && matches!(page.mode, Mode::Keys(_)) => {
-                page.mode = Mode::Recipient(String::new())
+                page.mode = Mode::PublicKey(String::new());
             }
-            KeyCode::Char('d' | 'e') | KeyCode::Enter
-                if matches!(page.mode, Mode::Entries) && page.ready() =>
-            {
-                let entry = page.entries.get(page.selected)?;
+            KeyCode::Char('e') | KeyCode::Enter if key.modifiers.is_empty() => {
+                let (entry, stage, _) = page.selected_action()?;
                 let (root, id) = (page.root.clone(), entry.id.clone());
-                if key.code == KeyCode::Char('e') {
-                    self.open_secret_editor = Some((root, id));
-                } else {
-                    return Some(Task::Secrets(Request::Deploy(root, id)));
+                match (key.code, stage) {
+                    (KeyCode::Enter, SecretStage::Import) => {
+                        return Some(Task::Secrets(Request::Import(root, id)));
+                    }
+                    (KeyCode::Enter, SecretStage::Saved) => {
+                        return Some(Task::Secrets(Request::Deploy(root, id)));
+                    }
+                    (KeyCode::Enter, SecretStage::New)
+                    | (KeyCode::Char('e'), SecretStage::Saved) => {
+                        self.open_secret_editor = Some((root, id));
+                    }
+                    _ => (),
                 }
             }
             _ => (),

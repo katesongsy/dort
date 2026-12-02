@@ -103,6 +103,7 @@ impl Activity {
     pub fn for_task(task: &Task, app: &App) -> Self {
         let operation = match task {
             Task::Secrets(super::secrets::Request::Add(..)) => "Check secret settings",
+            Task::Secrets(super::secrets::Request::Import(..)) => "Prepare encrypted copy",
             Task::Secrets(_) => "Read secrets",
             Task::ReviewSecretSetup(_, setup) => setup.label(),
             Task::ToolsInstalledPrepare(_) => "Prepare installed-package inspection (no execution)",

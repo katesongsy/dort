@@ -1,7 +1,10 @@
 use super::presentation::inline;
 use dort_core::{
     Error, Result,
-    secrets::{self, PreparedSecretDeployment, PreparedSecretEdit, SecretResult, SecretReview},
+    secrets::{
+        self, PreparedSecretDeployment, PreparedSecretEdit, SecretOperation, SecretResult,
+        SecretReview,
+    },
 };
 use std::{
     fs::File,
@@ -28,9 +31,9 @@ impl Prepared {
     }
 
     pub fn label(&self) -> &'static str {
-        match self {
-            Self::Edit(_) => "Save encrypted secret",
-            Self::Deploy(_) => "Deploy secret",
+        match self.review().operation {
+            SecretOperation::Edit | SecretOperation::Import => "Save encrypted secret",
+            SecretOperation::Deploy => "Deploy secret",
         }
     }
 
@@ -91,6 +94,15 @@ pub fn attach_tty(command: &mut Command, tty: &File) -> io::Result<()> {
 
 pub fn review(prepared: &Prepared) -> String {
     let review = prepared.review();
+    if let Some(source) = &review.source {
+        return format!(
+            "Import existing file: {}\nLocal file (unchanged): {}\nCreate encrypted file: {}\nEncrypted file mode: {}\nContents hidden.\n",
+            inline(&review.id),
+            path(source),
+            path(&review.destination),
+            review.permissions,
+        );
+    }
     format!(
         "{}: {}\nAction: {}\nEncrypted file: {}\nLocal file: {}\nFile mode: {}\nEncrypted backup: {}\nContents hidden.\n",
         prepared.label(),
@@ -108,16 +120,23 @@ pub fn review(prepared: &Prepared) -> String {
 }
 
 pub fn receipt(result: &SecretResult) -> String {
-    let mut text = format!(
-        "{}: {}",
-        match result.action {
-            secrets::SecretAction::Create => "Created",
-            secrets::SecretAction::Replace => "Replaced",
-            secrets::SecretAction::UpdatePermissions => "Made private",
-            secrets::SecretAction::Unchanged => "Unchanged",
-        },
-        path(&result.destination)
-    );
+    let mut text = if result.operation == SecretOperation::Import {
+        format!(
+            "Encrypted copy saved. Local file unchanged.\nEncrypted file: {}",
+            path(&result.destination)
+        )
+    } else {
+        format!(
+            "{}: {}",
+            match result.action {
+                secrets::SecretAction::Create => "Created",
+                secrets::SecretAction::Replace => "Replaced",
+                secrets::SecretAction::UpdatePermissions => "Made private",
+                secrets::SecretAction::Unchanged => "Unchanged",
+            },
+            path(&result.destination)
+        )
+    };
     if let Some(backup) = &result.backup {
         text.push_str(&format!("\nEncrypted backup: {}", path(backup)));
     }

@@ -28,7 +28,7 @@ pub(super) enum Topic {
     LocalInputs,
     Secrets,
     SecretAdd,
-    SecretRecipients,
+    SecretKeys,
     SecretReview,
     Recovery,
     RecoveryDetails,

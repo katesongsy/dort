@@ -513,6 +513,9 @@ impl Pending {
             Self::Files(plan) => plan.has_blockers(),
             Self::Batch(plan) => plan.has_blockers(),
             Self::Environment(p) => p.blocked(),
+            Self::Secret(prepared) => {
+                prepared.review().action == dort_core::secrets::SecretAction::Unchanged
+            }
             _ => false,
         }
     }
@@ -1037,11 +1040,15 @@ pub fn perform_scoped_with_install_progress(
             let preview = Preview::prepare(host, &root, &Change::AddSecret(entry))?;
             Ok(Output::Preview(Pending::AddSecret(root, Box::new(preview))))
         }
+        Task::Secrets(super::secrets::Request::Import(root, id)) => {
+            let prepared =
+                dort_core::secrets::PreparedSecretEdit::prepare_import(host, &root, &id)?;
+            Ok(Output::Preview(Pending::Secret(
+                crate::services::secrets::Prepared::Edit(Box::new(prepared)),
+            )))
+        }
         Task::Secrets(super::secrets::Request::Deploy(root, id)) => {
             let prepared = dort_core::secrets::PreparedSecretDeployment::prepare(host, &root, &id)?;
-            if prepared.review().action == dort_core::secrets::SecretAction::Unchanged {
-                return prepared.approve().execute().map(Output::SecretSaved);
-            }
             Ok(Output::Preview(Pending::Secret(
                 crate::services::secrets::Prepared::Deploy(Box::new(prepared)),
             )))

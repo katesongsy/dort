@@ -271,11 +271,8 @@ pub fn local_available(app: &App) -> bool {
         return app.navigation_block().is_none();
     }
     let files_page = app.tab == Tab::Files
-        && matches!(
-            app.shell.overlay,
-            Some(Overlay::Ignored { .. } | Overlay::Secrets(_))
-        )
-        && !app.entering_secret_input();
+        && (matches!(app.shell.overlay, Some(Overlay::Ignored { .. }))
+            || matches!(&app.shell.overlay, Some(Overlay::Secrets(page)) if page.is_destination()));
     let overview = app.tab == Tab::Overview && app.registered_repository();
     if app.tab == Tab::Overview && !overview {
         return false;

@@ -261,8 +261,8 @@ fn import_only_saves_ciphertext_and_leaves_local_file_unchanged() {
 
     let prepared = f.import().unwrap();
     let review = prepared.review();
-    assert_eq!(review.destination, f.target());
-    assert_eq!(review.ciphertext, f.cipher());
+    assert_eq!(review.source.as_deref(), Some(f.target().as_path()));
+    assert_eq!(review.destination, f.cipher());
     assert_eq!(review.action, SecretAction::Create);
     assert!(
         !serde_json::to_string(review)
@@ -440,7 +440,7 @@ fn setup_errors_and_wrong_key_never_echo_input() {
             .err()
             .unwrap()
             .to_string()
-            .contains("Add this host")
+            .contains("Add this key")
     );
     let bad = secrets::add_recipient(&f.host, &f.repo, Some("never-echo-this"))
         .unwrap_err()
@@ -460,7 +460,7 @@ fn setup_errors_and_wrong_key_never_echo_input() {
             .err()
             .unwrap()
             .to_string()
-            .contains("Add this host")
+            .contains("Add this key")
     );
     secrets::add_recipient(&f.host, &f.repo, None).unwrap();
     let error = f.deploy().err().unwrap().to_string();

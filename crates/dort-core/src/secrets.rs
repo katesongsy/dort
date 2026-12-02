@@ -44,7 +44,7 @@ impl Identity {
     fn parse(bytes: &[u8]) -> Result<Self> {
         let error = || {
             invalid(
-                "Could not read the host age key. Restore your private X25519 key or set up a new key.",
+                "Could not read this computer's private key. Restore a backup or set up a new key.",
             )
         };
         let text = std::str::from_utf8(bytes).map_err(|_| error())?;
@@ -56,7 +56,8 @@ impl Identity {
     }
 
     fn load(host: &HostContext) -> Result<(Self, Snapshot)> {
-        Self::find(host)?.ok_or_else(|| invalid("Set up a host age key first (dort secrets init)."))
+        Self::find(host)?
+            .ok_or_else(|| invalid("Set up a key on this computer first (dort secrets init)."))
     }
 
     fn find(host: &HostContext) -> Result<Option<(Self, Snapshot)>> {
@@ -87,7 +88,7 @@ impl Recipients {
         };
         let mut recipients = Self::default();
         let error =
-            || invalid("Use one public age X25519 recipient per line in secrets/recipients.txt.");
+            || invalid("Use one public key starting with age1 per line in secrets/recipients.txt.");
         for line in std::str::from_utf8(&bytes)
             .map_err(|_| error())?
             .lines()
@@ -104,12 +105,12 @@ impl Recipients {
     fn add(&mut self, text: &str) -> Result<bool> {
         let recipient: x25519::Recipient = text
             .parse()
-            .map_err(|_| invalid("Enter a public age X25519 recipient (age1…)."))?;
+            .map_err(|_| invalid("Enter a public key starting with age1."))?;
         if self.0.contains(&recipient) {
             return Ok(false);
         }
         if self.0.len() >= MAX_RECIPIENTS {
-            return Err(invalid("A repository can have up to 64 age recipients."));
+            return Err(invalid("A repository can have up to 64 public keys."));
         }
         self.0.push(recipient);
         Ok(true)
@@ -120,7 +121,7 @@ impl Recipients {
     }
 
     fn encrypt(&self, bytes: &[u8]) -> Result<Vec<u8>> {
-        let error = || invalid("Could not encrypt the secret. Check the repository recipients.");
+        let error = || invalid("Could not encrypt the secret. Check the repository's public keys.");
         let mut ciphertext = Vec::new();
         let mut writer =
             age::Encryptor::with_recipients(self.0.iter().map(|key| key as &dyn age::Recipient))
@@ -178,7 +179,7 @@ pub fn parse_public_recipient(text: &str) -> Result<String> {
     text.trim()
         .parse::<x25519::Recipient>()
         .map(|key| key.to_string())
-        .map_err(|_| invalid("Enter a public age X25519 recipient (age1…)."))
+        .map_err(|_| invalid("Enter a public key starting with age1."))
 }
 
 pub fn init(host: &HostContext) -> Result<String> {
@@ -193,7 +194,7 @@ pub fn init(host: &HostContext) -> Result<String> {
     let key = identity.0.to_string();
     if !slot.publish(&path, key.expose_secret().as_bytes(), || Ok(()))? {
         return Err(invalid(
-            "Host key was created, but Dort could not sync its folder. Check it before continuing.",
+            "The private key was created, but Dort could not sync its folder. Check it before continuing.",
         ));
     }
     Ok(identity.recipient())
@@ -253,6 +254,31 @@ pub fn stages(host: &HostContext, repo: &Path) -> Result<Vec<(SecretEntry, Secre
             (entry.clone(), stage)
         })
         .collect())
+}
+
+pub fn editable_entry(host: &HostContext, repo: &Path, id: &str) -> Result<SecretEntry> {
+    let (manifest, _) = manifest(host, repo)?;
+    let entry = configured_entry(&manifest, id)?;
+    match stage(host, repo, &manifest, entry)? {
+        SecretStage::Import => Err(import_required(id)),
+        _ => Ok(entry.clone()),
+    }
+}
+
+fn configured_entry<'a>(manifest: &'a Manifest, id: &str) -> Result<&'a SecretEntry> {
+    manifest
+        .secrets
+        .iter()
+        .find(|entry| entry.id == id)
+        .ok_or_else(|| {
+            invalid("Secret not found. Use Add secret in Files / Secrets or run dort secrets add.")
+        })
+}
+
+fn import_required(id: &str) -> Error {
+    invalid(format!(
+        "A local file already exists. Choose Import existing file or run dort secrets import {id}."
+    ))
 }
 
 fn stage(
@@ -345,7 +371,7 @@ pub fn add_recipient(
         Ok(())
     })? {
         return Err(invalid(
-            "Recipient was added, but Dort could not sync the secrets folder.",
+            "The public key was added, but Dort could not sync the secrets folder.",
         ));
     }
     Ok(added)
@@ -384,6 +410,8 @@ pub struct SecretReview {
     pub operation: SecretOperation,
     pub id: String,
     pub ciphertext: PathBuf,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<PathBuf>,
     pub destination: PathBuf,
     pub permissions: &'static str,
     pub action: SecretAction,
@@ -432,15 +460,7 @@ impl Inputs {
         read_ciphertext: bool,
     ) -> Result<Self> {
         let (manifest, declaration) = manifest(host, repo)?;
-        let entry = manifest
-            .secrets
-            .iter()
-            .find(|entry| entry.id == id)
-            .ok_or_else(|| {
-                invalid(
-                    "Secret not found. Use Add secret in Files / Secrets or run dort secrets add.",
-                )
-            })?;
+        let entry = configured_entry(&manifest, id)?;
         let destination_path = manifest.secret_target(host, Some(repo), entry)?;
         let local_parent = validate_destination(host, repo, &destination_path)?;
         let ciphertext_path = ciphertext_path(repo, &entry.id);
@@ -449,9 +469,7 @@ impl Inputs {
             (SecretOperation::Edit, false) => {
                 let local = Slot::observe(local_parent)?;
                 if local.snapshot.file.is_some() {
-                    return Err(invalid(format!(
-                        "A local file already exists. Choose Import existing file or run dort secrets import {id}."
-                    )));
+                    return Err(import_required(id));
                 }
                 Some(local)
             }
@@ -479,7 +497,7 @@ impl Inputs {
         let recipient_path = public_keys_path(repo);
         let missing_recipients = || {
             invalid(
-                "Add this host's public key to repository recipients first (dort secrets recipients add).",
+                "Choose Add this key or run dort secrets recipients add so this computer can unlock new saves.",
             )
         };
         if observation::checked_parent(&recipient_path)?.missing {
@@ -502,6 +520,11 @@ impl Inputs {
             ciphertext: source.snapshot,
             local: local.as_ref().map(|slot| slot.snapshot.clone()),
         };
+        let (source, destination) = if operation == SecretOperation::Import {
+            (Some(destination_path), ciphertext_path.clone())
+        } else {
+            (None, destination_path)
+        };
         let scope = Scope {
             host: host.clone(),
             repo: repo.to_owned(),
@@ -510,7 +533,8 @@ impl Inputs {
                 operation,
                 id: entry.id.clone(),
                 ciphertext: ciphertext_path,
-                destination: destination_path,
+                source,
+                destination,
                 permissions: "0600",
                 action: SecretAction::Unchanged,
                 encrypted_backup: false,
@@ -591,6 +615,7 @@ impl Scope {
         )
         .map_err(|_| stale())?;
         if live.scope.binding != self.binding
+            || live.scope.review.source != self.review.source
             || live.scope.review.destination != self.review.destination
         {
             return Err(stale());
