@@ -91,6 +91,13 @@ impl Page {
             .is_some_and(|local| self.recipients.contains(local))
     }
 
+    pub(super) fn help_topic(&self) -> super::help::Topic {
+        match self.mode {
+            Mode::Entries => super::help::Topic::Secrets,
+            Mode::Keys(_) | Mode::Recipient(_) => super::help::Topic::SecretRecipients,
+        }
+    }
+
     pub fn entering_recipient(&self) -> bool {
         matches!(self.mode, Mode::Recipient(_))
     }

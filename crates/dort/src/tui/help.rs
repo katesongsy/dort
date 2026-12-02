@@ -26,6 +26,9 @@ pub(super) enum Topic {
     GeneratedDraft,
     GeneratedContent,
     LocalInputs,
+    Secrets,
+    SecretRecipients,
+    SecretReview,
     Recovery,
     RecoveryDetails,
     Checks,
@@ -218,6 +221,7 @@ impl Topic {
             use super::full_check::Destination;
             return match &preview.pending {
                 Pending::LocalInput(_) => Self::LocalInputs,
+                Pending::Secret(_) | Pending::SecretSetup(..) => Self::SecretReview,
                 Pending::Environment(_) => Self::Environment,
                 Pending::FullCheck(check) => match check.destination {
                     Destination::Environment { .. } => Self::EnvironmentCheck,
@@ -245,7 +249,7 @@ impl Topic {
                 Overlay::Ignored { .. } => Some(Self::Ignored),
                 Overlay::Generated(_) => Some(Self::Generated),
                 Overlay::HostValues(_) => Some(Self::GeneratedFiles),
-                Overlay::Secrets(_) => None,
+                Overlay::Secrets(page) => Some(page.help_topic()),
                 Overlay::About | Overlay::DraftAbout(_) => Some(Self::About),
                 Overlay::Repositories { .. } => Some(Self::Repositories),
                 Overlay::Profiles(picker) if picker.standalone => Some(Self::StandaloneProfiles),

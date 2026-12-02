@@ -36,7 +36,9 @@ For TUI setup, start a fresh run and use these steps:
 ```sh
 python3 .pi/skills/verify-dort/drive.py tui --visual "$HOME/fixture-editor" secrets \
   'wait:loaded.' "send:'f'" 'wait:6 Secrets' 'click:6 Secrets' 'wait:Files / Secrets' \
-  'wait:Set up key' "send:'k'" 'wait:Review changes' "send:'y'" \
+  "send:'\x1bOP'" 'wait:Declare a secret' "send:'\x1b'" \
+  'wait:Set up key' "send:'k'" 'wait:Review changes' \
+  "send:'\x1bOP'" 'wait:Review secret changes' "send:'\x1b'" "send:'y'" \
   'wait:This host' 'wait:Add this key' "send:'a'" 'wait:Review changes' "send:'y'" \
   'wait:Deploy' "send:'e'" 'wait:Contents hidden.' 'snap:edit-review' "send:'y'" \
   'wait:Created:' "send:'\x1b'" 'wait:Deploy' "send:'d'" 'wait:Contents hidden.' \

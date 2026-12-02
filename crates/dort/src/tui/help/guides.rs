@@ -107,6 +107,26 @@ impl Topic {
                     "Review before saving" => "Check the resolved values and rendered text. Save generated file only updates dort.toml. Your Home files stay in place.",
                 )
             }
+            Self::Secrets => {
+                guide!("Secrets", "Keep an encrypted file in your repository and deploy a private copy to your home folder.";
+                    "Declare a secret" => "Add a [[secrets]] entry to dort.toml with an id and a target, such as ~/.config/my-app/credentials. Reopen Secrets to load the entry.",
+                    "Set up this host" => "Choose Set up key (k) and confirm. Choose Add this key (a) and confirm again. Only the public key goes in the repository.",
+                    "Edit or deploy" => "Edit (e) opens VISUAL or EDITOR on a private copy. Use a trusted terminal editor with swap, backups and history turned off. Deploy (d) writes a private local copy after a separate review.",
+                    "Keep a recovery copy" => "Back up your private age-identity.txt from the Dort config folder. Keep it out of Git. Without a matching private key, you cannot recover encrypted files or backups.",
+                )
+            }
+            Self::SecretRecipients => {
+                guide!("Secret recipients", "A public recipient lets its owner decrypt future saves. Check this list after pulling repository changes.";
+                    "Add a host" => "Choose Add this key (a) for this host, or Add recipient (p) for another host. Enter or paste only a public key starting with age1, then press Enter to review.",
+                    "Keep old versions readable" => "Adding a recipient leaves existing encrypted files and backups unchanged. Keep the private keys used for those versions.",
+                )
+            }
+            Self::SecretReview => {
+                guide!("Review secret changes", "Check the action and paths. File contents stay hidden.";
+                    "Know what will change" => "Setup saves a host key or adds a public recipient. Edit saves the encrypted file in the repository. Deploy writes a private local file. Replacements save encrypted backups first.",
+                    "Confirm or cancel" => "Close Help, then confirm to write or press Esc to cancel. The receipt names any encrypted backup.",
+                )
+            }
             Self::LocalInputs => {
                 guide!("Local inputs", "Read values for the selected generated file. Values stay on this machine. No secrets.";
                     "Set a value" => "Select a name and press Enter. Ctrl-U clears the draft. Leave it blank to set an empty string.",
@@ -126,7 +146,7 @@ impl Topic {
             Self::Recovery => {
                 guide!("Recovery", "Select an operation record and press Enter to inspect its state and available recovery actions. This list includes records from other repositories.";
                     "Pick a recovery action" => "Rollback reviews which files can be restored. Resume continues recoverable setup. Abandon closes incomplete setup and keeps what was published, including private files. Read the reason if an action is blocked.",
-                    "Check current files" => "Dort checks paths and refuses to restore files that no longer match the expected state. Rollback does not uninstall packages. Backups are private files, not encrypted.",
+                    "Check current files" => "Dort checks paths and refuses to restore files that no longer match the expected state. Rollback does not uninstall packages. Link backups are private files, not encrypted.",
                     "Generated file change" => "If an update, replacement or recreation stopped, choose Review generated recovery (u). Keep any files at the reported paths. Recovery checks what happened without creating or replacing the file.",
                 )
             }
@@ -486,7 +506,7 @@ impl Topic {
             }
             Self::About => {
                 guide!("About Dort", "Find the version and supported hosts here. Start in Overview to choose a repository, or use Files and Discover to see what Dort can manage.";
-                    "Limits" => "Dort handles regular-file links, generated files, Homebrew and npm tools, and read-only Git inspection. Git writes, secrets and sync are outside this app. Deploy generated files from Files / Generated.",
+                    "Limits" => "Use Files for links, generated files and secrets. Use Tools for Homebrew and npm. Git inspection is read-only.",
                 )
             }
             Self::Batch => {
