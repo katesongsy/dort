@@ -60,7 +60,7 @@ impl Identity {
     }
 
     fn find(host: &HostContext) -> Result<Option<(Self, Snapshot)>> {
-        let path = host.config_dir.join(IDENTITY);
+        let path = private_key_path(host);
         let parent = observation::checked_parent(&path)?;
         require_outside_git(&parent)?;
         if parent.missing {
@@ -184,7 +184,7 @@ pub fn parse_public_recipient(text: &str) -> Result<String> {
 pub fn init(host: &HostContext) -> Result<String> {
     let _lock = write_lock(host)?;
     private_dir(&host.config_dir)?;
-    let path = host.config_dir.join(IDENTITY);
+    let path = private_key_path(host);
     let slot = Slot::open(&path)?;
     if let Some(bytes) = slot.read(4096, true)? {
         return Ok(Identity::parse(&bytes)?.recipient());
@@ -225,17 +225,73 @@ fn manifest(host: &HostContext, root: &Path) -> Result<(Manifest, Entry)> {
     if !observation::same_parent_identity_and_access(&entry.parents, &handle.parents) {
         return Err(stale());
     }
-    manifest.validate_secret_targets(host, Some(root))?;
     Ok((manifest, entry.stable_parents()))
 }
 
 pub fn list(host: &HostContext, repository: &Path) -> Result<Vec<SecretEntry>> {
-    Ok(manifest(host, repository)?.0.secrets)
+    let (manifest, _) = manifest(host, repository)?;
+    manifest.validate_secret_targets(host, Some(repository))?;
+    Ok(manifest.secrets)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SecretStage {
+    Saved,
+    Import,
+    New,
+    Unavailable(String),
+}
+
+pub fn stages(host: &HostContext, repo: &Path) -> Result<Vec<(SecretEntry, SecretStage)>> {
+    let (manifest, _) = manifest(host, repo)?;
+    Ok(manifest
+        .secrets
+        .iter()
+        .map(|entry| {
+            let stage = stage(host, repo, &manifest, entry)
+                .unwrap_or_else(|error| SecretStage::Unavailable(error.to_string()));
+            (entry.clone(), stage)
+        })
+        .collect())
+}
+
+fn stage(
+    host: &HostContext,
+    repo: &Path,
+    manifest: &Manifest,
+    entry: &SecretEntry,
+) -> Result<SecretStage> {
+    let local = manifest.secret_target(host, Some(repo), entry)?;
+    let parent = validate_destination(host, repo, &local)?;
+    let ciphertext = Slot::observe(observation::checked_parent(&ciphertext_path(
+        repo, &entry.id,
+    ))?)?;
+    if let Some(file) = ciphertext.snapshot.file {
+        storage::check_size(file.size, CIPHERTEXT_LIMIT)?;
+        return Ok(SecretStage::Saved);
+    }
+    if let Some(file) = Slot::observe(parent)?.snapshot.file {
+        storage::check_size(file.size, LIMIT)?;
+        return Ok(SecretStage::Import);
+    }
+    Ok(SecretStage::New)
+}
+
+fn ciphertext_path(repo: &Path, id: &str) -> PathBuf {
+    repo.join(STORE).join(format!("{id}.age"))
+}
+
+pub fn private_key_path(host: &HostContext) -> PathBuf {
+    host.config_dir.join(IDENTITY)
+}
+
+pub fn public_keys_path(repository: &Path) -> PathBuf {
+    repository.join(STORE).join(RECIPIENTS)
 }
 
 pub fn recipients(host: &HostContext, repository: &Path) -> Result<Vec<String>> {
     manifest(host, repository)?;
-    let path = repository.join(STORE).join(RECIPIENTS);
+    let path = public_keys_path(repository);
     if observation::checked_parent(&path)?.missing {
         return Ok(Vec::new());
     }
@@ -259,9 +315,10 @@ pub fn add_recipient(
     proposed.add(input)?;
     let added = proposed.public().pop().expect("one recipient");
     let _lock = write_lock(host)?;
-    let (_, declaration) = manifest(host, repository)?;
+    let (configured, declaration) = manifest(host, repository)?;
+    configured.validate_secret_targets(host, Some(repository))?;
     let dir = repository.join(STORE);
-    let path = dir.join(RECIPIENTS);
+    let path = public_keys_path(repository);
     let parent = observation::checked_parent(&dir)?;
     if parent.missing {
         return Err(stale());
@@ -314,8 +371,17 @@ impl SecretAction {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretOperation {
+    Edit,
+    Import,
+    Deploy,
+}
+
 #[derive(Debug, Serialize)]
 pub struct SecretReview {
+    pub operation: SecretOperation,
     pub id: String,
     pub ciphertext: PathBuf,
     pub destination: PathBuf,
@@ -326,6 +392,7 @@ pub struct SecretReview {
 
 #[derive(Debug, Serialize)]
 pub struct SecretResult {
+    pub operation: SecretOperation,
     pub action: SecretAction,
     pub destination: PathBuf,
     pub backup: Option<PathBuf>,
@@ -338,14 +405,13 @@ struct Binding {
     identity: Snapshot,
     recipients: Snapshot,
     ciphertext: Snapshot,
-    destination: Option<Snapshot>,
+    local: Option<Snapshot>,
 }
 
 struct Scope {
     host: HostContext,
     repo: PathBuf,
     binding: Binding,
-    deployment: bool,
     review: SecretReview,
 }
 
@@ -353,7 +419,7 @@ struct Inputs {
     identity: Identity,
     recipients: Recipients,
     ciphertext: Option<Zeroizing<Vec<u8>>>,
-    destination: Option<Slot>,
+    local: Option<Slot>,
     scope: Scope,
 }
 
@@ -362,7 +428,7 @@ impl Inputs {
         host: &HostContext,
         repo: &Path,
         id: &str,
-        deployment: bool,
+        operation: SecretOperation,
         read_ciphertext: bool,
     ) -> Result<Self> {
         let (manifest, declaration) = manifest(host, repo)?;
@@ -375,10 +441,42 @@ impl Inputs {
                     "Secret not found. Use Add secret in Files / Secrets or run dort secrets add.",
                 )
             })?;
-        let destination_path = host.target_path(&entry.target, Some(repo))?;
-        validate_destination(host, repo, &destination_path)?;
+        let destination_path = manifest.secret_target(host, Some(repo), entry)?;
+        let local_parent = validate_destination(host, repo, &destination_path)?;
+        let ciphertext_path = ciphertext_path(repo, &entry.id);
+        let source = Slot::observe(observation::checked_parent(&ciphertext_path)?)?;
+        let local = match (operation, source.snapshot.file.is_some()) {
+            (SecretOperation::Edit, false) => {
+                let local = Slot::observe(local_parent)?;
+                if local.snapshot.file.is_some() {
+                    return Err(invalid(format!(
+                        "A local file already exists. Choose Import existing file or run dort secrets import {id}."
+                    )));
+                }
+                Some(local)
+            }
+            (SecretOperation::Edit, true) => None,
+            (SecretOperation::Import, true) => {
+                return Err(invalid(
+                    "An encrypted copy already exists. Choose Edit encrypted copy.",
+                ));
+            }
+            (SecretOperation::Import, false) => {
+                let local = Slot::observe(local_parent)?;
+                if local.snapshot.file.is_none() {
+                    return Err(invalid(
+                        "No local file to import. Choose Create new secret instead.",
+                    ));
+                }
+                Some(local)
+            }
+            (SecretOperation::Deploy, _) => {
+                Slot::require_parent(&destination_path, &local_parent)?;
+                Some(Slot::observe(local_parent)?)
+            }
+        };
         let (identity, key) = Identity::load(host)?;
-        let recipient_path = repo.join(STORE).join(RECIPIENTS);
+        let recipient_path = public_keys_path(repo);
         let missing_recipients = || {
             invalid(
                 "Add this host's public key to repository recipients first (dort secrets recipients add).",
@@ -392,29 +490,24 @@ impl Inputs {
         if !recipients.0.contains(&identity.0.to_public()) {
             return Err(missing_recipients());
         }
-        let ciphertext_path = repo.join(STORE).join(format!("{}.age", entry.id));
-        let source = Slot::open(&ciphertext_path)?;
         let ciphertext = if read_ciphertext {
             source.read(CIPHERTEXT_LIMIT, false)?
         } else {
             None
         };
-        let destination = deployment
-            .then(|| Slot::open(&destination_path))
-            .transpose()?;
         let binding = Binding {
             manifest: declaration,
             identity: key,
             recipients: recipient_slot.snapshot,
             ciphertext: source.snapshot,
-            destination: destination.as_ref().map(|slot| slot.snapshot.clone()),
+            local: local.as_ref().map(|slot| slot.snapshot.clone()),
         };
         let scope = Scope {
             host: host.clone(),
             repo: repo.to_owned(),
             binding,
-            deployment,
             review: SecretReview {
+                operation,
                 id: entry.id.clone(),
                 ciphertext: ciphertext_path,
                 destination: destination_path,
@@ -427,13 +520,17 @@ impl Inputs {
             identity,
             recipients,
             ciphertext,
-            destination,
+            local,
             scope,
         })
     }
 }
 
-pub(crate) fn validate_destination(host: &HostContext, repo: &Path, path: &Path) -> Result<()> {
+pub(crate) fn validate_destination(
+    host: &HostContext,
+    repo: &Path,
+    path: &Path,
+) -> Result<ParentHandle> {
     if path
         .components()
         .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
@@ -469,7 +566,7 @@ pub(crate) fn validate_destination(host: &HostContext, repo: &Path, path: &Path)
             ));
         }
     }
-    Ok(())
+    Ok(destination)
 }
 
 fn require_outside_git(handle: &ParentHandle) -> Result<()> {
@@ -489,7 +586,7 @@ impl Scope {
             &self.host,
             &self.repo,
             &self.review.id,
-            self.deployment,
+            self.review.operation,
             false,
         )
         .map_err(|_| stale())?;
@@ -501,38 +598,42 @@ impl Scope {
         Ok(())
     }
 
-    fn execute(
-        self,
-        path: PathBuf,
-        payload: Option<&[u8]>,
-        backup: Option<&[u8]>,
-    ) -> Result<SecretResult> {
-        if payload.is_none() {
+    fn execute(self, payload: Option<&[u8]>, backup: Option<&[u8]>) -> Result<SecretResult> {
+        let operation = self.review.operation;
+        let (path, reviewed) = match operation {
+            SecretOperation::Edit | SecretOperation::Import => {
+                (self.review.ciphertext.clone(), &self.binding.ciphertext)
+            }
+            SecretOperation::Deploy => (
+                self.review.destination.clone(),
+                self.binding
+                    .local
+                    .as_ref()
+                    .expect("reviewed deployment target"),
+            ),
+        };
+        let Some(payload) = payload else {
             self.verify()?;
             return Ok(SecretResult {
+                operation,
                 action: self.review.action,
                 destination: path,
                 backup: None,
                 directory_synced: true,
             });
-        }
+        };
         let _lock = write_lock(&self.host)?;
         self.verify()?;
         let backup = backup
             .map(|bytes| save_backup(&self.host, &self.review.id, bytes))
             .transpose()?;
         let slot = Slot::open(&path)?;
-        let reviewed = self
-            .binding
-            .destination
-            .as_ref()
-            .unwrap_or(&self.binding.ciphertext);
         if slot.snapshot != *reviewed {
             return Err(stale());
         }
-        let directory_synced =
-            slot.publish(&path, payload.expect("write payload"), || self.verify())?;
+        let directory_synced = slot.publish(&path, payload, || self.verify())?;
         Ok(SecretResult {
+            operation,
             action: self.review.action,
             destination: path,
             backup,
@@ -576,7 +677,7 @@ impl PreparedSecretEdit {
             ciphertext,
             mut scope,
             ..
-        } = Inputs::open(host, repo, id, false, true)?;
+        } = Inputs::open(host, repo, id, SecretOperation::Edit, true)?;
         let original = ciphertext
             .as_deref()
             .map(|bytes| decrypt(&identity, bytes))
@@ -584,6 +685,11 @@ impl PreparedSecretEdit {
             .unwrap_or_default();
         let edited = edit(host, editor, &original)?;
         scope.verify()?;
+        if ciphertext.is_none() && edited.is_empty() {
+            return Err(invalid(
+                "No content entered. Nothing was saved. Add content to create the secret.",
+            ));
+        }
         scope.review.action = match &ciphertext {
             Some(_) if original == edited => SecretAction::Unchanged,
             Some(_) => SecretAction::Replace,
@@ -600,6 +706,26 @@ impl PreparedSecretEdit {
         })
     }
 
+    pub fn prepare_import(host: &HostContext, repo: &Path, id: &str) -> Result<Self> {
+        let Inputs {
+            recipients,
+            local,
+            mut scope,
+            ..
+        } = Inputs::open(host, repo, id, SecretOperation::Import, false)?;
+        let bytes = local
+            .expect("import source")
+            .read(LIMIT, false)?
+            .ok_or_else(stale)?;
+        let encrypted = recipients.encrypt(&bytes)?;
+        scope.review.action = SecretAction::Create;
+        Ok(Self {
+            scope,
+            encrypted: Some(encrypted),
+            previous: None,
+        })
+    }
+
     pub fn review(&self) -> &SecretReview {
         &self.scope.review
     }
@@ -613,13 +739,12 @@ pub struct SecretEditApproval(PreparedSecretEdit);
 impl SecretEditApproval {
     pub fn execute(self) -> Result<SecretResult> {
         let edit = self.0;
-        let path = edit.scope.review.ciphertext.clone();
         let backup = edit
             .encrypted
             .as_ref()
             .and(edit.previous.as_deref())
             .map(Vec::as_slice);
-        edit.scope.execute(path, edit.encrypted.as_deref(), backup)
+        edit.scope.execute(edit.encrypted.as_deref(), backup)
     }
 }
 
@@ -672,12 +797,13 @@ impl PreparedSecretDeployment {
             identity,
             recipients: _,
             ciphertext,
-            destination,
+            local,
             mut scope,
-        } = Inputs::open(host, repo, id, true, true)?;
-        let destination = destination.expect("deployment destination");
-        let ciphertext = ciphertext
-            .ok_or_else(|| invalid("No encrypted file yet. Edit and save the secret first."))?;
+        } = Inputs::open(host, repo, id, SecretOperation::Deploy, true)?;
+        let destination = local.expect("deployment destination");
+        let ciphertext = ciphertext.ok_or_else(|| {
+            invalid("No encrypted copy yet. Import the local file or create a new secret first.")
+        })?;
         let proposed = decrypt(&identity, &ciphertext)?;
         let existing = destination.read(LIMIT, false)?;
         scope.review.action = match &existing {
@@ -716,9 +842,7 @@ pub struct SecretDeploymentApproval(PreparedSecretDeployment);
 impl SecretDeploymentApproval {
     pub fn execute(self) -> Result<SecretResult> {
         let deploy = self.0;
-        let path = deploy.scope.review.destination.clone();
         deploy.scope.execute(
-            path,
             deploy.payload.as_deref().map(Vec::as_slice),
             deploy.backup.as_deref(),
         )

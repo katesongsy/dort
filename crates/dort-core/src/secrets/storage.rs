@@ -31,13 +31,26 @@ pub(super) struct Slot {
 impl Slot {
     pub(super) fn open(path: &Path) -> Result<Self> {
         let handle = observation::checked_parent(path)?;
+        Self::require_parent(path, &handle)?;
+        Self::observe(handle)
+    }
+
+    pub(super) fn require_parent(path: &Path, handle: &ParentHandle) -> Result<()> {
         if handle.missing {
             return Err(invalid(format!(
                 "Folder {} is missing. Create it, then try again.",
                 path.parent().expect("file parent").display()
             )));
         }
-        let file = Self::named_file(&handle)?;
+        Ok(())
+    }
+
+    pub(super) fn observe(handle: ParentHandle) -> Result<Self> {
+        let file = if handle.missing {
+            None
+        } else {
+            Self::named_file(&handle)?
+        };
         let mut parents = handle.parents.clone();
         observation::stabilize_parents(&mut parents);
         Ok(Self {
@@ -69,9 +82,7 @@ impl Slot {
         };
         let error =
             || invalid("Could not read the secret file safely. Check the file and try again.");
-        if expected.size < 0 || expected.size as u64 > limit {
-            return Err(invalid("Secret file is too large."));
-        }
+        check_size(expected.size, limit)?;
         let mut file = File::from(
             fs::openat(
                 &self.handle.directory,
@@ -178,6 +189,13 @@ impl Slot {
         }
         result
     }
+}
+
+pub(super) fn check_size(size: i64, limit: u64) -> Result<()> {
+    if size < 0 || size as u64 > limit {
+        return Err(invalid("Secret file is too large. Use a smaller file."));
+    }
+    Ok(())
 }
 
 pub(super) fn fingerprint(file: &File) -> Result<Fingerprint> {

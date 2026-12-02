@@ -9,7 +9,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -256,18 +256,28 @@ impl Manifest {
         repository: Option<&Path>,
     ) -> Result<()> {
         for secret in &self.secrets {
-            let path = host.target_path(&secret.target, repository)?;
-            for file in &self.files {
-                let ordinary = host.target_path(&file.target, repository);
-                if ordinary.is_ok_and(|ordinary| paths_overlap(&path, &ordinary)) {
-                    return Err(Error::Invalid(format!(
-                        "Conflicting destinations: {} and {}",
-                        file.id, secret.id
-                    )));
-                }
-            }
+            self.secret_target(host, repository, secret)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn secret_target(
+        &self,
+        host: &HostContext,
+        repository: Option<&Path>,
+        secret: &SecretEntry,
+    ) -> Result<PathBuf> {
+        let path = host.target_path(&secret.target, repository)?;
+        for file in &self.files {
+            let ordinary = host.target_path(&file.target, repository);
+            if ordinary.is_ok_and(|ordinary| paths_overlap(&path, &ordinary)) {
+                return Err(Error::Invalid(format!(
+                    "Conflicting destinations: {} and {}",
+                    file.id, secret.id
+                )));
+            }
+        }
+        Ok(path)
     }
 
     pub fn profile_rows(

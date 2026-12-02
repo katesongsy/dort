@@ -8,7 +8,7 @@ use dort_core::{
     observation,
     planner::{self, Request},
     platform::{Architecture, Platform},
-    secrets::{self, PreparedSecretDeployment, PreparedSecretEdit, SecretAction},
+    secrets::{self, PreparedSecretDeployment, PreparedSecretEdit, SecretAction, SecretStage},
     state::WriterLock,
 };
 use std::{
@@ -82,6 +82,10 @@ impl Fixture {
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         PreparedSecretEdit::prepare(&self.host, &self.repo, "settings", &mut command)
+    }
+
+    fn import(&self) -> dort_core::Result<PreparedSecretEdit> {
+        PreparedSecretEdit::prepare_import(&self.host, &self.repo, "settings")
     }
 
     fn deploy(&self) -> dort_core::Result<PreparedSecretDeployment> {
@@ -228,6 +232,143 @@ fn mode(path: &Path) -> u32 {
 }
 
 #[test]
+fn stages_report_each_secret_without_keys_or_contents() {
+    let f = Fixture::new();
+    fs::write(f.target(), OLD).unwrap();
+    fs::write(
+        f.repo.join("dort.toml"),
+        format!("{DECLARATION}\n[[secrets]]\nid = 'new'\ntarget = '~/missing/file'\n\n[[secrets]]\nid = 'unsafe'\ntarget = '~/.alias'\n\n[[secrets]]\nid = 'saved'\ntarget = '~/.saved'\n"),
+    )
+    .unwrap();
+    symlink(f.target(), f.host.home.join(".alias")).unwrap();
+    fs::create_dir(f.repo.join("secrets")).unwrap();
+    fs::write(f.repo.join("secrets/saved.age"), "not a valid age file").unwrap();
+    let stages = secrets::stages(&f.host, &f.repo).unwrap();
+    assert_eq!(stages[0].1, SecretStage::Import);
+    assert_eq!(stages[1].1, SecretStage::New);
+    assert!(matches!(stages[2].1, SecretStage::Unavailable(_)));
+    assert_eq!(stages[3].1, SecretStage::Saved);
+    assert!(!f.key().exists());
+    assert!(!f.cipher().exists());
+}
+
+#[test]
+fn import_only_saves_ciphertext_and_leaves_local_file_unchanged() {
+    let f = Fixture::new();
+    f.setup();
+    fs::write(f.target(), OLD).unwrap();
+    fs::set_permissions(f.target(), fs::Permissions::from_mode(0o644)).unwrap();
+
+    let prepared = f.import().unwrap();
+    let review = prepared.review();
+    assert_eq!(review.destination, f.target());
+    assert_eq!(review.ciphertext, f.cipher());
+    assert_eq!(review.action, SecretAction::Create);
+    assert!(
+        !serde_json::to_string(review)
+            .unwrap()
+            .contains("synthetic-one-04")
+    );
+    assert!(!f.cipher().exists());
+    let result = prepared.approve().execute().unwrap();
+    assert_eq!(result.destination, f.cipher());
+    assert!(result.backup.is_none());
+    assert_eq!(f.decrypt_file(&f.cipher()), OLD);
+    assert_eq!(mode(&f.cipher()), 0o600);
+    assert_eq!(fs::read(f.target()).unwrap(), OLD);
+    assert_eq!(mode(&f.target()), 0o644);
+    assert_eq!(fs::read_dir(&f.host.config_dir).unwrap().count(), 1);
+    assert!(f.import().is_err());
+    assert_eq!(
+        f.edit(":").unwrap().review().action,
+        SecretAction::Unchanged
+    );
+    let deployment = f.deploy().unwrap();
+    assert_eq!(deployment.review().action, SecretAction::UpdatePermissions);
+    assert!(deployment.review().encrypted_backup);
+}
+
+#[test]
+fn import_refuses_stale_source_keys_manifest_or_ciphertext() {
+    let f = Fixture::new();
+    let public = f.setup();
+    fs::write(f.target(), OLD).unwrap();
+    for (path, changed) in [
+        (f.target(), NEW.to_vec()),
+        (
+            f.repo.join("dort.toml"),
+            format!("{DECLARATION}# comment\n").into_bytes(),
+        ),
+        (
+            f.repo.join("secrets/recipients.txt"),
+            format!("{public}\n# comment\n").into_bytes(),
+        ),
+    ] {
+        let original = fs::read(&path).unwrap();
+        let approved = f.import().unwrap().approve();
+        fs::write(&path, &changed).unwrap();
+        assert!(approved.execute().is_err());
+        assert!(!f.cipher().exists());
+        assert_eq!(fs::read(&path).unwrap(), changed);
+        fs::write(&path, original).unwrap();
+    }
+    let approved = f.import().unwrap().approve();
+    f.import().unwrap().approve().execute().unwrap();
+    let ciphertext = fs::read(f.cipher()).unwrap();
+    assert!(approved.execute().is_err());
+    assert_eq!(fs::read(f.cipher()).unwrap(), ciphertext);
+    assert_eq!(fs::read(f.target()).unwrap(), OLD);
+}
+
+#[test]
+fn import_rejects_unsafe_and_oversized_local_files() {
+    let f = Fixture::new();
+    f.setup();
+    let other = f.host.home.join("other");
+    fs::write(&other, OLD).unwrap();
+    symlink(&other, f.target()).unwrap();
+    assert!(f.import().is_err());
+    fs::remove_file(f.target()).unwrap();
+    fs::hard_link(&other, f.target()).unwrap();
+    assert!(f.import().is_err());
+    fs::remove_file(f.target()).unwrap();
+    fs::File::create(f.target())
+        .unwrap()
+        .set_len(17 * 1024 * 1024)
+        .unwrap();
+    assert!(f.import().is_err());
+    assert!(!f.cipher().exists());
+}
+
+#[test]
+fn edit_never_opens_a_blank_editor_for_an_existing_local_file() {
+    let f = Fixture::new();
+    f.setup();
+    fs::write(f.target(), OLD).unwrap();
+    let marker = f.host.home.join("opened");
+    let error = f
+        .edit(&format!("touch '{}'", marker.display()))
+        .err()
+        .unwrap();
+    assert!(error.to_string().contains("dort secrets import settings"));
+    assert!(!marker.exists());
+    assert!(!f.cipher().exists());
+
+    fs::remove_file(f.target()).unwrap();
+    let error = f.edit(":").err().unwrap();
+    assert!(error.to_string().contains("No content entered"));
+    assert!(!f.cipher().exists());
+    let approved = f
+        .edit("printf synthetic-two-05 > \"$1\"")
+        .unwrap()
+        .approve();
+    fs::write(f.target(), OLD).unwrap();
+    assert!(approved.execute().is_err());
+    assert!(!f.cipher().exists());
+    assert_eq!(fs::read(f.target()).unwrap(), OLD);
+}
+
+#[test]
 fn redact_edit_and_deployment_round_trip_with_encrypted_backups() {
     let f = Fixture::new();
     assert!(f.deploy().err().unwrap().to_string().contains("Set up"));
@@ -371,7 +512,11 @@ fn reject_unsafe_files_and_editor_replacements() {
     assert!(f.edit("exit 1").is_err());
     assert!(!f.cipher().exists());
     assert_eq!(fs::read_dir(&f.host.config_dir).unwrap().count(), 1);
-    f.edit(":").unwrap().approve().execute().unwrap();
+    f.edit("printf synthetic-one-04 > \"$1\"")
+        .unwrap()
+        .approve()
+        .execute()
+        .unwrap();
     symlink("/etc/passwd", f.target()).unwrap();
     assert!(f.deploy().is_err());
     fs::remove_file(f.target()).unwrap();
