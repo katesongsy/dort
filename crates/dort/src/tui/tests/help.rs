@@ -260,7 +260,7 @@ fn help_task_error_completion_and_picker_return_without_scope_changes() {
     app.shell.init_draft = "private-draft".into();
     app.start(true);
     key(&mut app, KeyCode::Char('?')); // background form is not the active text surface
-    assert!(render(&app, 80, 24).contains("Work in progress"));
+    assert!(render(&app, 80, 24).contains("In progress"));
     inert(&mut app);
     assert!(app.is_busy() && app.is_writing());
     app.complete(Ok(Output::Data(Data::default())));

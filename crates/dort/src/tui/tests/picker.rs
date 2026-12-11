@@ -7,11 +7,12 @@ use super::{
     views,
 };
 use crate::services::{CheckReport, ProfileChoices};
+use crate::tui::appearance::{CANVAS, INK};
 use ratatui::{
     Terminal,
     backend::TestBackend,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
-    style::{Color, Modifier},
+    style::Modifier,
 };
 
 fn key(app: &mut App, code: KeyCode) -> Option<Task> {
@@ -85,11 +86,15 @@ fn paged_cells(app: &mut App, modal: bool) -> String {
         let title = if modal {
             "Selection details"
         } else if app.error.is_some() {
-            "Not completed"
+            app.failure
+                .as_ref()
+                .and_then(|failure| failure.activity.as_ref())
+                .map_or("Could not finish", |activity| activity.operation)
         } else {
             "Details"
         };
-        let y = (0..14)
+        let banner_rows = u16::from(app.error.is_some());
+        let y = (banner_rows..14)
             .find(|y| {
                 (0..48)
                     .map(|x| b[(x, *y)].symbol())
@@ -98,8 +103,6 @@ fn paged_cells(app: &mut App, modal: bool) -> String {
             })
             .expect("reading surface");
         let mut viewport = String::new();
-        // Top-only panes use the full content width; the error banner is pinned.
-        let pinned_rows = u16::from(app.error.is_some());
         let (left, right) = if modal {
             let left = (0..48)
                 .find(|x| b[(*x, y)].symbol() == "│")
@@ -109,7 +112,7 @@ fn paged_cells(app: &mut App, modal: bool) -> String {
         } else {
             (0, 48)
         };
-        for row in y + 1 + pinned_rows..13 {
+        for row in y + 1 + banner_rows..13 {
             if modal && b[(left - 1, row + 1)].symbol() == "└" {
                 break;
             }
@@ -160,8 +163,8 @@ fn profile_table_distinguishes_membership_focus_and_apply_without_changing_scope
         terminal.draw(|f| views::draw(f, &app)).unwrap();
         let b = terminal.backend().buffer();
         let i = b.content.iter().position(|c| c.symbol() == "›").unwrap();
-        assert_eq!(b.content[i].fg, Color::Reset);
-        assert_eq!(b.content[i].bg, Color::Reset);
+        assert_eq!(b.content[i].fg, INK);
+        assert_eq!(b.content[i].bg, CANVAS);
         assert!(
             b.content[i]
                 .modifier

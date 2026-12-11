@@ -5,6 +5,7 @@ use super::{
     shell::{Action, Overlay},
     tests::render,
 };
+use crate::tui::appearance::HEADING;
 use crate::tui::inventory::Page as FilesPage;
 use dort_core::{
     context::HostContext,
@@ -158,10 +159,7 @@ fn content_focus_uses_wrapped_viewport_without_selection_changes_or_rereads() {
             )
         })
         .unwrap();
-    assert_eq!(
-        terminal.backend().buffer()[(x, y)].fg,
-        ratatui::style::Color::Cyan
-    );
+    assert_eq!(terminal.backend().buffer()[(x, y)].fg, HEADING);
     assert!(discover_content::next(&mut app).is_none());
     let selected = app.candidate_selected;
     let page = app.content.page.get();
@@ -490,7 +488,7 @@ fn already_managed_candidates_are_marked_and_cannot_be_adopted_again() {
         .position(|c| c.entry.path == target)
         .unwrap();
     app.candidate_selected = index;
-    assert_eq!(ui::state("Managed").fg, Some(ratatui::style::Color::Cyan));
+    assert_eq!(ui::state("Managed").fg, Some(HEADING));
     assert!(
         ui::state("Managed")
             .add_modifier

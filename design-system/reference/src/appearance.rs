@@ -49,18 +49,21 @@ impl Appearance {
                 style.add_modifier(modifier)
             }
             Self::Color => {
-                let ink = Color::Rgb(217, 226, 234);
+                let ink = Color::Rgb(190, 209, 223);
                 let cyan = Color::Rgb(130, 219, 234);
                 let style = style.bg(Color::Rgb(19, 28, 35));
                 match role {
                     Value => style.fg(ink),
-                    Note => style.fg(Color::Rgb(158, 175, 189)),
+                    Note => style.fg(Color::Rgb(157, 175, 189)),
                     Rule => style.fg(Color::Rgb(79, 98, 112)),
                     Heading => style.fg(cyan).add_modifier(bold),
                     Focus => style.fg(cyan).add_modifier(bold | Modifier::UNDERLINED),
-                    Label => style.fg(Color::Rgb(243, 246, 249)).add_modifier(bold),
-                    Selected => style.fg(ink).bg(Color::Rgb(38, 54, 70)).add_modifier(bold),
-                    Primary => style.fg(Color::Rgb(17, 36, 43)).bg(cyan).add_modifier(bold),
+                    Label => style.fg(Color::Rgb(187, 171, 234)).add_modifier(bold),
+                    Selected => style.fg(ink).bg(Color::Rgb(23, 54, 60)).add_modifier(bold),
+                    Primary => style
+                        .fg(Color::Rgb(12, 34, 37))
+                        .bg(Color::Rgb(119, 226, 205))
+                        .add_modifier(bold),
                     Success => style.fg(Color::Rgb(155, 218, 168)).add_modifier(bold),
                     Warning => style.fg(Color::Rgb(241, 202, 129)).add_modifier(bold),
                     Blocker => style.fg(Color::Rgb(255, 167, 166)).add_modifier(bold),

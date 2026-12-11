@@ -5,11 +5,11 @@ use super::{
     task_surfaces::{Activity, Progress},
     tests::render,
 };
+use crate::tui::appearance::BLOCKER;
 use ratatui::{
     Terminal,
     backend::TestBackend,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
-    style::Color,
 };
 fn key(app: &mut App, code: KeyCode) -> Option<Task> {
     app.key(KeyEvent::new(code, KeyModifiers::NONE), 48, 14)
@@ -26,7 +26,7 @@ fn assert_done_footer(screen: &str) {
         "{screen}"
     );
 }
-fn task_cells(app: &mut App) -> String {
+fn task_cells(app: &mut App, has_banner: bool) -> String {
     let mut joined = String::new();
     for _ in 0..45 {
         let view = render(app, 48, 14);
@@ -35,10 +35,11 @@ fn task_cells(app: &mut App) -> String {
             .iter()
             .position(|row| row.contains('─'))
             .expect("top-only task pane");
+        let body = top + 1 + usize::from(has_banner);
         let viewport = rows
             .iter()
-            .skip(top + 2)
-            .take(13usize.saturating_sub(top + 2))
+            .skip(body)
+            .take(13usize.saturating_sub(body))
             .flat_map(|row| row.chars())
             .collect::<String>();
         let overlap = (0..=viewport.len().min(joined.len()))
@@ -63,11 +64,18 @@ fn activity_keeps_scope_and_real_boundary_through_navigation_and_quit_waits() {
     app.activity.as_mut().unwrap().progress = Some(Progress {
         installation: false,
         transaction_id: "b".repeat(64),
-        boundary: "Durable checkpoint",
+        boundary: "Saving recovery information",
         sequence: 17,
     });
     let first = render(&app, 48, 14);
-    assert!(first.contains("Approved work") && first.contains("Quit waits"));
+    assert!(first.contains("Refresh repository") && first.contains("Quit after finish"));
+    assert!(!first.contains("[Active]") && !first.contains("Reading"));
+    super::design_tests::assert_style(
+        &super::design_tests::buffer(&app, 80, 24),
+        "Refresh repository",
+        crate::tui::appearance::HEADING,
+        ratatui::style::Modifier::BOLD,
+    );
     assert!(key(&mut app, KeyCode::Right).is_none());
     assert!(app.tab == Tab::Overview);
     assert!(app.interaction_notice.is_some());
@@ -85,9 +93,9 @@ fn activity_keeps_scope_and_real_boundary_through_navigation_and_quit_waits() {
         assert!(key(&mut app, KeyCode::PageDown).is_none());
     }
     assert!(pages.contains("scope-end"));
-    assert!(pages.contains("Durable checkpoint") && pages.contains("17"));
+    assert!(pages.contains("Saving recovery information") && pages.contains("17"));
     key(&mut app, KeyCode::Home);
-    let cells = task_cells(&mut app);
+    let cells = task_cells(&mut app, false);
     assert!(cells.contains(&"b".repeat(64)));
     assert!(cells.contains("/synthetic/immutable-root/long-segment/scope-end"));
     assert!(!pages.contains("100%") && !pages.contains("Cancel"));
@@ -97,7 +105,7 @@ fn activity_keeps_scope_and_real_boundary_through_navigation_and_quit_waits() {
     super::tests::focus_form(&mut app);
     key(&mut app, KeyCode::Char('q'));
     assert!(app.exit_requested() && !app.should_quit());
-    assert!(render(&app, 48, 14).contains("Exit requested"));
+    assert!(render(&app, 48, 14).contains("Dort will quit when this finishes."));
 }
 #[test]
 fn read_failure_done_keeps_draft_without_retrying() {
@@ -106,7 +114,7 @@ fn read_failure_done_keeps_draft_without_retrying() {
     begin(&mut app, &Task::Refresh, false);
     app.complete(Err("sanitized failure\nsecond diagnostic line".into()));
     let screen = render(&app, 48, 14);
-    assert!(screen.contains("Not completed") && screen.contains("sanitized failure"));
+    assert!(screen.contains("Could not finish") && screen.contains("sanitized failure"));
     assert_done_footer(&screen);
     assert!(key(&mut app, KeyCode::Char('R')).is_none());
     assert!(app.error.is_some());
@@ -172,7 +180,7 @@ fn failed_write_pins_risk_after_back_and_reads_and_never_retries_execution() {
             .buffer()
             .content
             .iter()
-            .any(|c| c.symbol() == "P" && c.fg == Color::Red)
+            .any(|c| c.symbol() == "P" && c.fg == BLOCKER)
     );
     assert!(render(&app, 48, 14).contains("Possible partial effects"));
     assert!(app.preview.is_none());
@@ -215,9 +223,10 @@ fn earlier_operation_blocker_has_its_own_message_scope_and_recovery_action() {
             let screen = render(&app, width, height);
             assert!(screen.contains("Changes blocked"));
             assert!(
-                !screen.contains("Possible partial effects") && !screen.contains("Write failed")
+                !screen.contains("Possible partial effects")
+                    && !screen.contains("Some changes may have been made")
             );
-            let cells = task_cells(&mut app);
+            let cells = task_cells(&mut app, true);
             for fact in [
                 "New changes are paused",
                 "earlier-repo",
@@ -259,8 +268,8 @@ fn git_activity_copies_only_public_independent_scope_and_progress_uses_actual_ev
     let progress = Progress::from_event(&event);
     assert_eq!(progress.transaction_id, event.transaction_id);
     assert_eq!(progress.sequence, 23);
-    assert_eq!(progress.boundary, "Mutation boundary");
-    let cells = task_cells(&mut app);
+    assert_eq!(progress.boundary, "Making changes");
+    let cells = task_cells(&mut app, false);
     assert!(cells.contains("/synthetic/git-scope"));
     assert!(!cells.contains("files-scope") && !cells.contains("later-view-root"));
 }
@@ -279,7 +288,7 @@ fn receipt_preserves_raw_transaction_scope_and_noop_through_refresh_without_time
             Some(Task::Refresh)
         ));
         begin(&mut app, &Task::Refresh, false);
-        assert!(render(&app, 48, 14).contains("Operation result"));
+        assert!(render(&app, 48, 14).contains("Results"));
         app.complete(Ok(Output::Data(Data::default())));
         assert_eq!(
             app.result.receipt.as_ref().unwrap().transaction_id,
@@ -287,11 +296,11 @@ fn receipt_preserves_raw_transaction_scope_and_noop_through_refresh_without_time
         );
         for (width, height) in [(48, 14), (80, 24), (120, 30)] {
             let cells = render(&app, width, height);
-            assert!(cells.contains("Operation result"));
+            assert!(cells.contains("Results"));
             assert_done_footer(&cells);
         }
         if let Some(id) = &transaction {
-            assert!(task_cells(&mut app).contains(id));
+            assert!(task_cells(&mut app, true).contains(id));
         }
         let mut pages = String::new();
         for _ in 0..20 {

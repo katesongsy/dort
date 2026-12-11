@@ -94,34 +94,39 @@ pub(crate) fn review_line(index: usize, line: &str) -> Line<'static> {
     if let Some((label, value)) = line.split_once(" | ")
         && matches!(label.trim(), "OLD" | "NEW" | "SAME")
     {
-        let tone = match label.trim() {
-            "OLD" => Tone::Error,
-            "NEW" => Tone::Success,
-            _ => Tone::Neutral,
+        let role = match label.trim() {
+            "OLD" => TextRole::Blocker,
+            "NEW" => TextRole::Success,
+            _ => TextRole::Note,
         };
         return Line::from(vec![
-            Span::styled(format!("{label} "), tone.style()),
-            Span::styled(inline(value), tone.style()),
+            Span::styled(format!("{label} "), role.style()),
+            Span::styled(inline(value), role.style()),
         ]);
     }
-    if matches!(
-        trimmed.split_once(':').map_or(trimmed, |(label, _)| label),
-        "BLOCKED" | "Blocker"
-    ) {
-        Line::styled(inline(line), TextRole::Blocker.style())
+    let label = trimmed.split_once(':').map_or(trimmed, |(label, _)| label);
+    let status = match label {
+        "BLOCKED" | "Blocked" | "Blocker" => Some(TextRole::Blocker),
+        "Warning" => Some(TextRole::Warning),
+        _ => None,
+    };
+    if let Some(role) = status {
+        Line::styled(inline(line), role.style())
     } else if index != 0
         && let Some(effect) = trimmed.strip_prefix("- ")
     {
+        let indent = &line[..line.len() - trimmed.len()];
         Line::from(vec![
-            Span::raw(format!("{} ", glyphs::PENDING)),
+            Span::styled(
+                format!("{indent}{} ", glyphs::PENDING),
+                TextRole::Heading.style(),
+            ),
             Span::raw(inline(effect)),
         ])
     } else if let Some((label, value)) = line.split_once(": ") {
         field(label, value, Tone::Neutral)
-    } else if trimmed.ends_with(':') {
+    } else if trimmed.ends_with(':') || index == 0 {
         section(line)
-    } else if index == 0 {
-        Line::styled(inline(line), TextRole::Label.style())
     } else {
         Line::raw(inline(line))
     }

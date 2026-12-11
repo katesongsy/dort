@@ -9,6 +9,7 @@ use super::{
     input::{Hits, Target},
     shell::Action,
 };
+use crate::tui::appearance::{BLOCKER, CANVAS, HEADING, INK, LABEL, SUCCESS, WARNING};
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -247,15 +248,15 @@ fn workflow_components_render_at_every_supported_gallery_size() {
 fn dashboard_rules_stay_neutral_between_semantic_headings() {
     let buffer = workflow_gallery("Dashboard", 48, 14, false, false);
     assert_eq!(buffer[(1, 1)].symbol(), "L");
-    assert_eq!(buffer[(1, 1)].fg, Color::Green);
+    assert_eq!(buffer[(1, 1)].fg, SUCCESS);
     assert!(!buffer[(1, 1)].modifier.contains(Modifier::DIM));
     assert_eq!(buffer[(25, 1)].symbol(), "U");
-    assert_eq!(buffer[(25, 1)].fg, Color::Yellow);
+    assert_eq!(buffer[(25, 1)].fg, WARNING);
     assert!(!buffer[(25, 1)].modifier.contains(Modifier::DIM));
     for x in [22, 47] {
         let cell = &buffer[(x, 1)];
         assert_eq!(cell.symbol(), "─");
-        assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
+        assert_eq!((cell.fg, cell.bg), (INK, CANVAS));
         assert_eq!(cell.modifier, Modifier::DIM);
     }
 }
@@ -473,8 +474,8 @@ fn component_roles_survive_compact_ascii_and_monochrome_without_private_data() {
                             .all(|cell| cell.fg == Color::Reset && cell.bg == Color::Reset)
                     );
                 } else {
-                    assert!(buffer.content.iter().any(|cell| cell.fg == Color::Red));
-                    assert!(buffer.content.iter().any(|cell| cell.fg == Color::Yellow));
+                    assert!(buffer.content.iter().any(|cell| cell.fg == BLOCKER));
+                    assert!(buffer.content.iter().any(|cell| cell.fg == WARNING));
                 }
             }
         }
@@ -511,25 +512,25 @@ fn structured_reader_keeps_roles_in_color_and_monochrome() {
         (
             0,
             "Operation details",
-            Color::Cyan,
+            HEADING,
             Modifier::BOLD | Modifier::UNDERLINED,
             Modifier::BOLD | Modifier::UNDERLINED,
         ),
         (
             0,
             "[Active]",
-            Color::Cyan,
+            HEADING,
             Modifier::BOLD | Modifier::UNDERLINED,
             Modifier::BOLD | Modifier::UNDERLINED,
         ),
         (
             1,
             "Provenance\\nnotes",
-            Color::Cyan,
+            HEADING,
             Modifier::BOLD,
             Modifier::BOLD | Modifier::UNDERLINED,
         ),
-        (2, "Snapshot:", Color::Reset, Modifier::BOLD, Modifier::BOLD),
+        (2, "Snapshot:", LABEL, Modifier::BOLD, Modifier::BOLD),
         (
             2,
             "Finished",
@@ -537,28 +538,10 @@ fn structured_reader_keeps_roles_in_color_and_monochrome() {
             Modifier::empty(),
             Modifier::empty(),
         ),
-        (
-            3,
-            "Finished",
-            Color::Green,
-            Modifier::empty(),
-            Modifier::BOLD,
-        ),
-        (
-            4,
-            "Backup exists",
-            Color::Yellow,
-            Modifier::BOLD,
-            Modifier::BOLD,
-        ),
-        (5, "Writer busy", Color::Red, Modifier::BOLD, Modifier::BOLD),
-        (
-            6,
-            "Path\\u{1b}:",
-            Color::Reset,
-            Modifier::BOLD,
-            Modifier::BOLD,
-        ),
+        (3, "Finished", SUCCESS, Modifier::empty(), Modifier::BOLD),
+        (4, "Backup exists", WARNING, Modifier::BOLD, Modifier::BOLD),
+        (5, "Writer busy", BLOCKER, Modifier::BOLD, Modifier::BOLD),
+        (6, "Path\\u{1b}:", LABEL, Modifier::BOLD, Modifier::BOLD),
         (
             6,
             "backup\\u{202e}\\nnext",
@@ -655,7 +638,7 @@ fn shared_filter_escapes_metadata_and_positions_its_focused_caret() {
             .buffer()
             .content
             .iter()
-            .any(|cell| cell.fg == Color::Cyan)
+            .any(|cell| cell.fg == HEADING)
     );
     let expected_x = 8 + ui::inline("x\u{202e}\u{1b}").len() as u16;
     assert_eq!(

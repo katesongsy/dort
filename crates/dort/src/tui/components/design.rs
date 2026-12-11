@@ -1,7 +1,7 @@
 //! Shared Calm Workbench components. Approval logic stays in App.
 use super::{self as ui, glyphs};
 use crate::tui::{
-    appearance::TextRole,
+    appearance::{INK, PRIMARY_INK, QUIET, SELECTION, SLATE, TEAL, TextRole},
     input::{Hits, Target},
     views,
 };
@@ -39,38 +39,32 @@ impl Tone {
         }
     }
 }
-const SLATE: Color = Color::Rgb(0x16, 0x24, 0x2e);
-const TEXT: Color = Color::Rgb(0xe3, 0xed, 0xf4);
-const TEAL: Color = Color::Rgb(0x77, 0xe2, 0xcd);
-
 pub(super) fn chrome() -> Style {
-    Style::default().fg(TEXT).bg(SLATE)
+    Style::default().fg(INK).bg(SLATE)
 }
 pub(super) fn brand() -> Style {
     chrome().fg(TEAL).add_modifier(Modifier::BOLD)
 }
 pub(super) fn muted_chrome() -> Style {
-    chrome().fg(Color::Rgb(0xa3, 0xb7, 0xc7))
+    chrome().fg(QUIET)
 }
 pub(super) fn active_rail() -> Style {
-    inverse_pair(TEXT, SLATE)
+    inverse_pair(INK, SLATE)
 }
 pub(super) fn active_tab() -> Style {
     selection().add_modifier(Modifier::BOLD)
 }
 fn selection() -> Style {
-    inverse_pair(TEXT, Color::Rgb(0x17, 0x36, 0x3c))
+    inverse_pair(INK, SELECTION)
 }
 pub(super) fn focus_marker(inverse: Style) -> Style {
     inverse.bg(TEAL).add_modifier(Modifier::BOLD)
 }
 fn primary() -> Style {
-    inverse_pair(Color::Rgb(0x0c, 0x22, 0x25), TEAL).add_modifier(Modifier::BOLD)
+    inverse_pair(PRIMARY_INK, TEAL).add_modifier(Modifier::BOLD)
 }
 pub(super) fn secondary_key() -> Style {
-    chrome()
-        .fg(Color::Rgb(0xb9, 0xcb, 0xd8))
-        .add_modifier(Modifier::BOLD)
+    chrome().add_modifier(Modifier::BOLD)
 }
 fn inverse_pair(ink: Color, fill: Color) -> Style {
     Style::default()

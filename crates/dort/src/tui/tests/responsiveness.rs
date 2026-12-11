@@ -245,7 +245,7 @@ fn discovery_rows_name_eligibility_and_style_kinds_distinctly() {
     assert_eq!(Some(cell("Spec").fg), ui::warning().fg);
     assert_eq!(
         Some(ui::note().fg.unwrap_or(ratatui::style::Color::Reset)),
-        Some(ratatui::style::Color::DarkGray)
+        Some(crate::tui::appearance::QUIET)
     );
     assert!(
         !ui::note()

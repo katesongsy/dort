@@ -1,4 +1,5 @@
 use super::{click_label, key, render};
+use crate::tui::appearance::{HEADING, INK, QUIET, WARNING};
 use crate::tui::{
     actions::{Task, perform},
     app::App,
@@ -15,7 +16,7 @@ use ratatui::{
     backend::TestBackend,
     buffer::Buffer,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
-    style::{Color, Modifier},
+    style::Modifier,
 };
 use std::{fs, path::PathBuf};
 
@@ -515,14 +516,14 @@ fn template_source_view_highlights_jinja_tags() {
     assert!(screen.contains("|hi {{ user.name }}\\n|"), "{screen}");
     let buffer = buffer(&f.app, 80, 24);
     let (x, y) = locate(&buffer, "hi {{ user.name }}");
-    assert_eq!(buffer[(x, y)].fg, Color::Reset);
+    assert_eq!(buffer[(x, y)].fg, INK);
     assert_eq!(buffer[(x, y)].modifier, Modifier::empty());
     assert_eq!(
         buffer[(locate(&buffer, "{{ user.name }}").0, y)].modifier,
         Modifier::BOLD
     );
     let (x, y) = locate(&buffer, "{% if x %}");
-    assert_eq!(buffer[(x, y)].fg, Color::Cyan);
-    assert_eq!(buffer[(locate(&buffer, "if x %}").0, y)].fg, Color::Yellow);
-    assert_eq!(buffer[locate(&buffer, "# note #")].fg, Color::DarkGray);
+    assert_eq!(buffer[(x, y)].fg, HEADING);
+    assert_eq!(buffer[(locate(&buffer, "if x %}").0, y)].fg, WARNING);
+    assert_eq!(buffer[locate(&buffer, "# note #")].fg, QUIET);
 }

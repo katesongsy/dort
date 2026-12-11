@@ -194,7 +194,7 @@ fn current_inspection_details_and_prefilled_add_have_separate_approvals_and_no_r
         })
         .unwrap();
     assert!(row.iter().any(|cell| {
-        cell.bg == ratatui::style::Color::Green
+        cell.bg == crate::tui::appearance::SUCCESS
             && cell.modifier.contains(ratatui::style::Modifier::REVERSED)
     }));
     key(&mut app, KeyCode::Enter);

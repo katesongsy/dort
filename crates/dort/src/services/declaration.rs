@@ -21,15 +21,13 @@ pub fn report(preview: &declaration::Preview) -> String {
     if preview.change != Some(declaration::Change::Remove) {
         tool_report(&mut out, "Desired declaration", &preview.tool);
     }
-    out.push_str(
-        "\nRecovery can restore the unchanged manifest result. Check installed after saving.\n",
-    );
+    out.push_str("\nRecovery can undo the edit if the manifest hasn't changed again.\nCheck installed after saving.\n");
     out
 }
 fn tool_report(out: &mut String, title: &str, tool: &Tool) {
     writeln!(
         out,
-        "\n{title}\nTool: {}\nCommand: {}\nProfiles: {}\nRequires: {}",
+        "\n{title}:\nTool: {}\nCommand: {}\nProfiles: {}\nRequires: {}",
         tool.id,
         tool.binary,
         tool.profiles.join(", "),
@@ -44,7 +42,7 @@ fn tool_report(out: &mut String, title: &str, tool: &Tool) {
         let spec = &tool.install;
         writeln!(
             out,
-            "{:?} / {} / {}",
+            "Install source: {:?} / {} / {}",
             spec.provider,
             spec.package,
             spec.version.as_deref().unwrap_or("Default")

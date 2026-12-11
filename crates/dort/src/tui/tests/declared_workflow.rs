@@ -7,6 +7,7 @@ use super::{
     tools_tests::{app, check, key, run},
 };
 use crate::services::declared_tools_tests::Fixture;
+use crate::tui::appearance::{BLOCKER, HEADING, LABEL, QUIET};
 use ratatui::crossterm::event::KeyCode;
 
 #[test]
@@ -418,7 +419,7 @@ fn environment_review_and_resume_check_tools_before_touching_editor() {
         assert_style(
             &buffer(app, 180, 24),
             "Check environment",
-            Color::Cyan,
+            HEADING,
             Modifier::BOLD,
         );
         assert!(key(app, KeyCode::Enter).is_none());
@@ -446,10 +447,10 @@ fn environment_review_and_resume_check_tools_before_touching_editor() {
         assert!(screen.contains(line), "missing environment line: {line}");
     }
     let styled = buffer(&app, 300, 50);
-    assert_style(&styled, "Environment plan", Color::Cyan, Modifier::BOLD);
-    assert_style(&styled, "1. a:", Color::Reset, Modifier::BOLD);
-    assert_style(&styled, "Repository:", Color::DarkGray, Modifier::empty());
-    assert_style(&styled, "Blocked:", Color::Red, Modifier::BOLD);
+    assert_style(&styled, "Environment plan", HEADING, Modifier::BOLD);
+    assert_style(&styled, "1. a:", LABEL, Modifier::BOLD);
+    assert_style(&styled, "Repository:", QUIET, Modifier::empty());
+    assert_style(&styled, "Blocked:", BLOCKER, Modifier::BOLD);
     let original = app.appearance;
     app.appearance = super::appearance::Appearance::classify(Some("vt100"), None, None, None, None);
     let mono = buffer(&app, 300, 50);

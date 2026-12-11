@@ -1,4 +1,5 @@
 //! Synthetic cells establish rendering contracts, not physical theme acceptance.
+use super::appearance::{CANVAS, INK, WARNING};
 use super::{
     actions::{Data, ManagedRow, Output, Task},
     app::{App, Tab},
@@ -12,6 +13,7 @@ use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind},
     style::{Color, Modifier},
 };
+
 fn appearance(ascii: bool, mono: bool) -> Appearance {
     Appearance::classify(
         Some("xterm"),
@@ -65,6 +67,16 @@ fn check_cells(t: &Terminal<TestBackend>, ascii: bool, mono: bool) {
         if mono {
             assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
             assert!(!cell.modifier.contains(Modifier::DIM));
+        } else {
+            for color in [cell.fg, cell.bg] {
+                assert!(!matches!(
+                    color,
+                    Color::Reset
+                        | Color::White
+                        | Color::Rgb(255, 255, 255)
+                        | Color::Indexed(15 | 231)
+                ));
+            }
         }
     }
 }
@@ -224,7 +236,7 @@ fn signal_tools_chrome_and_focus_keep_their_geometry_without_color() {
         assert!(!cells[secondary].modifier.contains(Modifier::REVERSED));
         assert!(cells[secondary].modifier.contains(Modifier::BOLD));
         for pos in [body, (row.0, row.1 + 1)] {
-            assert_eq!((cells[pos].fg, cells[pos].bg), (Color::Reset, Color::Reset));
+            assert_eq!((cells[pos].fg, cells[pos].bg), (INK, CANVAS));
             assert!(!cells[pos].modifier.contains(Modifier::REVERSED));
         }
         let target = |(x, y)| {
@@ -248,7 +260,9 @@ fn signal_tools_chrome_and_focus_keep_their_geometry_without_color() {
                         matches!((cell.fg, cell.bg), (Color::Indexed(fg), Color::Indexed(bg)) if fg != bg)
                     );
                 } else {
-                    assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
+                    assert_ne!(cell.fg, cell.bg);
+                    assert_ne!(cell.fg, Color::Reset);
+                    assert_ne!(cell.bg, Color::Reset);
                 }
             }
         }
@@ -294,15 +308,9 @@ fn signal_check_review_keeps_warning_and_foreground_action_distinct() {
     let warning = locate(&color, "Checks can run package-manager");
     let primary = locate(&color, "y Check");
     let rule = locate(&color, "──");
-    assert_eq!(
-        (cells[warning].fg, cells[warning].bg),
-        (Color::Yellow, Color::Reset)
-    );
+    assert_eq!((cells[warning].fg, cells[warning].bg), (WARNING, CANVAS));
     assert!(cells[warning].modifier.contains(Modifier::BOLD));
-    assert_eq!(
-        (cells[rule].fg, cells[rule].bg),
-        (Color::Reset, Color::Reset)
-    );
+    assert_eq!((cells[rule].fg, cells[rule].bg), (INK, CANVAS));
     assert!(cells[rule].modifier.contains(Modifier::DIM));
     assert_eq!(primary, (1, h - 1));
     assert_eq!(cells[primary].fg, cells[(0, 0)].fg);
@@ -376,11 +384,17 @@ fn compatible_forms_keep_caret_tab_and_mouse_controls_at_all_sizes() {
     }
 }
 #[test]
-fn every_destination_and_common_overlays_use_supported_ascii_decoration() {
+fn every_destination_and_common_overlays_use_the_shared_palette() {
     for (w, h) in [(48, 14), (80, 24), (140, 40)] {
         let mut app = fixture();
-        app.appearance = appearance(true, true);
+        let check = |app: &mut App| {
+            app.appearance = appearance(false, false);
+            check_cells(&draw(app, w, h), false, false);
+            app.appearance = appearance(true, true);
+            check_cells(&draw(app, w, h), true, true);
+        };
         for destination in [
+            Tab::Tools,
             Tab::Overview,
             Tab::Files,
             Tab::Recovery,
@@ -388,39 +402,39 @@ fn every_destination_and_common_overlays_use_supported_ascii_decoration() {
             Tab::Git,
         ] {
             super::tests::destination(&mut app, destination, w, h);
-            check_cells(&draw(&app, w, h), true, true);
+            check(&mut app);
             key(&mut app, KeyCode::Tab, w, h);
             assert!(app.tab == destination);
             key(&mut app, KeyCode::Char('?'), w, h);
-            check_cells(&draw(&app, w, h), true, true);
+            check(&mut app);
             key(&mut app, KeyCode::Esc, w, h);
         }
         for shortcut in [' ', 'p', 'n', 'v', 'T'] {
             key(&mut app, KeyCode::Char(shortcut), w, h);
-            check_cells(&draw(&app, w, h), true, true);
+            check(&mut app);
             key(&mut app, KeyCode::Esc, w, h);
             key(&mut app, KeyCode::Esc, w, h);
         }
         app.complete(Err("synthetic metadata failure".into()));
-        check_cells(&draw(&app, w, h), true, true);
+        check(&mut app);
     }
 }
 
 #[test]
-fn default_canvas_and_selected_pair_have_synthetic_light_dark_contrast() {
-    use super::components;
-    assert_eq!(components::muted(), ratatui::style::Style::default());
-    let selected = components::selected();
-    assert_eq!((selected.fg, selected.bg), (None, None));
-    assert!(
-        selected
-            .add_modifier
-            .contains(Modifier::BOLD | Modifier::REVERSED)
-    );
-    // Explicit native foreground/background assumptions, not a claim about
-    // user-customized palettes. Inversion keeps their contrast ratio.
-    fn luminance(rgb: [f64; 3]) -> f64 {
-        let linear = rgb.map(|v| {
+fn colored_canvas_keeps_text_and_selection_readable() {
+    fn luminance(color: Color) -> f64 {
+        let rgb = match color {
+            Color::Rgb(r, g, b) => [r, g, b],
+            Color::Indexed(i @ 16..=231) => {
+                let i = i - 16;
+                let levels = [0, 95, 135, 175, 215, 255];
+                [i / 36, (i / 6) % 6, i % 6].map(|channel| levels[channel as usize])
+            }
+            Color::Indexed(i @ 232..=255) => [8 + 10 * (i - 232); 3],
+            color => panic!("unexpected color {color:?}"),
+        };
+        let linear = rgb.map(|channel| {
+            let v = f64::from(channel) / 255.0;
             if v <= 0.04045 {
                 v / 12.92
             } else {
@@ -429,16 +443,24 @@ fn default_canvas_and_selected_pair_have_synthetic_light_dark_contrast() {
         });
         linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722
     }
-    fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
-        let a = luminance(a);
-        let b = luminance(b);
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-    for (fg, bg) in [([0.0; 3], [1.0; 3]), ([1.0; 3], [0.0; 3])] {
-        assert!(contrast(fg, bg) >= 4.5);
-        assert!(contrast(bg, fg) >= 4.5);
-        let mut app = fixture();
-        app.appearance = appearance(true, true);
-        check_cells(&draw(&app, 80, 24), true, true);
+    let mut app = fixture();
+    for term in ["xterm-direct", "xterm-256color", "xterm"] {
+        app.appearance = appearance(false, false).with_color_depth(Some(term), None);
+        let screen = draw(&app, 100, 30);
+        check_cells(&screen, false, false);
+        for cell in &screen.backend().buffer().content {
+            if cell.symbol().trim().is_empty() || cell.modifier.contains(Modifier::DIM) {
+                continue;
+            }
+            assert_ne!(cell.fg, cell.bg, "{term}: {cell:?}");
+            if term != "xterm" {
+                let a = luminance(cell.fg);
+                let b = luminance(cell.bg);
+                assert!(
+                    (a.max(b) + 0.05) / (a.min(b) + 0.05) >= 4.5,
+                    "{term}: {cell:?}"
+                );
+            }
+        }
     }
 }

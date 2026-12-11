@@ -58,6 +58,18 @@ To compare startup and batch discovery, pass two release binaries to `.pi/skills
 
 For a nested destination, adopt a file such as `$HOME/.config/example/theme.conf` with a mapping ID such as `theme-mapping`. In **Managed**, check that `.config`, `example`, and `theme.conf` appear in the **File** column and the leaf is **Linked**. Fold and reopen `example`. Select `theme.conf` and check the details for its mapping ID and destination.
 
+## Review changes
+
+Seed `.tmux.conf` in the disposable HOME. Open the ignore review and cancel:
+
+```sh
+python3 .pi/skills/verify-dort/drive.py tui my-proof --label ignore-review --size 14 48 \
+  'wait:loaded.' "send:'f'" 'wait:Managed' "send:'2'" 'wait:.tmux.conf' \
+  "send:'i'" 'wait:Proposed changes' 'snap:review' "send:'\x1b'" 'wait:Files / Discover' 'snap:back'
+```
+
+Repeat at `--size 24 80`. Check that both reviews show the scope and keep the action strip visible. Check that `.tmux.conf` is still Eligible after Esc.
+
 ## TUI adoption versus mapping
 
 Follow [Manage your first file](../../../../docs/user/first-dotfile.md) with a fresh disposable HOME and separate XDG directories. For the setup step, start without a repository. Seed `.tmux.conf` and keep a backup before launching Dort. Enter the full repository path in **Create or attach**. In the **Adopt** draft, enter `~/.tmux.conf` as **TARGET**. Check that the saved mapping keeps `~/`, **Managed** shows **Linked**, and the link and repository source read the backup bytes. Check that **Unmanage** keeps those bytes in a regular file at the home path. Quit Dort, then clean up the fixture separately.

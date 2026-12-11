@@ -410,7 +410,7 @@ def guarded_effects(binary):
                    'XDG_STATE_HOME': str(home / '.local/state'), 'PATH': '/no-external-programs',
                    'TERM': 'xterm-256color', 'LANG': 'C.UTF-8'}
             args = [binary, '--dry-run', 'tui'] if mode == 'dry-run' else [binary, 'tui']
-            tail = b'tail" }'
+            tail = b'tail"'
             with Session(args, env, (14, 48)) as session:
                 session.wait(b'loaded.')
                 session.press(b'a', b'Review effects before confirming')
@@ -455,7 +455,7 @@ def guarded_effects(binary):
                         session.send(b'\x1b')
                         session.send(b'y')
                     if mode in ('mouse', 'key'):
-                        session.wait(b'File operation completed.')
+                        session.wait(b'Finished')
                         session.send(b'yy')
                 session.send(b'q')
                 session.finish()
@@ -958,7 +958,7 @@ def run():
             session.send(b"a")  # Direct adoption action.
             session.edit_fields('TARGET')
             session.click_label('Review read-only preview')
-            session.wait(b"Not completed")
+            session.wait(b"Could not finish")
             footer = session.screen.text().splitlines()[-1]
             assert footer.split() == [b'Enter', b'Done', b'F1', b'Help'], footer
             session.click_action('Done')
@@ -1183,7 +1183,7 @@ def run():
                 session.settle()
                 session.ready_review()
                 session.send(b"y")
-                session.wait(b"Operation result")
+                session.wait(b"Results")
                 session.send(b"q")
                 session.finish()
             assert (created / ".git/HEAD").is_file()
@@ -1283,7 +1283,7 @@ def run():
             session.ready_review()
             session.send(b"\r\r")
             session.settle()
-            session.click_label('Read-only plan')
+            session.click_label('Files to change')
             session.settle()
             assert not target.exists() and not state.exists(), 'Enter or a body click approved apply'
             session.click_action('Confirm changes')
@@ -1291,8 +1291,8 @@ def run():
             while not target.is_symlink() and time.monotonic() < deadline:
                 session.pump()
             assert target.is_symlink(), "Approved TUI apply did not publish the link"
-            session.wait(b"Operation result")
-            session.wait(b"File operation completed.")
+            session.wait(b"Results")
+            session.wait(b"Finished")
             session.send(b"yyq")
             session.finish()
         assert target.resolve() == repo / "source"
@@ -1307,7 +1307,7 @@ def run():
             session.wait(b"Review effects before confirming")
             session.ready_review()
             session.send(b"y")
-            session.wait(b"Operation result")
+            session.wait(b"Results")
             session.wait(b"Everything is up to date.")
             session.wait(b'Enter Done')
             session.settle()
@@ -1315,7 +1315,7 @@ def run():
             assert footer.split() == [b'Enter', b'Done', b'F1', b'Help'], footer
             session.click_action('Done')
             session.settle()
-            assert b"Operation result" not in session.screen.text()
+            assert b"Results" not in session.screen.text()
             session.send(b"q")
             session.finish()
         assert retained == {str(path.relative_to(state)): hashlib.sha256(path.read_bytes()).digest()
@@ -1370,7 +1370,7 @@ def run():
             session.wait(b"Roll back operation")
             session.ready_review()
             session.send(b"y")
-            session.wait(b"Operation result")
+            session.wait(b"Results")
             assert not target.exists() and not target.is_symlink()
             # Close the receipt before navigating.
             session.click_action('Done')
@@ -1380,7 +1380,7 @@ def run():
             session.wait(b"Review effects before confirming")
             session.ready_review()
             session.send(b"y")
-            session.wait(b"Operation result")
+            session.wait(b"Results")
             session.send(b"q")
             session.finish()
         assert target.is_symlink() and (repo / "source").read_text() == "ordinary settings\n"
@@ -1465,7 +1465,7 @@ def run():
             session.settle()
             session.wait(b"No matches")
             session.send(b"a")
-            session.wait(b"Scope: every mapping selected by this request.")
+            session.wait(b"Already up to date: 1")
             session.ready_review()
             session.send(b"\x1b")
             session.settle()
@@ -1507,7 +1507,7 @@ def run():
             session.wait(b"config")
             assert candidate.is_symlink(), "Preview executed without activation"
             session.send(b"y")
-            session.wait(b"Operation result")
+            session.wait(b"Results")
             session.send(b"q")
             session.finish()
         assert not candidate.exists() and not candidate.is_symlink()
@@ -1595,7 +1595,7 @@ def run():
             session.wait(b'Roll back operation')
             session.ready_review()
             session.send(b'y')
-            session.wait(b'Operation result')
+            session.wait(b'Results')
             session.send(b'q')
             session.finish()
         for name in ('only-a', 'only-b'):
@@ -1617,7 +1617,7 @@ def run():
                 session.wait(b'One approval / one transaction')
                 session.ready_review()
                 session.send(b'y')
-                session.wait(b'Operation result')
+                session.wait(b'Results')
                 assert all((targets / name).is_symlink() for name in ('only-a', 'only-b'))
                 assert not (targets / 'only-c').is_symlink()
                 batch_heads(batch_home, 1)
@@ -1638,7 +1638,7 @@ def run():
                     assert all((targets / name).is_symlink() for name in ('only-a', 'only-b')), 'Resize executed changes'
                 session.ready_review()
                 session.send(b'y')
-                session.wait(b'Batch file operation completed.')
+                session.wait(b'Finished')
                 session.send(b'q')
                 session.finish()
             for name in ('only-a', 'only-b'):
@@ -1671,7 +1671,7 @@ def run():
             session.send(b' u')  # Mark A, then unmanage it.
             session.ready_review()
             session.send(b'y')
-            session.wait(b'File operation completed.')
+            session.wait(b'Finished')
             session.wait(b'Enter Done')
             session.click_action('Done')
             session.wait(b'0 marked (0 hidden)')
@@ -1683,7 +1683,7 @@ def run():
             assert b'only-a' not in session.screen.text(), 'Completed Keep leaked into a later batch'
             session.ready_review()
             session.send(b'y')
-            session.wait(b'Batch file operation completed.')
+            session.wait(b'Finished')
             session.wait(b'Enter Done')
             session.click_action('Done')
             session.wait(b'0 marked (0 hidden)')

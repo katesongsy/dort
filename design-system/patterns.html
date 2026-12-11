@@ -30,7 +30,7 @@
       <a href="#browse">Browse and inspect</a>
       <a href="#blocked">Blocked action</a>
       <a href="#review">Review and confirm</a>
-      <a href="#receipt">Receipt</a>
+      <a href="#receipt">Progress and results</a>
       <a href="#empty">Empty states</a>
     </nav>
     <div class="chapter-body">
@@ -62,7 +62,7 @@
         <h2>Review and confirm</h2>
         <ol class="rules">
           <li>Use <kbd>Enter</kbd> on <strong>Review restore</strong>, or an equivalent named action, to open the review. Opening it changes nothing.</li>
-          <li>Use the full terminal width. Name the action, its target, what changes, and what stays untouched. Include any backup conditions or warnings. Let effects scroll above the action area.</li>
+          <li>Use the action as the main heading. Lead with the changes and blockers. Group unchanged items. Keep targets, backup details, and warnings visible before approval.</li>
           <li>Reserve <kbd>y</kbd> for the explicit confirmation shown only in a ready review. <kbd>Enter</kbd> does not approve. Offer <kbd>Esc</kbd> to return without applying the action.</li>
         </ol>
         <figure class="capture">
@@ -73,7 +73,8 @@
         </figure>
       </section>
       <section id="receipt">
-        <h2>Receipt</h2>
+        <h2>Progress and results</h2>
+        <p>Keep the action name prominent while it runs. Show the current step when known. Keep progress and quit guidance below the action name.</p>
         <p>After approval, replace the review with the outcome. On success, show <strong>Finished</strong>, the action taken, and what changed. If the action fails, name the failure and explain how to correct it. Show only <kbd>Enter</kbd> <strong>Done</strong> and <kbd>F1</kbd> <strong>Help</strong> in the action strip. Done closes the result without retrying.</p>
         <figure class="capture">
           <figcaption><span><span class="eyebrow">Terminal capture</span><strong>Finished receipt after one approval</strong></span><a href="captures/receipt.html">Open receipt capture</a></figcaption>

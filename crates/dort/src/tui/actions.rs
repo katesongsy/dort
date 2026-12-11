@@ -458,12 +458,7 @@ impl Pending {
             Self::EnvironmentAbandon(p) => p.human(),
             Self::Clone(p) => p.human(),
             Self::Batch(plan) => plan.human(),
-            Self::Files(plan) => format!(
-                "Repository: {:?}\nProfiles: {:?}\nScope: every mapping selected by this request. The preview shows what runs.\n{}",
-                plan.inputs.repository,
-                plan.inputs.active_profiles,
-                plan.human()
-            ),
+            Self::Files(plan) => super::review::files_report(plan),
             Self::Init(preview) => format!(
                 "{} local repository\nPath: {:?}\nRepository ID: {}\n\nEffects:\n- {}\n\nThe change is saved only after approval.\nA failure keeps private records; open Recovery.\nExisting dotfiles stay in place.",
                 if preview.report.create {

@@ -615,12 +615,16 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         ui::review_text(&preview.text)
     };
+    let title = match &preview.pending {
+        Pending::Files(plan) => super::review::file_action(&plan.inputs.request),
+        _ => "Proposed changes",
+    };
     ui::reader::Reader::new(&app.hits)
         .with_wheel(Wheel::Preview)
         .review(
             frame,
             area,
-            None,
+            Some(title),
             &document,
             ui::reader::ReviewStage::Changes,
             &preview.reader,

@@ -8,6 +8,7 @@ use super::{
     tests::render,
     views,
 };
+use crate::tui::appearance::{BLOCKER, HEADING, INK, LABEL, SUCCESS, WARNING};
 use ratatui::{
     Terminal,
     backend::TestBackend,
@@ -44,7 +45,7 @@ pub(super) fn assert_style(buffer: &Buffer, text: &str, color: Color, emphasis: 
 fn report_title(buffer: &Buffer) -> (u16, u16) {
     for y in 0..buffer.area.height {
         if (0..buffer.area.width).any(|x| buffer[(x, y)].symbol() == "─")
-            && let Some(x) = (0..buffer.area.width).find(|&x| buffer[(x, y)].fg == Color::Cyan)
+            && let Some(x) = (0..buffer.area.width).find(|&x| buffer[(x, y)].fg == HEADING)
         {
             return (x, y);
         }
@@ -130,12 +131,11 @@ fn workbench_has_semantic_styles_and_selected_identity_at_all_supported_sizes() 
             "selected row at {w}x{h}"
         );
         assert_eq!(
-            b[status].fg,
-            Color::Yellow,
+            b[status].fg, WARNING,
             "Blocked keeps its independent attention fact"
         );
         let title = report_title(&b);
-        assert_eq!(b[title].fg, Color::Cyan);
+        assert_eq!(b[title].fg, HEADING);
         assert!(super::tests::has_action(&app, "Apply"));
         // Chrome occupies two normal rows or three compact rows, not nine.
         assert!(locate(&b, "Files / Managed").1 <= 3);
@@ -149,10 +149,10 @@ fn file_details_show_selected_blocker_before_file_types_and_old_result() {
     let (w, h) = (80, 40);
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), w, h);
     let b = buffer(&app, w, h);
-    assert_style(&b, "Status:", Color::Reset, Modifier::BOLD);
-    assert_style(&b, "Reason:", Color::Reset, Modifier::BOLD);
-    assert_style(&b, "synthetic blocker", Color::Red, Modifier::BOLD);
-    assert_style(&b, "File types", Color::Cyan, Modifier::BOLD);
+    assert_style(&b, "Status:", LABEL, Modifier::BOLD);
+    assert_style(&b, "Reason:", LABEL, Modifier::BOLD);
+    assert_style(&b, "synthetic blocker", BLOCKER, Modifier::BOLD);
+    assert_style(&b, "File types", HEADING, Modifier::BOLD);
     assert!(locate(&b, "Status:").1 < locate(&b, "synthetic blocker").1);
     assert!(locate(&b, "synthetic blocker").1 < locate(&b, "File types").1);
     assert!(locate(&b, "File types").1 < locate(&b, "Earlier operation finished").1);
@@ -196,7 +196,7 @@ fn routine_feedback_uses_default_text_above_the_keys() {
     let screen = buffer(&app, 80, 24);
     let at = locate(&screen, "Check finished.");
     assert_eq!(at.1, 22);
-    assert_eq!(screen[at].fg, ratatui::style::Color::Reset);
+    assert_eq!(screen[at].fg, INK);
 }
 
 #[test]
@@ -269,7 +269,7 @@ fn typed_overview_reader_keeps_unknown_distinct_from_zero() {
         assert!(initial.contains("Unregistered"));
         let b = buffer(&app, w, h);
         let status = locate(&b, "Unregistered");
-        assert_eq!(b[status].fg, Color::Yellow);
+        assert_eq!(b[status].fg, WARNING);
         assert!(b[status].modifier.contains(Modifier::BOLD));
         let details = inspect_all(&mut app, w, h);
         for value in [
@@ -312,15 +312,10 @@ fn typed_overview_reader_keeps_unknown_distinct_from_zero() {
     assert_style(
         &b,
         "Writing requires registration.",
-        Color::Red,
+        BLOCKER,
         Modifier::BOLD,
     );
-    assert_style(
-        &b,
-        "Attach this repository.",
-        Color::Reset,
-        Modifier::empty(),
-    );
+    assert_style(&b, "Attach this repository.", INK, Modifier::empty());
     assert!(locate(&b, "Attach this repository.").1 < locate(&b, "Selected by:").1);
     let data = app.data.as_mut().unwrap();
     data.overview.as_mut().unwrap().files = None;
@@ -402,7 +397,7 @@ fn diagnostic_cards_independently_render_registry_and_history_availability() {
                 }
                 let b = buffer(&app, w, h);
                 let focus = report_title(&b);
-                assert_eq!(b[focus].fg, Color::Cyan);
+                assert_eq!(b[focus].fg, HEADING);
             }
         }
     }
@@ -448,7 +443,7 @@ fn checked_dashboard_preserves_result_scope_union_and_limits_through_diagnostics
         let b = buffer(&app, w, h);
         locate(&b, "Standalone manifest");
         let valid = locate(&b, "Valid");
-        assert_eq!(b[valid].fg, Color::Green); // A validated manifest is a narrow success fact.
+        assert_eq!(b[valid].fg, SUCCESS);
         assert!(!b[valid].modifier.contains(Modifier::REVERSED)); // Success fact is not a focused control.
         let details = inspect_all(&mut app, w, h);
         for value in [
@@ -467,17 +462,12 @@ fn checked_dashboard_preserves_result_scope_union_and_limits_through_diagnostics
         assert!(!details.contains("unrelated-current-session"));
     }
     let b = buffer(&app, 80, 36);
-    assert_style(&b, "Outcome:", Color::Reset, Modifier::BOLD);
-    assert_style(
-        &b,
-        "Declarations are valid",
-        Color::Green,
-        Modifier::empty(),
-    );
+    assert_style(&b, "Outcome:", LABEL, Modifier::BOLD);
+    assert_style(&b, "Declarations are valid", SUCCESS, Modifier::empty());
     assert_style(
         &b,
         "tool inventory and installation",
-        Color::Yellow,
+        WARNING,
         Modifier::BOLD,
     );
     assert!(locate(&b, "Scope:").1 < locate(&b, "Manifest and profiles").1);
@@ -538,16 +528,16 @@ fn recovery_table_has_typed_columns_selection_and_integrity_styles_at_all_sizes(
                 .modifier
                 .contains(Modifier::REVERSED | Modifier::BOLD)
         );
-        assert_eq!(b[phase].fg, Color::Reset); // Neutral inverse does not recolor phase data.
+        assert_eq!(b[phase].fg, INK);
         assert!(
             b[phase]
                 .modifier
                 .contains(Modifier::REVERSED | Modifier::BOLD)
         );
         let integrity = locate(&b, "Damaged");
-        assert_eq!(b[integrity].fg, Color::Red);
+        assert_eq!(b[integrity].fg, BLOCKER);
         let focus = report_title(&b);
-        assert_eq!(b[focus].fg, Color::Cyan);
+        assert_eq!(b[focus].fg, HEADING);
         assert_eq!(app.selected, 1);
         if w >= 140 {
             locate(&b, "Operation details");
@@ -574,21 +564,21 @@ fn recovery_details_distinguish_sections_fields_and_status() {
             Phase::Completed,
             None,
             "[Finished]",
-            Color::Green,
+            SUCCESS,
             Modifier::empty(),
         ),
         (
             Phase::Running,
             None,
             "[Blocks writes]",
-            Color::Red,
+            BLOCKER,
             Modifier::BOLD,
         ),
         (
             Phase::Running,
             Some("corrupt tail"),
             "[Damaged]",
-            Color::Red,
+            BLOCKER,
             Modifier::BOLD,
         ),
     ] {
@@ -610,23 +600,23 @@ fn recovery_details_distinguish_sections_fields_and_status() {
             "What recovery keeps",
             "Operation record",
         ] {
-            assert_style(&b, section, Color::Cyan, Modifier::BOLD);
+            assert_style(&b, section, HEADING, Modifier::BOLD);
         }
         locate(&b, &format!("Repository ID: {}", "a".repeat(64)));
-        assert_style(&b, "Repository ID:", Color::Reset, Modifier::BOLD);
-        assert_style(&b, &"a".repeat(64), Color::Reset, Modifier::empty());
+        assert_style(&b, "Repository ID:", LABEL, Modifier::BOLD);
+        assert_style(&b, &"a".repeat(64), INK, Modifier::empty());
         assert_style(
             &b,
             "Rollback restores files only when they still match.",
-            Color::Yellow,
+            WARNING,
             Modifier::BOLD,
         );
         if phase == Phase::Completed {
             let task_y = locate(&b, "Rollback: Available for review").1;
             assert!(task_y < locate(&b, "Repository ID:").1);
             assert!(task_y < locate(&b, "Saved steps:").1);
-            assert_style(&b, "Rollback:", Color::Reset, Modifier::BOLD);
-            assert_style(&b, "Available for review", Color::Reset, Modifier::empty());
+            assert_style(&b, "Rollback:", LABEL, Modifier::BOLD);
+            assert_style(&b, "Available for review", INK, Modifier::empty());
         }
     }
 }
@@ -672,7 +662,7 @@ fn shared_reports_distinguish_sections_fields_and_values() {
     terminal
         .draw(|frame| {
             let mut text = ui::review_text(
-                "Repository: /fixture/repo\u{1b}\nEffects:\n- No writes.\nBLOCKED: Writer busy",
+                "Repository: /fixture/repo\u{1b}\nEffects:\n- No writes.\nWarning: Keep backup.\nBLOCKED: Writer busy\nOLD | earlier\nNEW | replacement",
             );
             text.lines
                 .extend(ui::review_text(r#"{"Details":{"Problem":"not recorded"}}"#).lines);
@@ -681,21 +671,17 @@ fn shared_reports_distinguish_sections_fields_and_values() {
             text.lines
                 .push(ui::metadata("Operation ID:", "fixture-id\nend"));
             ui::report(frame, frame.area(), "Review", text, 0, true);
+            Appearance::default().apply(frame.buffer_mut());
         })
         .unwrap();
     let b = terminal.backend().buffer();
     locate(b, "Repository: /fixture/repo\\u{1b}");
     locate(b, "Operation ID: fixture-id\\nend");
-    for section in ["Effects:", "Details"] {
-        assert_style(b, section, Color::Cyan, Modifier::BOLD);
+    for section in ["Effects:", "Details", "Roll back operation"] {
+        assert_style(b, section, HEADING, Modifier::BOLD);
     }
-    for label in [
-        "Repository:",
-        "Problem",
-        "Operation ID:",
-        "Roll back operation",
-    ] {
-        assert_style(b, label, Color::Reset, Modifier::BOLD);
+    for label in ["Repository:", "Problem", "Operation ID:"] {
+        assert_style(b, label, LABEL, Modifier::BOLD);
     }
     for value in [
         "/fixture/repo\\u{1b}",
@@ -703,9 +689,12 @@ fn shared_reports_distinguish_sections_fields_and_values() {
         "fixture-id\\nend",
         "No writes.",
     ] {
-        assert_style(b, value, Color::Reset, Modifier::empty());
+        assert_style(b, value, INK, Modifier::empty());
     }
-    assert_style(b, "BLOCKED: Writer busy", Color::Red, Modifier::BOLD);
+    assert_style(b, "Warning: Keep backup.", WARNING, Modifier::BOLD);
+    assert_style(b, "BLOCKED: Writer busy", BLOCKER, Modifier::BOLD);
+    assert_style(b, "earlier", BLOCKER, Modifier::BOLD);
+    assert_style(b, "replacement", SUCCESS, Modifier::empty());
 }
 #[test]
 fn shared_collection_keeps_row_targets_on_visible_lines() {
@@ -900,14 +889,14 @@ fn git_status_table_has_typed_columns_focus_and_selected_styles_at_all_sizes() {
                 .modifier
                 .contains(Modifier::REVERSED | Modifier::BOLD)
         );
-        assert_eq!(b[status].fg, Color::Yellow); // Renamed remains an independent attention fact.
+        assert_eq!(b[status].fg, WARNING);
         assert!(
             b[status]
                 .modifier
                 .contains(Modifier::REVERSED | Modifier::BOLD)
         );
-        assert_eq!(b[locate(&b, "unmerged")].fg, Color::Red);
-        assert_eq!(b[report_title(&b)].fg, Color::Cyan);
+        assert_eq!(b[locate(&b, "unmerged")].fg, BLOCKER);
+        assert_eq!(b[report_title(&b)].fg, HEADING);
         if w >= 140 {
             // Rail plus a useful read-only inspector must both fit.
             locate(&b, "Git details");
@@ -992,9 +981,9 @@ fn git_details_show_selected_path_and_status_before_scope_and_index_code() {
     });
     key(&mut app, KeyCode::Enter);
     let b = buffer(&app, 80, 24);
-    assert_style(&b, "Path:", Color::Reset, Modifier::BOLD);
-    assert_style(&b, "unmerged", Color::Red, Modifier::BOLD);
-    assert_style(&b, "Git scope | read-only", Color::Cyan, Modifier::BOLD);
+    assert_style(&b, "Path:", LABEL, Modifier::BOLD);
+    assert_style(&b, "unmerged", BLOCKER, Modifier::BOLD);
+    assert_style(&b, "Git scope | read-only", HEADING, Modifier::BOLD);
     assert!(locate(&b, "Path:").1 < locate(&b, "Status:").1);
     assert!(locate(&b, "Status:").1 < locate(&b, "Git-only root:").1);
     assert!(locate(&b, "Status:").1 < locate(&b, "Staged / unstaged:").1);

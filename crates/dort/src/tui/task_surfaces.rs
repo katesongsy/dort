@@ -7,12 +7,12 @@ use super::{
 };
 use dort_core::{
     adoption::{Boundary, Event},
-    planner::{Request, UnmanageMode},
+    planner::Request,
 };
 use ratatui::{
     Frame,
     layout::Rect,
-    text::{Line, Span, Text},
+    text::{Line, Text},
     widgets::Paragraph,
 };
 
@@ -27,8 +27,8 @@ impl Progress {
     pub fn from_install(event: dort_core::tools::install::Event) -> Self {
         use dort_core::tools::install::Event::*;
         let (boundary, sequence) = match event {
-            FreshValidation => ("Checking fresh install scope", 1),
-            FreshInspection => ("Checking selected package managers", 2),
+            FreshValidation => ("Checking the selected tools", 1),
+            FreshInspection => ("Checking package managers", 2),
             IntentDurable => ("Saving install record", 3),
             Installing => ("Installing package · 10-minute limit", 4),
             PostInspection => ("Checking package and command details", 5),
@@ -46,8 +46,8 @@ impl Progress {
             installation: false,
             transaction_id: event.transaction_id.clone(),
             boundary: match event.boundary {
-                Boundary::Checkpoint => "Durable checkpoint",
-                Boundary::Mutation => "Mutation boundary",
+                Boundary::Checkpoint => "Saving recovery information",
+                Boundary::Mutation => "Making changes",
             },
             sequence: event.sequence,
         }
@@ -70,24 +70,10 @@ pub struct Receipt {
     pub transaction_id: Option<String>,
     pub activity: Option<Activity>,
 }
-fn request_label(request: &Request) -> &'static str {
-    match request {
-        Request::Apply => "Apply active mappings",
-        Request::Adopt { .. } => "Adopt file",
-        Request::Unmanage {
-            mode: UnmanageMode::Keep,
-            ..
-        } => "Keep local file",
-        Request::Unmanage {
-            mode: UnmanageMode::Remove,
-            ..
-        } => "Delete managed link",
-    }
-}
 fn batch_label(action: dort_core::batch::Action) -> &'static str {
     match action {
         dort_core::batch::Action::Adopt => "Adopt selected files",
-        dort_core::batch::Action::Apply => "Apply selected mappings",
+        dort_core::batch::Action::Apply => "Apply selected file links",
         dort_core::batch::Action::Keep => "Keep selected local files",
         dort_core::batch::Action::Remove => "Delete selected managed links",
     }
@@ -100,18 +86,16 @@ impl Activity {
             Task::Secrets(super::secrets::Request::Delete(..)) => "Review secret deletion",
             Task::Secrets(_) => "Read secrets",
             Task::ReviewSecretSetup(_, setup) => setup.label(),
-            Task::ToolsInstalledPrepare(_) => "Prepare installed-package inspection (no execution)",
+            Task::ToolsInstalledPrepare(_) => "Review package inspection",
             Task::ToolsInstalledInspect(_) => "Inspect installed packages",
             Task::Environment { resume: true } => "Review environment resume",
             Task::Environment { resume: false } => "Review environment plan",
             Task::EnvironmentCheck { .. } => "Review environment check",
-            Task::ToolsStandaloneCheckPrepare(_) => "Prepare standalone checks (no execution)",
-            Task::ToolsCheckPrepare(_) => "Prepare declared-tool checks (no execution)",
+            Task::ToolsStandaloneCheckPrepare(_) => "Review standalone checks",
+            Task::ToolsCheckPrepare(_) => "Review declared tool checks",
             Task::ToolsCheck(_) => "Check declared tools",
-            Task::ToolsInstallMissingPrepare(_) => {
-                "Review missing-tool installations (no execution)"
-            }
-            Task::ToolsInstallMissing(_) => "Install reviewed missing tools serially · quit waits",
+            Task::ToolsInstallMissingPrepare(_) => "Review missing tools",
+            Task::ToolsInstallMissing(_) => "Install missing tools",
             Task::DiscoverContent(_)
             | Task::DiscoveryTree(_)
             | Task::GitPreview(_)
@@ -137,9 +121,9 @@ impl Activity {
             Task::ReviewConversionRecovery => "Review conversion recovery",
             Task::IgnoredPaths => "Manage ignored paths",
             Task::Ignore(..) => "Preview discovery preferences",
-            Task::Refresh => "Refresh data",
-            Task::History => "Inspect Recovery",
-            Task::Diagnostics => "Read Diagnostics",
+            Task::Refresh => "Refresh repository",
+            Task::History => "Load recovery history",
+            Task::Diagnostics => "Check Dort setup",
             Task::HostValues => "Read host values",
             Task::Discover => "Discover files",
             Task::Check { .. } => "Check manifest",
@@ -155,11 +139,11 @@ impl Activity {
             Task::EnvironmentRecord => "Read environment run",
             Task::Clone { .. } => "Preview clone and registration",
             Task::Init { .. } => "Preview create/attach",
-            Task::Files(request) => request_label(request),
+            Task::Files(_) => "Prepare file review",
             Task::Batch(request) => batch_label(request.action()),
             Task::Rollback(..) => "Preview guarded rollback",
             Task::Bootstrap(..) => "Preview repository setup recovery",
-            Task::Git(_) => "Read Git",
+            Task::Git(_) => "Check Git status",
             Task::Versions(_) => "Read pinned versions",
             Task::ReviewCleanup(_) => "Review old versions to remove",
             Task::ReviewRestoreVersion(..) => "Review pinned version restore",
@@ -241,7 +225,10 @@ impl Activity {
                         .join(", "),
                 ));
                 scope.push(("Reviewed tools", approval.tools().join(", ")));
-                scope.push(("Effects", "Serial native package changes; stops on failure, possible partial effects, no rollback".into()));
+                scope.push((
+                    "Install order",
+                    "One tool at a time. If one fails, some changes may remain.".into(),
+                ));
             }
             Task::ToolsInstallMissingPrepare(checked) => scope.push((
                 "Manifest",
@@ -289,7 +276,7 @@ impl Activity {
             // Only public scope metadata; never inspect Read, disclosure state or Diff.patch.
             Task::Git(_) => {
                 scope.push((
-                    "Git root",
+                    "Git repository",
                     app.git_view
                         .root
                         .as_ref()
@@ -300,7 +287,7 @@ impl Activity {
             Task::Versions(root)
             | Task::ReviewRestoreVersion(root, _)
             | Task::ReviewCleanup(root) => {
-                scope.push(("Git root", root.display().to_string()));
+                scope.push(("Git repository", root.display().to_string()));
             }
             Task::History | Task::Diagnostics => {
                 scope.push(("Scope", "All local repositories".into()))
@@ -389,11 +376,15 @@ impl Activity {
             ),
             Pending::Configuration(change) => (change.label(), vec![]),
             Pending::ToolDeclaration(p) => (
-                "Tool declaration · manifest only",
+                match p.change {
+                    Some(dort_core::tools::declaration::Change::Remove) => {
+                        "Remove tool declaration"
+                    }
+                    _ => "Save tool declaration",
+                },
                 vec![
                     ("Repository", p.repository.display().to_string()),
-                    ("Tool ID", p.tool.id.clone()),
-                    ("No-op", p.no_op.to_string()),
+                    ("Tool", p.tool.id.clone()),
                 ],
             ),
             Pending::FullCheck(_) => ("Check files and tools", vec![]),
@@ -405,7 +396,7 @@ impl Activity {
                 "Clone and register",
                 vec![("New folder", p.destination().display().to_string())],
             ),
-            Pending::Environment(_) => ("Environment", vec![]),
+            Pending::Environment(_) => ("Run environment setup", vec![]),
             Pending::Profile(_) => ("Save profile choice", vec![]),
             Pending::LocalInput(p) => (
                 pending.confirmation_label(),
@@ -461,7 +452,7 @@ impl Activity {
                 vec![("Scope", "Local HOME discovery only".into())],
             ),
             Pending::Files(plan) => (
-                request_label(&plan.inputs.request),
+                super::review::file_action(&plan.inputs.request),
                 vec![
                     ("Repository", plan.inputs.repository.display().to_string()),
                     (
@@ -552,7 +543,6 @@ impl Activity {
 }
 fn scope(lines: &mut Vec<Line<'static>>, activity: Option<&Activity>) {
     if let Some(activity) = activity {
-        lines.push(ui::metadata("Operation", activity.operation));
         for (label, value) in &activity.scope {
             lines.push(ui::metadata(label, value));
         }
@@ -567,24 +557,27 @@ fn panel(
     danger: bool,
     lines: Vec<Line<'static>>,
 ) {
-    let block = ui::pane(title, true);
+    let block = ui::pane(title, false);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    frame.render_widget(
-        Paragraph::new(ui::chrome_clip(banner, inner.width)).style(if danger {
-            ui::danger()
-        } else {
-            ui::heading()
-        }),
-        Rect::new(inner.x, inner.y, inner.width, 1.min(inner.height)),
-    );
+    let banner_height = u16::from(!banner.is_empty()).min(inner.height);
+    if banner_height != 0 {
+        frame.render_widget(
+            Paragraph::new(ui::chrome_clip(banner, inner.width)).style(if danger {
+                ui::danger()
+            } else {
+                ui::muted()
+            }),
+            Rect::new(inner.x, inner.y, inner.width, banner_height),
+        );
+    }
     ui::text_view(
         frame,
         Rect::new(
             inner.x,
-            inner.y.saturating_add(1),
+            inner.y + banner_height,
             inner.width,
-            inner.height.saturating_sub(1),
+            inner.height - banner_height,
         ),
         Text::from(lines),
         app.details_scroll,
@@ -621,14 +614,18 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 area,
                 app,
                 "Changes blocked",
-                "An earlier operation needs attention",
+                "An earlier change needs attention",
                 true,
                 lines,
             );
             ui::done(&app.hits);
             return;
         }
-        let mut lines = vec![Line::from(Span::styled("Cause", ui::heading()))];
+        let activity = app
+            .failure
+            .as_ref()
+            .and_then(|failure| failure.activity.as_ref());
+        let mut lines = vec![ui::reader::section("What happened")];
         let cause = app
             .failure
             .as_ref()
@@ -640,14 +637,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 .map(|l| Line::raw(l.to_owned())),
         );
         lines.push(Line::raw(""));
-        lines.push(Line::from(Span::styled(
-            "Retained task scope",
-            ui::heading(),
-        )));
-        scope(
-            &mut lines,
-            app.failure.as_ref().and_then(|f| f.activity.as_ref()),
-        );
+        scope(&mut lines, activity);
         lines.push(Line::raw(if app.failed_write {
             "Open Recovery before trying another write."
         } else {
@@ -657,11 +647,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             frame,
             area,
             app,
-            if app.failed_write {
-                "Write failed"
-            } else {
-                "Not completed"
-            },
+            activity.map_or("Could not finish", |activity| activity.operation),
             if app.failed_write {
                 "Some changes may have been made"
             } else {
@@ -674,7 +660,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     } else if app.result.visible
         && let Some(receipt) = &app.result.receipt
     {
-        let mut lines = vec![Line::raw(format!("{} completed.", receipt.operation))];
+        let mut lines = Vec::new();
         if let Some(id) = &receipt.transaction_id {
             lines.push(ui::metadata("Operation ID", id));
         } else {
@@ -682,14 +668,17 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         }
         scope(&mut lines, receipt.activity.as_ref());
         if app.is_busy() {
-            lines.push(Line::raw("Refreshing read-only data. Result kept."));
+            lines.push(Line::raw("Refreshing the repository view."));
         }
         panel(
             frame,
             area,
             app,
-            "Operation result",
-            "Completed",
+            receipt
+                .activity
+                .as_ref()
+                .map_or(receipt.operation, |activity| activity.operation),
+            "Finished",
             false,
             lines,
         );
@@ -706,7 +695,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             if is_record {
                 "Environment run"
             } else {
-                "Operation result"
+                "Results"
             },
             &app.status,
             false,
@@ -738,29 +727,20 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         let mut lines = vec![];
         let progress = app.activity.as_ref().and_then(|a| a.progress.as_ref());
         if let Some(progress) = progress.filter(|p| p.installation) {
-            lines.push(ui::metadata("Installation phase", progress.boundary));
+            lines.push(ui::metadata("Step", progress.boundary));
         }
         scope(&mut lines, app.activity.as_ref());
-        if let Some(progress) = progress {
-            if !progress.installation {
-                lines.push(ui::metadata("Operation ID", &progress.transaction_id));
-                lines.push(ui::metadata("Step", progress.boundary));
-                lines.push(ui::metadata("Step number", &progress.sequence.to_string()));
-            }
-        } else {
-            lines.push(Line::raw("Waiting for progress."));
+        if let Some(progress) = progress.filter(|p| !p.installation) {
+            lines.push(ui::metadata("Operation ID", &progress.transaction_id));
+            lines.push(ui::metadata("Step", progress.boundary));
+            lines.push(ui::metadata("Step number", &progress.sequence.to_string()));
         }
-        lines.push(Line::raw(
-            "This task keeps its scope while you navigate. Results update when it finishes.",
-        ));
         let title = format!(
             "{} {}",
             app.motion.symbol(app.appearance.ascii()),
-            if app.is_writing() {
-                "Approved work"
-            } else {
-                "Reading"
-            }
+            app.activity
+                .as_ref()
+                .map_or("Getting ready", |activity| activity.operation),
         );
         panel(
             frame,
@@ -768,15 +748,13 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             app,
             &title,
             if app.exit_requested() {
-                "Exit requested; waiting for the worker"
-            } else if app.is_writing() {
-                "Approved work. Quit waits for it to finish."
+                "Dort will quit when this finishes."
             } else if app.activity.as_ref().is_some_and(|a| a.provider_inspection) {
-                "Approved package-manager query. It can read configuration and change caches."
+                "This package-manager check can change caches."
             } else {
-                "Read-only task in progress"
+                ""
             },
-            app.is_writing(),
+            false,
             lines,
         );
         app.presented(

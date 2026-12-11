@@ -43,10 +43,10 @@ fn structured_review_keeps_scope_and_shows_the_full_effects_report() {
         serde_json::to_value(plan).unwrap()
     };
     let original = snapshot(&app);
-    let screen = crate::tui::tests::render(&app, 80, 24);
+    let screen = crate::tui::tests::render(&app, 48, 14);
     assert!(screen.starts_with("Dort / Review changes"), "{screen}");
     assert!(
-        screen.contains("Warning:") && !screen.contains("y Confirm"),
+        screen.contains("Files to change: 2") && !screen.contains("y Confirm"),
         "{screen}"
     );
     assert_eq!(snapshot(&app), original);
@@ -55,7 +55,7 @@ fn structured_review_keeps_scope_and_shows_the_full_effects_report() {
     key(&mut app, KeyCode::End);
     let tail = crate::tui::tests::render(&app, 140, 40);
     assert!(
-        tail.contains("second") && tail.contains("permissions:"),
+        tail.contains("second") && tail.contains("Permissions: 0700"),
         "{tail}"
     );
     assert!(tail.contains("y Confirm"), "{tail}");
@@ -152,7 +152,7 @@ fn confirmation_snapshots_and_resize_guard() {
     app.complete(Ok(fixture.prepare(Request::Apply)));
     let screen = crate::tui::tests::render(&app, 48, 14);
     assert!(
-        screen.contains("Warning:") && !screen.contains("y Confirm"),
+        screen.contains("Apply file links") && !screen.contains("y Confirm"),
         "{screen}"
     );
     assert!(
@@ -183,7 +183,7 @@ fn mouse_confirmation_binds_displayed_exact_id_without_typing() {
     })));
     let screen = crate::tui::tests::render(&app, 48, 14);
     assert!(
-        screen.contains("Warning:") && !screen.contains("Type exact"),
+        screen.contains("Remove managed link") && !screen.contains("y Confirm"),
         "{screen}"
     );
     let press = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE), 48, 14);
@@ -265,7 +265,7 @@ fn short_full_review_is_ready_without_scrolling_only_at_its_rendered_size() {
     let press = |app: &mut App, code, w, h| app.key(KeyEvent::new(code, KeyModifiers::NONE), w, h);
     assert!(press(&mut app, KeyCode::F(3), 48, 14).is_none());
     let screen = crate::tui::tests::render(&app, 140, 40);
-    assert!(screen.contains("Link { target:") && screen.contains("y Confirm"));
+    assert!(screen.contains("Link:") && screen.contains("y Confirm"));
     assert!(press(&mut app, KeyCode::Char('y'), 48, 14).is_none());
     assert!(press(&mut app, KeyCode::Char('y'), 140, 40).is_none());
     let screen = crate::tui::tests::render(&app, 140, 40);

@@ -18,13 +18,13 @@ pub(super) enum TextRole {
 impl TextRole {
     pub(super) fn style(self) -> Style {
         let (color, emphasis) = match self {
-            Self::Heading => (Some(Color::Cyan), Modifier::BOLD),
-            Self::Label => (None, Modifier::BOLD),
+            Self::Heading => (Some(HEADING), Modifier::BOLD),
+            Self::Label => (Some(LABEL), Modifier::BOLD),
             Self::Value => (None, Modifier::empty()),
-            Self::Note => (Some(Color::DarkGray), Modifier::empty()),
-            Self::Success => (Some(Color::Green), Modifier::empty()),
-            Self::Warning => (Some(Color::Yellow), Modifier::BOLD),
-            Self::Blocker => (Some(Color::Red), Modifier::BOLD),
+            Self::Note => (Some(QUIET), Modifier::empty()),
+            Self::Success => (Some(SUCCESS), Modifier::empty()),
+            Self::Warning => (Some(WARNING), Modifier::BOLD),
+            Self::Blocker => (Some(BLOCKER), Modifier::BOLD),
         };
         let style = Style::default().add_modifier(emphasis);
         match color {
@@ -33,6 +33,19 @@ impl TextRole {
         }
     }
 }
+
+pub(super) const CANVAS: Color = Color::Rgb(0x13, 0x1c, 0x23);
+pub(super) const INK: Color = Color::Rgb(0xbe, 0xd1, 0xdf);
+pub(super) const SLATE: Color = Color::Rgb(0x16, 0x24, 0x2e);
+pub(super) const TEAL: Color = Color::Rgb(0x77, 0xe2, 0xcd);
+pub(super) const QUIET: Color = Color::Rgb(0x9d, 0xaf, 0xbd);
+pub(super) const SELECTION: Color = Color::Rgb(0x17, 0x36, 0x3c);
+pub(super) const PRIMARY_INK: Color = Color::Rgb(0x0c, 0x22, 0x25);
+pub(super) const HEADING: Color = Color::Rgb(0x82, 0xdb, 0xea);
+pub(super) const LABEL: Color = Color::Rgb(0xbb, 0xab, 0xea);
+pub(super) const SUCCESS: Color = Color::Rgb(0x9b, 0xda, 0xa8);
+pub(super) const WARNING: Color = Color::Rgb(0xf1, 0xca, 0x81);
+pub(super) const BLOCKER: Color = Color::Rgb(0xff, 0xa7, 0xa6);
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 enum ColorDepth {
@@ -46,7 +59,15 @@ impl ColorDepth {
     fn map(self, color: Color) -> Color {
         match (self, color) {
             (Self::Indexed, Color::Rgb(r, g, b)) => indexed([r, g, b]),
-            (Self::Basic, Color::Rgb(..)) => Color::Reset,
+            (Self::Basic, Color::Rgb(..)) => match color {
+                CANVAS | SLATE | SELECTION | PRIMARY_INK => Color::Black,
+                HEADING | TEAL => Color::LightCyan,
+                LABEL => Color::LightMagenta,
+                SUCCESS => Color::LightGreen,
+                WARNING => Color::LightYellow,
+                BLOCKER => Color::LightRed,
+                _ => Color::Cyan,
+            },
             _ => color,
         }
     }
@@ -129,6 +150,8 @@ impl Appearance {
     pub(super) fn apply(self, buffer: &mut Buffer) {
         let heading = TextRole::Heading.style();
         let success = TextRole::Success.style();
+        let default_ink = self.color_depth.map(INK);
+        let default_fill = self.color_depth.map(CANVAS);
         for cell in &mut buffer.content {
             let symbol = cell.symbol();
             if symbol
@@ -140,7 +163,6 @@ impl Appearance {
                 cell.set_symbol(super::components::glyphs::ascii(symbol).unwrap_or("?"));
             }
             if self.monochrome {
-                // ANSI cyan + bold is reserved for headings and focus accents.
                 if Some(cell.fg) == heading.fg && cell.modifier.contains(heading.add_modifier) {
                     cell.modifier.insert(Modifier::UNDERLINED);
                 } else if Some(cell.fg) == success.fg {
@@ -149,9 +171,15 @@ impl Appearance {
                 cell.fg = Color::Reset;
                 cell.bg = Color::Reset;
                 cell.modifier.remove(Modifier::DIM);
-            } else if self.color_depth != ColorDepth::Direct {
-                cell.fg = self.color_depth.map(cell.fg);
-                cell.bg = self.color_depth.map(cell.bg);
+            } else {
+                cell.fg = match cell.fg {
+                    Color::Reset => default_ink,
+                    color => self.color_depth.map(color),
+                };
+                cell.bg = match cell.bg {
+                    Color::Reset => default_fill,
+                    color => self.color_depth.map(color),
+                };
             }
         }
     }
@@ -236,7 +264,7 @@ mod tests {
         ];
         for (cell, symbol) in buffer.content.iter_mut().zip(symbols) {
             cell.set_symbol(symbol);
-            cell.fg = Color::Cyan;
+            cell.fg = HEADING;
             cell.bg = Color::Black;
             cell.modifier =
                 Modifier::REVERSED | Modifier::BOLD | Modifier::UNDERLINED | Modifier::DIM;

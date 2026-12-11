@@ -909,6 +909,43 @@ fn choose_action(app: &mut App, query: &str) {
 }
 
 #[test]
+fn apply_review_leads_with_counts_and_keeps_blockers_and_link_details_visible() {
+    let fixture = Fixture::new(true);
+    std::os::unix::fs::symlink(
+        fixture.root.join("source"),
+        fixture.host.home.join(".editor"),
+    )
+    .unwrap();
+    fs::write(fixture.root.join("second"), "other ordinary settings\n").unwrap();
+    let mut manifest = fs::read_to_string(fixture.root.join("dort.toml")).unwrap();
+    manifest.push_str("[[files]]\nid='second'\nsource='second'\ntarget='~/.second'\nmode='link'\n");
+    manifest
+        .push_str("[[files]]\nid='missing'\nsource='missing'\ntarget='~/.missing'\nmode='link'\n");
+    fs::write(fixture.root.join("dort.toml"), manifest).unwrap();
+    let mut app = onboarding_app(&fixture, false);
+    app.complete(Ok(fixture.prepare(Request::Apply)));
+    let screen = super::tests::render(&app, 120, 30);
+    for label in [
+        "Apply file links",
+        "Files to change: 1",
+        "Already up to date: 1",
+        "Blocked files: 1",
+        "Needs attention:",
+        "Blocker:",
+        "Link:",
+        "Points to:",
+    ] {
+        assert!(screen.contains(label), "{label}\n{screen}");
+    }
+    assert!(screen.find("Blocker:").unwrap() < screen.find("Link:").unwrap());
+    for label in ["editor:", "NoOp", "schema 1", "y Confirm changes"] {
+        assert!(!screen.contains(label), "{label}\n{screen}");
+    }
+    assert!(key(&mut app, KeyCode::Char('y')).is_none());
+    assert!(!fixture.host.home.join(".second").exists());
+}
+
+#[test]
 fn file_search_is_text_only_and_never_narrows_approved_apply() {
     let fixture = Fixture::new(true);
     fs::write(fixture.root.join("second"), "other ordinary settings\n").unwrap();
@@ -926,7 +963,7 @@ fn file_search_is_text_only_and_never_narrows_approved_apply() {
     let task = key(&mut app, KeyCode::Char('a')).unwrap();
     run_task(&mut app, &fixture, task);
     let preview = app.preview.as_ref().unwrap();
-    assert!(preview.text.contains("The preview shows what runs"));
+    assert!(preview.text.contains("Files to change: 2"));
     let super::actions::Pending::Files(plan) = &preview.pending else {
         panic!("plan")
     };

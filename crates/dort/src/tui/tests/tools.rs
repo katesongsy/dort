@@ -91,7 +91,7 @@ fn bad_package_manager_path_stays_in_settings_without_write_warning() {
         screen.contains("Enter the full path to an executable") && screen.contains("Invalid input"),
         "{screen}"
     );
-    assert!(!screen.contains("Write failed") && !app.write_warning);
+    assert!(!screen.contains("Some changes may have been made") && !app.write_warning);
     assert_eq!(fs::read(config).unwrap(), before);
     assert!(f.calls().is_empty());
 }

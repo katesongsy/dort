@@ -34,7 +34,7 @@ impl App {
     }
     pub(super) fn navigation_block(&self) -> Option<&'static str> {
         if self.is_busy() {
-            Some("Navigation paused while work completes; q/Ctrl-C waits for the owned worker.")
+            Some("Wait for this action to finish. Quit takes effect afterward.")
         } else if self.error.is_some() || self.result.visible && self.preview.is_none() {
             Some("Choose Done before navigating.")
         } else if self.dialog_title().is_some() {
@@ -45,10 +45,10 @@ impl App {
     }
     pub(super) fn page_title(&self) -> Option<&'static str> {
         if self.error.is_some() {
-            return Some("Operation problem");
+            return Some("Could not finish");
         }
-        if self.is_busy() {
-            return Some("Activity / Work in progress");
+        if self.is_busy() && !self.result.visible {
+            return Some("In progress");
         }
         if self.environment_review_open() {
             return Some(if self.tab == Tab::Overview {
@@ -64,7 +64,7 @@ impl App {
             return Some(if self.environment_record_open() {
                 "Environment run"
             } else {
-                "Operation result"
+                "Results"
             });
         }
         if let Some(editor) = self.batch_editor.as_ref().filter(|e| e.open) {

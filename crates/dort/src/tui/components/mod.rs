@@ -88,10 +88,10 @@ pub fn muted() -> Style {
     TextRole::Value.style()
 }
 pub fn selected() -> Style {
-    TextRole::Label.style().add_modifier(Modifier::REVERSED)
+    heading().add_modifier(Modifier::REVERSED)
 }
 pub fn heading() -> Style {
-    TextRole::Label.style()
+    Style::default().add_modifier(Modifier::BOLD)
 }
 pub fn warning() -> Style {
     TextRole::Warning.style()
