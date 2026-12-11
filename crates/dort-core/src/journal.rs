@@ -682,8 +682,14 @@ pub fn diagnose(host: &HostContext) -> Result<Vec<Diagnosis>> {
 }
 
 pub(crate) fn ensure_writable(host: &HostContext) -> Result<()> {
+    writable_history(host).map(drop)
+}
+
+pub(crate) fn writable_history(host: &HostContext) -> Result<Vec<Diagnosis>> {
     crate::generated::ensure_writable(host)?;
-    if let Some(transaction) = diagnose(host)?.into_iter().find(Diagnosis::blocks_writes) {
+    let mut history = diagnose(host)?;
+    if let Some(index) = history.iter().position(Diagnosis::blocks_writes) {
+        let transaction = history.swap_remove(index);
         let repository_root = crate::local::LocalConfig::load(host)
             .ok()
             .and_then(|config| {
@@ -697,7 +703,7 @@ pub(crate) fn ensure_writable(host: &HostContext) -> Result<()> {
             repository_root,
         })));
     }
-    Ok(())
+    Ok(history)
 }
 
 pub(crate) fn registered_root(host: &HostContext, id: &str, root: &Path) -> Result<()> {

@@ -4,7 +4,9 @@ use crate::{
     context::HostContext,
     model::{FileMode, ManagedFile},
     observation::{self, Entry, Kind},
+    pins::Inventory,
     profiles::selected,
+    secrets::protection::ProtectedPaths,
 };
 use serde::Serialize;
 use std::{
@@ -115,21 +117,15 @@ fn observe_inner(
     } else {
         manifest.validate_selection(host, &active, Some(repository))?;
     }
-    let protected = crate::secrets::protection::ProtectedPaths::load(host, Some(repository))?;
+    let protected = ProtectedPaths::load(host, Some(repository))?;
     if let Request::Adopt { mapping } = &request {
-        let path = host.target_path(&mapping.target, Some(repository))?;
-        if protected.path(&path) || protected.entry(&observation::inspect(&path, false)?) {
-            return Err(Error::Invalid(
-                "This path is protected. Use dort secrets to manage secret files.".into(),
-            ));
-        }
+        guard_adoption_target(host, repository, mapping, &protected)?;
         validate_adoption(&manifest, mapping, host, &active, repository)?;
     }
-    crate::pin_journal::guard_pending(host)?;
-    let inventory = crate::pins::Inventory::load(host)?;
     let local = crate::local::LocalConfig::load(host)?;
     let repository_id = local.repository_id(repository);
-    let group = inventory.group(repository_id);
+    let observer = FileObserver::load(host, repository, &protected, repository_id)?;
+    let group = observer.inventory.group(repository_id);
     let mappings: Vec<_> = match &request {
         Request::Adopt { mapping } => vec![mapping.clone()],
         Request::Apply => manifest
@@ -152,92 +148,11 @@ fn observe_inner(
     {
         return Err(Error::Invalid(format!("{id}: no active file mapping")));
     }
-    let mut files = vec![];
-    for mapping in mappings {
-        let target_path = host.target_path(&mapping.target, Some(repository))?;
-        let mut blockers = vec![];
-        let pin = group.and_then(|g| g.pins.get(&mapping.id));
-        if let (Some(group), Some(pin)) = (group, pin) {
-            let source_path = group.retained(host, repository_id.unwrap(), pin)?;
-            let mut source = None;
-            let mut destination = None;
-            let result: Result<()> = (|| {
-                if !matches!(request, Request::Apply) {
-                    return Err(Error::Invalid(
-                        "Pinned links cannot be adopted or unmanaged. Use Files to review the pin."
-                            .into(),
-                    ));
-                }
-                if !pin.matches(host, repository, &mapping) {
-                    return Err(Error::Invalid(
-                        "Pin no longer matches its file mapping.".into(),
-                    ));
-                }
-                source = Some(crate::pins::retained_entry(&source_path, &pin.blob)?);
-                observation::checked_parent(&target_path)?;
-                let entry = observation::inspect(&target_path, false)?;
-                if !crate::pins::owned_link(&entry, &source_path) {
-                    return Err(Error::Invalid(
-                        "Pinned Home link needs repair. Use Files to repair it.".into(),
-                    ));
-                }
-                destination = Some(entry);
-                Ok(())
-            })();
-            files.push(FileSnapshot {
-                mapping,
-                target_path,
-                source_path: Some(source_path),
-                source,
-                destination,
-                pinned: Some(group.active.clone()),
-                blockers: result
-                    .err()
-                    .map(|error| error.to_string())
-                    .into_iter()
-                    .collect(),
-            });
-            continue;
-        }
-        if let Err(error) = inventory.guard_target(&target_path) {
-            blockers.push(error.to_string());
-        }
-        let source_path = mapping
-            .source_for(host.platform)
-            .map(|p| repository.join(p));
-        if !environment && !mapping.requires.is_empty() {
-            blockers.push(format!(
-                "Requires {}. Choose Review environment in Files, or run dort environment plan.",
-                mapping.requires.join(", ")
-            ));
-        }
-        let hash = blockers.is_empty();
-        let mut capture = |path: &Path| match (|| {
-            if protected.path(path) || protected.entry(&observation::inspect(path, false)?) {
-                return Err(Error::Invalid(
-                    "Path overlaps a protected secret file.".into(),
-                ));
-            }
-            observation::inspect_link_file(path, hash)
-        })() {
-            Ok(entry) => Some(entry),
-            Err(error) => {
-                blockers.push(error.to_string());
-                None
-            }
-        };
-        let source = source_path.as_deref().and_then(&mut capture);
-        let destination = capture(&target_path);
-        files.push(FileSnapshot {
-            mapping,
-            source_path,
-            target_path,
-            pinned: None,
-            source,
-            destination,
-            blockers,
-        });
-    }
+    let apply = matches!(request, Request::Apply);
+    let mut files = mappings
+        .into_iter()
+        .map(|mapping| observer.observe(mapping, apply, environment))
+        .collect::<Result<Vec<_>>>()?;
     let mut inactive_links = vec![];
     if matches!(request, Request::Apply) && only_file.is_none() {
         for mapping in manifest
@@ -289,6 +204,144 @@ fn observe_inner(
         request,
         files,
     })
+}
+
+pub(crate) fn guard_adoption_target(
+    host: &HostContext,
+    repository: &Path,
+    mapping: &ManagedFile,
+    protected: &ProtectedPaths,
+) -> Result<()> {
+    let path = host.target_path(&mapping.target, Some(repository))?;
+    if protected.path(&path) || protected.entry(&observation::inspect(&path, false)?) {
+        return Err(Error::Invalid(
+            "This path is protected. Use dort secrets to manage secret files.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) struct FileObserver<'a> {
+    host: &'a HostContext,
+    repository: &'a Path,
+    protected: &'a ProtectedPaths,
+    repository_id: Option<&'a str>,
+    inventory: Inventory,
+}
+
+impl<'a> FileObserver<'a> {
+    pub(crate) fn load(
+        host: &'a HostContext,
+        repository: &'a Path,
+        protected: &'a ProtectedPaths,
+        repository_id: Option<&'a str>,
+    ) -> Result<Self> {
+        crate::pin_journal::guard_pending(host)?;
+        Ok(Self {
+            host,
+            repository,
+            protected,
+            repository_id,
+            inventory: Inventory::load(host)?,
+        })
+    }
+
+    pub(crate) fn observe(
+        &self,
+        mapping: ManagedFile,
+        apply: bool,
+        environment: bool,
+    ) -> Result<FileSnapshot> {
+        let target_path = self
+            .host
+            .target_path(&mapping.target, Some(self.repository))?;
+        let mut blockers = vec![];
+        let group = self.inventory.group(self.repository_id);
+        let pin = group.and_then(|g| g.pins.get(&mapping.id));
+        if let (Some(group), Some(pin)) = (group, pin) {
+            let source_path = group.retained(self.host, self.repository_id.unwrap(), pin)?;
+            let mut source = None;
+            let mut destination = None;
+            let result: Result<()> = (|| {
+                if !apply {
+                    return Err(Error::Invalid(
+                        "Pinned links cannot be adopted or unmanaged. Use Files to review the pin."
+                            .into(),
+                    ));
+                }
+                if !pin.matches(self.host, self.repository, &mapping) {
+                    return Err(Error::Invalid(
+                        "Pin no longer matches its file mapping.".into(),
+                    ));
+                }
+                source = Some(crate::pins::retained_entry(&source_path, &pin.blob)?);
+                observation::checked_parent(&target_path)?;
+                let entry = observation::inspect(&target_path, false)?;
+                if !crate::pins::owned_link(&entry, &source_path) {
+                    return Err(Error::Invalid(
+                        "Pinned Home link needs repair. Use Files to repair it.".into(),
+                    ));
+                }
+                destination = Some(entry);
+                Ok(())
+            })();
+            return Ok(FileSnapshot {
+                mapping,
+                target_path,
+                source_path: Some(source_path),
+                source,
+                destination,
+                pinned: Some(group.active.clone()),
+                blockers: result
+                    .err()
+                    .map(|error| error.to_string())
+                    .into_iter()
+                    .collect(),
+            });
+        }
+        if let Err(error) = self.inventory.guard_target(&target_path) {
+            blockers.push(error.to_string());
+        }
+        let source_path = mapping
+            .source_for(self.host.platform)
+            .map(|p| self.repository.join(p));
+        if !environment && !mapping.requires.is_empty() {
+            blockers.push(format!(
+                "Requires {}. Choose Review environment in Files, or run dort environment plan.",
+                mapping.requires.join(", ")
+            ));
+        }
+        let hash = blockers.is_empty();
+        let mut capture = |path: &Path| match (|| {
+            let blocked = || Error::Invalid("Path overlaps a protected secret file.".into());
+            if self.protected.path(path) {
+                return Err(blocked());
+            }
+            observation::inspect_link_file_checked(path, hash, |entry| {
+                if self.protected.entry(entry) {
+                    return Err(blocked());
+                }
+                Ok(())
+            })
+        })() {
+            Ok(entry) => Some(entry),
+            Err(error) => {
+                blockers.push(error.to_string());
+                None
+            }
+        };
+        let source = source_path.as_deref().and_then(&mut capture);
+        let destination = capture(&target_path);
+        Ok(FileSnapshot {
+            mapping,
+            source_path,
+            target_path,
+            pinned: None,
+            source,
+            destination,
+            blockers,
+        })
+    }
 }
 
 fn validate_adoption(

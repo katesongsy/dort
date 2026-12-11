@@ -6,7 +6,10 @@ use crate::{
     secrets::protection::ProtectedPaths,
 };
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 const MAX_DEPTH: usize = 8;
 const MAX_ENTRIES: usize = 100_000;
@@ -195,7 +198,9 @@ pub fn discover(host: &HostContext, repository: Option<&Path>) -> Result<Discove
         warnings: vec![],
         sensitivity_notice: "Metadata-only exclusions are a heuristic, not a guarantee that files contain no secrets. Adoption requires a separate content review.",
     };
-    if let Some(directory) = DiscoveryDirectory::open(&host.home, None)? {
+    if let Some(directory) = DiscoveryDirectory::open(&host.home, None)?
+        && !observation::sensitive_path(&host.home)
+    {
         Walker {
             host,
             repository,
@@ -221,52 +226,62 @@ fn excluded(path: &Path, home: &Path) -> bool {
             .strip_prefix(home)
             .unwrap_or(path)
             .components()
-            .any(|part| {
-                let name = part.as_os_str().to_string_lossy().to_ascii_lowercase();
-                [
-                    ".cache",
-                    "cache",
-                    "caches",
-                    ".local",
-                    ".git",
-                    ".cargo",
-                    ".rustup",
-                    ".npm",
-                    "node_modules",
-                    "target",
-                    "dist",
-                    "build",
-                    "logs",
-                    "history",
-                    ".zsh_history",
-                    ".bash_history",
-                    ".docker",
-                    "google",
-                    "chromium",
-                    "chrome",
-                    "firefox",
-                    "bravesoftware",
-                    "microsoft-edge",
-                    "opera",
-                    "vivaldi",
-                    "librewolf",
-                    "safari",
-                    ".mozilla",
-                    ".vscode",
-                    "browser",
-                    "browsers",
-                    "keyring",
-                    "keyrings",
-                    ".ds_store",
-                    "generated",
-                    "__pycache__",
-                    ".venv",
-                    "venv",
-                    "tmp",
-                    "temp",
-                ]
-                .contains(&name.as_str())
-            })
+            .any(|part| excluded_name(part.as_os_str()))
+}
+
+fn excluded_name(name: &OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    let lower;
+    let name = if name.iter().any(u8::is_ascii_uppercase) {
+        lower = name.to_ascii_lowercase();
+        lower.as_slice()
+    } else {
+        name
+    };
+    [
+        ".cache",
+        "cache",
+        "caches",
+        ".local",
+        ".git",
+        ".cargo",
+        ".rustup",
+        ".npm",
+        "node_modules",
+        "target",
+        "dist",
+        "build",
+        "logs",
+        "history",
+        ".zsh_history",
+        ".bash_history",
+        ".docker",
+        "google",
+        "chromium",
+        "chrome",
+        "firefox",
+        "bravesoftware",
+        "microsoft-edge",
+        "opera",
+        "vivaldi",
+        "librewolf",
+        "safari",
+        ".mozilla",
+        ".vscode",
+        "browser",
+        "browsers",
+        "keyring",
+        "keyrings",
+        ".ds_store",
+        "generated",
+        "__pycache__",
+        ".venv",
+        "venv",
+        "tmp",
+        "temp",
+    ]
+    .iter()
+    .any(|excluded| excluded.as_bytes() == name)
 }
 
 struct Walker<'a> {
@@ -303,11 +318,13 @@ impl Walker<'_> {
             if depth == 0 && !name.as_encoded_bytes().starts_with(b".") {
                 continue;
             }
+            if excluded_name(&name) || observation::sensitive_name(&name) {
+                continue;
+            }
             let path = directory.path().join(name);
             if self
                 .ignores
                 .excludes(path.strip_prefix(&host.home).expect("discovery under HOME"))
-                || excluded(&path, &host.home)
                 || path.starts_with(&host.config_dir)
                 || path.starts_with(&host.state_dir)
                 || repository.is_some_and(|repo| path.starts_with(repo))

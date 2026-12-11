@@ -15,6 +15,13 @@ fn review(f: &Fixture, app: &mut super::app::App) {
     run(f, app, Task::ToolsInstalledPrepare(input));
     assert!(app.tools_view.installed.preview.is_some());
 }
+fn execute_approved(f: &Fixture, app: &mut super::app::App) -> Option<Task> {
+    let task = super::tests::approve_ready(app, 80, 24).unwrap();
+    assert!(matches!(task, Task::Execute(_)));
+    app.start(super::writes(&task));
+    let output = actions::perform_scoped(task, &f.host, app.repository.clone(), &[], |_| Ok(()));
+    app.complete_task(output)
+}
 fn inspect(f: &Fixture, app: &mut super::app::App) {
     review(f, app);
     let task = super::tests::approve_ready(app, 80, 24).unwrap();
@@ -159,9 +166,10 @@ fn current_inspection_details_and_prefilled_add_have_separate_approvals_and_no_r
     assert!(app.preview.as_ref().unwrap().text.contains("unrelated"));
     assert_eq!(std::fs::read(f.repo.join("dort.toml")).unwrap(), original);
     assert_eq!(f.calls(), "Q");
-    let task = super::tests::approve_ready(&mut app, 80, 24).unwrap();
-    assert!(matches!(task, Task::Execute(_)));
-    run(&f, &mut app, task);
+    assert!(
+        execute_approved(&f, &mut app).is_none(),
+        "Installed is ready when the write finishes"
+    );
     assert!(
         app.tools_view.installed_open && !app.tools_view.declaration_open,
         "{:?}",
@@ -204,6 +212,142 @@ fn current_inspection_details_and_prefilled_add_have_separate_approvals_and_no_r
             .unwrap()
             .contains("new-command")
     );
+    let receipts = dort_core::journal::diagnose(&f.host).unwrap();
+    assert_eq!(receipts.len(), 1);
+    app.activate(Action::Destination(super::app::Tab::Recovery));
+    assert!(render(&app, 120, 32).contains(&receipts[0].transaction_id[..8]));
+    assert_eq!(f.calls(), "Q");
+}
+#[test]
+fn retained_inventory_uses_live_runtime_and_labels_after_declaration_and_repository_switch() {
+    use dort_core::{local::RepositoryRegistry, state::WriterLock};
+    let f = Fixture::new();
+    f.program(
+        "brew",
+        r#"printf B >> "$HOME/calls"
+/bin/sleep 0.1
+printf '{"formulae":[{"full_name":"node","installed":[{"version":"1.2.3"}]}]}'"#,
+    );
+    f.program("npm", "exec node \"$@\"");
+    f.program(
+        "node",
+        r#"case "$1" in
+prefix) printf P >> "$HOME/calls"; printf '%s\n' "$HOME/npm-globals";;
+ls|list) printf L >> "$HOME/calls"; /bin/sleep 0.1
+    printf '{"dependencies":{"formatter":{"version":"1.2.3"}}}';;
+*) exit 90;;
+esac"#,
+    );
+    let other = f.repo.with_file_name("other");
+    std::fs::create_dir_all(other.join(".git")).unwrap();
+    std::fs::write(
+        other.join("dort.toml"),
+        "schema=1\n[[tools]]\nid='other-node'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n",
+    )
+    .unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    RepositoryRegistry::register(&f.host, &lock, &other).unwrap();
+    drop(lock);
+    let mut app = app(&f, false);
+    inspect(&f, &mut app);
+    let calls = f.calls();
+    assert_eq!(calls, "BPL");
+
+    key(&mut app, KeyCode::End);
+    key(&mut app, KeyCode::Char('a'));
+    assert_eq!(app.tools_view.declaration.fields[0], "formatter");
+    assert!(app.tools_view.declaration.fields[7].is_empty());
+    key(&mut app, KeyCode::Esc);
+
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Char('e'));
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Home);
+    key(&mut app, KeyCode::Char('a'));
+    assert_eq!(app.tools_view.declaration.fields[0], "node");
+    let task = key(&mut app, KeyCode::Enter).unwrap();
+    run(&f, &mut app, task);
+    assert!(execute_approved(&f, &mut app).is_none());
+    let screen = render(&app, 120, 32);
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains("node") && line.contains("(Declared)")),
+        "{screen}"
+    );
+    assert_eq!(app.tools_view.installed.filter, "e");
+
+    key(&mut app, KeyCode::End);
+    key(&mut app, KeyCode::Char('a'));
+    assert_eq!(app.tools_view.declaration.fields[7], "node");
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Esc);
+    run(&f, &mut app, Task::Select(Some(other)));
+    assert!(app.activate(Action::ToolsInstalled).is_none());
+    key(&mut app, KeyCode::Home);
+    key(&mut app, KeyCode::Enter);
+    let screen = render(&app, 120, 32);
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains("Declared as") && line.contains("other-node"))
+    );
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::End);
+    key(&mut app, KeyCode::Char('a'));
+    assert_eq!(app.tools_view.declaration.fields[7], "other-node");
+    assert_eq!(f.calls(), calls);
+}
+#[test]
+fn returning_to_installed_keeps_new_recovery_entries_from_other_repositories() {
+    use dort_core::{local::RepositoryRegistry, state::WriterLock, tools::declaration};
+    let f = Fixture::new();
+    let other = f.repo.with_file_name("other");
+    std::fs::create_dir_all(other.join(".git")).unwrap();
+    std::fs::write(other.join("dort.toml"), "schema=1\n").unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    RepositoryRegistry::register(&f.host, &lock, &other).unwrap();
+    drop(lock);
+
+    let mut app = app(&f, false);
+    inspect(&f, &mut app);
+    let (manifest, _) = dort_core::observation::read_manifest(&f.repo.join("dort.toml")).unwrap();
+    let preview = declaration::preview(&f.host, &other, &[], manifest.tools[0].clone()).unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    let approval = declaration::Approval::from_preview(preview).unwrap();
+    let external = declaration::execute(&f.host, &lock, approval, |_| Ok(()))
+        .unwrap()
+        .unwrap();
+    drop(lock);
+
+    key(&mut app, KeyCode::Char('a'));
+    let task = key(&mut app, KeyCode::Enter).unwrap();
+    run(&f, &mut app, task);
+    assert!(execute_approved(&f, &mut app).is_none());
+    assert_eq!(f.calls(), "Q");
+    app.activate(Action::Destination(super::app::Tab::Recovery));
+    assert!(render(&app, 120, 32).contains(&external[..8]));
+}
+
+#[test]
+fn changed_manifest_falls_back_to_refresh_without_reinspecting_packages() {
+    let f = Fixture::new();
+    let mut app = app(&f, false);
+    inspect(&f, &mut app);
+    std::fs::write(f.repo.join("dort.toml"), "schema=1\n").unwrap();
+    key(&mut app, KeyCode::Char('a'));
+    let task = key(&mut app, KeyCode::Enter).unwrap();
+    run(&f, &mut app, task);
+    let refresh = execute_approved(&f, &mut app).unwrap();
+    run(&f, &mut app, refresh);
+    let screen = render(&app, 120, 32);
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains("unrelated") && line.contains("(Declared)")),
+        "{screen}"
+    );
+    assert_eq!(app.data.as_ref().unwrap().tool_declarations().len(), 1);
     assert_eq!(f.calls(), "Q");
 }
 #[test]

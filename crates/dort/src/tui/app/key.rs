@@ -1,5 +1,5 @@
 use super::{App, DraftExit, Tab};
-use crate::tui::actions::{Pending, Task};
+use crate::tui::actions::{Data, Pending, Task};
 use crate::tui::choice::ControlChoice;
 use crate::tui::components::reader::ReviewStage;
 use crate::tui::inventory::Page as FilesPage;
@@ -564,7 +564,12 @@ impl App {
             return task;
         }
         if self.tab == Tab::Tools
-            && let Some(task) = self.tools_view.key(key, self.dry_run, &self.hits)
+            && let Some(task) = self.tools_view.key(
+                key,
+                self.dry_run,
+                &self.hits,
+                self.data.as_ref().map_or(&[][..], Data::tool_declarations),
+            )
         {
             return task;
         }

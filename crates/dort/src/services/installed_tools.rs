@@ -4,11 +4,9 @@ use dort_core::{
     Error, Result,
     context::HostContext,
     model::{Provider, Tool},
-    observation,
     tools::inspection::{self, Query},
 };
 use serde::Serialize;
-use std::path::PathBuf;
 pub fn label(query: Query) -> &'static str {
     match query {
         Query::BrewFormulae => "Homebrew",
@@ -44,7 +42,6 @@ pub struct Unavailable {
 pub struct Preview {
     queries: Vec<tools::Preview>,
     unavailable: Vec<Unavailable>,
-    runtime_hint: Option<String>,
 }
 pub struct Approval(Preview);
 #[derive(Serialize)]
@@ -56,8 +53,6 @@ pub struct Review<'a> {
 pub struct Current {
     pub reports: Vec<tools::Report>,
     pub unavailable: Vec<Unavailable>,
-    #[serde(skip)]
-    runtime_hint: Option<String>,
 }
 #[derive(Clone)]
 pub struct Seed {
@@ -66,22 +61,13 @@ pub struct Seed {
     pub version: String,
     pub runtime: Option<String>,
 }
-pub fn prepare(host: &HostContext, manifest: Option<PathBuf>, input: Inputs) -> Result<Preview> {
+pub fn prepare(host: &HostContext, input: Inputs) -> Result<Preview> {
     let npm_settings: Vec<_> = input
         .overrides
         .iter()
         .filter(|r| r.query == Query::NpmGlobals)
         .cloned()
         .collect();
-    // A known declaration can seed a desired runtime name, never bind this inventory.
-    let runtime_hint = manifest
-        .as_ref()
-        .and_then(|path| observation::read_manifest(path).ok())
-        .and_then(|(m, _)| {
-            let mut nodes = m.tools.iter().filter(|t| t.binary == "node");
-            let id = nodes.next()?.id.clone();
-            nodes.next().is_none().then_some(id)
-        });
     let mut npm_inventory = npm_settings.is_empty().then(|| input.npm_inventory(host));
     let defaults = input.detect(host, None);
     let mut queries = vec![];
@@ -126,7 +112,6 @@ pub fn prepare(host: &HostContext, manifest: Option<PathBuf>, input: Inputs) -> 
     Ok(Preview {
         queries,
         unavailable,
-        runtime_hint,
     })
 }
 impl Preview {
@@ -167,7 +152,6 @@ impl Approval {
         Ok(Current {
             reports,
             unavailable: self.0.unavailable,
-            runtime_hint: self.0.runtime_hint,
         })
     }
 }
@@ -175,17 +159,14 @@ impl Current {
     pub fn available(&self) -> bool {
         !self.reports.is_empty() && self.reports.iter().all(tools::Report::available)
     }
-    pub fn rows(&self) -> Vec<(usize, usize)> {
-        self.reports
-            .iter()
-            .enumerate()
-            .flat_map(|(r, report)| match &report.provider.observation {
-                inspection::Observation::Complete { installations } => {
-                    (0..installations.len()).map(|p| (r, p)).collect::<Vec<_>>()
-                }
-                _ => vec![],
-            })
-            .collect()
+    pub fn rows(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.reports.iter().enumerate().flat_map(|(r, report)| {
+            let count = match &report.provider.observation {
+                inspection::Observation::Complete { installations } => installations.len(),
+                _ => 0,
+            };
+            (0..count).map(move |p| (r, p))
+        })
     }
     pub fn package(
         &self,
@@ -198,7 +179,7 @@ impl Current {
         };
         Some((&report.provider.description, installations.get(row.1)?))
     }
-    pub fn seed(&self, row: (usize, usize)) -> Result<Seed> {
+    pub fn seed(&self, row: (usize, usize), declarations: &[Tool]) -> Result<Seed> {
         let (scope, package) = self
             .package(row)
             .ok_or_else(|| Error::Invalid("Select an installed package first.".into()))?;
@@ -211,9 +192,12 @@ impl Current {
                 .as_ref()
                 .map(|b| b.runtime_tool.clone())
                 .or_else(|| {
-                    (scope.query == Query::NpmGlobals)
-                        .then(|| self.runtime_hint.clone())
-                        .flatten()
+                    if scope.query != Query::NpmGlobals {
+                        return None;
+                    }
+                    let mut nodes = declarations.iter().filter(|tool| tool.binary == "node");
+                    let node = nodes.next()?;
+                    nodes.next().is_none().then(|| node.id.clone())
                 }),
         })
     }

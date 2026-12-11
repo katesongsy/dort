@@ -94,8 +94,11 @@ fn clear_positions(table: &mut toml_edit::Table) {
         }
     }
 }
-/// Pure focused edit. Semantic equality includes every unrelated declaration;
-/// unrelated comments/formatting stay in the original document. Identical edits are no-op.
+struct Edit {
+    bytes: Vec<u8>,
+    tools: Vec<Tool>,
+}
+
 fn edit(
     bytes: &[u8],
     tool: &Tool,
@@ -103,7 +106,7 @@ fn edit(
     active: &std::collections::BTreeSet<String>,
     repository: &Path,
     change: Option<Change>,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Option<Edit>> {
     if journal::encode(tool)?.len() > 32 * 1024 {
         return Err(Error::Invalid("tool declaration exceeds 32 KiB".into()));
     }
@@ -219,7 +222,10 @@ fn edit(
             "tool edit changed unrelated declarations or exceeded manifest limit".into(),
         ));
     }
-    Ok(Some(result))
+    Ok(Some(Edit {
+        bytes: result,
+        tools: expected.tools,
+    }))
 }
 /// Read-only, requires existing registration. Does not create state or lock files.
 pub fn preview(
@@ -409,7 +415,7 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
     };
     if edit(&bytes, &h.tool, host, &active, &h.repository, h.change)?
         .as_ref()
-        .map(|b| journal::digest(b))
+        .map(|edit| journal::digest(&edit.bytes))
         .as_ref()
         != Some(&h.new_manifest_sha256)
     {
@@ -475,14 +481,39 @@ fn mutate(j: &Journal, undo: bool) -> Result<()> {
         .map_err(|e| io_error("sync declaration parent", path, e))?;
     j.directory.sync()
 }
+pub struct Outcome {
+    pub repository: PathBuf,
+    pub before: Entry,
+    pub local_config: Entry,
+    pub history: Vec<journal::Diagnosis>,
+    pub applied: Option<Applied>,
+}
+
+pub struct Applied {
+    pub manifest: Entry,
+    pub tools: Vec<Tool>,
+    pub transaction_id: String,
+}
+
 pub fn execute(
     host: &HostContext,
     lock: &WriterLock,
     approval: Approval,
-    mut observer: impl FnMut(&Event) -> Result<()>,
+    observer: impl FnMut(&Event) -> Result<()>,
 ) -> Result<Option<String>> {
+    Ok(execute_with_metadata(host, lock, approval, observer)?
+        .applied
+        .map(|applied| applied.transaction_id))
+}
+
+pub fn execute_with_metadata(
+    host: &HostContext,
+    lock: &WriterLock,
+    approval: Approval,
+    mut observer: impl FnMut(&Event) -> Result<()>,
+) -> Result<Outcome> {
     lock.check_context(host)?;
-    journal::ensure_writable(host)?;
+    let mut history = journal::writable_history(host)?;
     let old = approval.0;
     if journal::encode(host)? != journal::encode(&old.host)? {
         return Err(Error::Invalid(
@@ -502,10 +533,19 @@ pub fn execute(
         ));
     }
     if fresh.no_op {
-        return Ok(None);
+        return Ok(Outcome {
+            repository: fresh.repository,
+            before: fresh.manifest,
+            local_config: fresh.local_config,
+            history,
+            applied: None,
+        });
     }
     let bytes = checked_bytes(&fresh.manifest)?;
-    let edited = edit(
+    let Edit {
+        bytes: edited,
+        tools,
+    } = edit(
         &bytes,
         &fresh.tool,
         host,
@@ -611,7 +651,36 @@ pub fn execute(
     validate_layout(host, &j)?;
     j.record.phase = Phase::Completed;
     checkpoint(&mut j, &mut observer)?;
-    Ok(Some(j.record.header.transaction_id))
+    let transaction_id = j.record.header.transaction_id;
+    let repository_id = j.record.header.repository_id;
+    let key = (&repository_id, &transaction_id);
+    let index = history.partition_point(|row| (&row.repository_id, &row.transaction_id) < key);
+    history.insert(
+        index,
+        journal::Diagnosis {
+            repository_id,
+            transaction_id: transaction_id.clone(),
+            phase: Some(j.record.phase),
+            journal_schema: Some(j.record.schema),
+            valid_checkpoints: j.record.sequence + 1,
+            problem: None,
+        },
+    );
+    Ok(Outcome {
+        repository: j.record.header.repository,
+        before: j.record.header.manifest,
+        local_config: j.record.header.local_config,
+        history,
+        applied: Some(Applied {
+            manifest: j
+                .record
+                .operation
+                .and_then(|op| op.after)
+                .expect("completed declaration has a postcondition"),
+            tools,
+            transaction_id,
+        }),
+    })
 }
 pub(crate) fn rollback_preview(
     host: &HostContext,

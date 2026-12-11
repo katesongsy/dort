@@ -427,6 +427,101 @@ fn combined_conflicts_blocked_items_acknowledgements_and_stale_approval_fail_clo
     );
 }
 #[test]
+fn batch_adoption_preserves_individual_reviews_and_active_profiles() {
+    let f = Fixture::new(Action::Adopt);
+    let mut text = format!("{}\n[profiles]\navailable=['work']\n", f.original);
+    for i in 0..64 {
+        text.push_str(&format!(
+            "[[files]]\nid='existing-{i}'\nsource='existing/{i}'\ntarget='~/.existing-{i}'\nmode='link'\n"
+        ));
+    }
+    fs::write(f.repo.join("dort.toml"), text).unwrap();
+
+    let mut selected = mappings();
+    selected.truncate(2);
+    selected[1].profiles = vec!["work".into()];
+    selected.reverse();
+    let request = Request::Adopt(selected.clone());
+    assert!(batch::observe(&f.home.host, &f.repo, &[], request.clone()).is_err());
+
+    fs::create_dir_all(f.repo.join("files/shared")).unwrap();
+    fs::write(f.repo.join("files/shared/b"), "already exists\n").unwrap();
+    let profiles = ["work".into()];
+    let plan = batch::plan(batch::observe(&f.home.host, &f.repo, &profiles, request).unwrap());
+    assert!(plan.blockers.is_empty());
+    assert!(!plan.items[0].has_blockers());
+    assert!(plan.items[1].has_blockers());
+    for (item, mapping) in plan.items.iter().zip(selected.into_iter().rev()) {
+        let single = dort_core::planner::observe(
+            &f.home.host,
+            &f.repo,
+            &profiles,
+            dort_core::planner::Request::Adopt { mapping },
+        )
+        .unwrap();
+        assert_eq!(item.inputs.active_profiles, single.active_profiles);
+        assert!(item.inputs.active_profiles.contains("work"));
+        assert_eq!(item.human(), dort_core::planner::plan(single).human());
+    }
+    assert!(Approval::from_plan(plan).is_err());
+}
+
+#[test]
+fn batch_adoption_revalidates_approved_files_manifest_and_local_configuration() {
+    for changed in ["destination", "manifest", "local configuration"] {
+        let f = Fixture::new(Action::Adopt);
+        let approval = approve(&f.home.host, &f.repo, Action::Adopt);
+        let path = match changed {
+            "destination" => f.home.host.home.join(".b"),
+            "manifest" => f.repo.join("dort.toml"),
+            _ => f.home.host.local_config_path(),
+        };
+        let edited = fs::read_to_string(&path).unwrap() + "\n# later edit\n";
+        fs::write(&path, &edited).unwrap();
+        let error = batch::execute(&f.home.host, f.lock.as_ref().unwrap(), approval, |_| {
+            panic!("a stale approval must not create a transaction")
+        })
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("stale or substituted batch plan"),
+            "{changed}: {error}"
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), edited);
+        assert!(!f.home.host.home.join(".a").is_symlink());
+        assert!(!f.home.host.home.join(".b").is_symlink());
+        assert!(!f.repo.join("files").exists());
+        assert!(journal::diagnose(&f.home.host).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn batch_adoption_revalidates_protections_from_other_registered_repositories() {
+    let f = Fixture::new(Action::Adopt);
+    let other = f.home.repository("other");
+    let lock = f.lock.as_ref().unwrap();
+    RepositoryRegistry::register(&f.home.host, lock, &other).unwrap();
+    let approval = approve(&f.home.host, &f.repo, Action::Adopt);
+    fs::write(
+        other.join("dort.toml"),
+        "schema=1\n[[secrets]]\nid='protected'\ntarget='~/.b'\n",
+    )
+    .unwrap();
+
+    let error = batch::execute(&f.home.host, lock, approval, |_| {
+        panic!("new protections must prevent the transaction")
+    })
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("This path is protected"),
+        "{error}"
+    );
+    f.restored();
+    assert!(journal::diagnose(&f.home.host).unwrap().is_empty());
+}
+
+#[test]
 fn source_or_created_directory_edits_refuse_entire_rollback() {
     for action in actions() {
         let f = Fixture::new(action);
