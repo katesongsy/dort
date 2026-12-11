@@ -295,10 +295,13 @@ pub fn load_scoped(
                             }
                         }
                     }
-                    for mapping in &file_declarations {
-                        if files.iter().any(|(id, _)| id == &mapping.id) {
-                            continue;
-                        }
+                    let observed: std::collections::HashSet<_> =
+                        files.iter().map(|(id, _)| id.as_str()).collect();
+                    let unobserved: Vec<_> = file_declarations
+                        .iter()
+                        .filter(|mapping| !observed.contains(mapping.id.as_str()))
+                        .collect();
+                    for mapping in unobserved {
                         let source = mapping.source_for(host.platform).map(|p| root.join(p));
                         let Ok(target) = host.target_path(&mapping.target, Some(&root)) else {
                             continue;

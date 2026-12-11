@@ -319,6 +319,21 @@ pub(crate) fn inspect_link_file(path: &Path, hash: bool) -> Result<Entry> {
     inspect_link_file_in(path, hash, None)
 }
 
+pub(crate) fn inspect_link_file_checked(
+    path: &Path,
+    hash: bool,
+    check: impl FnOnce(&Entry) -> Result<()>,
+) -> Result<Entry> {
+    with_entry_parent(path, None, |directory, name, parents| {
+        let mut entry = inspect_at(path, false, directory, name, parents, false)?;
+        check(&entry)?;
+        if hash && let Some(directory) = directory {
+            fingerprint_content(&mut entry, directory, name, true)?;
+        }
+        Ok(entry)
+    })
+}
+
 pub(crate) fn inspect_link_file_in(
     path: &Path,
     hash: bool,
@@ -386,21 +401,33 @@ fn inspect_at(
             return Err(Error::Invalid("link changed during observation".into()));
         }
     }
-    if hash
+    entry.fingerprint = Some(fingerprint);
+    if hash {
+        fingerprint_content(&mut entry, directory, name, fingerprint_warnings)?;
+    }
+    Ok(entry)
+}
+
+fn fingerprint_content(
+    entry: &mut Entry,
+    directory: &File,
+    name: &std::ffi::OsStr,
+    fingerprint_warnings: bool,
+) -> Result<()> {
+    if let Some(fingerprint) = &entry.fingerprint
         && entry.kind == Kind::Regular
         && fingerprint.links == 1
         && fingerprint.uid == rustix::process::geteuid().as_raw()
         && !entry.sensitive
     {
-        let bytes = read_at_checked(directory, name, path, &fingerprint, MAX_CONTENT)?;
+        let bytes = read_at_checked(directory, name, &entry.path, fingerprint, MAX_CONTENT)?;
         let finding = content_sensitivity(&bytes);
         entry.sensitive = finding != ContentSensitivity::Clear;
         if !entry.sensitive || (fingerprint_warnings && finding == ContentSensitivity::Ambiguous) {
             entry.sha256 = Some(format!("{:x}", Sha256::digest(&bytes)));
         }
     }
-    entry.fingerprint = Some(fingerprint);
-    Ok(entry)
+    Ok(())
 }
 
 use std::os::unix::ffi::OsStringExt;
@@ -567,77 +594,87 @@ pub fn link_state(entry: &Entry) -> Result<LinkState> {
 
 /// Conservative filename heuristic, not a proof that other files contain no secrets.
 pub fn sensitive_path(path: &Path) -> bool {
-    path.components().any(|part| {
-        let name = part.as_os_str().as_bytes().to_ascii_lowercase();
-        let name = String::from_utf8_lossy(&name);
-        [
-            ".ssh",
-            ".gnupg",
-            ".aws",
-            ".azure",
-            ".kube",
-            ".netrc",
-            ".npmrc",
-            ".pypirc",
-            ".git-credentials",
-            ".env",
-            "keychains",
-            "keyring",
-            "keyrings",
-            "gh",
-            "gcloud",
-            "vault",
-            "rclone",
-            "age",
-            "sops",
-            "credentials",
-            "credential",
-            "secrets",
-            "secret",
-            "privatekeys",
-            "passwords",
+    path.components()
+        .any(|part| sensitive_name(part.as_os_str()))
+}
+
+pub(crate) fn sensitive_name(name: &std::ffi::OsStr) -> bool {
+    let bytes = name.as_bytes();
+    let lower;
+    let bytes = if bytes.iter().any(u8::is_ascii_uppercase) {
+        lower = bytes.to_ascii_lowercase();
+        lower.as_slice()
+    } else {
+        bytes
+    };
+    let name = String::from_utf8_lossy(bytes);
+    [
+        ".ssh",
+        ".gnupg",
+        ".aws",
+        ".azure",
+        ".kube",
+        ".netrc",
+        ".npmrc",
+        ".pypirc",
+        ".git-credentials",
+        ".env",
+        "keychains",
+        "keyring",
+        "keyrings",
+        "gh",
+        "gcloud",
+        "vault",
+        "rclone",
+        "age",
+        "sops",
+        "credentials",
+        "credential",
+        "secrets",
+        "secret",
+        "privatekeys",
+        "passwords",
+        "auth",
+        "auth.json",
+        ".auth.json",
+        ".auth",
+        ".sessions",
+        "authentication",
+        "session",
+        "sessions",
+        "session-store",
+        "sessionstore",
+        "cookies",
+        "cookies.sqlite",
+        "login data",
+        "1password",
+        "bitwarden",
+        "keepass",
+        "keepassxc",
+        "lastpass",
+        ".password-store",
+    ]
+    .contains(&name.as_ref())
+        || [
             "auth",
-            "auth.json",
-            ".auth.json",
-            ".auth",
-            ".sessions",
             "authentication",
+            "credential",
+            "credentials",
+            "secret",
+            "secrets",
             "session",
             "sessions",
-            "session-store",
-            "sessionstore",
             "cookies",
-            "cookies.sqlite",
-            "login data",
-            "1password",
-            "bitwarden",
-            "keepass",
-            "keepassxc",
-            "lastpass",
-            ".password-store",
         ]
-        .contains(&name.as_ref())
-            || [
-                "auth",
-                "authentication",
-                "credential",
-                "credentials",
-                "secret",
-                "secrets",
-                "session",
-                "sessions",
-                "cookies",
-            ]
-            .contains(&name.trim_start_matches('.').split('.').next().unwrap_or(""))
-            || name.starts_with(".env.")
-            || name.starts_with("id_rsa")
-            || name.starts_with("id_ed25519")
-            || name.starts_with("id_ecdsa")
-            || name.starts_with("id_dsa")
-            || name.ends_with(".pem")
-            || name.ends_with(".key")
-            || name.contains("token")
-    })
+        .contains(&name.trim_start_matches('.').split('.').next().unwrap_or(""))
+        || name.starts_with(".env.")
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || name.starts_with("id_ecdsa")
+        || name.starts_with("id_dsa")
+        || name.ends_with(".pem")
+        || name.ends_with(".key")
+        || name.contains("token")
 }
 
 #[derive(PartialEq, Eq)]

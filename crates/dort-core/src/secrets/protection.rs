@@ -20,7 +20,16 @@ pub(crate) struct ProtectedPaths {
 impl ProtectedPaths {
     pub(crate) fn load(host: &HostContext, repository: Option<&Path>) -> Result<Self> {
         let config = LocalConfig::load(host)?;
+        Self::load_with_config(host, &config, repository.map(|root| (root, None)))
+    }
+
+    pub(crate) fn load_with_config(
+        host: &HostContext,
+        config: &LocalConfig,
+        repository: Option<(&Path, Option<&Manifest>)>,
+    ) -> Result<Self> {
         let roots: BTreeSet<_> = repository
+            .map(|(root, _)| root)
             .into_iter()
             .chain(config.repositories.values().map(|r| r.root.as_path()))
             .collect();
@@ -30,6 +39,12 @@ impl ProtectedPaths {
         };
         for root in roots {
             this.paths.push(root.join(STORE));
+            if let Some((known_root, Some(manifest))) = repository
+                && root == known_root
+            {
+                this.paths.extend(targets(host, root, manifest));
+                continue;
+            }
             let path = root.join("dort.toml");
             if observation::inspect(&path, false)?.kind == Kind::Missing {
                 continue;

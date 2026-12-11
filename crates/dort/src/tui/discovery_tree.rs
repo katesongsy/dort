@@ -6,18 +6,29 @@ use super::{
     visibility::{Folds, Mask},
 };
 use crate::services::Discovery;
-use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::Arc,
+};
 
 const INLINE_LIMIT: usize = 512;
 #[derive(Default)]
 pub struct Snapshot {
     pub matching: Arc<[usize]>,
     pub all: Arc<[Node]>,
-    positions: BTreeMap<usize, usize>,
-    paths: BTreeMap<PathBuf, usize>,
+    positions: HashMap<usize, usize>,
     ends: Vec<usize>,
 }
 impl Snapshot {
+    fn path_position(&self, path: &Path) -> Option<usize> {
+        self.all
+            .binary_search_by(|node| node.path.as_path().cmp(path))
+            .ok()
+    }
+
     fn mask(&self, folds: &Folds) -> Mask {
         let mut changes = vec![0; self.all.len() + 1];
         for (i, node) in self.all.iter().enumerate() {
@@ -132,11 +143,6 @@ impl Read {
         let snapshot = Arc::new(Snapshot {
             matching: matching.into(),
             positions: all.iter().enumerate().map(|(i, n)| (n.key, i)).collect(),
-            paths: all
-                .iter()
-                .enumerate()
-                .map(|(i, n)| (n.path.clone(), i))
-                .collect(),
             all,
             ends,
         });
@@ -245,7 +251,7 @@ pub fn set_fold(app: &mut App, path: PathBuf, closed: bool) {
     state.folded = Arc::default();
     Arc::make_mut(&mut app.inventory.candidate_folded).set(path.clone(), closed);
     if old != closed
-        && let Some(&i) = state.snapshot.paths.get(&path)
+        && let Some(i) = state.snapshot.path_position(&path)
     {
         let end = state.snapshot.ends[i];
         state
@@ -277,9 +283,8 @@ pub fn shown_marks(app: &App) -> usize {
         .filter(|p| {
             state
                 .snapshot
-                .paths
-                .get(*p)
-                .is_some_and(|&i| state.mask.borrow().position(i).is_some())
+                .path_position(p)
+                .is_some_and(|i| state.mask.borrow().position(i).is_some())
         })
         .count();
     state.shown_marks = Some((revision, count));
