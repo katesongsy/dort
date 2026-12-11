@@ -1,11 +1,14 @@
 //! Selected-file batch planning.
 use crate::{
     Error, Manifest, Result,
-    adoption::canonical,
+    adoption::{canonical, same},
     context::HostContext,
     journal,
+    local::LocalConfig,
     model::ManagedFile,
-    planner::{self, Request as Single, UnmanageMode},
+    observation,
+    planner::{self, FileObserver, Request as Single, UnmanageMode},
+    secrets::protection::ProtectedPaths,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -56,70 +59,36 @@ pub fn observe(
     profiles: &[String],
     request: Request,
 ) -> Result<Snapshot> {
-    let action = request.action();
-    let singles: Vec<_> = match request {
-        Request::Adopt(mappings) => mappings
-            .into_iter()
-            .map(|mapping| Single::Adopt { mapping })
-            .collect(),
-        Request::Apply(ids) | Request::Keep(ids) | Request::Remove(ids) => ids
-            .into_iter()
-            .map(|id| match action {
-                Action::Apply => Single::Unmanage {
-                    id,
-                    mode: UnmanageMode::Keep,
-                },
-                Action::Keep => Single::Unmanage {
-                    id,
-                    mode: UnmanageMode::Keep,
-                },
-                Action::Remove => Single::Unmanage {
-                    id,
-                    mode: UnmanageMode::Remove,
-                },
-                Action::Adopt => unreachable!(),
-            })
-            .collect(),
+    let count = match &request {
+        Request::Adopt(mappings) => mappings.len(),
+        Request::Apply(ids) | Request::Keep(ids) | Request::Remove(ids) => ids.len(),
     };
-    if singles.is_empty() || singles.len() > MAX_FILES {
+    if !(1..=MAX_FILES).contains(&count) {
         return Err(Error::Invalid(
             "batch requires 1–32 explicitly selected files".into(),
         ));
     }
-    let mut items = vec![];
-    for single in singles {
+    let action = request.action();
+    let ids = match request {
+        Request::Adopt(mappings) => return observe_adoptions(host, repository, profiles, mappings),
+        Request::Apply(ids) | Request::Keep(ids) | Request::Remove(ids) => ids,
+    };
+    let mut items = Vec::with_capacity(count);
+    for id in ids {
         let observed = if action == Action::Apply {
-            let Single::Unmanage { id, .. } = &single else {
-                unreachable!()
-            };
-            planner::observe_file_apply(host, repository, profiles, id)?
+            planner::observe_file_apply(host, repository, profiles, &id)?
         } else {
-            planner::observe(host, repository, profiles, single)?
+            let mode = if action == Action::Keep {
+                UnmanageMode::Keep
+            } else {
+                UnmanageMode::Remove
+            };
+            planner::observe(host, repository, profiles, Single::Unmanage { id, mode })?
         };
         items.push(observed);
     }
     items.sort_by(|a, b| a.files[0].mapping.id.cmp(&b.files[0].mapping.id));
     let mut blockers = vec![];
-    if action == Action::Adopt {
-        let (mut manifest, entry) =
-            crate::observation::read_manifest(&repository.join("dort.toml"))?;
-        if items
-            .iter()
-            .any(|s| canonical(&s.manifest).ok() != canonical(&entry).ok())
-        {
-            return Err(Error::Invalid(
-                "manifest changed during batch observation".into(),
-            ));
-        }
-        let mappings: Vec<_> = items.iter().map(|s| s.files[0].mapping.clone()).collect();
-        validate_adoptions(
-            &mut manifest,
-            &mappings,
-            host,
-            &items[0].active_profiles,
-            repository,
-        )?;
-    }
     if items.windows(2).any(|w| {
         canonical(&w[0].manifest).ok() != canonical(&w[1].manifest).ok()
             || canonical(&w[0].local_config).ok() != canonical(&w[1].local_config).ok()
@@ -133,6 +102,83 @@ pub fn observe(
     })
 }
 
+fn observe_adoptions(
+    host: &HostContext,
+    repository: &Path,
+    profiles: &[String],
+    mut mappings: Vec<ManagedFile>,
+) -> Result<Snapshot> {
+    observation::validate_output_path(repository)?;
+    let (mut manifest, manifest_entry) = observation::read_manifest(&repository.join("dort.toml"))?;
+    let config_path = host.local_config_path();
+    let config_before = observation::inspect(&config_path, false)?;
+    let local = LocalConfig::load(host)?;
+    let rows = local.profile_rows(
+        &manifest.profiles,
+        host.platform,
+        Some(repository),
+        profiles,
+    )?;
+    let active = crate::profiles::active(&rows);
+    manifest.validate_selection(host, &active, Some(repository))?;
+    let protected =
+        ProtectedPaths::load_with_config(host, &local, Some((repository, Some(&manifest))))?;
+    for mapping in &mappings {
+        planner::guard_adoption_target(host, repository, mapping, &protected)?;
+    }
+    mappings.sort_by(|a, b| a.id.cmp(&b.id));
+    validate_adoptions(&mut manifest, &mappings, host, &active, repository)?;
+
+    let observer = FileObserver::load(
+        host,
+        repository,
+        &protected,
+        local.repository_id(repository),
+    )?;
+    let files = mappings
+        .into_iter()
+        .map(|mapping| observer.observe(mapping, false, false))
+        .collect::<Result<Vec<_>>>()?;
+    let (_, manifest_after) = observation::read_manifest_bytes(&manifest_entry.path)?;
+    let config_after = observation::inspect(&config_path, false)?;
+    for (name, before, after) in [
+        ("manifest", &manifest_entry, &manifest_after),
+        ("local configuration", &config_before, &config_after),
+    ] {
+        if !same(before, after, true)
+            || !observation::same_parent_identity_and_access(&before.parents, &after.parents)
+        {
+            return Err(Error::Invalid(format!(
+                "{name} changed during batch observation"
+            )));
+        }
+    }
+    let user_id = rustix::process::geteuid().as_raw();
+    let items = files
+        .into_iter()
+        .map(|file| planner::Snapshot {
+            user_id,
+            host: host.clone(),
+            repository: repository.to_owned(),
+            manifest: manifest_entry.clone(),
+            local_config: config_after.clone(),
+            active_profiles: active.clone(),
+            temporary_profiles: profiles.to_vec(),
+            profiles: rows.clone(),
+            inactive_links: vec![],
+            request: Single::Adopt {
+                mapping: file.mapping.clone(),
+            },
+            files: vec![file],
+        })
+        .collect();
+    Ok(Snapshot {
+        action: Action::Adopt,
+        items,
+        blockers: vec![],
+    })
+}
+
 pub(crate) fn validate_adoptions(
     manifest: &mut Manifest,
     mappings: &[ManagedFile],
@@ -140,6 +186,7 @@ pub(crate) fn validate_adoptions(
     active: &std::collections::BTreeSet<String>,
     repo: &Path,
 ) -> Result<()> {
+    let existing_files = manifest.files.len();
     for mapping in mappings {
         if !mapping.overrides.is_empty() {
             return Err(Error::Invalid("batch adoption cannot add overrides".into()));
@@ -151,13 +198,16 @@ pub(crate) fn validate_adoptions(
             .ok_or_else(|| {
                 Error::Invalid("Adoption requires a link and repository source.".into())
             })?;
-        if manifest
-            .files
-            .iter()
-            .flat_map(ManagedFile::source_paths)
-            .any(|existing| overlap(existing, source))
-        {
-            return Err(Error::Invalid("batch adoption sources overlap".into()));
+        if let Some(index) = manifest.files.iter().position(|file| {
+            file.source_paths()
+                .any(|existing| overlap(existing, source))
+        }) {
+            let message = if index < existing_files {
+                "Source overlaps an existing mapping. Choose a different repository source."
+            } else {
+                "batch adoption sources overlap"
+            };
+            return Err(Error::Invalid(message.into()));
         }
         manifest.files.push(mapping.clone());
     }

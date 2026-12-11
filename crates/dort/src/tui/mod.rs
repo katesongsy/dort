@@ -486,10 +486,12 @@ fn run_loop(
                 .map_err(terminal_error)?;
                 bracketed_paste = generated_flow;
             }
-            let timeout = if index == 0 {
-                Duration::from_millis(50)
-            } else {
+            let timeout = if index != 0 {
                 Duration::ZERO
+            } else if worker.is_some() {
+                Duration::from_millis(10)
+            } else {
+                Duration::from_millis(50)
             };
             let incoming = if index == 0
                 && let Some(incoming) = deferred_event.take()

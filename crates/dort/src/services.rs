@@ -183,15 +183,16 @@ fn manifest_report(
         })?;
     let registered =
         (path.file_name().is_some_and(|name| name == "dort.toml")).then_some(root.as_path());
-    let active = if validate_selection {
-        manifest.validate_local_selection(host, requested, registered)?
+    let resolve = |profiles: &[String]| {
+        local
+            .profile_rows(&manifest.profiles, host.platform, registered, profiles)
+            .map(|rows| dort_core::profiles::active(&rows))
+    };
+    let active = resolve(requested)?;
+    let tool_dependency_order = if validate_selection {
+        manifest.validate_selection(host, &active, registered)?
     } else {
-        dort_core::profiles::active(&local.profile_rows(
-            &manifest.profiles,
-            host.platform,
-            registered,
-            requested,
-        )?)
+        vec![]
     };
     let tools: Vec<_> = manifest
         .tools
@@ -236,23 +237,18 @@ fn manifest_report(
             .cloned()
             .unwrap_or_default(),
         local: local.active_profiles.clone(),
-        mandatory: dort_core::profiles::active(&local.profile_rows(
-            &manifest.profiles,
-            host.platform,
-            registered,
-            &[],
-        )?),
+        mandatory: if requested.is_empty() {
+            active.clone()
+        } else {
+            resolve(&[])?
+        },
     };
     Ok(CheckReport {
         manifest: path,
         schema: manifest.schema,
         selected_tools: tools.len(),
         selected_files: files.len(),
-        tool_dependency_order: if validate_selection {
-            manifest.dependency_order(host.platform, &active)?
-        } else {
-            vec![]
-        },
+        tool_dependency_order,
         active_profiles: active,
         unsupported_capabilities: unsupported,
         filesystem_and_tools_inspected: false,

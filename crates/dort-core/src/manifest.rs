@@ -199,20 +199,16 @@ impl Manifest {
         Ok(active)
     }
 
-    pub(crate) fn validate_selection(
+    pub fn validate_selection(
         &self,
         host: &HostContext,
         active: &BTreeSet<String>,
         repository: Option<&Path>,
-    ) -> Result<()> {
-        self.dependency_order(host.platform, active)?;
-        let selected_tools: BTreeSet<_> = self
-            .tools
-            .iter()
-            .filter(|t| selected(&t.profiles, active))
-            .map(|t| t.id.clone())
-            .collect();
-        self.validate_file_targets(host, active, repository, Some(&selected_tools))
+    ) -> Result<Vec<String>> {
+        let order = self.dependency_order(host.platform, active)?;
+        let selected_tools = order.iter().map(String::as_str).collect();
+        self.validate_file_targets(host, active, repository, Some(&selected_tools))?;
+        Ok(order)
     }
 
     pub(crate) fn validate_file_targets(
@@ -220,13 +216,13 @@ impl Manifest {
         host: &HostContext,
         active: &BTreeSet<String>,
         repository: Option<&Path>,
-        selected_tools: Option<&BTreeSet<String>>,
+        selected_tools: Option<&BTreeSet<&str>>,
     ) -> Result<()> {
         self.validate_secret_targets(host, repository)?;
         let mut targets = DestinationIndex::new();
         for file in self.files.iter().filter(|f| selected(&f.profiles, active)) {
             for dependency in &file.requires {
-                if selected_tools.is_some_and(|tools| !tools.contains(dependency)) {
+                if selected_tools.is_some_and(|tools| !tools.contains(dependency.as_str())) {
                     return Err(Error::Invalid(format!(
                         "{}: required tool {dependency} is inactive",
                         file.id

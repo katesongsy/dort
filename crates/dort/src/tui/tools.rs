@@ -1,5 +1,10 @@
 //! Tools pages. Package-manager details stay internal.
-use super::{actions::Task, components as ui, input::Target, shell::edit_text};
+use super::{
+    actions::{Data, Task},
+    components as ui,
+    input::Target,
+    shell::edit_text,
+};
 use crate::services::inspection_defaults::{self, SettingsEditor};
 use dort_core::{
     model::Tool,
@@ -332,8 +337,8 @@ impl State {
         self.installed.waiting = true;
         Task::ToolsInstalledPrepare(self.inspection_inputs())
     }
-    fn declare_installed(&mut self) {
-        match self.installed.seed() {
+    fn declare_installed(&mut self, declarations: &[Tool]) {
+        match self.installed.seed(declarations) {
             Ok(seed) => {
                 let key = format!(
                     "installed:{:?}:{}:{}:{:?}",
@@ -361,6 +366,7 @@ impl State {
         key: KeyEvent,
         dry_run: bool,
         hits: &super::input::Hits,
+        declarations: &[Tool],
     ) -> Option<Option<Task>> {
         if self.installed_open {
             if !self.installed.searching
@@ -369,7 +375,7 @@ impl State {
             {
                 match key.code {
                     KeyCode::Char('a') => {
-                        self.declare_installed();
+                        self.declare_installed(declarations);
                         return Some(None);
                     }
                     KeyCode::Char('r' | 'R') => return Some(Some(self.prepare_installed())),
@@ -433,11 +439,7 @@ impl State {
         let hits = &app.hits;
         hits.wheel(area, super::input::Wheel::Tools);
         if self.installed_open {
-            let declarations = app
-                .data
-                .as_ref()
-                .and_then(|data| data.tools.as_ref()?.as_ref().ok())
-                .map_or(&[][..], Vec::as_slice);
+            let declarations = app.data.as_ref().map_or(&[][..], Data::tool_declarations);
             self.installed
                 .draw(frame, area, dry_run, hits, declarations);
             return;

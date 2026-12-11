@@ -71,38 +71,42 @@ pub(super) fn build(
         }
     }
     let base = base.unwrap_or_default();
-    let mut map = BTreeMap::new();
-    let mut branches = std::collections::BTreeSet::new();
+    let mut map: BTreeMap<PathBuf, (Option<usize>, bool)> = BTreeMap::new();
     for (path, raw) in paths {
-        let mut parent = path.parent();
-        while let Some(p) = parent {
-            if p == base || !p.starts_with(&base) || p.as_os_str().is_empty() {
+        for parent in path.ancestors().skip(1) {
+            if parent == base || !parent.starts_with(&base) || parent.as_os_str().is_empty() {
                 break;
             }
-            branches.insert(p.to_owned());
-            map.entry(p.to_owned()).or_insert(None);
-            parent = p.parent();
+            match map.entry(parent.to_owned()) {
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    entry.get_mut().1 = true;
+                    break;
+                }
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert((None, true));
+                }
+            }
         }
-        map.insert(path, Some(raw));
+        map.entry(path).or_default().0 = Some(raw);
     }
-    let mut nodes = vec![];
+    let mut nodes = Vec::with_capacity(map.len());
     let mut group = 0;
-    for (path, raw) in &map {
-        let branch = branches.contains(path) || raw.is_some_and(&directory);
+    for (path, (raw, has_children)) in map {
+        let branch = has_children || raw.is_some_and(&directory);
         let key = raw.unwrap_or_else(|| {
             group += 1;
             usize::MAX - group
         });
         let depth = path
             .strip_prefix(&base)
-            .unwrap_or(path)
+            .unwrap_or(&path)
             .components()
             .count()
             .saturating_sub(1);
         nodes.push(Node {
             key,
-            raw: *raw,
-            path: path.clone(),
+            raw,
+            path,
             depth,
             branch,
         });

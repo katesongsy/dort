@@ -220,7 +220,7 @@ fn installed_tools(
             &args.npm_prefixes,
         )?;
     }
-    let preview = installed_tools::prepare(host, manifest, input)?;
+    let preview = installed_tools::prepare(host, input)?;
     if cli.dry_run {
         if cli.json {
             print_git_json(

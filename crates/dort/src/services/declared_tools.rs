@@ -32,11 +32,16 @@ pub struct Source {
 }
 impl Source {
     pub fn capture(host: &HostContext, entry: &Entry) -> Result<Self> {
-        Ok(Self {
-            fingerprint: entry.fingerprint.clone(),
-            hash: entry.sha256.clone(),
-            configuration: observation::inspect(&host.local_config_path(), false)?.fingerprint,
-        })
+        let config = observation::inspect(&host.local_config_path(), false)?;
+        Ok(Self::from_entries(entry, &config))
+    }
+
+    pub fn from_entries(manifest: &Entry, config: &Entry) -> Self {
+        Self {
+            fingerprint: manifest.fingerprint.clone(),
+            hash: manifest.sha256.clone(),
+            configuration: config.fingerprint.clone(),
+        }
     }
 }
 #[derive(Clone)]
