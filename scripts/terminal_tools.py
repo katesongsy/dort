@@ -269,6 +269,11 @@ def discovery_declarations(Session, binary, base, env):
         assert calls(home) == before == 'Q'
         session.send(b'a')
         session.wait(b'Tool ID')
+        session.send(b'\t\t\t\t ')
+        session.wait(b'CHOICE')
+        session.wait(b'Package manager')
+        session.send(b'\r')
+        session.wait(b'Tool ID')
         session.send(b'\r')
         session.wait(b'Add tool declaration')
         session.ready_review()
