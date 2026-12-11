@@ -762,11 +762,13 @@ impl Shell {
                 match key.code {
                     KeyCode::Esc if !draft.back() => return Some(Intent::LeaveDraft),
                     KeyCode::Esc => self.form_feedback = None,
-                    KeyCode::Enter if !focused && key.modifiers.is_empty() => {
+                    KeyCode::Enter
+                        if draft.enter_continues(focused) && key.modifiers.is_empty() =>
+                    {
                         return Some(Intent::Submit(Form::Generated));
                     }
-                    KeyCode::Char(' ') | KeyCode::Enter
-                        if focused && !draft.entering_inputs() && draft.on_content_row() =>
+                    KeyCode::Char(' ')
+                        if focused && draft.on_content_row() && key.modifiers.is_empty() =>
                     {
                         self.form_feedback = None;
                         return Some(Intent::OpenGeneratedContent);

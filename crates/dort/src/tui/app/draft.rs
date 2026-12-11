@@ -49,7 +49,12 @@ impl App {
     }
 
     pub(in crate::tui) fn draft_continue_key(&self) -> &'static str {
-        if self.form_has_focus() { "" } else { "Enter" }
+        let focused = self.form_has_focus();
+        let continues = match (&self.shell.overlay, &self.shell.generated) {
+            (Some(Overlay::Form(Form::Generated)), Some(draft)) => draft.enter_continues(focused),
+            _ => !focused,
+        };
+        if continues { "Enter" } else { "" }
     }
 
     pub(in crate::tui) fn defer_draft_exit(&mut self, exit: DraftExit) -> bool {

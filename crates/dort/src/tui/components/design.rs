@@ -246,8 +246,8 @@ pub fn choice(frame: &mut Frame, area: Rect, value: &str, focused: bool) {
     if area.width < 5 || area.height == 0 {
         return;
     }
-    let hint = " Enter/Space";
-    let hint = if area.width >= 5 + hint.len() as u16 {
+    let hint = " Space";
+    let hint = if focused && area.width >= 5 + hint.len() as u16 {
         hint
     } else {
         ""

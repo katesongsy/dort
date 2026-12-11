@@ -56,14 +56,18 @@ fn generated_draft_saves_a_mapping_that_references_a_template_file() {
         assert!(screen.contains("templates/prefs.jinja"), "{screen}");
         assert!(screen.contains("Read only"), "{screen}");
         assert_eq!(w.manifest(), original);
-        w.continue_form();
+        w.press(KeyCode::Enter);
         assert!(w.screen().contains("Input: theme"), "{}", w.screen());
+        if width >= 100 {
+            assert!(screen.contains("Enter Continue"), "{screen}");
+        }
         w.paste("dark");
         w.continue_form();
         let review = w.review().to_owned();
         assert!(review.contains("templates/prefs.jinja"), "{review}");
         assert!(review.contains("theme=dark"), "{review}");
         assert!(review.contains("Update dort.toml only"), "{review}");
+        w.press(KeyCode::Enter);
         assert_eq!(w.manifest(), original);
         w.approve();
         assert!(w.app.error.is_none(), "{:?}", w.app.error);
@@ -116,15 +120,6 @@ fn template_content_list_names_every_choice_and_replaces_the_hidden_cycle() {
         assert!(!screen.contains("Existing template file"), "{screen}");
         assert!(screen.contains("In dort.toml"), "{screen}");
         assert!(screen.contains("inline={{ theme }}"), "{screen}");
-
-        // Enter opens the same list.
-        w.press(KeyCode::Enter);
-        assert!(
-            w.screen().contains("Existing template file"),
-            "{}",
-            w.screen()
-        );
-        w.press(KeyCode::Esc);
 
         // Apply Existing template file; the picker opens.
         w.press(KeyCode::Char(' '));

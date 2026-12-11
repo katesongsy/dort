@@ -1,5 +1,6 @@
 use super::{App, DraftExit, Tab};
 use crate::tui::actions::{Pending, Task};
+use crate::tui::choice::ControlChoice;
 use crate::tui::components::reader::ReviewStage;
 use crate::tui::inventory::Page as FilesPage;
 use crate::tui::shell::{Action, Form, Intent, Overlay};
@@ -440,7 +441,17 @@ impl App {
             self.focus_workspace(workspace.scope, active.other());
             return None;
         }
-        if self.open_control_choice(key) {
+        let control = match key.code {
+            KeyCode::Char(' ') => Some(ControlChoice::Field),
+            KeyCode::F(4) => Some(ControlChoice::InstallProvider),
+            _ => None,
+        };
+        if !key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+            && let Some(control) = control
+            && self.open_control_choice(control)
+        {
             return None;
         }
         if let Some(Overlay::Generated(report)) = &self.shell.overlay {

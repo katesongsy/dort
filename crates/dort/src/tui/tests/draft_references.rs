@@ -112,9 +112,8 @@ fn row_selected(app: &App, id: &str) -> bool {
     row.contains("Selected") || row.contains("Current")
 }
 fn review_adoption(app: &mut App) -> Vec<String> {
-    press(app, KeyCode::Esc);
     let Some(Task::Files(planner::Request::Adopt { mapping })) = key(app, KeyCode::Enter) else {
-        panic!("Enter outside field focus should review adoption");
+        panic!("Enter on Profiles should review adoption");
     };
     mapping.profiles
 }
@@ -132,9 +131,10 @@ fn adoption_picks_inactive_profiles_with_keys_and_mouse_and_blank_means_base() {
     press(&mut app, KeyCode::Tab);
     type_text(&mut app, "other.conf");
     press(&mut app, KeyCode::Tab);
-    assert!(render(&app, 80, 24).contains("▾] Enter/Space"));
     type_text(&mut app, "invalid");
-    press(&mut app, KeyCode::Enter);
+    assert_eq!(review_adoption(&mut app), ["base"]);
+    assert!(render(&app, 80, 24).contains("▾] Space"));
+    press(&mut app, KeyCode::Char(' '));
     assert!(render(&app, 80, 24).contains("Blank uses base"));
     assert!(!row_selected(&app, "inactive"));
     press(&mut app, KeyCode::Down);
@@ -204,7 +204,6 @@ fn add_and_edit_mapping_use_declared_tools_and_preserve_saved_references() {
     click(&mut edit, "Profiles (blank uses base)");
     click(&mut edit, "inactive");
     press(&mut edit, KeyCode::Enter);
-    press(&mut edit, KeyCode::Esc);
     let changed = file_review(key(&mut edit, KeyCode::Enter));
     assert_eq!(changed.before.unwrap().profiles, ["base", "inactive"]);
     assert_eq!(changed.mapping.profiles, ["base"]);
@@ -251,9 +250,8 @@ fn declaration_choices_omit_self_keep_inactive_runtime_and_do_not_prepare_on_app
     press(&mut app, KeyCode::Enter);
     f.unchanged(&app, MANIFEST);
 
-    press(&mut app, KeyCode::Esc);
     let Some(Task::ToolDeclaration(request)) = key(&mut app, KeyCode::Enter) else {
-        panic!("Enter outside field focus should review the declaration");
+        panic!("Enter on npm runtime tool should review the declaration");
     };
     assert_eq!(request.change, Some(declaration::Change::Edit));
     assert_eq!(request.tool.profiles, ["base"]);

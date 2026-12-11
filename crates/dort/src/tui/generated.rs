@@ -288,6 +288,10 @@ impl Draft {
         matches!(self.step, Step::Template) && self.template_focus == self.content_row()
     }
 
+    pub fn enter_continues(&self, focused: bool) -> bool {
+        !focused || self.on_content_row()
+    }
+
     pub fn content_is_inline(&self) -> bool {
         matches!(self.content, Content::Inline)
     }

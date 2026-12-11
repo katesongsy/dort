@@ -51,12 +51,12 @@ To test the package manager dropdown, open Add tool declaration and select npm:
 ```sh
 python3 .pi/skills/verify-dort/drive.py tui my-proof --label package-manager --size 24 100 \
   "wait:loaded." "send:'t'" "wait:Declared tools" "send:'a'" \
-  "wait:Enter/Space" "click:Choose package manager" "wait:Homebrew" \
+  "wait:Choose package manager" "click:Choose package manager" "wait:Homebrew" \
   "click:npm" "send:'\r'" "wait:[npm" "snap:changed-draft" \
   "send:' '" "wait:Homebrew" "snap:keyboard-open" "send:'\x1b'" "send:'\x1b'"
 ```
 
-The selection changes the draft. The manifest stays the same.
+Space opens a focused dropdown. Enter applies an open choice or reviews the form when the dropdown is closed. A choice changes the draft without saving the manifest.
 
 Seed an npm tool and two declared runtimes, one inactive. Select the npm tool in **Declared tools** and press `e`. Open **npm runtime tool**. Confirm the saved runtime is marked **Current** and the npm tool itself is absent. Select the other runtime and press Enter. Check the draft value and confirm `dort.toml` stays unchanged.
 

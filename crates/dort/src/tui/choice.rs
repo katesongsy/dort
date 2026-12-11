@@ -7,10 +7,13 @@ use super::{
     tool_declaration::{self, PROVIDER_FIELD},
     tools_install,
 };
-use ratatui::{
-    Frame,
-    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
-};
+use ratatui::{Frame, crossterm::event::KeyCode};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ControlChoice {
+    Field,
+    InstallProvider,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReferenceField {
@@ -462,19 +465,11 @@ impl App {
             _ => None,
         }
     }
-    pub(super) fn open_control_choice(&mut self, key: KeyEvent) -> bool {
-        if key
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
-            || self.is_busy()
-            || self.help.is_some()
-            || self.more.is_some()
-            || self.choice.is_some()
-        {
+    pub(super) fn open_control_choice(&mut self, control: ControlChoice) -> bool {
+        if self.is_busy() || self.help.is_some() || self.more.is_some() || self.choice.is_some() {
             return false;
         }
-        let code = key.code;
-        if matches!(code, KeyCode::Enter | KeyCode::Char(' '))
+        if control == ControlChoice::Field
             && let Some(field) = self.focused_reference()
         {
             if let Some(references) = References::new(field, self) {
@@ -497,13 +492,9 @@ impl App {
             return false;
         }
         let tools = &self.tools_view;
-        let opening = matches!(
-            code,
-            KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right
-        );
         let choice = if tools.install_open
             && tools.installation.mode == tools_install::Mode::CloseInputs
-            && code == KeyCode::F(4)
+            && control == ControlChoice::InstallProvider
         {
             Some(Choice::new(
                 "Choose package manager",
@@ -524,7 +515,7 @@ impl App {
         } else if self.form_page() == Some("declaration")
             && self.form_has_focus()
             && tools.declaration.focus == PROVIDER_FIELD
-            && opening
+            && control == ControlChoice::Field
         {
             let field = PROVIDER_FIELD;
             let options = [("Homebrew", "brew"), ("npm", "npm")];
