@@ -10,14 +10,14 @@ macro_rules! guide {
 const DEFAULTS: &str = "Press Space on a row to toggle it. Default for all hosts enables the profile everywhere. Default on macOS and Default on Linux enable it on that platform. Leave all three off for an optional profile.";
 const MAPPING_SOURCE: &str = "Enter a path inside the repository, such as files/editor.conf. Leave off the leading slash. Avoid .git, manifest files and .. path segments.";
 const MAPPING_TARGET: &str = "Enter the path where the link should appear in your home folder, such as ~/.config/editor.conf. Use ~/ or the full path under your home folder.";
-const MAPPING_PROFILES: &str = "Open Profiles with Enter or Space. Toggle profile names with Space or a click, then press Enter. Blank uses base.";
-const MAPPING_TOOLS: &str = "Open Required tools to select declared tools. Leave it blank if the file needs no tools. Review the environment before applying the link.";
+const MAPPING_PROFILES: &str = "Press Space or click to open Profiles. Toggle profile names with Space or a click, then press Enter. Blank uses base.";
+const MAPPING_TOOLS: &str = "Press Space or click to open Required tools. Leave it blank if the file needs no tools. Review the environment before applying the link.";
 const MAPPING_OVERRIDES: &str = "macOS source and Linux source can each name a different path inside the repository. Leave either blank to use Repository source on that platform.";
 const ADOPT_EFFECTS: &str = "Dort copies the file into the repository, adds a mapping to the manifest and replaces the original with a link to the copy. Review those paths and the backup before confirming. A link makes the repository file available at the old path.";
 const CHECK_EFFECTS: &str = "Package managers can run their configuration and plugins and change caches. The check does not install packages.";
 const TOOL_COMMAND: &str = "Enter the executable name, such as rg. Use a name without folders or arguments. It can differ from Package.";
-const TOOL_DEPENDENCIES: &str = "Press F4 for Dependencies. Open Required tools to select other declared tools. For npm, open npm runtime tool and choose the declared Node tool.";
-const TOOL_PACKAGE: &str = "Choose Homebrew or npm. Package is the formula name, such as ripgrep, or npm package name, such as @scope/name. Leave Version blank for the package manager's default. Both accept latest. Only npm accepts an exact version such as 1.2.3.";
+const TOOL_DEPENDENCIES: &str = "Press F4 for Dependencies. Press Space or click to open Required tools. For npm, open npm runtime tool the same way and choose the declared Node tool.";
+const TOOL_PACKAGE: &str = "Press Space or click to open Package manager. Choose Homebrew or npm. Package is the formula name, such as ripgrep, or npm package name, such as @scope/name. Leave Version blank for the package manager's default. Both accept latest. Only npm accepts an exact version such as 1.2.3.";
 const SEARCH_FOLDERS: &str = "Enter absolute folder paths separated by colons, such as /opt/homebrew/bin:/usr/bin. Dort searches them for commands.";
 const REVIEW_TAIL: &str = "Scroll to the end to see the approval action. If the review is blocked or Preview only, read the reason and go back to change the inputs.";
 const GIT_PATCH: &str = "Select an entry and press Enter to open or focus its patch. Use F3 for metadata such as the path or rename. Dort reads only the selected preview and drops it when you leave. Git inspection makes no changes.";
@@ -94,8 +94,8 @@ impl Topic {
             }
             Self::GeneratedDraft => {
                 guide!("Generated file draft", "Set the Home destination and template. Tab moves between fields. In Template, Enter adds a line. Paste several lines at once.";
-                    "Template content" => "Press Space or Enter to open Template content. Choose In dort.toml, Existing template file, or New template file. Arrows or a click select, Enter applies, and Esc keeps the draft unchanged.",
-                    "Continue" => "Press Esc to leave the field, then Enter. You can also click Continue or Review. Tab or click a field to edit again.",
+                    "Template content" => "Press Space or click to open Template content. Choose In dort.toml, Existing template file, or New template file. Arrows or a click select, Enter applies, and Esc keeps the draft unchanged.",
+                    "Continue" => "Press Enter on Template content to continue. From another field, press Esc first to leave the field. You can also click Continue or Review.",
                     "Value sources" => "Three kinds of value. {{ name }} is shorthand for inputs.name, set in inputs in dort.toml, shared through Git. {{ host.os }} is a host value read from this computer. {{ local.name }} is a private value on this machine, declared here and set in Local inputs, never stored in Git. Press h in Generated to read every host value.",
                     "Host values" => "host.os is linux or macos. host.arch is x86_64, aarch64 or s390x. host.user is the OS account. host.hostname is the OS hostname. host.home is the home folder. host.config_home is the config base without Dort. They need no setup.",
                     "Enter inputs" => "Use F6 to set an empty string or unset a value. Never enter secrets.",

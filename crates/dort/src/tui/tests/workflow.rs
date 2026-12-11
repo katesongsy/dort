@@ -1479,7 +1479,7 @@ fn managed_edit_shows_stale_profile_and_tool_errors_in_a_compact_form() {
     click_label(&mut app, 48, 14, "missing");
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::BackTab);
-    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Char(' '));
     click_label(&mut app, 48, 14, "typo");
     click_label(&mut app, 48, 14, "work");
     key(&mut app, KeyCode::Enter);

@@ -1,5 +1,6 @@
 use super::{App, RowClick, Tab};
 use crate::tui::actions::Task;
+use crate::tui::choice::ControlChoice;
 use crate::tui::components::approval::Approval;
 use crate::tui::input::Target;
 use crate::tui::inventory::Page as FilesPage;
@@ -381,7 +382,7 @@ impl App {
                     return None;
                 }
                 self.tools_view.declaration.focus = index;
-                self.open_control_choice(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                self.open_control_choice(ControlChoice::Field);
                 None
             }
             Target::ToolDeclarationReview => {
@@ -525,11 +526,12 @@ impl App {
                     Some(Overlay::Form(Form::Choose | Form::Init)) => self.shell.path_focused = 0,
                     _ => return None,
                 }
-                let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-                if self.open_control_choice(enter) {
-                    None
-                } else if activate {
-                    self.key(enter, width, height)
+                if !self.open_control_choice(ControlChoice::Field) && activate {
+                    self.key(
+                        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                        width,
+                        height,
+                    )
                 } else {
                     None
                 }
