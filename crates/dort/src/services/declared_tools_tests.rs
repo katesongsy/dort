@@ -172,13 +172,13 @@ fn multiple_npm_runtimes_keep_independent_settings_and_automatic_associations() 
     assert_eq!(f.calls().matches('2').count(), 1);
     let report = serde_json::to_string(&checked).unwrap();
     assert!(!report.contains("PRIVATE_MANIFEST") && !report.contains("PRIVATE_CLI_CONTENT"));
-    let preview = super::installed_tools::prepare(&f.host, Some(path), discovery_input).unwrap();
+    let preview = super::installed_tools::prepare(&f.host, discovery_input).unwrap();
     assert_eq!(preview.review().inspections.len(), 3);
     let current = preview.approve().inspect().unwrap();
     let mut runtimes = Vec::new();
     for row in current.rows() {
         if current.package(row).unwrap().0.query == Query::NpmGlobals {
-            let seed = current.seed(row).unwrap();
+            let seed = current.seed(row, &[]).unwrap();
             runtimes.push(seed.runtime.unwrap());
         }
     }

@@ -83,6 +83,41 @@ pub struct Data {
     pub conversion_recovery: ConversionRecovery,
 }
 impl Data {
+    pub fn tool_declarations(&self) -> &[dort_core::model::Tool] {
+        self.tools
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub fn apply_tool_declaration(
+        &mut self,
+        outcome: dort_core::tools::declaration::Outcome,
+    ) -> bool {
+        use crate::services::declared_tools::Source;
+        if self.repository.as_ref() != Some(&outcome.repository)
+            || self.tools_source.as_ref()
+                != Some(&Source::from_entries(
+                    &outcome.before,
+                    &outcome.local_config,
+                ))
+        {
+            return false;
+        }
+        if let Some(applied) = outcome.applied {
+            self.tools = Some(Ok(applied.tools));
+            self.tools_source = Some(Source::from_entries(
+                &applied.manifest,
+                &outcome.local_config,
+            ));
+        }
+        self.history = outcome.history;
+        self.history_error = None;
+        self.generated_recovery = None;
+        self.conversion_recovery = None;
+        true
+    }
+
     pub fn is_template(&self, index: usize) -> bool {
         self.managed
             .get(index)
@@ -753,11 +788,10 @@ impl Approved {
             Self::EnvironmentAbandon(p) => return p.execute(host).map(Output::EnvironmentRun),
             Self::ToolDeclaration(a) => {
                 let lock = WriterLock::acquire(host)?;
-                (
-                    "Tool declaration",
-                    dort_core::tools::declaration::execute(host, &lock, *a, observer)?,
-                    None,
+                return dort_core::tools::declaration::execute_with_metadata(
+                    host, &lock, *a, observer,
                 )
+                .map(|outcome| Output::ToolDeclarationCompleted(Box::new(outcome)));
             }
             Self::Clone(p, root) => match p.execute_with_result(host)? {
                 bootstrap::CloneResult::Registered(_) => ("Clone and register", None, Some(root)),
@@ -962,6 +996,7 @@ pub enum Output {
     RecoveryRequired(Box<journal::WriteBlocker>),
     ToolsInstalledPreview(crate::services::installed_tools::Preview),
     ToolsInstalled(crate::services::installed_tools::Current),
+    ToolDeclarationCompleted(Box<dort_core::tools::declaration::Outcome>),
     ToolsCheckPreview(crate::services::declared_tools::CheckPreview),
     ToolsChecked(crate::services::declared_tools::Checked),
     ToolsMissingPreview(crate::services::declared_tools::InstallPreview),
@@ -1091,11 +1126,7 @@ pub fn perform_scoped_with_install_progress(
             Ok(Output::Preview(Pending::SecretSetup(root, setup)))
         }
         Task::ToolsInstalledPrepare(input) => {
-            let manifest = LocalConfig::load(host)?
-                .select_repository(repository.as_deref())
-                .ok()
-                .map(|r| r.join("dort.toml"));
-            crate::services::installed_tools::prepare(host, manifest, input)
+            crate::services::installed_tools::prepare(host, input)
                 .map(Output::ToolsInstalledPreview)
         }
         Task::ToolsInstalledInspect(approval) => approval.inspect().map(Output::ToolsInstalled),

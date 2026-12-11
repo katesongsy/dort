@@ -46,27 +46,27 @@ impl State {
         self.scroll = 0;
     }
     pub fn rows(&self) -> Vec<(usize, usize)> {
-        self.current
-            .as_ref()
-            .map(|c| {
-                c.rows()
-                    .into_iter()
-                    .filter(|row| {
-                        c.package(*row).is_some_and(|(_, p)| {
-                            p.package
-                                .to_lowercase()
-                                .contains(&self.filter.to_lowercase())
-                        })
-                    })
-                    .collect()
+        let Some(current) = &self.current else {
+            return vec![];
+        };
+        if self.filter.is_empty() {
+            return current.rows().collect();
+        }
+        let filter = self.filter.to_lowercase();
+        current
+            .rows()
+            .filter(|&row| {
+                current
+                    .package(row)
+                    .is_some_and(|(_, p)| p.package.to_lowercase().contains(&filter))
             })
-            .unwrap_or_default()
+            .collect()
     }
-    pub fn seed(&self) -> dort_core::Result<discovery::Seed> {
+    pub fn seed(&self, declarations: &[Tool]) -> dort_core::Result<discovery::Seed> {
         let row = self.rows().get(self.selected).copied().ok_or_else(|| {
             dort_core::Error::Invalid("Select an installed package first.".into())
         })?;
-        self.current.as_ref().unwrap().seed(row)
+        self.current.as_ref().unwrap().seed(row, declarations)
     }
     pub fn key(&mut self, key: KeyEvent, dry_run: bool, hits: &Hits) -> Option<Task> {
         if self.error.is_some() {
@@ -312,7 +312,7 @@ impl State {
         let status = u16::from(self.current.is_some()).min(area.height);
         if let Some(current) = &self.current {
             let unavailable = current.reports.iter().filter(|r| !r.available()).count();
-            let count = current.rows().len();
+            let count = current.rows().count();
             let note = format!(
                 "Last check: {count} package{}.{}",
                 if count == 1 { "" } else { "s" },

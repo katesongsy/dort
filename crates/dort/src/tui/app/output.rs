@@ -158,7 +158,18 @@ impl App {
                 self.accept_clone_needs_repair(repository, reason)
             }
             Ok(Output::ManifestRepaired(backup)) => self.accept_manifest_repaired(backup),
-            Ok(Output::Completed(completion)) => self.accept_completed(completion, activity),
+            Ok(Output::Completed(completion)) => self.accept_completed(completion, activity, None),
+            Ok(Output::ToolDeclarationCompleted(outcome)) => {
+                let completion = Completion {
+                    operation: "Tool declaration",
+                    transaction_id: outcome
+                        .applied
+                        .as_ref()
+                        .map(|edit| edit.transaction_id.clone()),
+                    repository: None,
+                };
+                self.accept_completed(completion, activity, Some(*outcome))
+            }
         };
         if task.is_none() {
             self.hits.clear();
@@ -762,13 +773,21 @@ impl App {
         &mut self,
         completion: Completion,
         activity: Option<crate::tui::task_surfaces::Activity>,
+        declaration: Option<dort_core::tools::declaration::Outcome>,
     ) -> Option<Task> {
-        let returned_to_installed = if completion.operation == "Tool declaration" {
+        let mut returned_to_installed = false;
+        let mut installed_ready = false;
+        if let Some(outcome) = declaration {
             self.form_focus = None;
-            self.tools_view.declaration_finished()
-        } else {
-            false
-        };
+            returned_to_installed = self.tools_view.declaration_finished();
+            if returned_to_installed && let Some(data) = &mut self.data {
+                let changed = outcome.applied.is_some();
+                installed_ready = data.apply_tool_declaration(outcome);
+                if installed_ready && changed {
+                    self.tools_view.declared.invalidate();
+                }
+            }
+        }
         if completion.operation == "Discovery preferences" {
             self.content = Default::default();
             self.discovery = None;
@@ -841,10 +860,20 @@ impl App {
             completion.operation,
             completion
                 .transaction_id
+                .as_deref()
                 .map(|id| format!("Operation ID: {id}"))
                 .unwrap_or_else(|| "Everything is up to date.".into())
         ));
-        self.status = "Completed. Refreshing...".into();
+        self.status = if installed_ready {
+            if completion.transaction_id.is_some() {
+                "Tool declaration saved."
+            } else {
+                "Tool declaration already up to date."
+            }
+        } else {
+            "Completed. Refreshing..."
+        }
+        .into();
         if adopted {
             self.rediscovering_after_adoption = true;
             self.tab = Tab::Files;
@@ -855,7 +884,7 @@ impl App {
             self.inventory.candidate_mark_revision =
                 self.inventory.candidate_mark_revision.wrapping_add(1);
         }
-        if !self.should_quit() {
+        if !self.should_quit() && !installed_ready {
             return Some(Task::Refresh);
         }
 
