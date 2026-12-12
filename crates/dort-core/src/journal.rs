@@ -119,6 +119,41 @@ pub struct Diagnosis {
     pub problem: Option<String>,
 }
 
+/// Verified effects returned after the last checkpoint.
+pub struct FileWrite {
+    pub transaction_id: String,
+    pub history: Vec<Diagnosis>,
+    pub manifest: Entry,
+    pub local_config: Entry,
+    pub updated_manifest: Option<Entry>,
+    pub destinations: Vec<Entry>,
+    pub action: crate::batch::Action,
+    pub mappings: Vec<ManagedFile>,
+}
+
+pub(crate) fn record_completed(
+    history: &mut Vec<Diagnosis>,
+    repository_id: String,
+    transaction_id: &str,
+    schema: u32,
+    valid_checkpoints: usize,
+) {
+    let index = history.partition_point(|row| {
+        (&row.repository_id, row.transaction_id.as_str()) < (&repository_id, transaction_id)
+    });
+    history.insert(
+        index,
+        Diagnosis {
+            repository_id,
+            transaction_id: transaction_id.into(),
+            phase: Some(Phase::Completed),
+            journal_schema: Some(schema),
+            valid_checkpoints,
+            problem: None,
+        },
+    );
+}
+
 impl Diagnosis {
     pub fn blocks_writes(&self) -> bool {
         self.problem.is_some() || self.phase.is_none_or(|p| !p.terminal())
@@ -641,44 +676,72 @@ pub fn diagnose(host: &HostContext) -> Result<Vec<Diagnosis>> {
         }
         PrivateDir::open(&path, false)?
             .ok_or_else(|| Error::Invalid("missing transactions directory".into()))?;
-        for name in observation::names(&path, 4096)? {
-            let Some(txid) = name.to_str().filter(|id| valid_id(id)) else {
-                reports.push(Diagnosis {
-                    repository_id: id.into(),
-                    transaction_id: "<invalid name>".into(),
-                    journal_schema: None,
-                    phase: None,
-                    valid_checkpoints: 0,
-                    problem: Some("unknown transaction entry".into()),
-                });
-                continue;
-            };
-            match PrivateDir::open(&path.join(txid), false) {
-                Ok(Some(directory)) => reports.push(if crate::pin_journal::is_pin(&directory) {
-                    crate::pin_journal::diagnose(&directory, id, txid)
-                } else if crate::bootstrap::is_schema3(&directory) {
-                    crate::bootstrap::scan(&directory, id, txid).0
-                } else if crate::tool_journal::is_declaration(&directory) {
-                    crate::tool_journal::scan(&directory, id, txid).0
-                } else if crate::batch_journal::is_schema4(&directory) {
-                    crate::batch_journal::scan(&directory, id, txid).0
-                } else if crate::lifecycle_journal::is_schema2(&directory) {
-                    crate::lifecycle_journal::scan(&directory, id, txid).0
-                } else {
-                    scan(&directory, id, txid).0
-                }),
-                _ => reports.push(Diagnosis {
-                    repository_id: id.into(),
-                    transaction_id: txid.into(),
-                    journal_schema: None,
-                    phase: None,
-                    valid_checkpoints: 0,
-                    problem: Some("unsafe transaction directory".into()),
-                }),
-            }
+        let names = observation::names(&path, 4096)?;
+        let scan = |chunk: &[std::ffi::OsString]| {
+            chunk
+                .iter()
+                .map(|name| diagnose_one(&path, id, name))
+                .collect::<Vec<_>>()
+        };
+        if names.len() < 4 {
+            reports.extend(scan(&names));
+        } else {
+            std::thread::scope(|scope| -> Result<()> {
+                let mut readers = vec![];
+                for chunk in names.chunks(names.len().div_ceil(4)) {
+                    readers.push(
+                        std::thread::Builder::new()
+                            .spawn_scoped(scope, move || scan(chunk))
+                            .map_err(|e| io_error("start history reader", &path, e))?,
+                    );
+                }
+                for reader in readers {
+                    reports.extend(
+                        reader.join().map_err(|_| {
+                            Error::Invalid("Could not read operation history.".into())
+                        })?,
+                    );
+                }
+                Ok(())
+            })?;
         }
     }
     Ok(reports)
+}
+
+fn diagnose_one(path: &Path, id: &str, name: &std::ffi::OsStr) -> Diagnosis {
+    let invalid = |txid: &str, problem: &str| Diagnosis {
+        repository_id: id.into(),
+        transaction_id: txid.into(),
+        journal_schema: None,
+        phase: None,
+        valid_checkpoints: 0,
+        problem: Some(problem.into()),
+    };
+    let Some(txid) = name.to_str().filter(|id| valid_id(id)) else {
+        return invalid("<invalid name>", "unknown transaction entry");
+    };
+    let Ok(Some(directory)) = PrivateDir::open(&path.join(txid), false) else {
+        return invalid(txid, "unsafe transaction directory");
+    };
+    if crate::pin_journal::is_pin(&directory) {
+        return crate::pin_journal::diagnose(&directory, id, txid);
+    }
+    #[derive(Deserialize)]
+    struct HeaderSchema {
+        schema: u32,
+    }
+    let schema = read_bytes(&directory, "000000.json")
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Envelope>(&b).ok())
+        .and_then(|e| serde_json::from_str::<HeaderSchema>(&e.payload).ok());
+    match schema.map(|header| header.schema) {
+        Some(2) => crate::lifecycle_journal::scan(&directory, id, txid).0,
+        Some(3) => crate::bootstrap::scan(&directory, id, txid).0,
+        Some(4) => crate::batch_journal::scan(&directory, id, txid).0,
+        Some(5 | 6) => crate::tool_journal::scan(&directory, id, txid).0,
+        _ => scan(&directory, id, txid).0,
+    }
 }
 
 pub(crate) fn ensure_writable(host: &HostContext) -> Result<()> {

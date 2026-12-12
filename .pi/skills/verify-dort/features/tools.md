@@ -14,7 +14,7 @@ Declare a tool in the manifest, find out whether the package manager reports it 
 
 ## How to get to it (user POV)
 
-Press `t` for Tools. Use `1`, `2`, or `3` to switch tabs. From Installed, press `a` to add a declaration. The package name fills both Tool ID and Command name. After confirmation, check that the Installed list returns without another query.
+Press `t` for Tools. Use `1`, `2`, or `3` to switch tabs. After **Check environment**, close the environment plan and press `t`. Confirm the tool status appears without another package-manager query. From Installed, press `a` to add a declaration. The package name fills both Tool ID and Command name. After confirmation, check that the Installed list returns without another query.
 
 CLI:
 

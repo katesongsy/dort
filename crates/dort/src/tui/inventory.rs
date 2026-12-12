@@ -40,6 +40,8 @@ impl Page {
 #[derive(Default)]
 pub struct Inventory {
     pub tree: std::cell::RefCell<super::discovery_tree::State>,
+    pub(super) managed_projection:
+        std::cell::RefCell<Option<std::rc::Rc<super::tree::ManagedProjection>>>,
     candidate_viewport: super::navigation::ListViewport,
     managed_viewport: super::navigation::ListViewport,
     generated_viewport: super::navigation::ListViewport,

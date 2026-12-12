@@ -16,10 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
-const CHECK_MAX_AGE: u64 = 600;
 const MAX_STEPS: usize = 128;
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -28,27 +26,20 @@ fn invalid(reason: impl Into<String>) -> Error {
 fn digest(data: &impl Serialize) -> Result<String> {
     Ok(journal::digest(adoption::canonical(data)?.as_bytes()))
 }
-fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone)]
 struct Catalog {
     scope: install::npm::Catalog,
     programs: Vec<Entry>,
     observation: inspection::Observation,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Check {
+/// Package observations scoped to a single environment, held in memory.
+#[derive(Clone)]
+pub struct Check {
     input: String,
+    repository_scope: String,
     generation: String,
-    when: u64,
     dirs: Vec<PathBuf>,
     catalogs: Vec<Catalog>,
 }
@@ -145,17 +136,14 @@ impl Catalog {
 }
 
 /// Supplies only observed package metadata, not an executable approval.
-pub fn save_check(
+pub fn observe_check(
     host: &HostContext,
     root: &Path,
     temporary: &[String],
     dirs: Vec<PathBuf>,
     reports: impl IntoIterator<Item = (BTreeSet<String>, inspection::Report)>,
     still_current: impl FnOnce() -> Result<()>,
-) -> Result<()> {
-    let lock = WriterLock::acquire(host)?;
-    lock.check_context(host)?;
-    still_current()?;
+) -> Result<Check> {
     let input = Inputs::read(host, root, temporary)?;
     binaries::validate(&input.manifest, &input.files.active_profiles, &dirs)?;
     let mut catalogs = vec![];
@@ -178,18 +166,14 @@ pub fn save_check(
             observation: report.observation,
         });
     }
-    let dir = directory(host, &input.repository_id, true)?.expect("created environment directory");
-    save(
-        &dir,
-        "check.json",
-        &Check {
-            input: input.stamp,
-            generation: adoption::transaction_id(),
-            when: now(),
-            dirs,
-            catalogs,
-        },
-    )
+    still_current()?;
+    Ok(Check {
+        input: input.stamp,
+        repository_scope: digest(&(host, root))?,
+        generation: adoption::transaction_id(),
+        dirs,
+        catalogs,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,27 +226,13 @@ struct Plan {
     input: Inputs,
 }
 impl Plan {
-    fn prepare(host: &HostContext, root: &Path, temporary: &[String]) -> Result<Self> {
-        let input = Inputs::read(host, root, temporary)?;
-        let check = directory(host, &input.repository_id, false)?
-            .map(|dir| read::<Check>(&dir, "check.json"))
-            .transpose()?
-            .flatten()
-            .filter(|check| {
-                check.input == input.stamp
-                    && now()
-                        .checked_sub(check.when)
-                        .is_some_and(|age| age <= CHECK_MAX_AGE)
-            });
-        Self::from_check(host, input, check)
-    }
-
-    fn from_check(host: &HostContext, input: Inputs, check: Option<Check>) -> Result<Self> {
+    fn from_check(host: &HostContext, input: Inputs, check: Option<&Check>) -> Result<Self> {
+        let check = check.filter(|check| check.input == input.stamp);
         let active = &input.files.active_profiles;
         let mut reports = vec![];
         let mut catalogs = BTreeMap::new();
         let mut observed = planning::Observations::default();
-        if let Some(check) = &check {
+        if let Some(check) = check {
             for catalog in check.catalogs.iter().filter(|c| c.current()) {
                 let report = catalog.report(&host.home)?;
                 catalogs.extend(
@@ -328,7 +298,7 @@ impl Plan {
                             proof = Some(proven);
                         } else { row.blockers.push("The command does not resolve to the checked package. Fix the command or tool search paths outside this run, then run Environment check.".into()); }
                     }
-                    planning::PackageFinding::Absent => match prepare_install(host, &input, check.as_ref(), &tool_plan.rows, tool, &reports, &catalogs) {
+                    planning::PackageFinding::Absent => match prepare_install(host, &input, check, &tool_plan.rows, tool, &reports, &catalogs) {
                         Ok(p) => {
                             row.status = "Install";
                             if let Detail::Tool { command, version, .. } = &mut row.detail {
@@ -393,7 +363,11 @@ impl Plan {
                 "Too many environment steps. Choose fewer profiles.",
             ));
         }
-        Ok(Self { rows, check, input })
+        Ok(Self {
+            rows,
+            check: check.cloned(),
+            input,
+        })
     }
 }
 
@@ -577,8 +551,9 @@ impl Preview {
         root: &Path,
         temporary: &[String],
         resume: bool,
+        check: Option<&Check>,
     ) -> Result<Self> {
-        let plan = Plan::prepare(host, root, temporary)?;
+        let plan = Plan::from_check(host, Inputs::read(host, root, temporary)?, check)?;
         let previous = directory(host, &plan.input.repository_id, false)?
             .map(|dir| read::<Run>(&dir, "run.json"))
             .transpose()?
@@ -607,12 +582,7 @@ impl Preview {
             .any(|row| matches!(row.row.item, Item::Tool(_)))
             && previous
                 .as_ref()
-                .and_then(|run| run.stale_check.as_ref())
-                .is_some_and(|stale| {
-                    plan.check
-                        .as_ref()
-                        .is_none_or(|check| check.generation == *stale)
-                })
+                .is_some_and(|run| run.needs_check_after_abandonment(plan.check.as_ref()))
         {
             blockers.push("Run a fresh Environment check after abandonment before reviewing tools in a new plan.".into());
         }
@@ -766,7 +736,7 @@ impl Preview {
         digest(&(
             &self.plan.input.stamp,
             &self.previous,
-            &self.plan.check,
+            self.plan.check.as_ref().map(|check| &check.generation),
             self.plan
                 .rows
                 .iter()

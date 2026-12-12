@@ -222,13 +222,21 @@ impl Git {
 
     fn guard_review_inputs(&self, repository: &Path, staged: bool) -> Result<PathBuf> {
         let root = self.preflight(repository)?;
-        self.guard_attributes(
-            &root,
-            &["--no-index", "--no-exclude-standard"],
-            &[":(top,glob,icase)**/.gitattributes"],
-        )?;
-        // Git's path-based grep skips unmerged and symlink-mode attribute blobs.
-        let index = self.policy_read(&root, &["ls-files", "--stage", "-z"])?;
+        let (index, path) = thread::scope(|scope| -> Result<_> {
+            let attributes = scope.spawn(|| {
+                self.guard_attributes(
+                    &root,
+                    &["--no-index", "--no-exclude-standard"],
+                    &[":(top,glob,icase)**/.gitattributes"],
+                )
+            });
+            let info = scope
+                .spawn(|| self.policy_read(&root, &["rev-parse", "--git-path", "info/attributes"]));
+            // Git's path-based grep skips unmerged and symlink-mode attribute blobs.
+            let index = self.policy_read(&root, &["ls-files", "--stage", "-z"]);
+            attributes.join().map_err(|_| failure(ATTRIBUTE_READ))??;
+            Ok((index?, info.join().map_err(|_| failure(ATTRIBUTE_READ))??))
+        })?;
         let head = if staged {
             self.head(&root)?
                 .map(|oid| self.tree_entries(&root, &oid))
@@ -243,7 +251,6 @@ impl Git {
         }
         attributes.guard_directory_aliases(&root)?;
         self.guard_attribute_blobs(&root, &attributes)?;
-        let path = self.policy_read(&root, &["rev-parse", "--git-path", "info/attributes"])?;
         let path = path
             .strip_suffix(b"\n")
             .filter(|path| !path.is_empty())
@@ -293,7 +300,7 @@ impl Git {
         ))
     }
 
-    pub(crate) fn guard_tree(&self, root: &Path, object_id: &str) -> Result<()> {
+    fn guarded_tree(&self, root: &Path, object_id: &str) -> Result<Vec<u8>> {
         self.guard_config(root, None)?;
         let format = self.policy_read(root, &["rev-parse", "--show-object-format"])?;
         let width = match format.as_slice() {
@@ -311,7 +318,8 @@ impl Git {
         let tree = self.tree_entries(root, object_id)?;
         let mut attributes = AttributeFiles::default();
         attributes.add(&tree, AttributeListing::Tree)?;
-        self.guard_attribute_blobs(root, &attributes)
+        self.guard_attribute_blobs(root, &attributes)?;
+        Ok(tree)
     }
 
     fn tree_entries(&self, root: &Path, object_id: &str) -> Result<Vec<u8>> {
@@ -428,7 +436,7 @@ impl Git {
         let Some(object_id) = self.head(&root)? else {
             return Ok(());
         };
-        self.guard_tree(&root, &object_id)?;
+        self.guarded_tree(&root, &object_id)?;
         let mut checkout = self.command(&root);
         checkout.args(["read-tree", "--reset", "-u", &object_id]);
         if run_bounded(checkout, LIMIT, Duration::from_secs(120))?.code != Some(0) {
@@ -719,6 +727,7 @@ fn run_bounded(mut command: Command, limit: usize, timeout: Duration) -> Result<
             if start.elapsed() >= timeout {
                 return Err(failure("Git read exceeded time limit"));
             }
+            let previous = total;
             // One chunk from each per iteration prevents starvation by either stream.
             for (pipe, done, keep) in [
                 (&mut stdout as &mut dyn Read, &mut out_done, true),
@@ -759,7 +768,9 @@ fn run_bounded(mut command: Command, limit: usize, timeout: Duration) -> Result<
                     had_stderr,
                 });
             }
-            thread::sleep(Duration::from_millis(1));
+            if previous == total {
+                thread::sleep(Duration::from_millis(1));
+            }
         }
     })();
     // Kill the group even when the direct child already exited: descendants may

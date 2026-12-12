@@ -14,7 +14,7 @@ In **Overview → Profiles**, select a profile and choose **Local choice**. Pick
 
 In **Overview**, choose **Clone repository**. Press `Tab` to enter a **Git source** and **New folder**. Approve **Clone and register**. Confirm clone leaves home destinations untouched. A kept invalid clone can offer **Repair manifest** and then **Review attach**.
 
-Open **Overview → Environment** (`3`). Check that the plan distinguishes item headings, statuses, and blockers. If the plan needs tool results, use **Check environment** (`C`). Review the commands, choose **Run checks**, and verify Dort saves the results and returns to the plan without installing anything or applying links. Approve **Run environment** separately and read the result, and press Esc. In **Files → Managed**, choose **F2 More → Refresh data and history**. Verify the link on disk and **Linked** in the refreshed list. After a stopped run, open **Environment run** in **Recovery**. Scroll to the end of each review before approving.
+Open **Overview → Environment** (`3`). Check that the plan distinguishes item headings, statuses, and blockers. If the plan needs tool results, use **Check environment** (`C`). Review the commands, choose **Run checks**, and verify Dort shows the results for this session and returns to the plan without installing anything or applying links. Approve **Run environment** separately and read the result, and press Esc. In **Files → Managed**, choose **F2 More → Refresh data and history**. Verify the link on disk and **Linked** in the refreshed list. After a stopped run, open **Environment run** in **Recovery**. Scroll to the end of each review before approving.
 
 ## Driving it with the harness
 

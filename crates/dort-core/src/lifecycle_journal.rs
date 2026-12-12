@@ -436,13 +436,6 @@ fn transition(a: &Record, b: &Record) -> Result<()> {
 }
 
 // Dispatch is only a hint; scan validates the entire checksum chain independently.
-pub(crate) fn is_schema2(dir: &PrivateDir) -> bool {
-    journal::read_bytes(dir, "000000.json")
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Envelope>(&b).ok())
-        .and_then(|e| serde_json::from_str::<serde_json::Value>(&e.payload).ok())
-        .is_some_and(|v| v.get("schema").and_then(|v| v.as_u64()) == Some(2))
-}
 pub(crate) fn scan(
     dir: &PrivateDir,
     repo: &str,

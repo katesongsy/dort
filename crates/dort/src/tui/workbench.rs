@@ -944,6 +944,27 @@ pub fn draw(frame: &mut Frame, app: &App) {
             super::batch_ui::draw(frame, body, app, editor);
         } else if let Some(current) = &app.shell.overlay {
             overlay(frame, body, app, current);
+        } else if app.loading_history && app.tab == Tab::Recovery {
+            ui::prose(frame, body, "Loading recovery history...", ui::muted());
+        } else if app.loading_files == Some(super::startup::Loading::List)
+            && app.tab == Tab::Files
+            && !app.discovering()
+        {
+            ui::prose(frame, body, "Loading file list...", ui::muted());
+        } else if app.loading_repository()
+            && match app.tab {
+                Tab::Overview => false,
+                Tab::Files => !app.discovering(),
+                Tab::Git => app.git_view.follows_files && !app.git_view.editing_root,
+                Tab::Checks => !app.showing_diagnostics,
+                Tab::Tools => app.tools_view.landing(),
+                Tab::Recovery => false,
+            }
+        {
+            if app.tab == Tab::Git {
+                app.presented("Choose Git scope", "Enter", Target::Action(Action::GitRoot));
+            }
+            ui::prose(frame, body, super::app::LOADING_REPOSITORY, ui::muted());
         } else {
             match app.tab {
                 Tab::Files if app.files_page == super::inventory::Page::Templates => {

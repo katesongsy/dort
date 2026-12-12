@@ -381,7 +381,7 @@ impl App {
             match key.code {
                 KeyCode::Esc => {
                     let back = match &preview.pending {
-                        Pending::FullCheck(check) => check.cancel(),
+                        Pending::FullCheck(check) => check.cancel(&self.tools_view.declared),
                         _ => None,
                     };
                     self.preview = None;

@@ -126,6 +126,40 @@ fn text(app: &mut App, value: &str) {
     }
 }
 #[test]
+fn startup_git_follows_the_loaded_root_without_taking_over_help() {
+    let f = Fixture::new();
+    let mut app = f.app();
+    app.tab = Tab::Overview;
+    app.begin_startup_read();
+    assert!(key(&mut app, KeyCode::Char('g')).is_none());
+    let screen = render(&app, 80, 24);
+    assert!(
+        screen.contains("Git / Status") && screen.contains("Loading repository data"),
+        "{screen}"
+    );
+    assert!(key(&mut app, KeyCode::F(1)).is_none());
+
+    app.accept_startup(super::startup::Update::Declarations(Box::new(
+        actions::Data {
+            repository: Some(f.root.clone()),
+            ..Default::default()
+        },
+    )));
+    assert!(app.next_startup_page().is_none());
+    assert!(render(&app, 80, 24).contains("Help"));
+    assert!(key(&mut app, KeyCode::Esc).is_none());
+    let task = app
+        .next_startup_page()
+        .expect("visible Git status needs its summary");
+    f.run(&mut app, task);
+    let screen = render(&app, 80, 24);
+    assert!(
+        screen.contains("1 displayed") && screen.contains("git-only"),
+        "{screen}"
+    );
+}
+
+#[test]
 fn git_context_actions_inspect_and_clear_only_the_git_display_filter() {
     let f = Fixture::new();
     let mut app = f.app();

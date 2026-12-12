@@ -65,14 +65,29 @@ impl Run {
             .map(Option::flatten)
     }
 
-    fn uncertain_tool(&self) -> bool {
-        self.steps.iter().any(|step| {
-            matches!(step.item, Item::Tool(_))
-                && matches!(
-                    step.progress,
-                    StepState::InProgress { .. } | StepState::Uncertain { .. }
-                )
-        })
+    fn uncertain_tool_check(&self) -> Option<&str> {
+        self.steps
+            .iter()
+            .find_map(|step| match (&step.item, &step.progress) {
+                (
+                    Item::Tool(_),
+                    StepState::InProgress { check } | StepState::Uncertain { check },
+                ) => Some(check.as_str()),
+                _ => None,
+            })
+    }
+
+    pub(super) fn needs_check_after_abandonment(&self, check: Option<&Check>) -> bool {
+        let stale = self.stale_check.as_deref();
+        let uncertain = self
+            .abandoned
+            .then(|| self.uncertain_tool_check())
+            .flatten();
+        (stale.is_some() || uncertain.is_some())
+            && check.is_none_or(|check| {
+                let generation = Some(check.generation.as_str());
+                stale == generation || uncertain == generation
+            })
     }
 
     pub(super) fn review_resume(&self, plan: &Plan) -> Vec<String> {
@@ -134,7 +149,21 @@ pub struct AbandonPreview {
 }
 
 impl AbandonPreview {
-    pub fn prepare(host: &HostContext, root: &Path) -> Result<Self> {
+    pub fn prepare(host: &HostContext, root: &Path, check: Option<&Check>) -> Result<Self> {
+        let generation = match check {
+            Some(check) if check.repository_scope == digest(&(host, root))? => {
+                Some(check.generation.as_str())
+            }
+            _ => None,
+        };
+        Self::prepare_with_generation(host, root, generation)
+    }
+
+    fn prepare_with_generation(
+        host: &HostContext,
+        root: &Path,
+        generation: Option<&str>,
+    ) -> Result<Self> {
         let local = LocalConfig::load(host)?;
         let id = local
             .repositories
@@ -154,10 +183,9 @@ impl AbandonPreview {
         if run.complete() || run.abandoned {
             return Err(invalid("No unfinished environment run."));
         }
-        let new_stale_check = if run.uncertain_tool() {
-            read::<Check>(&dir, "check.json")?.map(|c| c.generation)
-        } else {
-            run.stale_check.clone()
+        let new_stale_check = match run.uncertain_tool_check() {
+            Some(before) => Some(generation.unwrap_or(before).to_owned()),
+            None => run.stale_check.clone(),
         };
         Ok(Self {
             repository: root.to_owned(),
@@ -195,7 +223,11 @@ impl AbandonApproval {
     pub fn execute(self, host: &HostContext) -> Result<Run> {
         let _lock = WriterLock::acquire(host)?;
         let p = self.0;
-        let fresh = AbandonPreview::prepare(host, &p.repository)?;
+        let fresh = AbandonPreview::prepare_with_generation(
+            host,
+            &p.repository,
+            p.new_stale_check.as_deref(),
+        )?;
         if digest(&p)? != digest(&fresh)? {
             return Err(invalid(
                 "Environment run or check changed. Review abandonment again.",
@@ -342,7 +374,6 @@ fn refresh(host: &HostContext, input: &Inputs, check: &mut Check) -> Result<()> 
             "Manifest or profile choices changed. Review a new plan.",
         ));
     }
-    check.when = now();
     Ok(())
 }
 
@@ -357,7 +388,7 @@ impl Approval {
         let p = self.0;
         let root = &p.plan.input.files.repository;
         let temporary = &p.plan.input.files.temporary_profiles;
-        let fresh = Preview::prepare(host, root, temporary, p.resume)?;
+        let fresh = Preview::prepare(host, root, temporary, p.resume, p.plan.check.as_ref())?;
         if fresh.blocked() || fresh.binding()? != p.binding()? {
             return Err(invalid("Environment review changed. Review again."));
         }
@@ -396,7 +427,7 @@ impl Approval {
                     refresh(host, &current, check)?;
                 }
                 let current =
-                    Plan::from_check(host, Inputs::read(host, root, temporary)?, check.clone())?;
+                    Plan::from_check(host, Inputs::read(host, root, temporary)?, check.as_ref())?;
                 if current.input.stamp != input || current.rows.len() != run.steps.len() {
                     return Err(invalid("Environment inputs changed. Review a new plan."));
                 }
@@ -468,7 +499,7 @@ impl Approval {
                 {
                     refresh(host, &after, check)?;
                 }
-                let confirmed = Plan::from_check(host, after, check.clone())?;
+                let confirmed = Plan::from_check(host, after, check.as_ref())?;
                 let proof = confirmed
                     .rows
                     .get(idx)
@@ -476,9 +507,6 @@ impl Approval {
                     .ok_or_else(|| {
                         invalid("Result is uncertain. Check or repair the step before resuming.")
                     })?;
-                if let Some(check) = &check {
-                    save(&dir, "check.json", check)?;
-                }
                 run.steps[idx].progress = StepState::Confirmed { proof, operation };
                 save(&dir, "run.json", &run)
             })();

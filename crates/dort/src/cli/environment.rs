@@ -10,13 +10,13 @@ pub(super) fn run(
     local: &LocalConfig,
     command: &EnvironmentCommand,
 ) -> dort_core::Result<ExitCode> {
-    let (profiles, preview_only, resume) = match command {
+    let (profiles, apply, resume) = match command {
         EnvironmentCommand::Check(args) => {
             return declared_tools(cli, host, args, false, true);
         }
         EnvironmentCommand::Abandon => {
             let root = local.select_repository(cli.repo.as_deref())?;
-            let preview = dort_core::environment::AbandonPreview::prepare(host, &root)?;
+            let preview = dort_core::environment::AbandonPreview::prepare(host, &root, None)?;
             if !cli.json {
                 println!("{}", crate::services::presentation::safe(&preview.human()));
             }
@@ -35,17 +35,37 @@ pub(super) fn run(
             }
             return Ok(ExitCode::SUCCESS);
         }
-        EnvironmentCommand::Plan { profiles } => (profiles, true, false),
-        EnvironmentCommand::Apply { profiles } => (profiles, false, false),
-        EnvironmentCommand::Resume { profiles } => (profiles, false, true),
+        EnvironmentCommand::Plan { profiles } => (profiles, None, false),
+        EnvironmentCommand::Apply(args) => (&args.profiles, Some(args), false),
+        EnvironmentCommand::Resume(args) => (&args.profiles, Some(args), true),
     };
     let root = local.select_repository(cli.repo.as_deref())?;
-    let preview = dort_core::environment::Preview::prepare(host, &root, profiles, resume)?;
+    if apply.is_some_and(|args| args.manifest.is_some()) {
+        return Err(dort_core::Error::Invalid(
+            "Environment commands use the registered repository. Omit --manifest.".into(),
+        ));
+    }
+    let mut preview =
+        dort_core::environment::Preview::prepare(host, &root, profiles, resume, None)?;
+    if let Some(args) = apply
+        && !cli.dry_run
+        && preview.has_tools()
+    {
+        let review = super::tools::prepare_check(cli, host, args, true)?;
+        let checked = super::tools::run_check(cli, host, review)?;
+        preview = dort_core::environment::Preview::prepare(
+            host,
+            &root,
+            profiles,
+            resume,
+            checked.environment.as_deref(),
+        )?;
+    }
     if !cli.json {
         print!("{}", crate::services::presentation::safe(&preview.human()));
     }
     let blocked = preview.blocked();
-    if preview_only || cli.dry_run || blocked {
+    if apply.is_none() || cli.dry_run || blocked {
         if cli.json {
             print_git_json(&preview.review())?;
         }

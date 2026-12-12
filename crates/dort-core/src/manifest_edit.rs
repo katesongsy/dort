@@ -367,6 +367,19 @@ impl Preview {
         let mut generated_id = None;
         let mut removal = None;
         let mut added_secret = None;
+        let portable;
+        let change = match change {
+            Change::File(edit)
+                if edit.mapping.target.is_absolute()
+                    && edit.before.as_ref() != Some(&edit.mapping) =>
+            {
+                let mut edit = edit.clone();
+                edit.mapping.target = host.portable_target(&edit.mapping.target, repository)?;
+                portable = Change::File(edit);
+                &portable
+            }
+            other => other,
+        };
         let description = match change {
             Change::Profile { .. } | Change::RenameProfile { .. } => {
                 let renamed;
@@ -490,7 +503,9 @@ impl Preview {
                         };
                         let target = host.target_path(&previous.target, Some(repository))?;
                         let previous_source = source(previous)?;
-                        if previous.target != file.target || previous_source != source(file)? {
+                        if target != host.target_path(&file.target, Some(repository))?
+                            || previous_source != source(file)?
+                        {
                             let before = observation::inspect(&target, false)?;
                             if observation::link_path(&before).as_ref() == Some(&previous_source) {
                                 return Err(invalid(

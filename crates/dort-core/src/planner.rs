@@ -79,7 +79,7 @@ pub fn observe(
     profiles: &[String],
     request: Request,
 ) -> Result<Snapshot> {
-    observe_inner(host, repository, profiles, request, false, None)
+    observe_inner(host, repository, profiles, request, false, Selection::All)
 }
 
 pub(crate) fn observe_environment(
@@ -87,7 +87,14 @@ pub(crate) fn observe_environment(
     repository: &Path,
     profiles: &[String],
 ) -> Result<Snapshot> {
-    observe_inner(host, repository, profiles, Request::Apply, true, None)
+    observe_inner(
+        host,
+        repository,
+        profiles,
+        Request::Apply,
+        true,
+        Selection::All,
+    )
 }
 
 pub(crate) fn observe_file_apply(
@@ -96,16 +103,56 @@ pub(crate) fn observe_file_apply(
     profiles: &[String],
     id: &str,
 ) -> Result<Snapshot> {
-    observe_inner(host, repository, profiles, Request::Apply, false, Some(id))
+    observe_inner(
+        host,
+        repository,
+        profiles,
+        Request::Apply,
+        false,
+        Selection::One(id),
+    )
+}
+
+/// Display observations only. Execution always rechecks the complete approved scope.
+pub fn observe_changes(
+    host: &HostContext,
+    repository: &Path,
+    profiles: &[String],
+    unchanged: &BTreeSet<String>,
+) -> Result<Snapshot> {
+    observe_inner(
+        host,
+        repository,
+        profiles,
+        Request::Apply,
+        false,
+        Selection::Except(unchanged),
+    )
+}
+
+enum Selection<'a> {
+    All,
+    One(&'a str),
+    Except(&'a BTreeSet<String>),
+}
+
+impl Selection<'_> {
+    fn includes(&self, id: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::One(selected) => id == *selected,
+            Self::Except(unchanged) => !unchanged.contains(id),
+        }
+    }
 }
 
 fn observe_inner(
     host: &HostContext,
     repository: &Path,
     profiles: &[String],
-    request: Request,
+    mut request: Request,
     environment: bool,
-    only_file: Option<&str>,
+    selection: Selection<'_>,
 ) -> Result<Snapshot> {
     observation::validate_output_path(repository)?;
     let (manifest, manifest_entry) = observation::read_manifest(&repository.join("dort.toml"))?;
@@ -118,8 +165,9 @@ fn observe_inner(
         manifest.validate_selection(host, &active, Some(repository))?;
     }
     let protected = ProtectedPaths::load(host, Some(repository))?;
-    if let Request::Adopt { mapping } = &request {
+    if let Request::Adopt { mapping } = &mut request {
         guard_adoption_target(host, repository, mapping, &protected)?;
+        mapping.target = host.portable_target(&mapping.target, repository)?;
         validate_adoption(&manifest, mapping, host, &active, repository)?;
     }
     let local = crate::local::LocalConfig::load(host)?;
@@ -131,7 +179,7 @@ fn observe_inner(
         Request::Apply => manifest
             .files
             .iter()
-            .filter(|f| only_file.is_none_or(|id| f.id == id) && selected(&f.profiles, &active))
+            .filter(|f| selection.includes(&f.id) && selected(&f.profiles, &active))
             .cloned()
             .collect(),
         Request::Unmanage { id, .. } => vec![
@@ -143,7 +191,7 @@ fn observe_inner(
                 .ok_or_else(|| Error::Invalid(format!("no file mapping: {id}")))?,
         ],
     };
-    if let Some(id) = only_file
+    if let Selection::One(id) = selection
         && mappings.is_empty()
     {
         return Err(Error::Invalid(format!("{id}: no active file mapping")));
@@ -154,12 +202,10 @@ fn observe_inner(
         .map(|mapping| observer.observe(mapping, apply, environment))
         .collect::<Result<Vec<_>>>()?;
     let mut inactive_links = vec![];
-    if matches!(request, Request::Apply) && only_file.is_none() {
-        for mapping in manifest
-            .files
-            .iter()
-            .filter(|f| f.mode == FileMode::Link && !selected(&f.profiles, &active))
-        {
+    if matches!(request, Request::Apply) && !matches!(selection, Selection::One(_)) {
+        for mapping in manifest.files.iter().filter(|f| {
+            selection.includes(&f.id) && f.mode == FileMode::Link && !selected(&f.profiles, &active)
+        }) {
             if let Some(source) =
                 match group.and_then(|group| group.pins.get(&mapping.id).map(|pin| (group, pin))) {
                     Some((group, pin)) if pin.matches(host, repository, mapping) => {

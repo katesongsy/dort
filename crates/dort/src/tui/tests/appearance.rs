@@ -29,6 +29,7 @@ fn fixture() -> App {
         repository: Some("/synthetic/root".into()),
         files: vec![("accent-mapping".into(), "synthetic metadata".into())],
         managed: vec![ManagedRow {
+            outcome: None,
             pinned: None,
             id: "accent-mapping".into(),
             mode: dort_core::model::FileMode::Link,

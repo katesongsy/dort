@@ -94,6 +94,7 @@ fn files_app() -> App {
         repository: Some("/synthetic/repository".into()),
         files: vec![("editor".into(), "fallback must not be parsed".into())],
         managed: vec![ManagedRow {
+            outcome: None,
             pinned: None,
             id: "editor".into(),
             mode: dort_core::model::FileMode::Link,

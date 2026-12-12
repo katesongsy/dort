@@ -1,4 +1,6 @@
 use super::{App, Form, Overlay, PathBuf, Pending, ResultNext, Task};
+use crate::services::declared_tools;
+use dort_core::{environment, profiles};
 
 impl App {
     pub(super) fn accept_versions(&mut self, report: dort_core::sync::Versions) -> Option<Task> {
@@ -40,6 +42,31 @@ impl App {
                 None
             }
         }
+    }
+
+    pub(super) fn accept_environment_checked(
+        &mut self,
+        preview: Box<environment::Preview>,
+        checked: declared_tools::Checked,
+    ) -> Option<Task> {
+        let (root, active_profiles) = preview.scope();
+        let scope = &checked.reconciliation.scope;
+        let matches = self.data.as_ref().is_some_and(|data| {
+            data.repository.as_deref() == Some(root)
+                && declared_tools::manifest(root) == scope.manifest
+                && active_profiles == &scope.active_profiles
+                && profiles::active(&data.profile_rows) == scope.active_profiles
+                && data
+                    .tools_source
+                    .as_ref()
+                    .is_some_and(|source| source.same_manifest(&checked.source))
+        });
+        if matches {
+            self.tools_view.declared.accept_checked(checked);
+        } else {
+            self.tools_view.declared.invalidate();
+        }
+        self.accept_preview(Pending::Environment(preview))
     }
 
     pub(super) fn accept_environment_record(

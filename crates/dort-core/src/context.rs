@@ -74,6 +74,14 @@ impl HostContext {
         self.config_dir.join("local.toml")
     }
 
+    pub(crate) fn portable_target(&self, target: &Path, repository: &Path) -> Result<PathBuf> {
+        let absolute = self.target_path(target, Some(repository))?;
+        let relative = absolute
+            .strip_prefix(&self.home)
+            .expect("validated home target");
+        Ok(Path::new("~").join(relative))
+    }
+
     /// Lexical validation only; live reads must also use `observation`'s no-follow boundary.
     pub fn target_path(&self, target: &Path, repository: Option<&Path>) -> Result<PathBuf> {
         let path = if let Ok(suffix) = target.strip_prefix("~") {

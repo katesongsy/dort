@@ -56,6 +56,8 @@ python3 .pi/skills/verify-dort/drive.py tui my-proof --label discover \
 
 To compare startup and batch discovery, pass two release binaries to `.pi/skills/verify-dort/bench_tui.py` and set `--output` to an evidence directory. It alternates the binaries on the same disposable HOME and records the startup, discovery and marked-file screens for each run.
 
+Run `python3 .pi/skills/verify-dort/bench_navigation.py BEFORE AFTER --output temp/navigation` to compare Managed cursor moves, the first Discover visit, and a return visit. Use release binaries with different filenames. The script records the rendered screens, errors, and timings. Add `--startup-only` to press `f` on the first frame. Compare the first paint, **Managed** page, file list, and completed status separately.
+
 For a nested destination, adopt a file such as `$HOME/.config/example/theme.conf` with a mapping ID such as `theme-mapping`. In **Managed**, check that `.config`, `example`, and `theme.conf` appear in the **File** column and the leaf is **Linked**. Fold and reopen `example`. Select `theme.conf` and check the details for its mapping ID and destination.
 
 ## Review changes

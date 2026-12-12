@@ -43,6 +43,10 @@ impl Source {
             configuration: config.fingerprint.clone(),
         }
     }
+
+    pub fn same_manifest(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint && self.hash == other.hash
+    }
 }
 #[derive(Clone)]
 pub struct Input {
@@ -101,6 +105,8 @@ pub struct Checked {
     pub needs_setup: Vec<Issue>,
     #[serde(skip)]
     pub source: Source,
+    #[serde(skip)]
+    pub environment: Option<Arc<dort_core::environment::Check>>,
     #[serde(skip)]
     mode: CheckMode,
 }
@@ -359,7 +365,7 @@ impl Input {
     }
 }
 impl CheckPreview {
-    pub fn saves_environment_check(&self) -> bool {
+    pub fn is_environment_check(&self) -> bool {
         self.mode == CheckMode::Environment
     }
     pub fn standalone(&self) -> bool {
@@ -384,8 +390,8 @@ impl CheckPreview {
                 })
                 .collect(),
             needs_setup: &self.issues,
-            warning: if self.saves_environment_check() {
-                "Environment check runs the displayed managers and saves observations for 10 minutes. Checks may change caches. No packages are installed."
+            warning: if self.is_environment_check() {
+                "Checks run the displayed managers and may change their caches. Dort keeps results only for this session."
             } else {
                 "Checks can run package-manager configuration and plugins, and change caches. No packages are installed. Command lookup reads metadata only."
             },
@@ -438,7 +444,7 @@ impl CheckApproval {
         if p.source != Source::capture(host, &entry)? {
             return Err(invalid("Declaration or profiles changed. Check again."));
         }
-        if p.mode == CheckMode::Environment {
+        let environment = if p.mode == CheckMode::Environment {
             let scope = &reconciliation.scope;
             let root = scope
                 .manifest
@@ -459,7 +465,7 @@ impl CheckApproval {
                     },
                 )
             });
-            dort_core::environment::save_check(
+            Some(Arc::new(dort_core::environment::observe_check(
                 host,
                 root,
                 &scope.temporary_profiles,
@@ -472,9 +478,12 @@ impl CheckApproval {
                     }
                     Ok(())
                 },
-            )?;
-        }
+            )?))
+        } else {
+            None
+        };
         Ok(Checked {
+            environment,
             reconciliation,
             snapshots,
             needs_setup: p.issues,

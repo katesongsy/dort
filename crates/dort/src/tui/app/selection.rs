@@ -1,5 +1,6 @@
 use super::{App, Tab};
 use crate::tui::inventory::Page as FilesPage;
+use std::sync::Arc;
 
 impl App {
     pub(in crate::tui) fn go_files_page(&mut self, page: FilesPage) {
@@ -10,7 +11,7 @@ impl App {
             self.inventory.group = None;
             self.inventory.details = false;
             self.inventory.mark_refusal = None;
-            self.content = Default::default();
+            self.content.clear();
             self.details_scroll = 0;
         }
         self.clamp_file_selection();
@@ -32,36 +33,38 @@ impl App {
             self.visible_file_rows().is_empty()
         }
     }
-    pub fn visible_file_rows(&self) -> Vec<usize> {
-        let search = self.inventory.search(self.files_page);
-        if self.discovering() {
-            crate::tui::discovery_tree::snapshot(self).matching.to_vec()
-        } else {
-            self.data
-                .as_ref()
-                .map(|d| {
-                    d.files
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, row)| {
-                            let generated = self.files_page == FilesPage::Generated;
-                            d.is_template(*i) == generated
-                                && (search.matches(&row.0)
-                                    || if generated {
-                                        d.managed.get(*i).is_some_and(|file| {
-                                            search.matches(&file.target.to_string_lossy())
-                                                || file.source.as_ref().is_some_and(|path| {
-                                                    search.matches(&path.to_string_lossy())
-                                                })
+    pub fn visible_file_rows(&self) -> Arc<[usize]> {
+        match self.files_page {
+            FilesPage::Managed => crate::tui::tree::managed(self).matching.clone(),
+            FilesPage::Discover => crate::tui::discovery_tree::snapshot(self).matching.clone(),
+            page => {
+                let search = self.inventory.search(page);
+                let generated = page == FilesPage::Generated;
+                self.data
+                    .as_ref()
+                    .map(|d| {
+                        d.files
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, row)| {
+                                d.is_template(*i) == generated
+                                    && (search.matches(&row.0)
+                                        || if generated {
+                                            d.managed.get(*i).is_some_and(|file| {
+                                                search.matches(&file.target.to_string_lossy())
+                                                    || file.source.as_ref().is_some_and(|path| {
+                                                        search.matches(&path.to_string_lossy())
+                                                    })
+                                            })
+                                        } else {
+                                            search.matches(&row.1)
                                         })
-                                    } else {
-                                        search.matches(&row.1)
-                                    })
-                        })
-                        .map(|(i, _)| i)
-                        .collect()
-                })
-                .unwrap_or_default()
+                            })
+                            .map(|(i, _)| i)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            }
         }
     }
     pub(super) fn clamp_file_selection(&mut self) {

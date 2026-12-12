@@ -118,7 +118,11 @@ pub fn repository_details(app: &App, selected: usize) -> Text<'static> {
             .and_then(|d| d.repository.as_ref())
             .or(app.repository.as_ref())
             .and_then(|p| p.to_str())
-            .unwrap_or("None selected"),
+            .unwrap_or(if app.loading_repository() {
+                "Loading..."
+            } else {
+                "None selected"
+            }),
     ));
     lines.push(fact("Origin", app.origin));
     if selected == 0 {
@@ -131,7 +135,9 @@ pub fn repository_details(app: &App, selected: usize) -> Text<'static> {
     let configuration_error = overview.and_then(|o| o.configuration_error.as_deref());
     lines.push(fact(
         "Registry",
-        if overview.is_none() {
+        if app.loading_repository() {
+            "Loading..."
+        } else if overview.is_none() {
             "Not loaded; known roots unknown"
         } else if overview.and_then(|o| o.registry_count).is_none() {
             "Unavailable; known roots unknown"

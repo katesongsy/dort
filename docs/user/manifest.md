@@ -18,7 +18,7 @@ mode = "link"
 
 - `id`: unique name for this mapping.
 - `source`: file inside the repository. No absolute paths, `..`, `.git` or `dort.toml`.
-- `target`: absolute path or `~/...` under your HOME. Dort config, state, the repository and overlapping targets are refused.
+- `target`: a path under your home folder. Dort saves new and changed file mappings as `~/...` so they work across computers. Existing absolute paths must be under your current home folder. Targets cannot overlap each other, the repository, or Dort’s config and state folders.
 - `mode`: `link` or `template`. Use `template` to preview generated files and deploy them.
 - `profiles`: defaults to `["base"]`. An empty list is invalid.
 - `requires`: tool IDs this file needs. Missing or unverified prerequisites block the file plan.

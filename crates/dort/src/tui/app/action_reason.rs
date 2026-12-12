@@ -168,12 +168,13 @@ impl App {
                 Some("Select a link mapping in Files / Managed.")
             }
             Action::CheckCurrent
-                if self
-                    .data
-                    .as_ref()
-                    .and_then(|d| d.repository.as_ref())
-                    .or(self.repository.as_ref())
-                    .is_none() =>
+                if !self.loading_repository()
+                    && self
+                        .data
+                        .as_ref()
+                        .and_then(|d| d.repository.as_ref())
+                        .or(self.repository.as_ref())
+                        .is_none() =>
             {
                 Some(
                     "Choose a repository first; standalone manifest checks have an independent path and profiles.",

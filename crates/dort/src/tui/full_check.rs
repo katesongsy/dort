@@ -38,11 +38,12 @@ impl Preview {
         }
     }
 
-    pub fn cancel(&self) -> Option<super::actions::Task> {
+    pub fn cancel(&self, state: &super::declared_tools::State) -> Option<super::actions::Task> {
         match self.destination {
-            Destination::Environment { resume, .. } => {
-                Some(super::actions::Task::Environment { resume })
-            }
+            Destination::Environment { resume, .. } => Some(super::actions::Task::Environment {
+                resume,
+                check: state.environment_check(),
+            }),
             Destination::Manifest(..) => None,
         }
     }
@@ -90,8 +91,19 @@ impl Approval {
                 root,
                 profiles,
                 resume,
-            } => environment::Preview::prepare(host, &root, &profiles, resume)
-                .map(|preview| Output::Preview(Pending::Environment(Box::new(preview)))),
+            } => {
+                let preview = environment::Preview::prepare(
+                    host,
+                    &root,
+                    &profiles,
+                    resume,
+                    checked.environment.as_deref(),
+                )?;
+                Ok(Output::EnvironmentChecked {
+                    preview: Box::new(preview),
+                    checked,
+                })
+            }
         }
     }
 }

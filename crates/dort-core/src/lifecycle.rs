@@ -188,6 +188,15 @@ pub fn execute(
     approval: Approval,
     observer: impl FnMut(&Event) -> Result<()>,
 ) -> Result<Option<String>> {
+    Ok(execute_with_metadata(host, lock, approval, observer)?.map(|write| write.transaction_id))
+}
+
+pub fn execute_with_metadata(
+    host: &HostContext,
+    lock: &WriterLock,
+    approval: Approval,
+    observer: impl FnMut(&Event) -> Result<()>,
+) -> Result<Option<journal::FileWrite>> {
     execute_inner(host, lock, approval, None, observer)
 }
 
@@ -199,7 +208,10 @@ pub(crate) fn execute_environment(
     observer: impl FnMut(&Event) -> Result<()>,
 ) -> Result<Option<String>> {
     let digest = journal::digest(canonical(&plan)?.as_bytes());
-    execute_inner(host, lock, Approval { plan, digest }, Some(id), observer)
+    Ok(
+        execute_inner(host, lock, Approval { plan, digest }, Some(id), observer)?
+            .map(|write| write.transaction_id),
+    )
 }
 
 fn execute_inner(
@@ -208,9 +220,9 @@ fn execute_inner(
     approval: Approval,
     environment_id: Option<&str>,
     mut observer: impl FnMut(&Event) -> Result<()>,
-) -> Result<Option<String>> {
+) -> Result<Option<journal::FileWrite>> {
     lock.check_context(host)?;
-    journal::ensure_writable(host)?;
+    let mut history = journal::writable_history(host)?;
     let inputs = &approval.plan.inputs;
     if journal::encode(host)? != journal::encode(&inputs.host)? {
         return Err(Error::Invalid("approval belongs to another host".into()));
@@ -500,7 +512,38 @@ fn execute_inner(
     validate_layout(host, &j)?;
     j.record.phase = Phase::Completed;
     checkpoint(&mut j, &mut observer)?;
-    Ok(Some(j.record.header.transaction_id))
+    let record = j.record;
+    let h = record.header;
+    journal::record_completed(
+        &mut history,
+        h.repository_id,
+        &h.transaction_id,
+        record.schema,
+        record.sequence + 1,
+    );
+    Ok(Some(journal::FileWrite {
+        transaction_id: h.transaction_id,
+        history,
+        manifest: h.manifest,
+        local_config: h.local_config,
+        updated_manifest: record
+            .operations
+            .iter()
+            .find(|op| op.role == Role::Manifest)
+            .and_then(|op| op.after.clone()),
+        destinations: record
+            .operations
+            .into_iter()
+            .filter(|op| op.role == Role::Destination)
+            .filter_map(|op| op.after)
+            .collect(),
+        action: match h.action {
+            Action::Apply => crate::batch::Action::Apply,
+            Action::Keep => crate::batch::Action::Keep,
+            Action::Remove => crate::batch::Action::Remove,
+        },
+        mappings: h.watches.into_iter().map(|w| w.mapping).collect(),
+    }))
 }
 
 fn check_parents(j: &Journal, entry: &Entry) -> Result<()> {

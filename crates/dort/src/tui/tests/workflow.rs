@@ -64,6 +64,166 @@ impl Fixture {
         actions::perform(task, &self.host, Some(self.root.clone()), |_| Ok(())).unwrap();
     }
 }
+#[test]
+fn startup_keeps_navigation_and_help_available_until_files_load() {
+    use super::tests::key;
+
+    let f = Fixture::new(true);
+    let mut app = App::new(false);
+    app.begin_startup_read();
+    for (section, title) in [
+        ('f', "Files / Managed"),
+        ('t', "Tools / Declared tools"),
+        ('r', "Recovery / All repositories"),
+        ('c', "Checks / Manifest"),
+        ('f', "Files / Managed"),
+    ] {
+        assert!(app.key(key(KeyCode::Char(section)), 100, 25).is_none());
+        let screen = render(&app, 100, 25);
+        assert!(screen.contains(title), "{screen}");
+        assert!(
+            screen.contains(if section == 'r' {
+                "Loading recovery history"
+            } else {
+                "Loading repository data"
+            }),
+            "{screen}"
+        );
+        for misleading in [
+            "No mappings",
+            "No repository",
+            "Action unavailable",
+            "In progress",
+        ] {
+            assert!(!screen.contains(misleading), "{screen}");
+        }
+    }
+    assert!(app.key(key(KeyCode::F(1)), 100, 25).is_none());
+    app.resize(45, 12);
+    std::thread::scope(|scope| {
+        for update in super::startup::start(scope, &f.host, None).unwrap() {
+            app.accept_startup(update);
+        }
+    });
+    assert!(render(&app, 45, 12).contains("Help"));
+    assert!(app.key(key(KeyCode::Esc), 100, 25).is_none());
+    let screen = render(&app, 100, 25);
+    assert!(screen.contains("Files / Managed"), "{screen}");
+    assert!(
+        screen.contains(".editor") && screen.contains("1 / 1 shown"),
+        "{screen}"
+    );
+    assert!(screen.contains("loaded."), "{screen}");
+}
+
+#[test]
+fn startup_publishes_tools_and_file_names_before_status_and_history() {
+    use super::startup::Update;
+    let f = Fixture::new(true);
+    let path = f.root.join("dort.toml");
+    fs::write(&path, format!("{}\n[[tools]]\nid='editor-tool'\nbinary='editor'\n[tools.install]\nprovider='brew'\npackage='editor'\n", fs::read_to_string(&path).unwrap())).unwrap();
+    let mut app = App::new(false);
+    app.begin_startup_read();
+    let data = actions::declarations(&f.host, None, &[]);
+    let rows = actions::file_list(&f.host, &f.root, &data.file_declarations);
+    let files = actions::file_status(&f.host, &f.root, &[], &data.file_declarations);
+    app.accept_startup(Update::Declarations(Box::new(data)));
+    let overview = render(&app, 140, 40);
+    assert!(
+        overview.contains("Registered")
+            && overview.contains("Checking file status")
+            && overview.contains("Loading recovery history"),
+        "{overview}"
+    );
+    key(&mut app, KeyCode::Char('t'));
+    let tools = render(&app, 140, 40);
+    assert!(
+        tools.contains("editor-tool") && tools.contains("Not checked"),
+        "{tools}"
+    );
+    key(&mut app, KeyCode::Char('f'));
+    assert!(render(&app, 140, 40).contains("Loading file list"));
+    app.accept_startup(Update::List(rows));
+    let list = render(&app, 140, 40);
+    assert!(
+        list.contains(".editor") && list.contains("Checking"),
+        "{list}"
+    );
+    app.accept_startup(Update::Files(Box::new(files)));
+    let ready = render(&app, 140, 40);
+    assert!(ready.contains("Needs apply"), "{ready}");
+    key(&mut app, KeyCode::Char('r'));
+    assert!(render(&app, 140, 40).contains("Loading recovery history"));
+    app.accept_startup(Update::History(Box::new(
+        crate::services::recovery::Status::read(&f.host),
+    )));
+    let history = render(&app, 140, 40);
+    assert!(!history.contains("Loading recovery history"));
+    assert!(history.contains("Recovery / All repositories"));
+}
+
+#[test]
+fn startup_preserves_an_exact_repository_draft_and_queued_selection() {
+    use super::tests::{focus_form, key};
+
+    let f = Fixture::new(true);
+    let other = Fixture::new(false);
+    let mut app = App::new(false);
+    app.begin_startup_read();
+    let mut worker = None;
+    let mut queued = None;
+    for input in [KeyCode::Char('p'), KeyCode::Enter] {
+        assert!(app.key(key(input), 100, 25).is_none());
+    }
+    focus_form(&mut app);
+    for ch in other.root.to_str().unwrap().chars() {
+        assert!(app.key(key(KeyCode::Char(ch)), 100, 25).is_none());
+    }
+    let select = app.key(key(KeyCode::Enter), 100, 25).unwrap();
+    assert!(matches!(&select, Task::Select(Some(root)) if root == &other.root));
+    super::dispatch(select, &f.host, &mut app, &mut worker, &mut queued).unwrap();
+
+    assert!(worker.is_none());
+    std::thread::scope(|scope| {
+        for update in super::startup::start(scope, &f.host, None).unwrap() {
+            app.accept_startup(update);
+        }
+    });
+    assert_eq!(app.shell.choose_draft, other.root.to_str().unwrap());
+    assert!(app.is_busy());
+    super::launch(queued.take().unwrap(), &f.host, &mut app, &mut worker).unwrap();
+    assert!(
+        app.complete_task(worker.take().unwrap().join().unwrap())
+            .is_none()
+    );
+    assert_eq!(app.repository.as_ref(), Some(&other.root));
+    assert_eq!(
+        app.data.as_ref().unwrap().repository.as_ref(),
+        Some(&other.root)
+    );
+    assert!(app.preview.is_none());
+}
+
+#[test]
+fn startup_quit_does_not_wait_on_the_queued_read_in_the_tui() {
+    let mut app = App::new(false);
+    app.begin_startup_read();
+    assert!(
+        app.key(super::tests::key(KeyCode::Char('q')), 100, 25)
+            .is_none()
+    );
+    assert!(app.should_quit());
+
+    let mut app = App::new(false);
+    app.begin_startup_read();
+    app.start(false);
+    assert!(
+        app.key(super::tests::key(KeyCode::Char('q')), 100, 25)
+            .is_none()
+    );
+    assert!(app.should_quit());
+}
+
 // Sequential observations are not globally atomic: sibling test directories churn.
 // Match the core approval digest's parent-only normalization, retaining identity/mode/owner.
 fn assert_observation_parity(actual: &impl serde::Serialize, expected: &impl serde::Serialize) {
@@ -750,10 +910,10 @@ fn adoption_retains_all_input_through_missing_repository_picker_and_attachment()
     };
     assert_observation_parity(plan, &expected);
     let task = approve(&mut app);
-    let refresh = run_task(&mut app, &fixture, task).unwrap();
-    let discover = run_task(&mut app, &fixture, refresh).unwrap();
-    assert!(matches!(discover, Task::Discover));
-    assert!(run_task(&mut app, &fixture, discover).is_none());
+    if let Some(discover) = run_task(&mut app, &fixture, task) {
+        assert!(matches!(discover, Task::Discover));
+        assert!(run_task(&mut app, &fixture, discover).is_none());
+    }
     assert!(app.discovering() && !app.result.visible);
     assert!(app.status.contains("Discover refreshed"));
     assert!(fixture.host.home.join(".q?config").is_symlink());
@@ -969,8 +1129,7 @@ fn file_search_is_text_only_and_never_narrows_approved_apply() {
     };
     assert_eq!(plan.files.len(), 2);
     let task = approve(&mut app);
-    let refresh = run_task(&mut app, &fixture, task).unwrap();
-    run_task(&mut app, &fixture, refresh);
+    assert!(run_task(&mut app, &fixture, task).is_none());
     assert!(
         fixture.host.home.join(".editor").is_symlink()
             && fixture.host.home.join(".second").is_symlink()
@@ -985,12 +1144,12 @@ fn file_search_is_text_only_and_never_narrows_approved_apply() {
     );
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Delete);
-    assert_eq!(app.visible_file_rows(), [0, 1]);
+    assert_eq!(app.visible_file_rows().as_ref(), [0, 1]);
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, "second");
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.selected, 1);
-    assert_eq!(app.visible_file_rows(), [1]);
+    assert_eq!(app.visible_file_rows().as_ref(), [1]);
     let task = key(&mut app, KeyCode::Char('R')).unwrap();
     run_task(&mut app, &fixture, task);
     assert_eq!(app.selected, 1);
@@ -1001,8 +1160,7 @@ fn file_search_is_text_only_and_never_narrows_approved_apply() {
     let task = key(&mut app, KeyCode::Char('a')).unwrap();
     run_task(&mut app, &fixture, task);
     let task = approve(&mut app);
-    let refresh = run_task(&mut app, &fixture, task).unwrap();
-    run_task(&mut app, &fixture, refresh);
+    assert!(run_task(&mut app, &fixture, task).is_none());
     assert!(
         app.result
             .message
@@ -1045,8 +1203,7 @@ fn exact_id_forms_can_keep_or_delete_a_mapping_outside_the_display_filter() {
         let task = key(&mut app, KeyCode::Enter).unwrap();
         run_task(&mut app, &fixture, task);
         let task = approve(&mut app);
-        let refresh = run_task(&mut app, &fixture, task).unwrap();
-        run_task(&mut app, &fixture, refresh);
+        assert!(run_task(&mut app, &fixture, task).is_none());
         assert_eq!(fixture.host.home.join(".editor").exists(), !remove);
         assert!(!fixture.host.home.join(".editor").is_symlink());
         assert_eq!(
@@ -1079,7 +1236,7 @@ fn candidate_search_retains_raw_selection_and_does_not_change_manual_drafts() {
     let task = key(&mut app, KeyCode::Char('R')).unwrap();
     run_task(&mut app, &fixture, task);
     assert_eq!(app.candidate_selected, selected);
-    assert_eq!(app.visible_file_rows(), [selected]);
+    assert_eq!(app.visible_file_rows().as_ref(), [selected]);
     adopt_selected(&mut app);
     assert!(app.shell.adoption.target.ends_with(".q?config"));
     key(&mut app, KeyCode::Esc);
@@ -1234,6 +1391,40 @@ fn malformed_manifest_errors_never_render_source_lines() {
     let screen = super::tests::render(&app, 120, 40);
     assert!(screen.contains("Invalid TOML") && !screen.contains("private-body-marker"));
     assert!(!fixture.host.state_dir.exists() && !fixture.host.config_dir.exists());
+}
+
+#[test]
+fn mapping_refresh_observes_new_files_and_keeps_unrelated_status_until_explicit_refresh() {
+    let f = Fixture::new(true);
+    let mut app = onboarding_app(&f, false);
+    let path = f.root.join("dort.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    fs::write(
+        &path,
+        format!(
+            "{original}\n[[files]]\nid='added'\nsource='added'\ntarget='~/.added'\nmode='link'\n"
+        ),
+    )
+    .unwrap();
+    fs::write(f.root.join("added"), "second\n").unwrap();
+    std::os::unix::fs::symlink(f.root.join("source"), f.host.home.join(".editor")).unwrap();
+    let task = app.data.as_ref().unwrap().refresh_mappings();
+    run_task(&mut app, &f, task);
+    let data = app.data.as_ref().unwrap();
+    assert_eq!(data.managed.len(), 2);
+    assert!(data.managed.iter().all(|row| row.state == "Needs apply"));
+    run_task(&mut app, &f, Task::Refresh);
+    let data = app.data.as_ref().unwrap();
+    assert!(
+        data.managed
+            .iter()
+            .any(|row| row.id == "editor" && row.state == "Linked")
+    );
+    assert!(
+        data.managed
+            .iter()
+            .any(|row| row.id == "added" && row.state == "Needs apply")
+    );
 }
 
 #[test]
@@ -1670,9 +1861,7 @@ fn saved_profiles_requires_review_then_reopens_from_local_configuration() {
     assert!(!f.host.home.join(".editor").exists());
 }
 
-#[test]
-fn clone_form_review_registers_without_creating_home_link() {
-    let f = Fixture::new(false);
+fn commit_fixture(f: &Fixture) -> PathBuf {
     fs::remove_dir(f.root.join(".git")).unwrap();
     let git = crate::environment::resolve_git().unwrap();
     let run = |args: &[&str]| {
@@ -1696,6 +1885,89 @@ fn clone_form_review_registers_without_creating_home_link() {
         "-qm",
         "manifest",
     ]);
+    git
+}
+
+#[test]
+fn pin_and_switch_use_verified_results_without_reloading_the_repository() {
+    let f = Fixture::new(true);
+    let path = f.root.join("dort.toml");
+    fs::write(
+        &path,
+        format!(
+            "{}\n[[files]]\nid='second'\nsource='second'\ntarget='~/.second'\nmode='link'\n",
+            fs::read_to_string(&path).unwrap()
+        ),
+    )
+    .unwrap();
+    fs::write(f.root.join("second"), "ordinary second setting\n").unwrap();
+    let git = commit_fixture(&f);
+    for (source, target) in [("source", ".editor"), ("second", ".second")] {
+        std::os::unix::fs::symlink(f.root.join(source), f.host.home.join(target)).unwrap();
+    }
+    let mut app = onboarding_app(&f, false);
+    app.git = Ok(git);
+    key(&mut app, KeyCode::Char('f'));
+    run_task(&mut app, &f, Task::Discover);
+    let mappings = app.data.as_ref().unwrap().file_declarations.clone();
+    let pin = Task::ReviewMarkedPins(vec!["editor".into(), "second".into()]);
+    let live = Task::ReviewPin {
+        id: "editor".into(),
+        action: crate::services::sync::FileAction::SwitchToLive,
+    };
+    for (task, expected) in [(pin, "Pinned"), (live, "Linked")] {
+        run_task(&mut app, &f, task);
+        let write = approve(&mut app);
+        app.invalidate_discovery_for_write(&write);
+        assert!(run_task(&mut app, &f, write).is_none());
+        assert!(app.error.is_none(), "{:?}", app.error);
+        let discovery = &app.discovery.as_ref().unwrap().report;
+        for name in [".editor", ".second"] {
+            let entry = &discovery
+                .candidates
+                .iter()
+                .find(|c| c.entry.path.ends_with(name))
+                .unwrap()
+                .entry;
+            assert_eq!(
+                entry.link_target.as_ref(),
+                Some(&fs::read_link(f.host.home.join(name)).unwrap())
+            );
+        }
+        let cached = app.data.as_ref().unwrap();
+        assert!(std::sync::Arc::ptr_eq(&mappings, &cached.file_declarations));
+        let fresh = actions::load(&f.host, None).unwrap();
+        assert_eq!(cached.files, fresh.files);
+        assert_eq!(
+            serde_json::to_value(&cached.history).unwrap(),
+            serde_json::to_value(&fresh.history).unwrap()
+        );
+        assert_eq!(cached.managed[0].state, expected);
+        assert_eq!(cached.managed[1].state, "Pinned");
+        for (row, actual) in cached.managed.iter().zip(&fresh.managed) {
+            assert_eq!(row.source, actual.source);
+            assert_eq!(row.target, actual.target);
+            assert_eq!(row.pinned, actual.pinned);
+        }
+        assert_eq!(
+            cached
+                .overview
+                .as_ref()
+                .unwrap()
+                .files
+                .as_ref()
+                .unwrap()
+                .linked,
+            2
+        );
+        key(&mut app, KeyCode::Esc);
+    }
+}
+
+#[test]
+fn clone_form_review_registers_without_creating_home_link() {
+    let f = Fixture::new(false);
+    let git = commit_fixture(&f);
     let clone = f.root.with_file_name("clone");
     let mut app = App::new(false);
     app.git = Ok(git);

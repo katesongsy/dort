@@ -183,7 +183,7 @@ impl Topic {
         } else if declared.result_open {
             Self::InstallResults
         } else if let Some(preview) = &declared.check_preview {
-            if preview.saves_environment_check() {
+            if preview.is_environment_check() {
                 Self::EnvironmentCheck
             } else if preview.standalone() {
                 Self::StandaloneToolCheck

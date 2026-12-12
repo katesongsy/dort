@@ -281,10 +281,19 @@ pub fn execute(
     host: &HostContext,
     lock: &WriterLock,
     approval: Approval,
-    mut observer: impl FnMut(&Event) -> Result<()>,
+    observer: impl FnMut(&Event) -> Result<()>,
 ) -> Result<String> {
+    execute_with_metadata(host, lock, approval, observer).map(|write| write.transaction_id)
+}
+
+pub fn execute_with_metadata(
+    host: &HostContext,
+    lock: &WriterLock,
+    approval: Approval,
+    mut observer: impl FnMut(&Event) -> Result<()>,
+) -> Result<journal::FileWrite> {
     lock.check_context(host)?;
-    journal::ensure_writable(host)?;
+    let mut history = journal::writable_history(host)?;
     let inputs = &approval.plan.inputs;
     if journal::encode(host)? != journal::encode(&inputs.host)? {
         return Err(Error::Invalid(
@@ -529,7 +538,34 @@ pub fn execute(
     journal.verify_backups()?;
     journal.record.phase = Phase::Completed;
     checkpoint(&mut journal, &mut observer)?;
-    Ok(journal.record.header.transaction_id)
+    let record = journal.record;
+    let h = record.header;
+    journal::record_completed(
+        &mut history,
+        h.repository_id,
+        &h.transaction_id,
+        record.schema,
+        record.sequence + 1,
+    );
+    Ok(journal::FileWrite {
+        transaction_id: h.transaction_id,
+        history,
+        manifest: h.manifest,
+        local_config: h.local_config,
+        updated_manifest: record
+            .operations
+            .iter()
+            .find(|op| op.role == Role::Manifest)
+            .and_then(|op| op.after.clone()),
+        destinations: record
+            .operations
+            .into_iter()
+            .filter(|op| op.role == Role::Destination)
+            .filter_map(|op| op.after)
+            .collect(),
+        action: crate::batch::Action::Adopt,
+        mappings: vec![h.mapping],
+    })
 }
 
 // Resolve an intent interrupted immediately before/after its atomic rename. Inode,

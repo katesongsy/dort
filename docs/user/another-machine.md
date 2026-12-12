@@ -14,7 +14,7 @@ Cloning or attaching chooses a repository without installing packages or changin
 ## Choose what to use here
 
 1. In **Overview**, open **Profiles**. Use **Local choice** to select the groups you want on this machine. `base` stays on. See [Choose profiles and check tools](profiles-and-tools.md#choose-profiles-on-this-machine).
-2. Open **Overview → Environment**. Read the plan for the selected tools and home files. If the plan needs fresh tool results, choose **Check environment**. Read the package-manager commands, then approve **Run checks**. A check saves results, but does not install tools or link files. A setup without tools can skip this check.
+2. Open **Overview → Environment**. Read the plan for the selected tools and home files. If the plan needs fresh tool results, choose **Check environment**. Read the package-manager commands, then approve **Run checks**. Results last for this session. Checking leaves tools and files unchanged. A setup without tools can skip this check.
 3. Read the updated plan or fix any blockers it names. If the plan shows changes, check the paths and packages, then approve **Run environment**. Read the result, then press `Esc` to go back. Installs and link changes completed before a failure can stay in place. See [Safety and troubleshooting](safety.md) if the run stops.
 4. Open **Files**, then **Managed**. Use **F2 More → Refresh data and history** to read the current links. Check that each intended link says **Linked**. Open its details if the status differs.
 

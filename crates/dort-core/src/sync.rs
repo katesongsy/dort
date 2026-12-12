@@ -379,6 +379,14 @@ pub struct Approval(Preview);
 pub struct Applied {
     pub transaction_id: String,
     pub review: Review,
+    #[serde(skip)]
+    pub history: Vec<journal::Diagnosis>,
+    #[serde(skip)]
+    pub destinations: Vec<Entry>,
+    #[serde(skip)]
+    pub manifest: Entry,
+    #[serde(skip)]
+    pub local_config: Entry,
 }
 
 impl Preview {
@@ -1040,7 +1048,7 @@ impl Approval {
     ) -> Result<Applied> {
         let p = self.0;
         let _lock = WriterLock::acquire(&p.host)?;
-        journal::ensure_writable(&p.host)?;
+        let mut history = journal::writable_history(&p.host)?;
         let fresh = Preview::prepare(&p.host, &p.repository, p.git.as_deref(), p.request)
             .map_err(|error| invalid(format!("Pin review is stale. Review again. {error}")))?
             .ok_or_else(|| invalid("Pin review is stale. Review again."))?;
@@ -1062,10 +1070,10 @@ impl Approval {
             let path = fresh.facts.next.retained(&p.host, &p.repository_id, pin)?;
             retained.push((path, blob, bytes));
         }
-        let tx = pin_journal::execute(
+        let (tx, destinations) = pin_journal::execute(
             &p.host,
             pin_journal::Change {
-                repository_id: p.repository_id,
+                repository_id: fresh.repository_id,
                 repository: p.repository,
                 manifest: fresh.facts.manifest,
                 active: fresh.facts.record,
@@ -1082,9 +1090,14 @@ impl Approval {
             },
             observer,
         )?;
+        journal::record_completed(&mut history, p.repository_id, &tx, pin_journal::SCHEMA, 2);
         Ok(Applied {
             transaction_id: tx,
             review: fresh.report,
+            destinations,
+            history,
+            manifest: p.facts.manifest,
+            local_config: p.facts.config,
         })
     }
 }
@@ -1135,6 +1148,14 @@ pub struct PinStatus {
 }
 
 pub fn status(host: &HostContext, repository: &Path) -> Result<Vec<PinStatus>> {
+    status_for(host, repository, |_| true)
+}
+
+pub fn status_for(
+    host: &HostContext,
+    repository: &Path,
+    include: impl Fn(&str) -> bool,
+) -> Result<Vec<PinStatus>> {
     pin_journal::guard_pending(host)?;
     let local = LocalConfig::load(host)?;
     let Some(id) = local.repository_id(repository) else {
@@ -1149,6 +1170,7 @@ pub fn status(host: &HostContext, repository: &Path) -> Result<Vec<PinStatus>> {
     group
         .pins
         .iter()
+        .filter(|(file, _)| include(file))
         .map(|(file, pin)| {
             let result = (|| {
                 if !manifest.as_ref().is_some_and(|manifest| {

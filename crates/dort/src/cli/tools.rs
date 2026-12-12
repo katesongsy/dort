@@ -8,14 +8,14 @@ use dort_core::local::LocalConfig;
 use dort_core::state::WriterLock;
 use std::process::ExitCode;
 
-pub(super) fn declared_tools(
+use crate::services::declared_tools::{CheckPreview, Checked, Input, Status};
+
+pub(super) fn prepare_check(
     cli: &Cli,
     host: &HostContext,
     args: &DeclaredToolsArgs,
-    install_missing: bool,
     environment: bool,
-) -> dort_core::Result<ExitCode> {
-    use crate::services::declared_tools::{Input, Status};
+) -> dort_core::Result<CheckPreview> {
     if cli.confirm_remove.is_some() {
         return Err(Error::Invalid(
             "Tool checks and installation do not use --confirm-remove".into(),
@@ -68,19 +68,14 @@ pub(super) fn declared_tools(
     } else {
         preview
     };
-    if cli.dry_run {
-        if cli.json {
-            print_git_json(
-                &serde_json::json!({"check_review":preview.review(), "install_missing":install_missing, "preview_only":true}),
-            )?;
-        } else {
-            print!(
-                "{}",
-                crate::services::presentation::check_review(&preview.review())
-            );
-        }
-        return Ok(ExitCode::SUCCESS);
-    }
+    Ok(preview)
+}
+
+pub(super) fn run_check(
+    cli: &Cli,
+    host: &HostContext,
+    preview: CheckPreview,
+) -> dort_core::Result<Checked> {
     if !cli.yes && !interactive(cli) {
         return Err(Error::Invalid("Tool checks require terminal confirmation or --yes; use --dry-run for a process-free review.".into()));
     }
@@ -97,7 +92,31 @@ pub(super) fn declared_tools(
     {
         return Err(Error::Invalid("Tool checks were not approved.".into()));
     }
-    let checked = preview.approve().check(host)?;
+    preview.approve().check(host)
+}
+
+pub(super) fn declared_tools(
+    cli: &Cli,
+    host: &HostContext,
+    args: &DeclaredToolsArgs,
+    install_missing: bool,
+    environment: bool,
+) -> dort_core::Result<ExitCode> {
+    let preview = prepare_check(cli, host, args, environment)?;
+    if cli.dry_run {
+        if cli.json {
+            print_git_json(
+                &serde_json::json!({"check_review":preview.review(), "install_missing":install_missing, "preview_only":true}),
+            )?;
+        } else {
+            print!(
+                "{}",
+                crate::services::presentation::check_review(&preview.review())
+            );
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    let checked = run_check(cli, host, preview)?;
     let statuses: Vec<_> = checked.reconciliation.plan.rows.iter().map(|r|
         serde_json::json!({"tool":r.id, "status":crate::services::declared_tools::status(r)})
     ).collect();

@@ -103,6 +103,7 @@ mod responsiveness_tests;
 mod review;
 mod secrets;
 mod shell;
+mod startup;
 mod surface;
 #[cfg(test)]
 #[path = "tests/task_surface.rs"]
@@ -191,19 +192,19 @@ pub fn run(
     app.repository = repository.map(|root| crate::services::resolve_root(&root, &launch_directory));
     app.launch_directory = launch_directory;
     app.git = git;
-    terminal_session(|terminal, worker| run_loop(terminal, &host, app, worker))
+    std::thread::scope(|scope| {
+        terminal_session(|terminal, worker| run_loop(terminal, &host, app, worker, scope))
+    })
 }
 fn terminal_session(
     action: impl FnOnce(&mut DefaultTerminal, &mut Option<Worker>) -> Result<()>,
 ) -> Result<()> {
-    // Guard unwinds before the worker: restore mouse/terminal modes, then join.
     let mut worker = None;
     let guard = TerminalGuard;
     let mut terminal = ratatui::try_init().map_err(terminal_error)?;
     ratatui::crossterm::execute!(std::io::stdout(), event::EnableMouseCapture)
         .map_err(terminal_error)?;
     let result = action(&mut terminal, &mut worker);
-    // Restore immediately on input/render errors, then wait for any approved write.
     drop(guard);
     drop(worker);
     result
@@ -380,13 +381,15 @@ fn open_lazygit(
     }
 }
 
-fn run_loop(
+fn run_loop<'s>(
     terminal: &mut DefaultTerminal,
     host: &HostContext,
     mut app: App,
     worker: &mut Option<Worker>,
+    scope: &'s std::thread::Scope<'s, '_>,
 ) -> Result<()> {
-    launch(Task::Refresh, host, &mut app, worker)?;
+    app.begin_startup_read();
+    let mut startup: Option<std::sync::mpsc::Receiver<startup::Update>> = None;
     let mut queued = None;
     let mut deferred_event = None;
     let mut dirty = true;
@@ -394,11 +397,30 @@ fn run_loop(
     let mut last_size = None;
     let mut bracketed_paste = false;
     loop {
+        if app.should_quit() {
+            return Ok(());
+        }
         let size = terminal.size().map_err(terminal_error)?;
         if last_size != Some(size) {
             dirty = true;
             last_size = Some(size);
             app.resize(size.width, size.height);
+        }
+        if let Some(updates) = &startup {
+            while app.startup_pending() {
+                match updates.try_recv() {
+                    Ok(update) => {
+                        app.accept_startup(update);
+                        dirty = true;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        return Err(Error::Invalid(
+                            "Could not finish reading the repository.".into(),
+                        ));
+                    }
+                }
+            }
         }
         discover_content::sync(&mut app, size.width, size.height);
         app.sync_git_preview();
@@ -430,19 +452,27 @@ fn run_loop(
                 if let Some(task) = app.complete_task(output) {
                     queued = Some(task);
                 }
-                if !app.should_quit()
-                    && let Some(task) = queued.take()
-                {
-                    launch(task, host, &mut app, worker)?;
-                }
             }
         }
         if app.should_quit() {
             return Ok(());
         }
+        if worker.is_none()
+            && queued
+                .as_ref()
+                .is_some_and(|task| !waits_for_startup(&app, task))
+            && let Some(task) = queued.take()
+        {
+            launch(task, host, &mut app, worker)?;
+            dirty = true;
+        }
         discover_content::sync(&mut app, size.width, size.height);
         if worker.is_none()
-            && let Some(task) = discovery_tree::next(&app)
+            && queued.is_none()
+            && !app.loading_repository()
+            && let Some(task) = app
+                .next_startup_page()
+                .or_else(|| discovery_tree::next(&app))
                 .or_else(|| discover_content::next(&mut app))
                 .or_else(|| templates::next(&mut app))
                 .or_else(|| app.next_git_preview())
@@ -468,6 +498,10 @@ fn run_loop(
                 .map_err(terminal_error)?;
             dirty = false;
         }
+        if startup.is_none() {
+            startup =
+                Some(startup::start(scope, host, app.repository.clone()).map_err(terminal_error)?);
+        }
         // Coalesce a bounded burst before preparing the next passive view/read.
         for index in 0..64 {
             let generated_flow = matches!(
@@ -488,7 +522,7 @@ fn run_loop(
             }
             let timeout = if index != 0 {
                 Duration::ZERO
-            } else if worker.is_some() {
+            } else if worker.is_some() || app.startup_pending() {
                 Duration::from_millis(10)
             } else {
                 Duration::from_millis(50)
@@ -545,6 +579,7 @@ fn run_loop(
                 break;
             }
             if let Some(root) = app.open_lazygit.take() {
+                app.invalidate_discovery();
                 match open_lazygit(terminal, bracketed_paste, &root)? {
                     Ok(status) if status.success() => {
                         if let Some(task) = app.git_task() {
@@ -567,6 +602,16 @@ fn run_loop(
         }
     }
 }
+fn waits_for_startup(app: &App, task: &Task) -> bool {
+    app.loading_repository()
+        || (app.startup_pending()
+            && (writes(task)
+                || matches!(
+                    task,
+                    Task::Select(_) | Task::Refresh | Task::RefreshMappings(_) | Task::History
+                )))
+}
+
 fn dispatch(
     task: Task,
     host: &HostContext,
@@ -574,8 +619,7 @@ fn dispatch(
     worker: &mut Option<Worker>,
     queued: &mut Option<Task>,
 ) -> Result<()> {
-    if worker.is_some() {
-        // Wait for the owned passive read; never detach or launch a second worker.
+    if worker.is_some() || waits_for_startup(app, &task) {
         app.start(writes(&task));
         *queued = Some(task);
         Ok(())
@@ -617,9 +661,13 @@ fn launch(
         return Ok(());
     }
     let writing = writes(&task);
-    let completed = matches!(task, Task::Refresh) && app.status.starts_with("Completed.");
+    if writing {
+        app.invalidate_discovery_for_write(&task);
+    }
+    let refreshing = matches!(task, Task::Refresh | Task::RefreshMappings(_));
+    let completed = refreshing && app.status.starts_with("Completed.");
     let activity = task_surfaces::Activity::for_task(&task, app);
-    if !matches!(task, Task::Refresh) {
+    if !refreshing {
         app.result.visible = false;
     }
     debug_assert!(worker.is_none(), "only one owned worker at a time");

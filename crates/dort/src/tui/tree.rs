@@ -1,6 +1,15 @@
-//! Read-only tree over typed discovery rows.
-use super::{app::App, inventory::Page};
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use super::{
+    app::App,
+    discovery_tree::Rows,
+    inventory::Page,
+    visibility::{Folds, Mask},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
 #[derive(Clone)]
 pub struct Node {
     pub key: usize,
@@ -9,14 +18,15 @@ pub struct Node {
     pub depth: usize,
     pub branch: bool,
 }
-pub fn nodes(app: &App) -> Arc<[Node]> {
+fn nodes(app: &App) -> Arc<[Node]> {
     match app.files_page {
         Page::Discover => super::discovery_tree::snapshot(app).all.clone(),
-        Page::Managed => managed_nodes(app).into(),
+        Page::Managed => managed(app).rows.all.clone(),
         Page::Templates => std::sync::Arc::default(),
         Page::Generated => app
             .visible_file_rows()
-            .into_iter()
+            .iter()
+            .copied()
             .map(|raw| Node {
                 key: raw,
                 raw: Some(raw),
@@ -29,25 +39,64 @@ pub fn nodes(app: &App) -> Arc<[Node]> {
             .collect(),
     }
 }
-fn managed_nodes(app: &App) -> Vec<Node> {
-    let mut paths = vec![];
-    for raw in app.visible_file_rows() {
-        let path = app.data.as_ref().and_then(|d| {
-            d.managed
-                .get(raw)
-                .map(|r| r.target.clone())
-                .or_else(|| d.files.get(raw).map(|r| PathBuf::from(&r.0)))
-        });
-        if let Some(path) = path {
-            paths.push((path, raw));
+pub(super) struct ManagedProjection {
+    query: String,
+    folded: Arc<Folds>,
+    pub(super) matching: Arc<[usize]>,
+    pub(super) total: usize,
+    rows: Rows,
+    positions: HashMap<usize, usize>,
+}
+
+pub(super) fn managed(app: &App) -> Rc<ManagedProjection> {
+    let mut cache = app.inventory.managed_projection.borrow_mut();
+    let search = &app.inventory.managed;
+    let folded = &app.inventory.managed_folded;
+    if let Some(view) = cache.as_ref()
+        && view.query == search.query
+        && Arc::ptr_eq(&view.folded, folded)
+    {
+        return view.clone();
+    }
+
+    let mut total = 0;
+    let mut matching = Vec::new();
+    let mut paths = Vec::new();
+    let mut base = None;
+    if let Some(data) = &app.data {
+        base = data.overview.as_ref().map(|o| o.host.home.clone());
+        for (raw, (id, detail)) in data.files.iter().enumerate() {
+            if data.is_template(raw) {
+                continue;
+            }
+            total += 1;
+            if search.query.is_empty() || search.matches(id) || search.matches(detail) {
+                matching.push(raw);
+                let path = data
+                    .managed
+                    .get(raw)
+                    .map_or_else(|| PathBuf::from(id), |row| row.target.clone());
+                paths.push((path, raw));
+            }
         }
     }
-    let base = app
-        .data
-        .as_ref()
-        .and_then(|d| d.overview.as_ref())
-        .map(|o| o.host.home.clone());
-    build(paths, base, |_| false)
+    let rows = folded_rows(build(paths, base, |_| false).into(), folded);
+    let positions = rows
+        .all
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.key, i))
+        .collect();
+    let view = Rc::new(ManagedProjection {
+        query: search.query.clone(),
+        folded: folded.clone(),
+        matching: matching.into(),
+        total,
+        rows,
+        positions,
+    });
+    *cache = Some(view.clone());
+    view
 }
 /// Pure metadata hierarchy construction, also used by the passive Discover worker.
 pub(super) fn build(
@@ -113,28 +162,33 @@ pub(super) fn build(
     }
     nodes
 }
-pub fn visible(app: &App) -> super::discovery_tree::Rows {
-    if app.discovering() {
-        return super::discovery_tree::rows(app);
+pub fn visible(app: &App) -> Rows {
+    match app.files_page {
+        Page::Discover => super::discovery_tree::rows(app),
+        Page::Managed => managed(app).rows.clone(),
+        _ => folded_rows(nodes(app), &app.inventory.managed_folded),
     }
-    let all = nodes(app);
-    let closed: std::collections::BTreeSet<_> = all
+}
+fn folded_rows(all: Arc<[Node]>, folded: &Folds) -> Rows {
+    let closed: BTreeSet<_> = all
         .iter()
-        .filter(|n| n.branch && app.inventory.managed_folded.contains(&n.path))
+        .filter(|n| n.branch && folded.contains(&n.path))
         .map(|n| n.path.as_path())
         .collect();
     let hidden: Vec<_> = all
         .iter()
         .map(|n| i32::from(n.path.ancestors().skip(1).any(|p| closed.contains(p))))
         .collect();
-    let mask = super::visibility::Mask::new(&hidden);
-    super::discovery_tree::Rows::new(all, mask)
+    Rows::new(all, Mask::new(&hidden))
 }
 pub fn position(app: &App, key: usize) -> Option<usize> {
-    if app.discovering() {
-        super::discovery_tree::position(app, key)
-    } else {
-        visible(app).iter().position(|n| n.key == key)
+    match app.files_page {
+        Page::Discover => super::discovery_tree::position(app, key),
+        Page::Managed => {
+            let view = managed(app);
+            view.rows.position(*view.positions.get(&key)?)
+        }
+        _ => visible(app).iter().position(|n| n.key == key),
     }
 }
 pub fn marked(app: &App, node: &Node) -> bool {

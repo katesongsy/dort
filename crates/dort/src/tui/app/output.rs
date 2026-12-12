@@ -25,7 +25,10 @@ impl App {
         } else {
             WorkState::Idle
         };
-        if !matches!(&result, Ok(Output::Data(_) | Output::History { .. })) {
+        if !matches!(
+            &result,
+            Ok(Output::Data(_) | Output::Mappings(..) | Output::History { .. })
+        ) {
             self.result.next = None;
         }
         let task = match result {
@@ -118,6 +121,17 @@ impl App {
             Ok(Output::Cleanup(outcome)) => self.accept_cleanup(outcome),
             Ok(Output::Incoming(incoming)) => self.accept_incoming(incoming),
             Ok(Output::Data(data)) => self.accept_data(data),
+            Ok(Output::Mappings(mut data, unchanged)) => {
+                let Some(previous) = self
+                    .data
+                    .as_mut()
+                    .filter(|old| old.repository == data.repository)
+                else {
+                    return Some(Task::Refresh);
+                };
+                data.reuse_unchanged(previous, &unchanged);
+                self.accept_data(data)
+            }
             Ok(Output::Checked { report, standalone }) => {
                 self.manifest_tool_results.clear();
                 self.accept_checked(report, standalone)
@@ -151,6 +165,9 @@ impl App {
                 self.status = "".into();
                 None
             }
+            Ok(Output::EnvironmentChecked { preview, checked }) => {
+                self.accept_environment_checked(preview, checked)
+            }
             Ok(Output::EnvironmentRecord(run)) => self.accept_environment_record(run),
             Ok(Output::EnvironmentRun(run)) => self.accept_environment_run(run),
             Ok(Output::RepairDraft(draft)) => self.accept_repair_draft(*draft),
@@ -158,18 +175,7 @@ impl App {
                 self.accept_clone_needs_repair(repository, reason)
             }
             Ok(Output::ManifestRepaired(backup)) => self.accept_manifest_repaired(backup),
-            Ok(Output::Completed(completion)) => self.accept_completed(completion, activity, None),
-            Ok(Output::ToolDeclarationCompleted(outcome)) => {
-                let completion = Completion {
-                    operation: "Tool declaration",
-                    transaction_id: outcome
-                        .applied
-                        .as_ref()
-                        .map(|edit| edit.transaction_id.clone()),
-                    repository: None,
-                };
-                self.accept_completed(completion, activity, Some(*outcome))
-            }
+            Ok(Output::Completed(completion)) => self.accept_completed(completion, activity),
         };
         if task.is_none() {
             self.hits.clear();
@@ -192,6 +198,9 @@ impl App {
             )
         {
             self.tools_view.installation.preparation_failed(&error);
+        }
+        if writing || self.return_to_discover || self.rediscovering_after_adoption {
+            self.invalidate_discovery();
         }
         self.return_to_discover = false;
         self.rediscovering_after_adoption = false;
@@ -275,9 +284,7 @@ impl App {
                     "Standalone check complete. The current repository is unchanged.".into();
                 return None;
             }
-            self.tools_view.declared.checked = Some(std::sync::Arc::new(checked));
-            self.tools_view.declared.installed = None;
-            self.tools_view.declared.stale = false;
+            self.tools_view.declared.accept_checked(checked);
             self.status =
                 "Declared tools checked. Select a tool for details, or Install missing.".into();
         }
@@ -451,6 +458,19 @@ impl App {
         {
             self.tools_view.declared.invalidate();
         }
+        if self.discovery.as_ref().is_some_and(|report| {
+            report.repository != data.repository
+                || self
+                    .data
+                    .as_ref()
+                    .is_some_and(|old| old.known_roots != data.known_roots)
+                || data
+                    .overview
+                    .as_ref()
+                    .is_some_and(|overview| overview.configuration_error.is_some())
+        }) {
+            self.invalidate_discovery();
+        }
         self.replace_data(data);
         // Adoption must refresh managed/history observations as well as
         // Discover, so immediately opening Recovery sees the new receipt.
@@ -533,13 +553,8 @@ impl App {
             .min(discovery.report.candidates.len().saturating_sub(1));
         self.discovery = Some(std::sync::Arc::new(discovery));
         self.clamp_file_selection();
-        if std::mem::take(&mut self.rediscovering_after_adoption)
-            && let Some(receipt) = &self.result.receipt
-        {
-            self.status = format!(
-                    "{} completed; Discover refreshed. Details show the record; Recovery keeps history.",
-                    receipt.operation
-                ).into();
+        if std::mem::take(&mut self.rediscovering_after_adoption) {
+            self.status = "Adoption completed. Discover refreshed.".into();
         }
 
         None
@@ -557,7 +572,6 @@ impl App {
         };
         self.repository = repository;
         self.reset_repository_scope();
-        self.discovery = None;
         self.candidate_selected = 0;
         self.result.message = None;
         self.result.receipt = None;
@@ -624,6 +638,12 @@ impl App {
 
     /// One request wrote the template file and the mapping. A missing mapping keeps the draft so
     /// another approval writes it alone.
+    fn refresh_mappings(&self) -> Task {
+        self.data
+            .as_ref()
+            .map_or(Task::Refresh, Data::refresh_mappings)
+    }
+
     pub(super) fn accept_compose(
         &mut self,
         outcome: dort_core::generated::compose::Outcome,
@@ -650,7 +670,7 @@ impl App {
             "Template file is in place. Mapping not written."
         }
         .into();
-        (!self.should_quit() && saved).then_some(Task::Refresh)
+        (!self.should_quit() && saved).then(|| self.refresh_mappings())
     }
 
     pub(super) fn accept_generated_deployment(
@@ -744,7 +764,7 @@ impl App {
             .and_then(|data| data.conversion_recovery.as_ref())
             .is_none()
         {
-            return Some(Task::Refresh);
+            return Some(self.refresh_mappings());
         }
         None
     }
@@ -763,9 +783,9 @@ impl App {
             None => format!("{:?} already left dort.toml.", removal.id),
         });
         self.result.visible = true;
-        self.status = "Generated mapping deleted. Refreshing...".into();
+        self.status = "Generated mapping deleted.".into();
         if !self.should_quit() {
-            return Some(Task::Refresh);
+            return Some(self.refresh_mappings());
         }
         None
     }
@@ -773,24 +793,53 @@ impl App {
         &mut self,
         completion: Completion,
         activity: Option<crate::tui::task_surfaces::Activity>,
-        declaration: Option<dort_core::tools::declaration::Outcome>,
     ) -> Option<Task> {
+        use crate::tui::actions::Update;
         let mut returned_to_installed = false;
-        let mut installed_ready = false;
-        if let Some(outcome) = declaration {
-            self.form_focus = None;
-            returned_to_installed = self.tools_view.declaration_finished();
-            if returned_to_installed && let Some(data) = &mut self.data {
-                let changed = outcome.applied.is_some();
-                installed_ready = data.apply_tool_declaration(outcome);
-                if installed_ready && changed {
+        let mut discovery_updated = false;
+        let mappings_changed = matches!(completion.update, Update::Mappings);
+        let updated = match completion.update {
+            Update::Reload | Update::Mappings => false,
+            Update::Files(None) => true,
+            Update::Files(Some(mut write)) => {
+                if self.return_to_discover
+                    && write.action == dort_core::batch::Action::Adopt
+                    && write.destinations.len() == write.mappings.len()
+                {
+                    discovery_updated = crate::tui::discovery_tree::replace_links(
+                        self,
+                        std::mem::take(&mut write.destinations),
+                    );
+                }
+                let changed_manifest = write.updated_manifest.is_some();
+                let applied = self.update_inventory(|data| data.apply_files(*write));
+                if changed_manifest {
                     self.tools_view.declared.invalidate();
                 }
+                applied
             }
-        }
+            Update::Pins(mut applied) => {
+                let links = std::mem::take(&mut applied.destinations);
+                let updated = self.update_inventory(|data| data.apply_pins(*applied));
+                if !updated || !crate::tui::discovery_tree::replace_links(self, links) {
+                    self.invalidate_discovery();
+                }
+                updated
+            }
+            Update::Tools(outcome) => {
+                self.form_focus = None;
+                returned_to_installed = self.tools_view.declaration_finished();
+                if outcome.applied.is_some() {
+                    self.tools_view.declared.invalidate();
+                }
+                self.data
+                    .as_mut()
+                    .is_some_and(|data| data.apply_tool_declaration(*outcome))
+            }
+        };
         if completion.operation == "Discovery preferences" {
-            self.content = Default::default();
-            self.discovery = None;
+            self.content.clear();
+            self.invalidate_discovery();
             self.inventory.candidate_marks.clear();
             self.inventory.candidate_mark_revision =
                 self.inventory.candidate_mark_revision.wrapping_add(1);
@@ -827,9 +876,6 @@ impl App {
             editor.open = false;
         }
         let adopted = std::mem::take(&mut self.return_to_discover);
-        if !adopted {
-            self.discovery = None;
-        }
         if completion.operation == "Repository registration" && completion.repository.is_none() {
             self.repository = None;
             self.reset_repository_scope();
@@ -864,14 +910,16 @@ impl App {
                 .map(|id| format!("Operation ID: {id}"))
                 .unwrap_or_else(|| "Everything is up to date.".into())
         ));
-        self.status = if installed_ready {
+        self.status = if !updated {
+            "Completed. Refreshing..."
+        } else if completion.operation == "Tool declaration" {
             if completion.transaction_id.is_some() {
                 "Tool declaration saved."
             } else {
                 "Tool declaration already up to date."
             }
         } else {
-            "Completed. Refreshing..."
+            "Completed."
         }
         .into();
         if adopted {
@@ -884,10 +932,20 @@ impl App {
             self.inventory.candidate_mark_revision =
                 self.inventory.candidate_mark_revision.wrapping_add(1);
         }
-        if !self.should_quit() && !installed_ready {
-            return Some(Task::Refresh);
+        if self.should_quit() {
+            None
+        } else if mappings_changed {
+            Some(self.refresh_mappings())
+        } else if !updated {
+            Some(Task::Refresh)
+        } else if adopted && discovery_updated {
+            self.rediscovering_after_adoption = false;
+            self.status = "Adoption completed. Discover refreshed.".into();
+            None
+        } else if adopted {
+            Some(Task::Discover)
+        } else {
+            None
         }
-
-        None
     }
 }

@@ -354,7 +354,13 @@ fn environment_plan_stops_on_uncertain_result_and_resumes_without_repeating_inst
     assert_eq!(f.calls(), "");
     f.json(&["--json", "--yes", "environment", "check"], 0);
     assert_eq!(f.calls(), "Q");
-    let review = f.json(&["--json", "--dry-run", "environment", "apply"], 0);
+    let review = f.json(&["--json", "--dry-run", "environment", "apply"], 4);
+    assert_eq!(review["rows"][0]["status"], "Unknown");
+    assert!(review["checks"].as_array().unwrap().is_empty());
+    f.cmd()
+        .args(["--json", "environment", "apply"])
+        .assert()
+        .failure();
     let ids: Vec<_> = review["rows"]
         .as_array()
         .unwrap()
@@ -370,10 +376,8 @@ fn environment_plan_stops_on_uncertain_result_and_resumes_without_repeating_inst
     assert!(!editor.exists());
     assert!(f.host.home.join("prefix/Cellar/b/1.2.3/bin/b").exists());
     let calls = f.calls();
-    f.json(&["--json", "--yes", "environment", "resume"], 4);
-    assert_eq!(f.calls(), calls);
-    f.json(&["--json", "--yes", "environment", "check"], 0);
     let run = f.json(&["--json", "--yes", "environment", "resume"], 0);
+    assert!(f.calls().starts_with(&format!("{calls}Q")));
     assert!(
         run["steps"]
             .as_array()
@@ -399,7 +403,6 @@ fn interrupted_environment() -> Fixture {
     .unwrap();
     fs::write(f.repo.join("settings"), "editor settings\n").unwrap();
     fs::write(f.host.home.join("hold-b"), "").unwrap();
-    f.json(&["--json", "--yes", "environment", "check"], 0);
     let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_dort"))
         .env_clear()
         .env("HOME", &f.host.home)
@@ -491,8 +494,7 @@ fn environment_abandon_archives_and_requires_fresh_check_and_install_close() {
     );
     let resume = f.json(&["--json", "--dry-run", "environment", "resume"], 4);
     assert!(resume["blockers"].to_string().contains("run was abandoned"));
-    f.json(&["--json", "--yes", "environment", "check"], 0);
-    let blocked = f.json(&["--json", "environment", "plan"], 4);
+    let blocked = f.json(&["--json", "--yes", "environment", "apply"], 4);
     assert!(
         blocked["blockers"]
             .to_string()
@@ -515,7 +517,7 @@ fn environment_abandon_archives_and_requires_fresh_check_and_install_close() {
         ],
         0,
     );
-    f.json(&["--json", "environment", "plan"], 0);
+    f.json(&["--json", "environment", "plan"], 4);
     assert_eq!(
         f.calls().chars().filter(|c| *c != 'Q').collect::<String>(),
         "AB"
@@ -564,7 +566,6 @@ fn environment_review_blocks_inactive_dependency_without_enabling_it() {
         .args(["--yes", "profiles", "set", "work", "off"])
         .assert()
         .success();
-    f.json(&["--json", "--yes", "environment", "check"], 0);
     let review = f.json(&["--json", "--yes", "environment", "apply"], 4);
     assert_eq!(review["rows"][0]["item"]["id"], "b");
     assert_eq!(

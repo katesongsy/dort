@@ -340,13 +340,19 @@ fn tree_folds_marks_hidden_items_and_batch_editor_retains_real_fields_at_floor()
     key(&mut app, KeyCode::Down);
     assert_eq!(app.preview.as_ref().unwrap().pending.review_len(), Some(2));
     let task = approve(&mut app);
-    let refresh = f.run(&mut app, task).unwrap();
-    assert!(matches!(refresh, Task::Refresh));
-    let discover = f.run(&mut app, refresh).unwrap();
-    assert!(matches!(discover, Task::Discover));
+    assert!(f.run(&mut app, task).is_none());
     assert_eq!(app.data.as_ref().unwrap().history.len(), 1);
     assert_eq!(app.data.as_ref().unwrap().files.len(), 2);
-    assert!(f.run(&mut app, discover).is_none());
+    let discovery = &app.discovery.as_ref().unwrap().report;
+    for path in ["only-a", "only-b"] {
+        let entry = discovery
+            .candidates
+            .iter()
+            .find(|row| row.entry.path.ends_with(path))
+            .unwrap();
+        assert!(!entry.supported_for_adoption);
+        assert_eq!(entry.entry.kind, dort_core::observation::Kind::Symlink);
+    }
     assert!(app.status.contains("Discover refreshed"));
     assert!(!app.batch_editor.as_ref().unwrap().open);
     assert!(app.discovering() && app.tab == Tab::Files && !app.result.visible);
@@ -387,13 +393,8 @@ fn same_named_files_adopt_into_preserved_subtrees_without_moving_existing_mappin
     f.run(&mut app, task);
     assert!(!app.preview.as_ref().unwrap().pending.blocked());
     let task = approve(&mut app);
-    let refresh = f
-        .run(&mut app, task)
-        .unwrap_or_else(|| panic!("nested adoption failed: {:?}", app.error));
-    let discover = f
-        .run(&mut app, refresh)
-        .unwrap_or_else(|| panic!("nested refresh failed: {:?}", app.error));
-    f.run(&mut app, discover);
+    assert!(f.run(&mut app, task).is_none());
+    assert!(app.error.is_none(), "{:?}", app.error);
     for directory in ["alpha", "beta"] {
         let relative = PathBuf::from(".config/editor")
             .join(directory)
@@ -434,8 +435,7 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
         f.run(&mut app, task);
         assert_eq!(app.preview.as_ref().unwrap().pending.review_len(), Some(2));
         let task = approve(&mut app);
-        let refresh = f.run(&mut app, task).unwrap();
-        f.run(&mut app, refresh);
+        assert!(f.run(&mut app, task).is_none());
         assert!(!f.host.home.join(".config/editor/only-c").is_symlink());
         key(&mut app, KeyCode::Esc);
         let task = key(&mut app, KeyCode::Char(operation)).unwrap();
@@ -452,8 +452,7 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
             assert!(app.preview.is_some());
         }
         let task = approve(&mut app);
-        let refresh = f.run(&mut app, task).unwrap();
-        f.run(&mut app, refresh);
+        assert!(f.run(&mut app, task).is_none());
         assert!(app.inventory.managed_marks.is_empty());
         for id in ["only-a", "only-b"] {
             let path = f.host.home.join(".config/editor").join(id);
@@ -497,8 +496,7 @@ fn sequential_keep_removes_completed_marks_and_preserves_other_hidden_marks() {
         let task = key(&mut app, KeyCode::Char('a')).unwrap();
         f.run(&mut app, task);
         let task = approve(&mut app);
-        let refresh = f.run(&mut app, task).unwrap();
-        f.run(&mut app, refresh);
+        assert!(f.run(&mut app, task).is_none());
         key(&mut app, KeyCode::Esc);
         select(&mut app, "only-a");
         key(&mut app, KeyCode::Char(' '));
@@ -514,8 +512,7 @@ fn sequential_keep_removes_completed_marks_and_preserves_other_hidden_marks() {
         f.run(&mut app, task);
         assert!(app.error.is_none());
         let task = approve(&mut app);
-        let refresh = f.run(&mut app, task).unwrap();
-        f.run(&mut app, refresh);
+        assert!(f.run(&mut app, task).is_none());
         assert!(!app.inventory.managed_marks.contains("only-a"));
         assert_eq!(app.inventory.managed_marks.len(), usize::from(first == 'u'));
         if first == 'u' {
@@ -532,8 +529,7 @@ fn sequential_keep_removes_completed_marks_and_preserves_other_hidden_marks() {
         f.run(&mut app, task);
         assert!(app.error.is_none());
         let task = approve(&mut app);
-        let refresh = f.run(&mut app, task).unwrap();
-        f.run(&mut app, refresh);
+        assert!(f.run(&mut app, task).is_none());
         assert!(app.error.is_none() && app.inventory.managed_marks.is_empty());
         for id in ["only-a", "only-b"] {
             let target = f.host.home.join(".config/editor").join(id);

@@ -420,7 +420,14 @@ target = "~/.editor"
         &f.repo,
         &Change::File(Box::new(FileChange {
             before: None,
-            mapping: mapping.clone(),
+            mapping: dort_core::model::ManagedFile {
+                target: f
+                    .home
+                    .host
+                    .target_path(&mapping.target, Some(&f.repo))
+                    .unwrap(),
+                ..mapping.clone()
+            },
         })),
     )
     .unwrap();

@@ -82,13 +82,13 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
     for control in overview_controls(app) {
         app.hits.present(control);
     }
-    let Some(data) = &app.data else {
+    let Some(data) = app.data.as_ref().filter(|_| !app.loading_repository()) else {
         app.presented("Choose repository", "p", Target::Action(Action::Choose));
         ui::reader::Reader::new(&app.hits).report(
             frame,
             area,
             "Repository details",
-            Text::raw("Loading read-only data..."),
+            Text::raw(super::app::LOADING_REPOSITORY),
             0,
             true,
         );
@@ -144,7 +144,7 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
             lines.push(field("Next", "Attach this repository.", Tone::Neutral));
         }
     }
-    if blockers.is_none_or(|n| n > 0) {
+    if !app.loading_history && blockers.is_none_or(|n| n > 0) {
         lines.push(field(
             "Blocked writes",
             &count(blockers),
@@ -161,7 +161,9 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
         lines.extend(result.lines().map(|line| note(line, Tone::Neutral)));
     }
     start_section(&mut lines, "Active files");
-    if let Some(files) = files {
+    if app.loading_files.is_some() {
+        lines.push(note("Checking file status...", Tone::Neutral));
+    } else if let Some(files) = files {
         lines.push(fact("Linked", files.linked));
         lines.push(field(
             "Needs apply",
@@ -197,7 +199,7 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
     start_section(&mut lines, "Repository and history");
     lines.push(fact(
         "Effective profiles",
-        if files.is_some() {
+        if files.is_some() || !data.profiles.is_empty() {
             data.profiles.join(", ")
         } else {
             "Unknown (files unavailable)".into()
@@ -208,12 +210,16 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
         "Registered repositories",
         count(observation.and_then(|o| o.registry_count)),
     ));
-    lines.push(fact(
-        "Operations",
-        count(data.history_error.is_none().then_some(data.history.len())),
-    ));
-    if blockers == Some(0) {
-        lines.push(fact("Blocked writes", 0));
+    if app.loading_history {
+        lines.push(note("Loading recovery history...", Tone::Neutral));
+    } else {
+        lines.push(fact(
+            "Operations",
+            count(data.history_error.is_none().then_some(data.history.len())),
+        ));
+        if blockers == Some(0) {
+            lines.push(fact("Blocked writes", 0));
+        }
     }
     lines.push(Line::raw(
         "Templates, secrets, sync and Git writes need other tools.",

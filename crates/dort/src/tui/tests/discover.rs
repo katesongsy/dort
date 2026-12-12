@@ -54,10 +54,101 @@ impl Fixture {
     fn finish(&self, task: Task) -> Output {
         actions::perform(task, &self.host, None, |_| Ok(())).unwrap()
     }
+    fn run(&self, app: &mut App, mut next: Option<Task>) {
+        while let Some(task) = next {
+            let mut worker = None;
+            super::launch(task, &self.host, app, &mut worker).unwrap();
+            next = app.complete_task(worker.unwrap().join().unwrap());
+        }
+        assert!(app.error.is_none(), "{}", app.status);
+    }
+    fn press(&self, app: &mut App, code: KeyCode) {
+        let task = key(app, code);
+        self.run(app, task);
+    }
 }
 fn key(app: &mut App, code: KeyCode) -> Option<Task> {
     app.key(KeyEvent::new(code, KeyModifiers::NONE), 140, 40)
 }
+#[test]
+fn discover_reuses_results_until_refreshed() {
+    let f = Fixture::new();
+    let mut app = App::new(false);
+    f.run(&mut app, Some(Task::Refresh));
+    f.press(&mut app, KeyCode::Char('f'));
+    f.press(&mut app, KeyCode::Char('2'));
+    assert!(render(&app, 140, 40).contains(".a"));
+    app.resize(140, 40);
+    let old_content = f.finish(discover_content::next(&mut app).unwrap());
+
+    f.press(&mut app, KeyCode::Char('o'));
+    fs::write(f.host.home.join(".new-setting"), "ordinary settings").unwrap();
+    fs::write(f.host.home.join(".a"), "edited setting").unwrap();
+    f.press(&mut app, KeyCode::Char('f'));
+    f.press(&mut app, KeyCode::Char('2'));
+    app.complete(Ok(old_content));
+    let screen = render(&app, 140, 40);
+    assert!(
+        screen.contains(".a") && !screen.contains(".new-setting"),
+        "{screen}"
+    );
+    assert!(!screen.contains("synthetic-preview-A"), "{screen}");
+    let reread = discover_content::next(&mut app).unwrap();
+    app.complete(Ok(f.finish(reread)));
+    assert!(render(&app, 140, 40).contains("Changed or ineligible file"));
+
+    f.press(&mut app, KeyCode::Char('R'));
+    assert!(render(&app, 140, 40).contains(".new-setting"));
+
+    f.press(&mut app, KeyCode::Char('1'));
+    fs::write(f.host.home.join(".another-setting"), "ordinary settings").unwrap();
+    f.press(&mut app, KeyCode::Char('R'));
+    f.press(&mut app, KeyCode::Char('2'));
+    assert!(render(&app, 140, 40).contains(".another-setting"));
+}
+
+#[test]
+fn discover_hides_a_path_after_saving_its_secret_declaration() {
+    use dort_core::{local::RepositoryRegistry, state::WriterLock};
+    let f = Fixture::new();
+    let root = f.host.home.parent().unwrap().join("repository");
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join("dort.toml"), "schema = 1\n").unwrap();
+    RepositoryRegistry::register(&f.host, &WriterLock::acquire(&f.host).unwrap(), &root).unwrap();
+    fs::write(f.host.home.join(".private-setting"), "dummy secret value").unwrap();
+
+    let mut app = App::new(false);
+    f.run(&mut app, Some(Task::Refresh));
+    f.press(&mut app, KeyCode::Char('f'));
+    f.press(&mut app, KeyCode::Char('2'));
+    assert!(render(&app, 140, 40).contains(".private-setting"));
+
+    f.press(&mut app, KeyCode::Char('6'));
+    f.press(&mut app, KeyCode::Char('n'));
+    for c in "private-setting".chars() {
+        f.press(&mut app, KeyCode::Char(c));
+    }
+    f.press(&mut app, KeyCode::Tab);
+    for c in "~/.private-setting".chars() {
+        f.press(&mut app, KeyCode::Char(c));
+    }
+    f.press(&mut app, KeyCode::Enter);
+    let approved = super::tests::approve_ready(&mut app, 140, 40).unwrap();
+    f.run(&mut app, Some(approved));
+    assert!(
+        fs::read_to_string(root.join("dort.toml"))
+            .unwrap()
+            .contains("[[secrets]]")
+    );
+
+    f.press(&mut app, KeyCode::Char('2'));
+    let screen = render(&app, 140, 40);
+    assert!(
+        screen.contains(".a") && !screen.contains(".private-setting"),
+        "{screen}"
+    );
+}
+
 #[test]
 fn discover_uses_home_end_and_leaves_g_to_git() {
     let f = Fixture::new();
@@ -436,6 +527,7 @@ fn managed_files_preview_without_opening_details_in_a_wide_split() {
     app.tab = Tab::Files;
     let mut data = super::actions::Data::default();
     data.managed.push(ManagedRow {
+        outcome: None,
         pinned: None,
         id: "a".into(),
         mode: dort_core::model::FileMode::Link,
@@ -467,6 +559,7 @@ fn already_managed_candidates_are_marked_and_cannot_be_adopted_again() {
     let target = f.host.home.join(".a");
     let mut data = super::actions::Data::default();
     data.managed.push(ManagedRow {
+        outcome: None,
         pinned: None,
         id: "existing".into(),
         mode: dort_core::model::FileMode::Link,

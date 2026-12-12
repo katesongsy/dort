@@ -62,6 +62,15 @@ enum WorkState {
     Quit,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Startup {
+    Idle,
+    LoadingRepository,
+    OpenSelectedPage,
+}
+
+pub(super) const LOADING_REPOSITORY: &str = "Loading repository data...";
+
 pub struct App {
     pub(super) open_secret_editor: Option<(PathBuf, String)>,
     pub(super) open_lazygit: Option<PathBuf>,
@@ -112,6 +121,9 @@ pub struct App {
     #[cfg(test)]
     pub confirmation: Option<()>,
     work: WorkState,
+    startup: Startup,
+    pub(super) loading_files: Option<super::startup::Loading>,
+    pub(super) loading_history: bool,
     pub dry_run: bool,
     preview_only_locked: bool,
     pub status: super::components::StatusText,
@@ -156,12 +168,13 @@ impl App {
             Action::Diagnostics
         } else if self.check.is_some() {
             Action::Refresh
-        } else if self
-            .data
-            .as_ref()
-            .and_then(|d| d.repository.as_ref())
-            .or(self.repository.as_ref())
-            .is_some()
+        } else if self.loading_repository()
+            || self
+                .data
+                .as_ref()
+                .and_then(|d| d.repository.as_ref())
+                .or(self.repository.as_ref())
+                .is_some()
         {
             Action::CheckCurrent
         } else {
@@ -220,13 +233,93 @@ impl App {
             #[cfg(test)]
             confirmation: None,
             work: WorkState::Idle,
+            startup: Startup::Idle,
+            loading_files: None,
+            loading_history: false,
             dry_run,
             preview_only_locked: dry_run,
-            status: "Loading read-only data...".into(),
+            status: "".into(),
             error: None,
             failed_write: false,
         }
     }
+    pub(super) fn begin_startup_read(&mut self) {
+        self.startup = Startup::LoadingRepository;
+        self.loading_history = true;
+    }
+
+    pub(super) fn loading_repository(&self) -> bool {
+        self.startup == Startup::LoadingRepository
+    }
+
+    pub(super) fn startup_pending(&self) -> bool {
+        self.loading_repository() || self.loading_files.is_some() || self.loading_history
+    }
+
+    pub(super) fn accept_startup(&mut self, update: super::startup::Update) {
+        use super::startup::{Loading, Update};
+        match update {
+            Update::Declarations(mut data) => {
+                self.loading_files = data.repository.is_some().then_some(Loading::List);
+                if let Some(old) = self.data.take() {
+                    data.history = old.history;
+                    data.history_error = old.history_error;
+                    data.generated_recovery = old.generated_recovery;
+                    data.conversion_recovery = old.conversion_recovery;
+                }
+                self.replace_data(*data);
+                self.startup = Startup::OpenSelectedPage;
+            }
+            Update::History(history) => {
+                self.data
+                    .get_or_insert_with(Data::default)
+                    .install_history(*history);
+                self.loading_history = false;
+                self.clamp_history_selection();
+            }
+            Update::List(list) => {
+                let data = self.data.as_mut().expect("declarations precede file list");
+                data.files = list.files;
+                data.managed = list.managed;
+                self.inventory.managed_projection.get_mut().take();
+                self.loading_files = Some(Loading::Status);
+                self.clamp_file_selection();
+            }
+            Update::Files(status) => {
+                self.loading_files = None;
+                self.update_inventory(|data| {
+                    data.install_files(*status);
+                    true
+                });
+            }
+        }
+        if !self.startup_pending() && !self.is_busy() && self.status.as_str().is_empty() {
+            self.status = "Read-only data loaded.".into();
+        }
+    }
+
+    pub(super) fn next_startup_page(&mut self) -> Option<Task> {
+        if self.startup != Startup::OpenSelectedPage
+            || self.navigation_block().is_some()
+            || self.shell.overlay.is_some()
+            || self.preview.is_some()
+            || self.git_view.editing_root && self.tab == Tab::Git
+            || self.text_entry()
+            || self.viewport.0 < 48
+            || self.viewport.1 < 14
+        {
+            return None;
+        }
+        self.startup = Startup::Idle;
+        match self.tab {
+            Tab::Git if self.git_view.follows_files && self.git_view.status.is_none() => {
+                self.git_task()
+            }
+            Tab::Files if self.files_page == FilesPage::Templates => self.load_templates(),
+            _ => None,
+        }
+    }
+
     pub(super) fn is_busy(&self) -> bool {
         matches!(self.work, WorkState::Running { .. })
     }
@@ -251,7 +344,9 @@ impl App {
 
     pub(super) fn request_quit(&mut self) {
         self.git_view.discard_preview();
-        if let WorkState::Running { exit_after, .. } = &mut self.work {
+        if self.loading_repository() && !self.is_writing() {
+            self.work = WorkState::Quit;
+        } else if let WorkState::Running { exit_after, .. } = &mut self.work {
             *exit_after = true;
             self.status =
                 "Exit requested; waiting for the active worker. Approved writes run to completion."
@@ -424,6 +519,39 @@ impl App {
         }
         super::discover_content::sync(self, width, height);
     }
+    fn update_inventory(&mut self, update: impl FnOnce(&mut Data) -> bool) -> bool {
+        let Some(data) = &mut self.data else {
+            return false;
+        };
+        let cursor = self.navigation.file_cursor(self.tab, &mut self.selected);
+        let selected = data.files.get(*cursor).map(|row| row.0.clone());
+        let generated = data
+            .files
+            .get(self.inventory.generated_selected)
+            .map(|row| row.0.clone());
+        let complete = update(data);
+        let position = |id: Option<String>, previous: usize| {
+            id.and_then(|id| data.files.iter().position(|row| row.0 == id))
+                .unwrap_or_else(|| previous.min(data.files.len().saturating_sub(1)))
+        };
+        *cursor = position(selected, *cursor);
+        self.inventory.generated_selected = position(generated, self.inventory.generated_selected);
+        if !self.inventory.managed_marks.is_empty() {
+            let ids: std::collections::HashSet<_> =
+                data.files.iter().map(|row| row.0.as_str()).collect();
+            self.inventory
+                .managed_marks
+                .retain(|id| ids.contains(id.as_str()));
+        }
+        self.inventory.managed_projection.get_mut().take();
+        if !self.discovering() || self.return_to_discover {
+            self.content.clear();
+        }
+        self.clamp_file_selection();
+        self.clamp_history_selection();
+        complete
+    }
+
     fn replace_data(&mut self, data: Data) {
         let saved_template = self.inventory.saved_template.take().and_then(|id| {
             data.files
@@ -488,6 +616,7 @@ impl App {
             .unwrap_or(self.profiles.selected)
             .min(data.profile_rows.len().saturating_sub(1));
         self.data = Some(data);
+        self.inventory.managed_projection.get_mut().take();
         if self.tab == Tab::Files
             && self.files_page == FilesPage::Generated
             && let Some(index) = saved_template
@@ -675,9 +804,11 @@ impl App {
                 && self.navigation_block().is_none()
                 && !self.key_text_entry();
         }
-        self.data
-            .as_ref()
-            .is_some_and(|data| data.overview.is_some())
+        (self.loading_repository()
+            || self
+                .data
+                .as_ref()
+                .is_some_and(|data| data.overview.is_some()))
             && self.dialog_title().is_none()
             && !self.is_busy()
             && self.error.is_none()
@@ -709,7 +840,32 @@ impl App {
         )
     }
 
+    pub(super) fn invalidate_discovery(&mut self) {
+        if self.discovery.take().is_some() {
+            super::discovery_tree::snapshot(self);
+        }
+    }
+
+    pub(super) fn invalidate_discovery_for_write(&mut self, task: &Task) {
+        use super::actions::Approved;
+        if !self.return_to_discover
+            && !matches!(
+                task,
+                Task::Execute(
+                    Approved::ToolDeclaration(_)
+                        | Approved::Profile(_)
+                        | Approved::LocalInput(_)
+                        | Approved::Sync(crate::services::sync::Approval::Change(_))
+                ) | Task::ToolsSettingsSave { .. }
+                    | Task::ToolClose(_)
+            )
+        {
+            self.invalidate_discovery();
+        }
+    }
+
     fn reset_repository_scope(&mut self) {
+        self.invalidate_discovery();
         self.manifest_tool_results.clear();
         self.profiles = Default::default();
         self.tools_view.declared.invalidate();
@@ -719,6 +875,7 @@ impl App {
             self.git_view.root = None;
         }
         self.inventory.group = None;
+        self.inventory.managed_projection.get_mut().take();
         self.inventory.managed_marks.clear();
         self.inventory.generated_selected = 0;
         self.inventory.saved_template = None;
@@ -772,6 +929,9 @@ impl App {
     pub(super) fn git_task(&mut self) -> Option<Task> {
         self.go_tab(Tab::Git);
         let root = if self.git_view.follows_files {
+            if self.loading_repository() {
+                return None;
+            }
             self.data
                 .as_ref()
                 .and_then(|d| d.repository.clone())

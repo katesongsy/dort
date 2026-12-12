@@ -16,7 +16,7 @@ Tools has three tabs: **1 Declared**, **2 Installed**, **3 History**.
 
 Status is Installed, Missing, Version differs, Couldn't check or Needs attention. Installed means the package manager reports the package. Proving the command runs is a separate check.
 
-Checks are point-in-time. After an install, check again before another install. Installs stop on the first failure. Earlier effects stay; there is no rollback.
+**Declared tools** also shows results from **Check environment** for the selected repository and profiles. Use **Check installed** to refresh them. After an install, check again before another install. Installs stop on the first failure. Earlier effects stay; there is no rollback.
 
 ## Installed packages
 

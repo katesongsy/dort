@@ -83,6 +83,7 @@ mod tests {
                 wait.recv().unwrap();
                 done.send(()).unwrap();
                 Ok(Output::Completed(actions::Completion {
+                    update: crate::tui::actions::Update::Reload,
                     operation: "test",
                     transaction_id: None,
                     repository: None,

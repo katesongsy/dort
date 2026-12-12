@@ -653,18 +653,12 @@ pub fn execute_with_metadata(
     checkpoint(&mut j, &mut observer)?;
     let transaction_id = j.record.header.transaction_id;
     let repository_id = j.record.header.repository_id;
-    let key = (&repository_id, &transaction_id);
-    let index = history.partition_point(|row| (&row.repository_id, &row.transaction_id) < key);
-    history.insert(
-        index,
-        journal::Diagnosis {
-            repository_id,
-            transaction_id: transaction_id.clone(),
-            phase: Some(j.record.phase),
-            journal_schema: Some(j.record.schema),
-            valid_checkpoints: j.record.sequence + 1,
-            problem: None,
-        },
+    journal::record_completed(
+        &mut history,
+        repository_id,
+        &transaction_id,
+        j.record.schema,
+        j.record.sequence + 1,
     );
     Ok(Outcome {
         repository: j.record.header.repository,

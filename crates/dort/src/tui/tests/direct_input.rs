@@ -32,6 +32,7 @@ fn fixture(tab: Tab) -> App {
         managed: ["first", "second"]
             .into_iter()
             .map(|id| ManagedRow {
+                outcome: None,
                 pinned: None,
                 id: id.into(),
                 mode: dort_core::model::FileMode::Link,

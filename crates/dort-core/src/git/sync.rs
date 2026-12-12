@@ -408,9 +408,14 @@ impl Git {
         root: &Path,
         oid: &CommitOid,
     ) -> Result<BTreeMap<String, TreeEntry>> {
-        self.verify_commit(root, oid)?;
-        self.guard_tree(root, oid.as_str())?;
-        let bytes = self.tree_entries(root, oid.as_str())?;
+        let bytes = std::thread::scope(|scope| {
+            let commit = scope.spawn(|| self.verify_commit(root, oid));
+            let tree = self.guarded_tree(root, oid.as_str());
+            commit
+                .join()
+                .map_err(|_| failure("Could not verify the Git commit"))??;
+            tree
+        })?;
         let mut tree = BTreeMap::new();
         for row in records(&bytes)? {
             let (info, path) = text(row)?

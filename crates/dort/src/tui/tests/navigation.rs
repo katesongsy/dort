@@ -107,6 +107,90 @@ fn selected_keep_uses_u_while_jk_and_ctrl_u_keep_their_navigation_meaning() {
         assert!(app.preview.is_none());
     }
 }
+fn assert_unmanage_target(app: &mut App, expected: &str) {
+    let task = app.key(
+        KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE),
+        140,
+        40,
+    );
+    assert!(matches!(
+        task,
+        Some(super::actions::Task::Files(dort_core::planner::Request::Unmanage {
+            id,
+            mode: dort_core::planner::UnmanageMode::Keep,
+        })) if id == expected
+    ));
+    assert!(app.preview.is_none());
+}
+
+fn managed_data(paths: &[&str]) -> Data {
+    Data {
+        files: paths
+            .iter()
+            .map(|path| ((*path).into(), String::new()))
+            .collect(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn managed_filter_and_folds_keep_the_screen_and_preview_target_in_sync() {
+    let mut app = App::new(false);
+    app.tab = Tab::Files;
+    app.complete(Ok(Output::Data(managed_data(&[
+        "/synthetic/folder/alpha",
+        "/synthetic/folder/bravo",
+        "/synthetic/outside",
+    ]))));
+    assert!(render(&app, 140, 40).contains("[>] folder"));
+    key(&mut app, KeyCode::Right);
+    key(&mut app, KeyCode::Right);
+    assert!(render(&app, 140, 40).contains("[ ] alpha"));
+    assert_unmanage_target(&mut app, "/synthetic/folder/alpha");
+    key(&mut app, KeyCode::Left);
+    assert!(!render(&app, 140, 40).contains("[ ] alpha"));
+
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Char('b'));
+    key(&mut app, KeyCode::Enter);
+    let filtered = render(&app, 140, 40);
+    assert!(filtered.contains("1 / 3 shown") && filtered.contains("[ ] bravo"));
+    assert_unmanage_target(&mut app, "/synthetic/folder/bravo");
+    key(&mut app, KeyCode::Delete);
+    let cleared = render(&app, 140, 40);
+    assert!(cleared.contains("3 / 3 shown") && cleared.contains("[>] folder"));
+    assert!(!cleared.contains("[ ] bravo"));
+    key(&mut app, KeyCode::Right);
+    key(&mut app, KeyCode::Right);
+    key(&mut app, KeyCode::Down);
+    assert_unmanage_target(&mut app, "/synthetic/folder/bravo");
+}
+
+#[test]
+fn managed_inventory_replacement_updates_painted_rows_and_preview_targets() {
+    let mut app = App::new(false);
+    app.tab = Tab::Files;
+    app.complete(Ok(Output::Data(managed_data(&["old-row", "retained-row"]))));
+    key(&mut app, KeyCode::Down);
+    assert_unmanage_target(&mut app, "retained-row");
+    app.complete(Ok(Output::Data(managed_data(&[
+        "retained-row",
+        "fresh-row",
+    ]))));
+    let refreshed = render(&app, 140, 40);
+    assert!(refreshed.contains("[ ] fresh-row") && !refreshed.contains("[ ] old-row"));
+    assert_unmanage_target(&mut app, "retained-row");
+
+    let repository = "/synthetic/other-repository".into();
+    app.complete(Ok(Output::Selected(
+        Some(repository),
+        managed_data(&["other-row", "later-row"]),
+    )));
+    let replaced = render(&app, 140, 40);
+    assert!(replaced.contains("[ ] other-row") && !replaced.contains("[ ] retained-row"));
+    assert_unmanage_target(&mut app, "other-row");
+}
+
 fn row_point(app: &App, raw: usize) -> (u16, u16) {
     (0..40)
         .flat_map(|y| (0..70).map(move |x| (x, y)))

@@ -1,0 +1,320 @@
+mod support;
+
+use dort_core::{
+    Error,
+    environment::{AbandonPreview, Check, Preview, Run, observe_check},
+    local::{RepositoryRegistry, repository_state_path},
+    platform::Platform,
+    state::WriterLock,
+    tools::inspection::{self, Query},
+};
+use serde_json::Value;
+use std::{
+    collections::BTreeSet,
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::PathBuf,
+};
+
+const MANIFEST: &str = r#"
+schema = 1
+
+[profiles]
+available = ['work']
+default = ['work']
+
+[[tools]]
+id = 'demo'
+binary = 'demo'
+[tools.install]
+provider = 'brew'
+package = 'demo'
+
+[[files]]
+id = 'editor'
+source = 'settings'
+target = '~/.editor'
+mode = 'link'
+requires = ['demo']
+"#;
+
+const BREW: &str = r#"#!/bin/sh
+case "$*" in
+'help install') printf '%s' '--formula --no-ask --skip-post-install HOMEBREW_NO_INSTALL_UPGRADE HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK HOMEBREW_NO_INSTALL_CLEANUP';;
+'--prefix') printf '%s\n' "$HOME/prefix";;
+'--repository') printf '%s\n' "$HOME/prefix/Homebrew";;
+'--cellar') printf '%s\n' "$HOME/prefix/Cellar";;
+'info --json=v2 --installed --formula')
+  printf Q >> "$HOME/calls"
+  [ ! -f "$HOME/unavailable" ] || exit 3
+  if [ -f "$HOME/installed" ]; then
+    printf '{"formulae":[{"full_name":"demo","installed":[{"version":"1.2.3"}]}]}'
+  else
+    printf '{"formulae":[]}'
+  fi;;
+'info --json=v2 --formula homebrew/core/demo')
+  printf '{"formulae":[{"name":"demo","full_name":"demo","tap":"homebrew/core","disabled":false,"versions":{"stable":"1.2.3"},"installed":['
+  if [ -f "$HOME/installed" ]; then printf '{"version":"1.2.3"}'; fi
+  printf ']}]}';;
+'install --formula --no-ask --skip-post-install homebrew/core/demo')
+  printf I >> "$HOME/calls"
+  keg="$HOME/prefix/Cellar/demo/1.2.3/bin"
+  /bin/mkdir -p "$keg" || exit 12
+  printf '#!/bin/sh\nexit 0\n' > "$keg/demo"
+  /bin/chmod 700 "$keg/demo" || exit 12
+  /bin/ln -s "$keg/demo" "${PATH%%:*}/demo" || exit 12
+  printf installed > "$HOME/installed"
+  [ ! -f "$HOME/fail-install" ] || exit 9;;
+*) exit 90;;
+esac
+"#;
+
+struct Fixture {
+    home: support::TestHome,
+    repo: PathBuf,
+    records: PathBuf,
+    brew: PathBuf,
+    bin: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let mut home = support::TestHome::new();
+        home.host.platform = Platform::Macos;
+        let repo = home.repository("repo");
+        fs::write(repo.join("dort.toml"), MANIFEST).unwrap();
+        fs::write(repo.join("settings"), "editor settings\n").unwrap();
+        let lock = WriterLock::acquire(&home.host).unwrap();
+        let id = RepositoryRegistry::register(&home.host, &lock, &repo).unwrap();
+        let records = repository_state_path(&home.host, &id)
+            .unwrap()
+            .join("environment");
+        let prefix = home.host.home.join("prefix");
+        for dir in [
+            "Homebrew/bin",
+            "Homebrew/Library",
+            "Cellar",
+            "bin",
+            "etc",
+            "include",
+            "lib",
+            "opt",
+            "sbin",
+            "share",
+            "var/homebrew",
+        ] {
+            fs::create_dir_all(prefix.join(dir)).unwrap();
+        }
+        let brew = prefix.join("Homebrew/bin/brew");
+        fs::write(&brew, BREW).unwrap();
+        fs::set_permissions(&brew, fs::Permissions::from_mode(0o700)).unwrap();
+        let bin = prefix.join("bin");
+        Self {
+            home,
+            repo,
+            records,
+            brew,
+            bin,
+        }
+    }
+
+    fn report(&self) -> inspection::Report {
+        inspection::Preview::new(
+            Query::BrewFormulae,
+            self.brew.clone(),
+            self.home.host.home.clone(),
+            vec![self.bin.clone()],
+        )
+        .unwrap()
+        .approve()
+        .inspect()
+    }
+
+    fn observe(
+        &self,
+        still_current: impl FnOnce() -> dort_core::Result<()>,
+    ) -> dort_core::Result<Check> {
+        observe_check(
+            &self.home.host,
+            &self.repo,
+            &[],
+            vec![self.bin.clone()],
+            [(BTreeSet::from(["demo".into()]), self.report())],
+            still_current,
+        )
+    }
+
+    fn check(&self) -> Check {
+        self.observe(|| Ok(())).unwrap()
+    }
+
+    fn preview(&self, resume: bool, check: Option<&Check>) -> Preview {
+        Preview::prepare(&self.home.host, &self.repo, &[], resume, check).unwrap()
+    }
+
+    fn fail_install(&self, check: &Check) -> Value {
+        self.flag("fail-install");
+        let run = self
+            .preview(false, Some(check))
+            .approve()
+            .unwrap()
+            .execute(&self.home.host, |_| Ok(()))
+            .unwrap();
+        let run = serde_json::to_value(run).unwrap();
+        assert_eq!(run["steps"][0]["progress"]["state"], "uncertain", "{run:#}");
+        assert_eq!(run["steps"][1]["progress"]["state"], "pending");
+        assert!(!self.home.host.home.join(".editor").exists());
+        run
+    }
+
+    fn flag(&self, name: &str) {
+        fs::write(self.home.host.home.join(name), "").unwrap();
+    }
+
+    fn calls(&self) -> String {
+        fs::read_to_string(self.home.host.home.join("calls")).unwrap()
+    }
+}
+
+fn review(preview: &Preview) -> Value {
+    serde_json::to_value(preview.review()).unwrap()
+}
+
+#[test]
+fn checks_need_explicit_evidence_and_never_open_legacy_files() {
+    let f = Fixture::new();
+    let lock = WriterLock::acquire(&f.home.host).unwrap();
+    let check = f.check();
+    assert!(matches!(
+        f.observe(|| Err(Error::Locked)),
+        Err(Error::Locked)
+    ));
+    drop(lock);
+    assert!(!f.records.exists());
+    fs::create_dir_all(&f.records).unwrap();
+    let legacy = f.records.join("check.json");
+    fs::write(&legacy, "not an environment record").unwrap();
+    fs::set_permissions(&f.records, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&legacy, fs::Permissions::from_mode(0o600)).unwrap();
+    let calls = f.calls();
+    let no_evidence = f.preview(false, None);
+    assert!(no_evidence.blocked());
+    assert_eq!(review(&no_evidence)["rows"][0]["status"], "Unknown");
+    let in_memory = f.preview(false, Some(&check));
+    assert!(!in_memory.blocked(), "{}", in_memory.human());
+    assert_eq!(review(&in_memory)["rows"][0]["status"], "Install");
+    assert_eq!(f.calls(), calls);
+    let run = in_memory
+        .approve()
+        .unwrap()
+        .execute(&f.home.host, |_| Ok(()))
+        .unwrap();
+    assert!(run.complete(), "{}", run.human());
+    assert_eq!(
+        fs::read_to_string(legacy).unwrap(),
+        "not an environment record"
+    );
+}
+
+#[test]
+fn checks_are_ignored_after_scope_changes() {
+    let f = Fixture::new();
+    let other = f.home.repository("other");
+    fs::write(other.join("dort.toml"), MANIFEST).unwrap();
+    fs::write(other.join("settings"), "editor settings\n").unwrap();
+    let lock = WriterLock::acquire(&f.home.host).unwrap();
+    RepositoryRegistry::register(&f.home.host, &lock, &other).unwrap();
+    drop(lock);
+    let check = f.check();
+    assert!(!f.preview(false, Some(&check)).blocked());
+
+    let other_repo = Preview::prepare(&f.home.host, &other, &[], false, Some(&check)).unwrap();
+    assert_eq!(review(&other_repo)["rows"][0]["status"], "Unknown");
+    let other_profiles =
+        Preview::prepare(&f.home.host, &f.repo, &["work".into()], false, Some(&check)).unwrap();
+    assert_eq!(review(&other_profiles)["rows"][0]["status"], "Unknown");
+    let mut other_host = f.home.host.clone();
+    other_host.platform = Platform::Linux;
+    let other_host = Preview::prepare(&other_host, &f.repo, &[], false, Some(&check)).unwrap();
+    assert_eq!(review(&other_host)["rows"][0]["status"], "Unknown");
+    fs::write(f.repo.join("dort.toml"), format!("{MANIFEST}\n# changed\n")).unwrap();
+    assert_eq!(
+        review(&f.preview(false, Some(&check)))["rows"][0]["status"],
+        "Unknown"
+    );
+    assert_eq!(f.calls(), "Q");
+}
+
+#[test]
+fn execution_keeps_approved_evidence_but_rechecks_live_before_installing() {
+    let f = Fixture::new();
+    let approval = f.preview(false, Some(&f.check())).approve().unwrap();
+    f.flag("unavailable");
+    let run = approval.execute(&f.home.host, |_| Ok(())).unwrap();
+    assert!(!run.complete());
+    assert_eq!(f.calls(), "QQ");
+    assert!(!f.home.host.home.join("installed").exists());
+    assert!(!f.home.host.home.join(".editor").exists());
+    assert!(f.records.join("run.json").exists());
+    assert!(!f.records.join("check.json").exists());
+}
+
+#[test]
+fn resuming_uncertain_install_needs_a_new_check_and_command_proof() {
+    let f = Fixture::new();
+    let before = f.check();
+    let saved = f.fail_install(&before);
+    assert_eq!(
+        serde_json::to_value(Run::latest(&f.home.host, &f.repo).unwrap().unwrap()).unwrap(),
+        saved
+    );
+    assert!(f.preview(true, None).blocked());
+    assert!(f.preview(true, Some(&before.clone())).blocked());
+    let command = f.bin.join("demo");
+    let keg = fs::read_link(&command).unwrap();
+    fs::remove_file(&command).unwrap();
+    assert!(f.preview(true, Some(&f.check())).blocked());
+    symlink(keg, command).unwrap();
+    let resumed = f
+        .preview(true, Some(&f.check()))
+        .approve()
+        .unwrap()
+        .execute(&f.home.host, |_| Ok(()))
+        .unwrap();
+    assert!(resumed.complete(), "{}", resumed.human());
+    assert_eq!(f.calls().replace('Q', ""), "I");
+    assert_eq!(
+        fs::read_link(f.home.host.home.join(".editor")).unwrap(),
+        f.repo.join("settings")
+    );
+    assert!(!f.records.join("check.json").exists());
+}
+
+#[test]
+fn abandoning_uncertain_install_archives_run_and_invalidates_current_evidence() {
+    let f = Fixture::new();
+    let original = f.check();
+    let saved = f.fail_install(&original);
+    let current = f.check();
+    let calls = f.calls();
+    let abandon = AbandonPreview::prepare(&f.home.host, &f.repo, Some(&current)).unwrap();
+    let reviewed = serde_json::to_value(&abandon).unwrap();
+    let abandoned = abandon.approve().execute(&f.home.host).unwrap();
+    assert!(abandoned.abandoned());
+    let archive = reviewed["archive"].as_str().unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(archive).unwrap()).unwrap(),
+        saved
+    );
+    assert_eq!(f.calls(), calls);
+    for stale in [None, Some(&current), Some(&original)] {
+        assert!(
+            review(&f.preview(false, stale))["blockers"]
+                .to_string()
+                .contains("fresh Environment check")
+        );
+    }
+    assert!(!f.preview(false, Some(&f.check())).blocked());
+    assert!(f.preview(true, Some(&f.check())).blocked());
+    assert!(!f.records.join("check.json").exists());
+}

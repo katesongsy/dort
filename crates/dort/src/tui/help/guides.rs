@@ -532,7 +532,7 @@ impl Topic {
                 )
             }
             Self::EnvironmentCheck => {
-                guide!("Review environment check", "Check the package managers and paths listed for this environment. Choose Run checks to save the check results for this repository and profiles.";
+                guide!("Review environment check", "Check the package managers and paths listed for this environment. Choose Run checks to update this session’s results.";
                     "What runs" => CHECK_EFFECTS,
                     "Next step" => "Return to Review environment to inspect the file and tool decisions with the new results.",
                 )

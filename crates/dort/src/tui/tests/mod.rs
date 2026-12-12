@@ -384,6 +384,7 @@ fn quit_during_work_waits_for_completion() {
     assert!(app.key(key(KeyCode::Char('a')), 80, 24).is_none());
     assert!(
         app.complete(Ok(Output::Completed(Completion {
+            update: crate::tui::actions::Update::Reload,
             operation: "test",
             transaction_id: None,
             repository: None
@@ -400,7 +401,7 @@ fn navigation_and_metadata_escaping() {
         tools_source: None,
         overview: None,
         managed: vec![],
-        file_declarations: vec![],
+        file_declarations: Default::default(),
         files_error: Some("no repository\n\u{1b}[31m\u{202e}".into()),
         repository: None,
         known_roots: vec![],
@@ -506,7 +507,7 @@ fn refresh_preserves_selected_identity_and_clamps_if_it_disappears() {
         profiles: vec![],
         profile_rows: vec![],
         profile_declarations: None,
-        file_declarations: vec![],
+        file_declarations: Default::default(),
         files: ids
             .iter()
             .map(|id| (id.to_string(), String::new()))
@@ -531,6 +532,7 @@ fn refresh_preserves_selected_identity_and_clamps_if_it_disappears() {
 fn completion_keeps_noop_result_visible_through_refresh_and_read_failure() {
     let mut app = App::new(false);
     let refresh = app.complete(Ok(Output::Completed(Completion {
+        update: crate::tui::actions::Update::Reload,
         operation: "File operation",
         transaction_id: None,
         repository: None,
@@ -555,7 +557,7 @@ fn completion_keeps_noop_result_visible_through_refresh_and_read_failure() {
         profiles: vec![],
         profile_rows: vec![],
         profile_declarations: None,
-        file_declarations: vec![],
+        file_declarations: Default::default(),
         files: vec![],
         history: vec![],
         history_error: None,

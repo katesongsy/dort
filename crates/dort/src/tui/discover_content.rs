@@ -125,6 +125,13 @@ pub struct State {
     pub end: std::cell::Cell<u16>,
 }
 impl State {
+    pub fn clear(&mut self) {
+        *self = Self {
+            token: self.token.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+
     pub fn scroll_by(&mut self, backwards: bool, rows: u16) {
         let start = self.scroll.min(self.end.get());
         self.scroll = if backwards {
@@ -205,6 +212,7 @@ pub fn sync(app: &mut App, width: u16, height: u16) {
                 .map(|c| Selection::Candidate(c.entry.clone(), d.repository.clone()))
         })
     } else if quiet
+        && app.loading_files.is_none()
         && app.files_page == super::inventory::Page::Managed
         && (app.inventory.details || (width >= 110 && height >= 14))
     {

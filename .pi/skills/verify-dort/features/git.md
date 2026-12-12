@@ -58,6 +58,8 @@ With Lazygit installed, open a disposable run, press `g`, then `l`. Stage a disp
 
 ### Prove pin and sync
 
+Run `python3 .pi/skills/verify-dort/bench_pin.py BEFORE AFTER --history 10 --output temp/pin` with differently named release binaries. It times the review, approved write and refresh separately. It verifies both managed rows, the Recovery entry and the links in a disposable home.
+
 ```sh
 python3 .pi/skills/verify-dort/drive.py build
 bash .pi/skills/verify-dort/probe-sync.sh sync-proof

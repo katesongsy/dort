@@ -141,20 +141,14 @@ enum EnvironmentCommand {
         #[arg(long = "profile")]
         profiles: Vec<String>,
     },
-    /// Review package-manager checks and save their results.
+    /// Review package-manager checks and print their results.
     Check(DeclaredToolsArgs),
-    /// Review and run one dependency-ordered environment plan.
-    Apply {
-        #[arg(long = "profile")]
-        profiles: Vec<String>,
-    },
+    /// Check tools, then review and run the environment plan.
+    Apply(DeclaredToolsArgs),
     /// Review and abandon the unfinished run without undoing effects.
     Abandon,
     /// Review the last run and continue only after checking completed work.
-    Resume {
-        #[arg(long = "profile")]
-        profiles: Vec<String>,
-    },
+    Resume(DeclaredToolsArgs),
 }
 
 #[derive(Subcommand)]

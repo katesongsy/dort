@@ -350,7 +350,9 @@ impl App {
             Action::EnvironmentRecord => return Some(Task::EnvironmentRecord),
             Action::EnvironmentAbandon => {
                 self.result.next = None;
-                return Some(Task::EnvironmentAbandon);
+                return Some(Task::EnvironmentAbandon(
+                    self.tools_view.declared.environment_check(),
+                ));
             }
             Action::EnvironmentPlan | Action::EnvironmentResume => {
                 self.result.next = None;
@@ -358,6 +360,7 @@ impl App {
                 self.hits.invalidate_review();
                 return Some(Task::Environment {
                     resume: action == Action::EnvironmentResume,
+                    check: self.tools_view.declared.environment_check(),
                 });
             }
             Action::ToggleMark => crate::tui::tree::toggle(self),
@@ -523,7 +526,7 @@ impl App {
             }
             Action::Discover => {
                 self.go_files_page(FilesPage::Discover);
-                return Some(Task::Discover);
+                return self.discovery.is_none().then_some(Task::Discover);
             }
             Action::Adopt => {
                 self.tab = Tab::Files;
@@ -591,7 +594,13 @@ impl App {
                 });
             }
             Action::Refresh if self.tab == Tab::Git => return self.git_task(),
-            Action::Refresh => return Some(self.refresh_task()),
+            Action::Refresh => {
+                let task = self.refresh_task();
+                if matches!(task, Task::Refresh) {
+                    self.invalidate_discovery();
+                }
+                return Some(task);
+            }
             Action::PreviewOnly => self.toggle_preview_only(),
             Action::Diagnostics => {
                 self.go_tab(Tab::Checks);

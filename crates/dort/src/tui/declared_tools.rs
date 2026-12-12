@@ -49,6 +49,17 @@ impl State {
         self.check_preview = None;
         self.install_preview = None;
     }
+    pub fn accept_checked(&mut self, checked: workflow::Checked) {
+        self.checked = Some(Arc::new(checked));
+        self.installed = None;
+        self.stale = false;
+    }
+    pub fn environment_check(&self) -> Option<Arc<dort_core::environment::Check>> {
+        if self.stale {
+            return None;
+        }
+        self.checked.as_ref()?.environment.clone()
+    }
     pub fn invalidate(&mut self) {
         self.clear_reviews();
         self.checked = None;
@@ -63,7 +74,7 @@ impl State {
         } else if self.result_open {
             Some("Tools / Install results")
         } else if let Some(preview) = &self.check_preview {
-            Some(if preview.saves_environment_check() {
+            Some(if preview.is_environment_check() {
                 "Environment / Review check"
             } else if preview.standalone() {
                 "Tools / Review standalone check"
@@ -390,14 +401,14 @@ fn review(frame: &mut Frame, area: Rect, app: &App) -> bool {
             body.push(ui::metadata("Next", &issue.next_step));
         }
         (
-            if preview.saves_environment_check() {
+            if preview.is_environment_check() {
                 "Environment check"
             } else if preview.standalone() {
                 "Check manifest file"
             } else {
                 "Check installed"
             },
-            if preview.saves_environment_check() {
+            if preview.is_environment_check() {
                 review.warning
             } else {
                 "Checks can run package-manager configuration and plugins, and change caches. No packages are installed."

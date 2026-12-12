@@ -281,6 +281,7 @@ fn receipt_preserves_raw_transaction_scope_and_noop_through_refresh_without_time
         app.shell.return_to_adopt = true; // Success must not vanish behind a returned form.
         assert!(matches!(
             app.complete(Ok(Output::Completed(Completion {
+                update: crate::tui::actions::Update::Reload,
                 operation: "File operation",
                 transaction_id: transaction.clone(),
                 repository: None,

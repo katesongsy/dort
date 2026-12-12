@@ -447,6 +447,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 Span::styled(
                     if app.discovering() {
                         "Selected-file preview"
+                    } else if app.loading_files.is_some() {
+                        "Checking file status..."
                     } else {
                         "Full active-profile scope"
                     },
@@ -522,26 +524,27 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     };
     let focused = active == Region::Queue;
     let selected = super::tree::position(app, app.file_selection());
-    let total = if app.discovering() {
-        app.discovery
-            .as_ref()
-            .map_or(0, |d| d.report.candidates.len())
-    } else {
-        app.data.as_ref().map_or(0, |d| {
-            (0..d.files.len())
-                .filter(|i| d.is_template(*i) == generated)
-                .count()
-        })
+    let (matching, total) = match app.files_page {
+        Page::Managed => {
+            let view = super::tree::managed(app);
+            (view.matching.len(), view.total)
+        }
+        Page::Discover => (
+            super::discovery_tree::snapshot(app).matching.len(),
+            app.discovery
+                .as_ref()
+                .map_or(0, |d| d.report.candidates.len()),
+        ),
+        _ => (
+            app.visible_file_rows().len(),
+            app.data.as_ref().map_or(0, |d| {
+                (0..d.files.len())
+                    .filter(|i| d.is_template(*i) == generated)
+                    .count()
+            }),
+        ),
     };
-    let title = format!(
-        "{} / {} shown",
-        if app.discovering() {
-            super::discovery_tree::snapshot(app).matching.len()
-        } else {
-            app.visible_file_rows().len()
-        },
-        total
-    );
+    let title = format!("{matching} / {total} shown");
     let (adoption_width, kind_width) = if list_area.width < 60 {
         (12, 4)
     } else {

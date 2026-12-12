@@ -8,8 +8,8 @@ use dort_core::{
     bootstrap,
     context::HostContext,
     generated::{
-        ConversionLocation, Convert, ConvertApproval, ConvertOutcome, Update, UpdateAction,
-        UpdateApproval, UpdateLocation, UpdateOutcome, pending_conversion, pending_update,
+        ConversionLocation, Convert, ConvertApproval, ConvertOutcome, UpdateAction, UpdateApproval,
+        UpdateLocation, UpdateOutcome, pending_conversion, pending_update,
         recover_reviewed_conversion, recover_reviewed_update,
     },
     journal,
@@ -22,7 +22,12 @@ use dort_core::{
 };
 use std::path::{Path, PathBuf};
 
+mod updates;
+pub use updates::Update;
+
+#[derive(Clone)]
 pub struct ManagedRow {
+    pub outcome: Option<planner::Outcome>,
     pub id: String,
     pub mode: FileMode,
     pub source: Option<PathBuf>,
@@ -73,7 +78,7 @@ pub struct Data {
     pub profile_declarations: Option<dort_core::profiles::Profiles>,
     pub files: Vec<(String, String)>,
     pub managed: Vec<ManagedRow>,
-    pub file_declarations: Vec<dort_core::model::ManagedFile>,
+    pub file_declarations: std::sync::Arc<[dort_core::model::ManagedFile]>,
     pub tools: Option<std::result::Result<Vec<dort_core::model::Tool>, String>>,
     pub tools_source: Option<crate::services::declared_tools::Source>,
     pub files_error: Option<String>,
@@ -111,10 +116,7 @@ impl Data {
                 &outcome.local_config,
             ));
         }
-        self.history = outcome.history;
-        self.history_error = None;
-        self.generated_recovery = None;
-        self.conversion_recovery = None;
+        self.install_write_history(outcome.history);
         true
     }
 
@@ -181,8 +183,20 @@ pub fn load_scoped(
     repository: Option<&Path>,
     requested: &[String],
 ) -> Result<Data> {
-    let recovery = RecoveryStatus::read(host);
-    let (history, history_error) = history_rows(recovery.transactions);
+    let mut data = declarations(host, repository, requested);
+    if let Some(root) = &data.repository {
+        let status = file_status(host, root, requested, &data.file_declarations);
+        data.install_files(status);
+    }
+    data.install_history(RecoveryStatus::read(host));
+    Ok(data)
+}
+
+pub(super) fn declarations(
+    host: &HostContext,
+    repository: Option<&Path>,
+    requested: &[String],
+) -> Data {
     let mut overview = Overview {
         host: host.clone(),
         registered: None,
@@ -191,11 +205,8 @@ pub fn load_scoped(
         files: None,
     };
     let local = LocalConfig::load(host);
-    let mut files = vec![];
-    let mut managed = vec![];
     let mut files_error = None;
     let mut known_roots = vec![];
-    let mut profiles = vec![];
     let mut profile_rows = vec![];
     let mut profile_declarations = None;
     let mut file_declarations = vec![];
@@ -246,182 +257,281 @@ pub fn load_scoped(
                             })
                             .map_err(|error| diagnostic(&error)),
                     );
-                    match crate::services::observe(
-                        host,
-                        &local,
-                        Some(&root),
-                        requested,
-                        Request::Apply,
-                    ) {
-                        Err(error) => {
-                            let error = diagnostic(&error);
-                            files_error = Some(format!("Could not read files: {error}"));
-                        }
-                        Ok(snapshot) => {
-                            profiles = snapshot.active_profiles.iter().cloned().collect();
-                            let plan = planner::plan(snapshot);
-                            let mut counts = FileCounts {
-                                plan_blocked: plan.has_blockers(),
-                                ..Default::default()
-                            };
-                            for file in &plan.files {
-                                match file.outcome {
-                                    planner::Outcome::NoOp => counts.linked += 1,
-                                    planner::Outcome::Change => counts.changes += 1,
-                                    planner::Outcome::Blocked => counts.blocked += 1,
-                                }
-                            }
-                            overview.files = Some(counts);
-                            for link in &plan.inputs.inactive_links {
-                                managed.push(ManagedRow {
-                                    id: link.id.clone(),
-                                    mode: FileMode::Link,
-                                    source: Some(link.source.clone()),
-                                    target: link.target.clone(),
-                                    state: "No longer selected",
-                                    source_kind: "Repository source",
-                                    target_kind: "Symbolic link",
-                                    blockers: vec![],
-                                    pinned: None,
-                                });
-                                files.push((
-                                    link.id.clone(),
-                                    format!(
-                                        "No longer selected. Profiles: {}",
-                                        link.profiles.join(", ")
-                                    ),
-                                ));
-                            }
-                            for (file, input) in plan.files.iter().zip(&plan.inputs.files) {
-                                managed.push(ManagedRow {
-                                    id: file.id.clone(),
-                                    mode: input.mapping.mode,
-                                    source: input.source_path.clone(),
-                                    target: input.target_path.clone(),
-                                    source_kind: entry_kind(input.source.as_ref()),
-                                    target_kind: entry_kind(input.destination.as_ref()),
-                                    state: if input.mapping.mode
-                                        == dort_core::model::FileMode::Template
-                                    {
-                                        "Template"
-                                    } else {
-                                        match file.outcome {
-                                            planner::Outcome::NoOp => "Linked",
-                                            planner::Outcome::Change => "Needs apply",
-                                            planner::Outcome::Blocked => "Blocked",
-                                        }
-                                    },
-                                    blockers: file.blockers.clone(),
-                                    pinned: input.pinned.clone(),
-                                });
-                                files.push((
-                                    file.id.clone(),
-                                    format!(
-                                        "{} [{:?}]\nSource: {:?} [{:?}]\nTarget: {:?} [{:?}]\n{}",
-                                        file.id,
-                                        file.outcome,
-                                        input.source_path,
-                                        input.source.as_ref().map(|e| &e.kind),
-                                        input.target_path,
-                                        input.destination.as_ref().map(|e| &e.kind),
-                                        file.blockers.join("\n")
-                                    ),
-                                ));
-                            }
-                        }
-                    }
-                    let observed: std::collections::HashSet<_> =
-                        files.iter().map(|(id, _)| id.as_str()).collect();
-                    let unobserved: Vec<_> = file_declarations
-                        .iter()
-                        .filter(|mapping| !observed.contains(mapping.id.as_str()))
-                        .collect();
-                    for mapping in unobserved {
-                        let source = mapping.source_for(host.platform).map(|p| root.join(p));
-                        let Ok(target) = host.target_path(&mapping.target, Some(&root)) else {
-                            continue;
-                        };
-                        let state = if files_error.is_some() {
-                            "Blocked"
-                        } else {
-                            "Not selected"
-                        };
-                        files.push((
-                            mapping.id.clone(),
-                            format!("{state}. Profiles: {}", mapping.profiles.join(", ")),
-                        ));
-                        managed.push(ManagedRow {
-                            id: mapping.id.clone(),
-                            mode: mapping.mode,
-                            source: if files_error.is_some() { None } else { source },
-                            target,
-                            state,
-                            source_kind: "Not checked",
-                            target_kind: "Not checked",
-                            blockers: vec![],
-                            pinned: None,
-                        });
-                    }
-                    if let Ok(pins) = dort_core::sync::status(host, &root) {
-                        for pin in pins {
-                            let index = managed.iter().position(|row| row.id == pin.id);
-                            let row = match index {
-                                Some(index) => &mut managed[index],
-                                None => {
-                                    files.push((
-                                        pin.id.clone(),
-                                        "Pin no longer matches its file mapping.".into(),
-                                    ));
-                                    managed.push(ManagedRow {
-                                        id: pin.id.clone(),
-                                        mode: FileMode::Link,
-                                        source: None,
-                                        target: pin.target.clone(),
-                                        state: "Blocked",
-                                        source_kind: "Retained file",
-                                        target_kind: "Not checked",
-                                        blockers: vec![],
-                                        pinned: None,
-                                    });
-                                    managed.last_mut().unwrap()
-                                }
-                            };
-                            if row.pinned.is_none() {
-                                row.source = None;
-                            }
-                            row.pinned = Some(pin.active);
-                            if let Some(problem) = pin.problem {
-                                row.state = "Blocked";
-                                if !row.blockers.contains(&problem) {
-                                    row.blockers.push(problem);
-                                }
-                            } else if row.state == "Linked" {
-                                row.state = "Pinned";
-                            }
-                        }
-                    }
                 }
             }
         }
     }
-    Ok(Data {
+    Data {
         overview: Some(overview),
         repository: selected,
         known_roots,
-        profiles,
+        profiles: dort_core::profiles::active(&profile_rows)
+            .into_iter()
+            .collect(),
         profile_rows,
         profile_declarations,
-        file_declarations,
-        files,
-        managed,
+        file_declarations: file_declarations.into(),
         tools,
         tools_source,
         files_error,
-        history,
-        history_error,
-        generated_recovery: recovery_notice(recovery.update),
-        conversion_recovery: recovery_notice(recovery.conversion),
-    })
+        ..Default::default()
+    }
+}
+
+impl Data {
+    pub(super) fn install_history(&mut self, recovery: RecoveryStatus) {
+        (self.history, self.history_error) = history_rows(recovery.transactions);
+        self.generated_recovery = recovery_notice(recovery.update);
+        self.conversion_recovery = recovery_notice(recovery.conversion);
+    }
+
+    pub(super) fn install_files(&mut self, status: FileStatus) {
+        self.files = status.files;
+        self.managed = status.managed;
+        self.files_error = status.error;
+        self.profiles = status.profiles;
+        if let Some(overview) = &mut self.overview {
+            overview.files = status.summary;
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct FileList {
+    pub files: Vec<(String, String)>,
+    pub managed: Vec<ManagedRow>,
+}
+
+pub(super) fn file_list(
+    host: &HostContext,
+    root: &Path,
+    mappings: &[dort_core::model::ManagedFile],
+) -> FileList {
+    let mut list = FileList::default();
+    append_unobserved(
+        host,
+        root,
+        mappings,
+        &mut list.files,
+        &mut list.managed,
+        Unobserved::Pending,
+    );
+    list
+}
+
+#[derive(Clone, Copy)]
+enum Unobserved {
+    Pending,
+    Blocked,
+    Inactive,
+}
+
+pub(super) struct FileStatus {
+    files: Vec<(String, String)>,
+    managed: Vec<ManagedRow>,
+    profiles: Vec<String>,
+    error: Option<String>,
+    summary: Option<FileCounts>,
+}
+
+pub(super) fn file_status(
+    host: &HostContext,
+    root: &Path,
+    requested: &[String],
+    file_declarations: &[dort_core::model::ManagedFile],
+) -> FileStatus {
+    changed_status(
+        host,
+        root,
+        requested,
+        file_declarations,
+        &Default::default(),
+    )
+}
+
+fn changed_status(
+    host: &HostContext,
+    root: &Path,
+    requested: &[String],
+    file_declarations: &[dort_core::model::ManagedFile],
+    unchanged: &std::collections::BTreeSet<String>,
+) -> FileStatus {
+    let mut files = vec![];
+    let mut managed = vec![];
+    let mut profiles = vec![];
+    let mut files_error = None;
+    let mut summary = None;
+    match planner::observe_changes(host, root, requested, unchanged) {
+        Err(error) => {
+            let error = diagnostic(&error);
+            files_error = Some(format!("Could not read files: {error}"));
+        }
+        Ok(snapshot) => {
+            profiles = snapshot.active_profiles.iter().cloned().collect();
+            let plan = planner::plan(snapshot);
+            summary = Some(FileCounts::from_outcomes(
+                plan.files.iter().map(|file| &file.outcome),
+            ));
+            for link in &plan.inputs.inactive_links {
+                managed.push(ManagedRow {
+                    outcome: None,
+                    id: link.id.clone(),
+                    mode: FileMode::Link,
+                    source: Some(link.source.clone()),
+                    target: link.target.clone(),
+                    state: "No longer selected",
+                    source_kind: "Repository source",
+                    target_kind: "Symbolic link",
+                    blockers: vec![],
+                    pinned: None,
+                });
+                files.push((
+                    link.id.clone(),
+                    format!("No longer selected. Profiles: {}", link.profiles.join(", ")),
+                ));
+            }
+            for (file, input) in plan.files.iter().zip(&plan.inputs.files) {
+                managed.push(ManagedRow {
+                    outcome: Some(file.outcome.clone()),
+                    id: file.id.clone(),
+                    mode: input.mapping.mode,
+                    source: input.source_path.clone(),
+                    target: input.target_path.clone(),
+                    source_kind: entry_kind(input.source.as_ref()),
+                    target_kind: entry_kind(input.destination.as_ref()),
+                    state: if input.mapping.mode == dort_core::model::FileMode::Template {
+                        "Template"
+                    } else {
+                        match file.outcome {
+                            planner::Outcome::NoOp => "Linked",
+                            planner::Outcome::Change => "Needs apply",
+                            planner::Outcome::Blocked => "Blocked",
+                        }
+                    },
+                    blockers: file.blockers.clone(),
+                    pinned: input.pinned.clone(),
+                });
+                files.push((
+                    file.id.clone(),
+                    format!(
+                        "{} [{:?}]\nSource: {:?} [{:?}]\nTarget: {:?} [{:?}]\n{}",
+                        file.id,
+                        file.outcome,
+                        input.source_path,
+                        input.source.as_ref().map(|e| &e.kind),
+                        input.target_path,
+                        input.destination.as_ref().map(|e| &e.kind),
+                        file.blockers.join("\n")
+                    ),
+                ));
+            }
+        }
+    }
+    append_unobserved(
+        host,
+        root,
+        file_declarations,
+        &mut files,
+        &mut managed,
+        if files_error.is_some() {
+            Unobserved::Blocked
+        } else {
+            Unobserved::Inactive
+        },
+    );
+    if let Ok(pins) = dort_core::sync::status_for(host, root, |id| !unchanged.contains(id)) {
+        for pin in pins {
+            let index = managed.iter().position(|row| row.id == pin.id);
+            let row = match index {
+                Some(index) => &mut managed[index],
+                None => {
+                    files.push((
+                        pin.id.clone(),
+                        "Pin no longer matches its file mapping.".into(),
+                    ));
+                    managed.push(ManagedRow {
+                        outcome: None,
+                        id: pin.id.clone(),
+                        mode: FileMode::Link,
+                        source: None,
+                        target: pin.target.clone(),
+                        state: "Blocked",
+                        source_kind: "Retained file",
+                        target_kind: "Not checked",
+                        blockers: vec![],
+                        pinned: None,
+                    });
+                    managed.last_mut().unwrap()
+                }
+            };
+            if row.pinned.is_none() {
+                row.source = None;
+            }
+            row.pinned = Some(pin.active);
+            if let Some(problem) = pin.problem {
+                row.state = "Blocked";
+                if !row.blockers.contains(&problem) {
+                    row.blockers.push(problem);
+                }
+            } else if row.state == "Linked" {
+                row.state = "Pinned";
+            }
+        }
+    }
+
+    FileStatus {
+        files,
+        managed,
+        profiles,
+        error: files_error,
+        summary,
+    }
+}
+
+fn append_unobserved(
+    host: &HostContext,
+    root: &Path,
+    file_declarations: &[dort_core::model::ManagedFile],
+    files: &mut Vec<(String, String)>,
+    managed: &mut Vec<ManagedRow>,
+    reason: Unobserved,
+) {
+    let observed: std::collections::HashSet<_> = files.iter().map(|(id, _)| id.as_str()).collect();
+    let unobserved: Vec<_> = file_declarations
+        .iter()
+        .filter(|mapping| !observed.contains(mapping.id.as_str()))
+        .collect();
+    for mapping in unobserved {
+        let source = mapping.source_for(host.platform).map(|p| root.join(p));
+        let Ok(target) = host.target_path(&mapping.target, Some(root)) else {
+            continue;
+        };
+        let state = match reason {
+            Unobserved::Pending => "Checking...",
+            Unobserved::Blocked => "Blocked",
+            Unobserved::Inactive => "Not selected",
+        };
+        files.push((
+            mapping.id.clone(),
+            format!("{state}. Profiles: {}", mapping.profiles.join(", ")),
+        ));
+        managed.push(ManagedRow {
+            outcome: None,
+            id: mapping.id.clone(),
+            mode: mapping.mode,
+            source: if matches!(reason, Unobserved::Blocked) {
+                None
+            } else {
+                source
+            },
+            target,
+            state,
+            source_kind: "Not checked",
+            target_kind: "Not checked",
+            blockers: vec![],
+            pinned: None,
+        });
+    }
 }
 
 fn history_rows(
@@ -456,7 +566,7 @@ pub enum Pending {
     LocalInput(Box<dort_core::generated::local_inputs::Preview>),
     TemplateFile(Box<template_files::Preview>, PathBuf),
     GeneratedDeployment(Box<dort_core::generated::Deployment>),
-    GeneratedUpdate(Box<Update>),
+    GeneratedUpdate(Box<dort_core::generated::Update>),
     GeneratedRecovery(UpdateLocation),
     Conversion(Box<Convert>),
     ConversionRecovery(ConversionLocation),
@@ -723,6 +833,7 @@ pub enum Approved {
 }
 pub struct Completion {
     pub operation: &'static str,
+    pub update: Update,
     pub transaction_id: Option<String>,
     pub repository: Option<PathBuf>,
 }
@@ -732,6 +843,7 @@ impl Approved {
         host: &HostContext,
         observer: impl FnMut(&Event) -> Result<()>,
     ) -> Result<Output> {
+        let mut update = Update::Reload;
         let (operation, transaction_id, repository) = match self {
             Self::Sync(approval) => match approval {
                 sync::Approval::Fetch(approval) => return approval.execute().map(Output::Incoming),
@@ -745,7 +857,9 @@ impl Approved {
                         dort_core::sync::Action::RestoreVersion => sync::RESTORE_LABEL,
                         _ => "Pinned version change",
                     };
-                    (operation, Some(result.transaction_id), None)
+                    let id = result.transaction_id.clone();
+                    update = Update::Pins(Box::new(result));
+                    (operation, Some(id), None)
                 }
             },
             Self::Secret(approval) => return approval.execute().map(Output::SecretSaved),
@@ -776,6 +890,7 @@ impl Approved {
                     .and_then(Path::file_name)
                     .and_then(|id| id.to_str())
                     .map(str::to_owned);
+                update = Update::Mappings;
                 ("Manifest change", id, None)
             }
             Self::Configuration(super::configuration::Approval::Compose(p)) => {
@@ -788,10 +903,15 @@ impl Approved {
             Self::EnvironmentAbandon(p) => return p.execute(host).map(Output::EnvironmentRun),
             Self::ToolDeclaration(a) => {
                 let lock = WriterLock::acquire(host)?;
-                return dort_core::tools::declaration::execute_with_metadata(
+                let result = dort_core::tools::declaration::execute_with_metadata(
                     host, &lock, *a, observer,
-                )
-                .map(|outcome| Output::ToolDeclarationCompleted(Box::new(outcome)));
+                )?;
+                let id = result
+                    .applied
+                    .as_ref()
+                    .map(|edit| edit.transaction_id.clone());
+                update = Update::Tools(Box::new(result));
+                ("Tool declaration", id, None)
             }
             Self::Clone(p, root) => match p.execute_with_result(host)? {
                 bootstrap::CloneResult::Registered(_) => ("Clone and register", None, Some(root)),
@@ -801,6 +921,7 @@ impl Approved {
             },
             Self::Profile(p) => {
                 p.execute(host)?;
+                update = Update::Mappings;
                 ("Save profile choice", None, None)
             }
             Self::Ignore(approval) => {
@@ -844,13 +965,20 @@ impl Approved {
             }
             Self::Batch(approval) => {
                 let lock = WriterLock::acquire(host)?;
-                (
+                let result =
+                    dort_core::batch::execute_with_metadata(host, &lock, *approval, observer)?;
+                return Ok(Output::Completed(Completion::files(
                     "Batch file operation",
-                    dort_core::batch::execute(host, &lock, *approval, observer)?,
-                    None,
-                )
+                    result,
+                )));
             }
-            Self::Files(approval) => ("File operation", (*approval).execute(host, observer)?, None),
+            Self::Files(approval) => {
+                let result = (*approval).execute_with_metadata(host, observer)?;
+                return Ok(Output::Completed(Completion::files(
+                    "File operation",
+                    result,
+                )));
+            }
             Self::Init(approval, root) => (
                 "Create/attach",
                 Some((*approval).execute(host, observer)?),
@@ -868,6 +996,7 @@ impl Approved {
             }
         };
         Ok(Output::Completed(Completion {
+            update,
             operation,
             transaction_id,
             repository,
@@ -887,12 +1016,13 @@ pub enum Task {
     Configuration(Box<super::configuration::Request>),
     Environment {
         resume: bool,
+        check: Option<std::sync::Arc<dort_core::environment::Check>>,
     },
     EnvironmentCheck {
         detection: crate::services::inspection_defaults::Inputs,
         resume: bool,
     },
-    EnvironmentAbandon,
+    EnvironmentAbandon(Option<std::sync::Arc<dort_core::environment::Check>>),
     EnvironmentRecord,
     ToolsInstalledPrepare(crate::services::inspection_defaults::Inputs),
     ToolsInstalledInspect(crate::services::installed_tools::Approval),
@@ -953,6 +1083,7 @@ pub enum Task {
         preview_only: bool,
     },
     Refresh,
+    RefreshMappings(Box<updates::PreviousMappings>),
     Discover,
     Check {
         manifest: Option<PathBuf>,
@@ -991,12 +1122,15 @@ pub enum Output {
     },
     MappingUnchanged,
     InputRejected,
+    EnvironmentChecked {
+        preview: Box<dort_core::environment::Preview>,
+        checked: crate::services::declared_tools::Checked,
+    },
     EnvironmentRun(dort_core::environment::Run),
     EnvironmentRecord(Option<dort_core::environment::Run>),
     RecoveryRequired(Box<journal::WriteBlocker>),
     ToolsInstalledPreview(crate::services::installed_tools::Preview),
     ToolsInstalled(crate::services::installed_tools::Current),
-    ToolDeclarationCompleted(Box<dort_core::tools::declaration::Outcome>),
     ToolsCheckPreview(crate::services::declared_tools::CheckPreview),
     ToolsChecked(crate::services::declared_tools::Checked),
     ToolsMissingPreview(crate::services::declared_tools::InstallPreview),
@@ -1048,6 +1182,7 @@ pub enum Output {
     },
     ToolSettingsRejected(String),
     Data(Data),
+    Mappings(Data, std::collections::BTreeSet<String>),
     Discovery(crate::services::Discovery),
     Checked {
         report: Box<crate::services::CheckReport>,
@@ -1134,15 +1269,21 @@ pub fn perform_scoped_with_install_progress(
             let root = LocalConfig::load(host)?.select_repository(repository.as_deref())?;
             dort_core::environment::Run::latest(host, &root).map(Output::EnvironmentRecord)
         }
-        Task::EnvironmentAbandon => {
+        Task::EnvironmentAbandon(check) => {
             let root = LocalConfig::load(host)?.select_repository(repository.as_deref())?;
-            dort_core::environment::AbandonPreview::prepare(host, &root)
+            dort_core::environment::AbandonPreview::prepare(host, &root, check.as_deref())
                 .map(|p| Output::Preview(Pending::EnvironmentAbandon(Box::new(p))))
         }
-        Task::Environment { resume } => {
+        Task::Environment { resume, check } => {
             let root = LocalConfig::load(host)?.select_repository(repository.as_deref())?;
-            dort_core::environment::Preview::prepare(host, &root, requested, resume)
-                .map(|p| Output::Preview(Pending::Environment(Box::new(p))))
+            dort_core::environment::Preview::prepare(
+                host,
+                &root,
+                requested,
+                resume,
+                check.as_deref(),
+            )
+            .map(|p| Output::Preview(Pending::Environment(Box::new(p))))
         }
         Task::EnvironmentCheck { detection, resume } => {
             let local = LocalConfig::load(host)?;
@@ -1409,6 +1550,7 @@ pub fn perform_scoped_with_install_progress(
         }
         Task::GitPreview(read) => Ok(Output::GitPreview(read.perform())),
         Task::Refresh => load_scoped(host, repository.as_deref(), requested).map(Output::Data),
+        Task::RefreshMappings(previous) => previous.refresh(host, repository.as_deref(), requested),
         Task::Check {
             manifest,
             requested,

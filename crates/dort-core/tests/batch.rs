@@ -164,6 +164,22 @@ fn actions() -> [Action; 4] {
     [Action::Adopt, Action::Apply, Action::Keep, Action::Remove]
 }
 #[test]
+fn batch_adoption_makes_absolute_home_targets_portable() {
+    let f = Fixture::new(Action::Adopt);
+    let host = &f.home.host;
+    let mut selected = mappings();
+    selected.truncate(2);
+    selected[0].target = host.home.join(".a");
+    let snapshot = batch::observe(host, &f.repo, &[], Request::Adopt(selected)).unwrap();
+    let approval = Approval::from_plan(batch::plan(snapshot)).unwrap();
+    batch::execute(host, f.lock.as_ref().unwrap(), approval, |_| Ok(())).unwrap();
+    let edited = Manifest::parse(&fs::read_to_string(f.repo.join("dort.toml")).unwrap()).unwrap();
+    assert_eq!(&edited.files[1..], &mappings()[..2]);
+    f.undo(|_| Ok(())).unwrap();
+    f.restored();
+}
+
+#[test]
 fn marked_adoption_warns_for_one_file_and_keeps_rollback_available() {
     let f = Fixture::new(Action::Adopt);
     let path = f.home.host.home.join(".b");

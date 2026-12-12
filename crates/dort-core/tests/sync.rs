@@ -939,7 +939,7 @@ fn switch_only_releases_one_pin_and_apply_uses_live_source() {
         check_links();
     }
     fs::remove_file(&target).unwrap();
-    let run = dort_core::environment::Preview::prepare(host, &f.repo, &[], false)
+    let run = dort_core::environment::Preview::prepare(host, &f.repo, &[], false, None)
         .unwrap()
         .approve()
         .unwrap()

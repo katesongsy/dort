@@ -70,6 +70,9 @@ impl Rows {
     pub fn get(&self, i: usize) -> Option<&Node> {
         self.all.get(self.mask.borrow().nth(i)?)
     }
+    pub(super) fn position(&self, i: usize) -> Option<usize> {
+        self.mask.borrow().position(i)
+    }
     pub fn first(&self) -> Option<&Node> {
         self.get(0)
     }
@@ -220,6 +223,43 @@ impl State {
         true
     }
 }
+/// Verified replacements at the same paths leave the tree shape and filters intact.
+pub fn replace_links(app: &mut App, entries: Vec<dort_core::observation::Entry>) -> bool {
+    use dort_core::observation::{Kind, LinkState};
+    let Some(source) = &mut app.discovery else {
+        return false;
+    };
+    let state = app.inventory.tree.get_mut();
+    let cached = state
+        .source
+        .as_ref()
+        .is_some_and(|report| Arc::ptr_eq(report, source));
+    if cached {
+        state.source = None;
+    }
+    let updated = Arc::get_mut(source).is_some_and(|discovery| {
+        let candidates = &mut discovery.report.candidates;
+        for entry in entries {
+            let Some(candidate) = candidates.iter_mut().find(|c| c.entry.path == entry.path) else {
+                return false;
+            };
+            if entry.kind != Kind::Symlink
+                || !matches!(candidate.entry.kind, Kind::Regular | Kind::Symlink)
+            {
+                return false;
+            }
+            candidate.entry = entry;
+            candidate.link_state = Some(LinkState::Regular);
+            candidate.supported_for_adoption = false;
+        }
+        true
+    });
+    if cached {
+        state.source = Some(source.clone());
+    }
+    updated
+}
+
 pub fn snapshot(app: &App) -> Arc<Snapshot> {
     let mut state = app.inventory.tree.borrow_mut();
     state.ensure(app);

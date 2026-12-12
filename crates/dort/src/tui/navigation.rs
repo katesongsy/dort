@@ -132,6 +132,16 @@ pub struct State {
     selected: [usize; 6],
     scroll: [u16; 6],
 }
+impl State {
+    pub(super) fn file_cursor<'a>(&'a mut self, tab: Tab, current: &'a mut usize) -> &'a mut usize {
+        if tab == Tab::Files {
+            current
+        } else {
+            &mut self.selected[index(Tab::Files)]
+        }
+    }
+}
+
 fn index(tab: Tab) -> usize {
     match tab {
         Tab::Overview => 0,

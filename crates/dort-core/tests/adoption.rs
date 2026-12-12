@@ -203,6 +203,29 @@ fn unavailable_or_existing_backup_storage_stops_before_live_mutations() {
 }
 
 #[test]
+fn adopting_an_absolute_home_path_writes_a_portable_target() {
+    let f = Fixture::new();
+    let host = &f.home.host;
+    let mapping = ManagedFile {
+        target: host.home.join(".editorrc"),
+        ..mapping()
+    };
+    let snapshot = planner::observe(host, &f.repo, &[], Request::Adopt { mapping }).unwrap();
+    let approved = Approval::from_plan(planner::plan(snapshot)).unwrap();
+    adoption::execute(host, &f.lock, approved, |_| Ok(())).unwrap();
+    let edited = Manifest::parse(&fs::read_to_string(f.repo.join("dort.toml")).unwrap()).unwrap();
+    assert_eq!(edited.files[0].target, Path::new("~/.editorrc"));
+    let other = support::TestHome::new();
+    assert_eq!(
+        other
+            .host
+            .target_path(&edited.files[0].target, None)
+            .unwrap(),
+        other.host.home.join(".editorrc")
+    );
+}
+
+#[test]
 fn complete_adoption_retains_comments_modes_inodes_backups_and_explicitly_rolls_back() {
     let f = Fixture::new();
     let host = &f.home.host;

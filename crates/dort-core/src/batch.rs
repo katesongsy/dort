@@ -123,8 +123,9 @@ fn observe_adoptions(
     manifest.validate_selection(host, &active, Some(repository))?;
     let protected =
         ProtectedPaths::load_with_config(host, &local, Some((repository, Some(&manifest))))?;
-    for mapping in &mappings {
+    for mapping in &mut mappings {
         planner::guard_adoption_target(host, repository, mapping, &protected)?;
+        mapping.target = host.portable_target(&mapping.target, repository)?;
     }
     mappings.sort_by(|a, b| a.id.cmp(&b.id));
     validate_adoptions(&mut manifest, &mappings, host, &active, repository)?;
@@ -415,4 +416,4 @@ impl Approval {
         &self.digest
     }
 }
-pub use crate::batch_execution::{execute, rollback};
+pub use crate::batch_execution::{execute, execute_with_metadata, rollback};

@@ -400,10 +400,24 @@ impl FileApproval {
         host: &HostContext,
         observer: impl FnMut(&adoption::Event) -> Result<()>,
     ) -> Result<Option<String>> {
+        Ok(self
+            .execute_with_metadata(host, observer)?
+            .map(|write| write.transaction_id))
+    }
+
+    pub fn execute_with_metadata(
+        self,
+        host: &HostContext,
+        observer: impl FnMut(&adoption::Event) -> Result<()>,
+    ) -> Result<Option<dort_core::journal::FileWrite>> {
         let lock = WriterLock::acquire(host)?;
         match self {
-            Self::Adopt(approval) => adoption::execute(host, &lock, approval, observer).map(Some),
-            Self::Lifecycle(approval) => lifecycle::execute(host, &lock, approval, observer),
+            Self::Adopt(approval) => {
+                adoption::execute_with_metadata(host, &lock, approval, observer).map(Some)
+            }
+            Self::Lifecycle(approval) => {
+                lifecycle::execute_with_metadata(host, &lock, approval, observer)
+            }
         }
     }
 }

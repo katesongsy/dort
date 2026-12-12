@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-const SCHEMA: u32 = 7;
+pub(crate) const SCHEMA: u32 = 7;
 const INTENT: &str = "pin-intent.json";
 const COMPLETED: &str = "completed";
 const REVERSING: &str = "rolling-back";
@@ -444,7 +444,7 @@ fn moved(expected: &Entry, actual: &Entry) -> bool {
     adoption::same(expected, actual, false)
 }
 
-fn placement(directory: &PrivateDir, step: &Step, index: usize) -> Result<bool> {
+fn applied_entry(directory: &PrivateDir, step: &Step, index: usize) -> Result<Option<Entry>> {
     let record_file = step.id.is_none();
     let live = observe(&step.before.path, record_file)?;
     let stage = observe(&directory.path.join(stage_name(index)), record_file)?;
@@ -457,10 +457,10 @@ fn placement(directory: &PrivateDir, step: &Step, index: usize) -> Result<bool> 
         )));
     }
     if moved(&step.before, &live) && moved(&step.stage, &stage) {
-        return Ok(false);
+        return Ok(None);
     }
     if moved(&step.stage, &live) && moved(&step.before, &stage) {
-        return Ok(true);
+        return Ok(Some(live));
     }
     Err(invalid(format!(
         "File changed at {:?}. Dort will not replace it.",
@@ -471,7 +471,7 @@ fn placement(directory: &PrivateDir, step: &Step, index: usize) -> Result<bool> 
 fn applied_prefix(directory: &PrivateDir, record: &Record) -> Result<usize> {
     let mut count = 0;
     for (index, step) in record.steps.iter().enumerate() {
-        if placement(directory, step, index)? {
+        if applied_entry(directory, step, index)?.is_some() {
             if count != index {
                 return Err(invalid("Pin operation is not in a recoverable order"));
             }
@@ -488,7 +488,7 @@ fn exchange(directory: &PrivateDir, step: &Step, index: usize, undo: bool) -> Re
         || staged.missing
         || !observation::same_parent_identity_and_access(&live.parents, &step.before.parents)
         || !observation::same_parent_identity_and_access(&staged.parents, &step.stage.parents)
-        || placement(directory, step, index)? != undo
+        || applied_entry(directory, step, index)?.is_some() != undo
     {
         return Err(invalid("Pin operation placement changed. Review again."));
     }
@@ -519,7 +519,7 @@ fn exchange(directory: &PrivateDir, step: &Step, index: usize, undo: bool) -> Re
         .sync_all()
         .map_err(|e| io_error("sync pin target folder", &step.before.path, e))?;
     directory.sync()?;
-    if placement(directory, step, index)? == undo {
+    if applied_entry(directory, step, index)?.is_some() == undo {
         return Err(invalid("Pin operation did not reach its reviewed state"));
     }
     Ok(())
@@ -546,7 +546,7 @@ pub(crate) fn execute(
     change: Change,
     prepare_retained_files: impl FnOnce() -> Result<()>,
     mut observer: impl FnMut(&Event) -> Result<()>,
-) -> Result<String> {
+) -> Result<(String, Vec<Entry>)> {
     let Change {
         repository_id,
         repository,
@@ -679,12 +679,17 @@ pub(crate) fn execute(
             sequence: index + 1,
         })?;
     }
-    if applied_prefix(&directory, &record)? != record.steps.len() {
-        return Err(invalid("Pin operation did not finish. Open Recovery."));
+    let mut links = Vec::with_capacity(record.steps.len() - 1);
+    for (index, step) in record.steps.iter().enumerate() {
+        let entry = applied_entry(&directory, step, index)?
+            .ok_or_else(|| invalid("Pin operation did not finish. Open Recovery."))?;
+        if step.id.is_some() {
+            links.push(entry);
+        }
     }
     check_after_sources(host, &record)?;
     directory.replace(COMPLETED, &digest)?;
-    Ok(txid)
+    Ok((txid, links))
 }
 
 fn recovery_open(

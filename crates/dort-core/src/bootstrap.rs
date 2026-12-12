@@ -522,13 +522,6 @@ fn validate_scope(host: &HostContext, r: &Record) -> Result<()> {
     }
     Ok(())
 }
-pub(crate) fn is_schema3(d: &PrivateDir) -> bool {
-    journal::read_bytes(d, "000000.json")
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Envelope>(&b).ok())
-        .and_then(|e| serde_json::from_str::<serde_json::Value>(&e.payload).ok())
-        .is_some_and(|v| v.get("schema").and_then(|n| n.as_u64()) == Some(3))
-}
 pub(crate) fn scan(
     d: &PrivateDir,
     rid: &str,

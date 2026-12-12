@@ -361,7 +361,7 @@ fn managed_prerequisites_route_to_environment_without_running_tools_or_files() {
     key(&mut app, KeyCode::Char('f'));
     let go = |app: &mut super::app::App| {
         let task = super::tests::click_label(app, 48, 14, "w Env plan").unwrap();
-        assert!(matches!(task, Task::Environment { resume: false }));
+        assert!(matches!(task, Task::Environment { resume: false, .. }));
         run(&f, app, task);
         assert!(app.preview.as_ref().unwrap().text.contains("Requires: b"));
         assert!(super::tests::has_action(app, "Back"));
@@ -376,6 +376,83 @@ fn managed_prerequisites_route_to_environment_without_running_tools_or_files() {
     assert!(app.preview.as_ref().unwrap().pending.blocked());
     go(&mut app);
     assert!(render(&app, 140, 40).contains("Files / Managed"));
+}
+
+#[test]
+fn environment_check_populates_tools_without_another_query() {
+    let f = Fixture::new();
+    std::fs::write(f.host.home.join("a"), "installed").unwrap();
+    let mut app = app(&f, false);
+    assert!(render(&app, 140, 40).contains("Not checked"));
+
+    key(&mut app, KeyCode::Char('o'));
+    let plan = key(&mut app, KeyCode::Char('3')).unwrap();
+    run(&f, &mut app, plan);
+    let Some(Task::EnvironmentCheck {
+        mut detection,
+        resume,
+    }) = key(&mut app, KeyCode::Char('C'))
+    else {
+        panic!("Check environment")
+    };
+    detection.search_dirs = vec![f.bin.clone()];
+    run(&f, &mut app, Task::EnvironmentCheck { detection, resume });
+    assert!(f.calls().is_empty());
+    let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    run(&f, &mut app, approved);
+    assert_eq!(f.calls(), "Q");
+
+    key(&mut app, KeyCode::Esc);
+    assert!(key(&mut app, KeyCode::Char('t')).is_none());
+    let tools = render(&app, 140, 40);
+    assert!(tools.contains("Tools / Declared tools"));
+    assert!(tools.contains("1 missing"), "{tools}");
+    assert!(
+        tools
+            .lines()
+            .any(|line| line.contains("Reported versions") && line.contains("1.2.3")),
+        "{tools}"
+    );
+    assert!(!tools.contains("Not checked"), "{tools}");
+    assert_eq!(f.calls(), "Q");
+
+    key(&mut app, KeyCode::Char('o'));
+    let revisit = key(&mut app, KeyCode::Char('3')).unwrap();
+    run(&f, &mut app, revisit);
+    assert!(!app.preview.as_ref().unwrap().text.contains("a: Unknown"));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('t'));
+    let mut reopened = super::tools_tests::app(&f, false);
+    key(&mut reopened, KeyCode::Char('o'));
+    let fresh = key(&mut reopened, KeyCode::Char('3')).unwrap();
+    run(&f, &mut reopened, fresh);
+    assert!(
+        reopened
+            .preview
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("a: Unknown")
+    );
+    assert_eq!(f.calls(), "Q");
+
+    let install = key(&mut app, KeyCode::Char('i')).unwrap();
+    run(&f, &mut app, install);
+    assert!(render(&app, 140, 40).contains("1 ready to install in this review"));
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    assert_eq!(f.calls(), "Q");
+    key(&mut app, KeyCode::Esc);
+
+    let path = f.repo.join("dort.toml");
+    std::fs::write(
+        &path,
+        format!("{}\n# changed\n", std::fs::read_to_string(&path).unwrap()),
+    )
+    .unwrap();
+    let refresh = app.activate(Action::Refresh).unwrap();
+    run(&f, &mut app, refresh);
+    assert!(render(&app, 140, 40).contains("Not checked"));
+    assert_eq!(f.calls(), "Q");
 }
 
 #[test]
