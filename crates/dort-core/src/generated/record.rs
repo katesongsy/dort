@@ -184,13 +184,14 @@ pub(super) fn retained_copies(
     host: &HostContext,
     id: &str,
     root: &Path,
+    list: impl FnOnce(&Path) -> Result<Vec<std::ffi::OsString>>,
 ) -> Result<Vec<(PathBuf, PathBuf)>> {
     let folder = repository_state_path(host, id)?.join("generated");
     let Some(dir) = PrivateDir::open(&folder, false)? else {
         return Ok(vec![]);
     };
     let mut copies = vec![];
-    for name in observation::names(&folder, 4096)? {
+    for name in list(&folder)? {
         let Some(file) = name.to_str() else {
             continue;
         };

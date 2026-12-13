@@ -665,6 +665,13 @@ fn scan(
 
 /// Does not create state, lock, repair, read live file contents or replay anything.
 pub fn diagnose(host: &HostContext) -> Result<Vec<Diagnosis>> {
+    diagnose_with_names(host, |path| observation::names(path, 4096))
+}
+
+pub(crate) fn diagnose_with_names(
+    host: &HostContext,
+    mut list: impl FnMut(&Path) -> Result<Vec<std::ffi::OsString>>,
+) -> Result<Vec<Diagnosis>> {
     let root = host.state_dir.join("repositories");
     if PrivateDir::open(&host.state_dir, false)?.is_none() {
         return Ok(vec![]);
@@ -673,7 +680,7 @@ pub fn diagnose(host: &HostContext) -> Result<Vec<Diagnosis>> {
         return Ok(vec![]);
     }
     let mut reports = vec![];
-    for repository in observation::names(&root, 4096)? {
+    for repository in list(&root)? {
         let id = repository
             .to_str()
             .filter(|id| valid_id(id))
@@ -684,7 +691,7 @@ pub fn diagnose(host: &HostContext) -> Result<Vec<Diagnosis>> {
         }
         PrivateDir::open(&path, false)?
             .ok_or_else(|| Error::Invalid("missing transactions directory".into()))?;
-        let names = observation::names(&path, 4096)?;
+        let names = list(&path)?;
         let scan = |chunk: &[std::ffi::OsString]| {
             chunk
                 .iter()

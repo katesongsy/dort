@@ -824,7 +824,12 @@ impl Approval {
         let lock = WriterLock::acquire(host)?;
         lock.check_context(host)?;
         journal::ensure_writable(host)?;
-        self.execute_locked(host)
+        let standalone = self.0.repair_git.is_none();
+        let backup = self.execute_locked(host)?;
+        if standalone && backup.is_some() {
+            crate::backups::retention::after_write(host, &lock);
+        }
+        Ok(backup)
     }
 
     /// Commit the reviewed manifest under a writer lock the caller already holds.

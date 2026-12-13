@@ -76,6 +76,32 @@ impl PrivateDir {
         }))
     }
 
+    pub(crate) fn child(&self, name: &std::ffi::OsStr) -> Result<Self> {
+        if Path::new(name).file_name() != Some(name) {
+            return Err(Error::Invalid("invalid private subfolder name".into()));
+        }
+        let path = self.path.join(name);
+        let file = fs::openat(
+            &self.file,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map(File::from)
+        .map_err(|e| io_error("open private subfolder", &path, e))?;
+        let metadata = file
+            .metadata()
+            .map_err(|e| io_error("inspect private subfolder", &path, e))?;
+        if metadata.uid() != rustix::process::geteuid().as_raw()
+            || metadata.permissions().mode() & 0o077 != 0
+        {
+            return Err(Error::Invalid("unsafe private subfolder".into()));
+        }
+        #[cfg(target_os = "macos")]
+        crate::observation::acl::require_private_stage(&file, &path)?;
+        Ok(Self { file, path })
+    }
+
     pub(crate) fn check_file(&self, file: &File, name: &str) -> Result<()> {
         let metadata = file
             .metadata()

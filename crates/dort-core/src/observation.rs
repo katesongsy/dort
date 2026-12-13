@@ -836,7 +836,13 @@ fn open_discovery_directory(directory: &File, name: &std::ffi::OsStr, path: &Pat
         .map_err(|e| io_error("open discovery directory without following links", path, e))
 }
 
-fn directory_names(directory: &File, path: &Path, limit: usize) -> Result<Vec<OsString>> {
+pub(crate) const ENTRY_LIMIT_ERROR: &str = "discovery entry limit exceeded";
+
+pub(crate) fn directory_names(
+    directory: &File,
+    path: &Path,
+    limit: usize,
+) -> Result<Vec<OsString>> {
     let mut names = vec![];
     let dir =
         fs::Dir::read_from(directory).map_err(|e| io_error("read discovery directory", path, e))?;
@@ -847,7 +853,7 @@ fn directory_names(directory: &File, path: &Path, limit: usize) -> Result<Vec<Os
             continue;
         }
         if names.len() >= limit {
-            return Err(Error::Invalid("discovery entry limit exceeded".into()));
+            return Err(Error::Invalid(ENTRY_LIMIT_ERROR.into()));
         }
         names.push(OsString::from_vec(name.to_vec()));
     }

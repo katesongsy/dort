@@ -20,6 +20,14 @@ Backups can include original files, earlier manifests and templates, previous ge
 
 Secret copies stay encrypted. To decrypt one, use `age` with an identity that can read the backup. Dort's local identity is `age-identity.txt` in its configuration folder. Set `umask 077` and decrypt to a new filename in a private directory. Keep the identity and the decrypted file private.
 
+## Automatic backup retention
+
+Dort keeps the five newest verified backups of each original, plus every backup saved in the last 90 days. It can remove older copies after you approve a manifest edit, template change, or secret write. It checks at most once a day. Opening Recovery, exporting a backup, and previewing a change leave backups in place.
+
+Cleanup covers verified previous manifests in registered repositories and template and encrypted secret backups that record the original and confirm the change finished. Dort keeps older template and encrypted secret backups without those records. It also keeps backups for operation history and Undo, generated file records, Git pins, and manifest repairs.
+
+Use **Copy to new path** to keep a version outside automatic cleanup. **Backups** warns when a folder nears the 4,096-entry listing limit. If the folder fills, some copies may no longer appear. Dort does not remove protected copies to make room.
+
 ## Command reference
 
 ```sh

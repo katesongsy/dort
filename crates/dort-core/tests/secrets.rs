@@ -1,5 +1,5 @@
 use dort_core::{
-    Manifest,
+    Manifest, backups,
     context::HostContext,
     discovery,
     local::RepositoryRegistry,
@@ -416,10 +416,12 @@ fn edit_never_opens_a_blank_editor_for_an_existing_local_file() {
 #[test]
 fn redact_edit_and_deployment_round_trip_with_encrypted_backups() {
     let f = Fixture::new();
+    RepositoryRegistry::register(&f.host, &WriterLock::acquire(&f.host).unwrap(), &f.repo).unwrap();
     assert!(f.deploy().err().unwrap().to_string().contains("Set up"));
     f.setup();
     assert_eq!(mode(&f.key()), 0o600);
     assert_eq!(mode(&f.host.config_dir), 0o700);
+    let config_count = fs::read_dir(&f.host.config_dir).unwrap().count();
     let plan = f
         .edit("test ! -s \"$1\" || exit 1; printf synthetic-one-04 > \"$1\"")
         .unwrap();
@@ -431,7 +433,10 @@ fn redact_edit_and_deployment_round_trip_with_encrypted_backups() {
             .contains("synthetic-one-04")
     );
     assert!(!f.cipher().exists());
-    assert_eq!(fs::read_dir(&f.host.config_dir).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_dir(&f.host.config_dir).unwrap().count(),
+        config_count
+    );
     assert!(plan.approve().execute().unwrap().backup.is_none());
     assert_eq!(f.decrypt_file(&f.cipher()), OLD);
     assert_eq!(mode(&f.cipher()), 0o600);
@@ -467,7 +472,24 @@ fn redact_edit_and_deployment_round_trip_with_encrypted_backups() {
     assert!(plan.review().encrypted_backup);
     let result = plan.approve().execute().unwrap();
     assert_eq!(result.action, SecretAction::Replace);
-    assert_eq!(f.decrypt_file(&result.backup.unwrap()), OLD);
+    let deployed_backup = result.backup.unwrap();
+    assert_eq!(f.decrypt_file(&deployed_backup), OLD);
+    let catalog = backups::catalog(&f.host).unwrap();
+    assert!(
+        catalog
+            .rows
+            .iter()
+            .any(|row| row.source() == deployed_backup)
+    );
+    let repository_backup = catalog
+        .rows
+        .into_iter()
+        .find(|row| row.source() == backup)
+        .unwrap();
+    let export = f.host.home.join("export.age");
+    let reviewed = backups::preview(&f.host, repository_backup, &export).unwrap();
+    backups::copy(&f.host, reviewed.approve()).unwrap();
+    assert_eq!(fs::read(&export).unwrap(), before);
     assert_eq!(fs::read(f.target()).unwrap(), NEW);
     fs::set_permissions(f.target(), fs::Permissions::from_mode(0o644)).unwrap();
     let plan = f.deploy().unwrap();

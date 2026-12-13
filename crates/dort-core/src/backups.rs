@@ -20,7 +20,33 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+pub(crate) mod retention;
+
 const LIMIT: u64 = 16 * 1024 * 1024 + 64 * 1024;
+const LIST_LIMIT: usize = 4096;
+const WARN_AT: usize = LIST_LIMIT * 9 / 10;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Capacity {
+    #[default]
+    Normal,
+    NearLimit,
+    AtLimit,
+}
+
+fn limited_names(path: &Path, capacity: &mut Capacity) -> Result<Vec<std::ffi::OsString>> {
+    let listed = observation::names(path, LIST_LIMIT);
+    let usage = match &listed {
+        Ok(names) if names.len() >= LIST_LIMIT => Capacity::AtLimit,
+        Ok(names) if names.len() >= WARN_AT => Capacity::NearLimit,
+        Err(Error::Invalid(reason)) if reason == observation::ENTRY_LIMIT_ERROR => {
+            Capacity::AtLimit
+        }
+        _ => Capacity::Normal,
+    };
+    *capacity = (*capacity).max(usage);
+    listed
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
@@ -46,6 +72,7 @@ impl Kind {
 pub struct Catalog {
     pub rows: Vec<Backup>,
     pub skipped: usize,
+    pub capacity: Capacity,
     host_state: PathBuf,
 }
 
@@ -136,15 +163,15 @@ fn private_source(parent: &ParentHandle, path: &Path) -> Result<Option<Fingerpri
     Ok(Some(fp))
 }
 
-fn private_names(path: &Path) -> Result<Vec<std::ffi::OsString>> {
+fn private_names(path: &Path, capacity: &mut Capacity) -> Result<Vec<std::ffi::OsString>> {
     if PrivateDir::open(path, false)?.is_none() {
         return Ok(Vec::new());
     }
-    observation::names(path, 4096)
+    limited_names(path, capacity)
 }
 
 fn folders(catalog: &mut Catalog, root: &Path, mut add: impl FnMut(&mut Catalog, PathBuf)) {
-    match private_names(root) {
+    match private_names(root, &mut catalog.capacity) {
         Ok(names) => {
             for name in names {
                 if name.to_str().is_some_and(journal::valid_id) {
@@ -160,18 +187,27 @@ fn template_origin(slot: &Path) -> Option<PathBuf> {
     let dir = PrivateDir::open(slot, false).ok()??;
     let bytes = journal::read_bytes(&dir, "origin.json").ok()?;
     let path: PathBuf = serde_json::from_slice(&bytes).ok()?;
-    (path.starts_with("templates")
+    valid_template_origin(&path).then_some(path)
+}
+
+fn valid_template_origin(path: &Path) -> bool {
+    path.starts_with("templates")
         && path.components().count() > 1
         && path
             .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_))))
-    .then_some(path)
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+fn secret_slot_id(name: &std::ffi::OsStr) -> Option<&str> {
+    let (id, tx) = name.to_str()?.rsplit_once('-')?;
+    (journal::valid_id(tx) && crate::manifest::valid_secret_id(id)).then_some(id)
 }
 
 pub fn catalog(host: &HostContext) -> Result<Catalog> {
     let mut catalog = Catalog {
         rows: Vec::new(),
         skipped: 0,
+        capacity: Capacity::Normal,
         host_state: host.state_dir.clone(),
     };
     let local = LocalConfig::load(host)?;
@@ -206,7 +242,9 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
                 }
             },
         );
-        match crate::generated::retained_copies(host, id, &repo.root) {
+        match crate::generated::retained_copies(host, id, &repo.root, |path| {
+            limited_names(path, &mut catalog.capacity)
+        }) {
             Ok(copies) => {
                 for (source, target) in copies {
                     catalog.note(source, Kind::Generated, target.display().to_string(), None);
@@ -228,28 +266,25 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
         },
     );
     let secrets = host.state_dir.join("secret-backups");
-    match private_names(&secrets) {
+    match private_names(&secrets, &mut catalog.capacity) {
         Ok(names) => {
             for name in names {
-                if let Some((id, tx)) = name
-                    .to_str()
-                    .and_then(|name| name.strip_suffix(".age"))
-                    .and_then(|name| name.rsplit_once('-'))
-                    && journal::valid_id(tx)
-                    && crate::manifest::valid_secret_id(id)
-                {
-                    catalog.note(
-                        secrets.join(&name),
-                        Kind::EncryptedSecret,
-                        format!("Secret {id}"),
-                        None,
-                    );
+                let found = if let Some(id) = secret_slot_id(&name) {
+                    Some((id, secrets.join(&name).join(retention::CIPHERTEXT)))
+                } else {
+                    name.to_str()
+                        .and_then(|n| n.strip_suffix(".age"))
+                        .and_then(|n| secret_slot_id(n.as_ref()))
+                        .map(|id| (id, secrets.join(&name)))
+                };
+                if let Some((id, source)) = found {
+                    catalog.note(source, Kind::EncryptedSecret, format!("Secret {id}"), None);
                 }
             }
         }
         Err(_) => catalog.skipped += 1,
     }
-    match journal::diagnose(host) {
+    match journal::diagnose_with_names(host, |path| limited_names(path, &mut catalog.capacity)) {
         Ok(rows) => {
             for row in rows {
                 if row.problem.is_some() || journal_copies(&mut catalog, host, &row).is_err() {

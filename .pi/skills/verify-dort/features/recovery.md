@@ -46,6 +46,18 @@ dort --json recovery list
 dort rollback <REPOSITORY_ID> <OPERATION_ID> --dry-run
 ```
 
+## Automatic backup retention
+
+Run the disposable CLI fixture and the fixed-clock retention tests:
+
+```sh
+cargo test -p dort --test write_cli approved_template_write_retires_old_backups
+cargo test -p dort-core --lib backups::retention
+cargo test -p dort-core --test backups catalog_warns_before_a_backup_folder
+```
+
+The CLI fixture shows that history and a template preview keep all old backups. An approved template write keeps the five newest verified manifest backups and leaves the unfinished copy and adoption history intact. A second write that day does not repeat cleanup.
+
 ## Observable end state
 
 - `history` lists operations with type, state and status. A completed `Repository setup` and a completed file operation are the expected pair after `new` plus an adoption.

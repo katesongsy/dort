@@ -342,6 +342,23 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let conversion = data
         .and_then(|d| d.conversion_recovery.as_ref())
         .filter(|_| page == Page::Interruptions);
+    let backup_warning = app
+        .history
+        .backups
+        .as_ref()
+        .filter(|_| page == Page::Backups)
+        .and_then(|c| {
+            use dort_core::backups::Capacity;
+            match c.capacity {
+                Capacity::Normal => None,
+                Capacity::NearLimit => {
+                    Some("Backup folder near listing limit. Copy versions you need.")
+                }
+                Capacity::AtLimit => {
+                    Some("Backup folder at listing limit. Some versions may be hidden.")
+                }
+            }
+        });
     let environments = data
         .filter(|_| page == Page::Interruptions)
         .map(|d| &d.environments);
@@ -352,7 +369,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let rows = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
-        Constraint::Length(u16::from(generated.is_some())),
+        Constraint::Length(u16::from(generated.is_some() || backup_warning.is_some())),
         Constraint::Length(u16::from(conversion.is_some())),
         Constraint::Length(u16::from(environment.is_some() || other_run)),
         Constraint::Length(1),
@@ -402,6 +419,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             area,
         );
     };
+    if let Some(warning) = backup_warning {
+        frame.render_widget(Paragraph::new(Line::styled(warning, ui::danger())), rows[2]);
+    }
     if let Some(pending) = generated {
         if let Ok(location) = pending {
             let label = "Review generated recovery";

@@ -3,6 +3,7 @@ use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::PathBuf,
+    time::{Duration, UNIX_EPOCH},
 };
 use tempfile::TempDir;
 struct Sandbox {
@@ -81,6 +82,109 @@ impl Sandbox {
         serde_json::from_slice(&o).unwrap()
     }
 }
+#[test]
+fn approved_template_write_retires_old_backups_but_reads_and_previews_do_not() {
+    let s = Sandbox::new();
+    s.init();
+    s.add();
+    let history = s.history();
+    let states = s.home.join(".local/state/dort/repositories");
+    let repo_state = fs::read_dir(&states)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let manifests = repo_state.join("manifest-edits");
+    let private_dir = |path: &std::path::Path| {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    private_dir(&manifests);
+    let slot = |n: u64, second| {
+        let slot = manifests.join(format!("{n:064x}"));
+        private_dir(&slot);
+        for name in ["before.toml", "previous-entry.toml"] {
+            let backup = slot.join(name);
+            fs::write(&backup, format!("schema = 1\n# Version {n}\n")).unwrap();
+            fs::File::open(&backup)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(second))
+                .unwrap();
+        }
+        slot
+    };
+    let old: Vec<_> = (1..=6).map(|n| slot(n, n)).collect();
+    let pending = manifests.join("f".repeat(64));
+    private_dir(&pending);
+    fs::write(pending.join("before.toml"), "schema = 1\n").unwrap();
+    fs::write(
+        pending.join("replacement.toml"),
+        "schema = 1\n# Interrupted\n",
+    )
+    .unwrap();
+    let input = s.home.join("template-input");
+    fs::write(&input, "first template\n").unwrap();
+    let create_args = [
+        "files",
+        "templates",
+        "create",
+        "templates/example.jinja",
+        "--from",
+    ];
+    s.history();
+    s.repo()
+        .args(["--json", "--dry-run"])
+        .args(create_args)
+        .arg(&input)
+        .assert()
+        .success();
+    assert!(old.iter().all(|p| p.is_dir()));
+    assert!(!s.repo.join("templates/example.jinja").exists());
+    s.repo()
+        .args(["--json", "--yes"])
+        .args(create_args)
+        .arg(&input)
+        .assert()
+        .success();
+    assert!(!old[0].exists());
+    assert!(old[1..].iter().all(|p| p.is_dir()));
+    assert_eq!(
+        fs::read(pending.join("replacement.toml")).unwrap(),
+        b"schema = 1\n# Interrupted\n"
+    );
+    assert_eq!(
+        fs::read(s.repo.join("templates/example.jinja")).unwrap(),
+        b"first template\n"
+    );
+    assert_eq!(s.history(), history);
+    assert!(s.home.join(".a").is_symlink());
+
+    let next_stale = slot(7, 1);
+    fs::write(&input, "second template\n").unwrap();
+    s.repo()
+        .args([
+            "--json",
+            "--yes",
+            "files",
+            "templates",
+            "edit",
+            "templates/example.jinja",
+            "--from",
+        ])
+        .arg(&input)
+        .assert()
+        .success();
+    assert!(
+        next_stale.is_dir(),
+        "a second write must not sweep the same day"
+    );
+    assert_eq!(
+        fs::read(s.repo.join("templates/example.jinja")).unwrap(),
+        b"second template\n"
+    );
+}
+
 #[test]
 fn dry_run_and_noninteractive_missing_approval_never_create_state() {
     let s = Sandbox::new();

@@ -1,7 +1,7 @@
 mod support;
 use dort_core::{
     Manifest, adoption,
-    backups::{self, Kind},
+    backups::{self, Capacity, Kind},
     local::RepositoryRegistry,
     planner::{self, Request},
     state::WriterLock,
@@ -118,6 +118,28 @@ fn catalog_finds_retained_adoption_template_and_secret_copies() {
     assert!(!managed.exists());
     assert_eq!(fs::read(root.join(template)).unwrap(), b"updated template");
     assert_eq!(fs::read(stored_secret).unwrap(), bytes);
+}
+
+#[test]
+fn catalog_warns_before_a_backup_folder_reaches_its_listing_limit() {
+    let f = support::TestHome::new();
+    drop(WriterLock::acquire(&f.host).unwrap());
+    let repairs = f.host.state_dir.join("manifest-repairs");
+    fs::create_dir(&repairs).unwrap();
+    fs::set_permissions(&repairs, fs::Permissions::from_mode(0o700)).unwrap();
+    for n in 0..3700 {
+        fs::write(repairs.join(format!("unrecognized-{n}")), b"keep").unwrap();
+    }
+    let catalog = backups::catalog(&f.host).unwrap();
+    assert_eq!(catalog.capacity, Capacity::NearLimit);
+    assert_eq!(catalog.skipped, 0);
+    for n in 3700..4097 {
+        fs::write(repairs.join(format!("unrecognized-{n}")), b"keep").unwrap();
+    }
+    let catalog = backups::catalog(&f.host).unwrap();
+    assert_eq!(catalog.capacity, Capacity::AtLimit);
+    assert_eq!(catalog.skipped, 1);
+    assert_eq!(fs::read_dir(repairs).unwrap().count(), 4097);
 }
 
 #[test]

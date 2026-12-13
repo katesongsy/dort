@@ -1,7 +1,10 @@
 use crate::{
     Error, Manifest, Result,
     adoption::transaction_id,
+    backups::retention::{self, SecretOrigin, SecretVariant},
     context::HostContext,
+    error::io_error,
+    journal,
     local::LocalConfig,
     manifest::paths_overlap,
     model::SecretEntry,
@@ -9,8 +12,10 @@ use crate::{
     state::{PrivateDir, WriterLock},
 };
 use age::{secrecy::ExposeSecret, x25519};
+use rustix::fs;
 use serde::Serialize;
 use std::{
+    ffi::OsStr,
     io::{Read, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -649,16 +654,33 @@ impl Scope {
                 directory_synced: true,
             });
         };
-        let _lock = write_lock(&self.host)?;
+        let lock = write_lock(&self.host)?;
         self.verify()?;
+        let variant = match operation {
+            SecretOperation::Edit | SecretOperation::Import => SecretVariant::Repository,
+            SecretOperation::Deploy => SecretVariant::Home,
+        };
         let backup = backup
-            .map(|bytes| save_backup(&self.host, &self.review.id, bytes))
+            .map(|bytes| {
+                save_backup(
+                    &self.host,
+                    &self.repo,
+                    &self.review.id,
+                    &self.review.destination,
+                    variant,
+                    bytes,
+                )
+            })
             .transpose()?;
         let slot = Slot::open(&path)?;
         if slot.snapshot != *reviewed {
             return Err(stale());
         }
         let directory_synced = slot.publish(&path, payload, || self.verify())?;
+        let backup = backup.map(|backup| backup.finish(directory_synced));
+        if directory_synced {
+            retention::after_write(&self.host, &lock);
+        }
         Ok(SecretResult {
             operation,
             action: self.review.action,
@@ -669,10 +691,49 @@ impl Scope {
     }
 }
 
-fn save_backup(host: &HostContext, id: &str, bytes: &[u8]) -> Result<PathBuf> {
-    let dir = host.state_dir.join(BACKUPS);
-    private_dir(&dir)?;
-    let path = dir.join(format!("{id}-{}.age", transaction_id()));
+struct SavedBackup {
+    path: PathBuf,
+    record: Option<(PrivateDir, SecretOrigin, String)>,
+}
+
+impl SavedBackup {
+    fn finish(self, completed: bool) -> PathBuf {
+        if completed && let Some((slot, origin, sha256)) = self.record {
+            retention::complete_secret(&slot, origin, sha256);
+        }
+        self.path
+    }
+}
+
+fn save_backup(
+    host: &HostContext,
+    repo: &Path,
+    id: &str,
+    target: &Path,
+    variant: SecretVariant,
+    bytes: &[u8],
+) -> Result<SavedBackup> {
+    let root = private_dir(&host.state_dir.join(BACKUPS))?;
+    let name = format!("{id}-{}", transaction_id());
+    let repository = LocalConfig::load(host)
+        .ok()
+        .and_then(|local| local.repository_id(repo).map(str::to_owned));
+    let (path, record) = if let Some(repository) = repository {
+        fs::mkdirat(&root.file, name.as_str(), fs::Mode::RWXU)
+            .map_err(|e| io_error("create encrypted backup folder", root.path.join(&name), e))?;
+        root.sync()?;
+        let dir = root.child(OsStr::new(&name))?;
+        let path = dir.path.join(retention::CIPHERTEXT);
+        let origin = SecretOrigin {
+            repository,
+            id: id.into(),
+            target: target.into(),
+            variant,
+        };
+        (path, Some((dir, origin, journal::digest(bytes))))
+    } else {
+        (root.path.join(format!("{name}.age")), None)
+    };
     let slot = Slot::open(&path)?;
     if slot.snapshot.file.is_some() {
         return Err(invalid("Could not allocate an encrypted backup file."));
@@ -682,7 +743,7 @@ fn save_backup(host: &HostContext, id: &str, bytes: &[u8]) -> Result<PathBuf> {
             "Could not sync the encrypted backup. The secret was not replaced.",
         ));
     }
-    Ok(path)
+    Ok(SavedBackup { path, record })
 }
 
 pub struct PreparedSecretEdit {

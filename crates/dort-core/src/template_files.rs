@@ -1,6 +1,7 @@
 use crate::{
     Error, Manifest, Result,
     adoption::transaction_id,
+    backups::retention,
     context::HostContext,
     error::io_error,
     journal,
@@ -695,8 +696,12 @@ fn unreferenced(repo: &Repository<'_>, path: &Path) -> Result<()> {
 
 impl Approval {
     pub fn execute(self, host: &HostContext) -> Result<Outcome> {
-        let _lock = WriterLock::acquire(host)?;
-        self.execute_with_context(host, || {})
+        let lock = WriterLock::acquire(host)?;
+        let outcome = self.execute_with_context(host, || {})?;
+        if !matches!(outcome, Outcome::NeedsAttention { .. }) {
+            retention::after_write(host, &lock);
+        }
+        Ok(outcome)
     }
 
     #[cfg(test)]
@@ -864,6 +869,9 @@ impl Approval {
                 durability_unknown,
             })
         } else {
+            if let Some(old) = old {
+                retention::complete_template(&state, p.change.path(), false, old.text.as_bytes());
+            }
             Ok(retained.map_or(Outcome::Created { folder_created }, Outcome::Edited))
         }
     }
@@ -923,6 +931,7 @@ fn delete(
         durability_unknown || !handle.directory.sync_all().is_ok() || !state.sync().is_ok();
     let removed = Removed { path: kept };
     if moved && gone && !durability_unknown {
+        retention::complete_template(&state, p.change.path(), true, source.text.as_bytes());
         return Ok(Outcome::Deleted(removed));
     }
     Ok(Outcome::NeedsAttention {

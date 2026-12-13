@@ -74,7 +74,7 @@ pub struct Approval(Preview);
 impl Approval {
     pub fn execute(self) -> Result<Option<PathBuf>> {
         let preview = self.0;
-        let _lock = write_lock(&preview.host)?;
+        let lock = write_lock(&preview.host)?;
         let observe = || Slot::observe(observation::checked_parent(&preview.encrypted)?);
         let slot = observe()?;
         if slot.snapshot != preview.snapshot {
@@ -86,19 +86,28 @@ impl Approval {
                 age::Decryptor::new_buffered(bytes.as_slice()).map_err(|_| {
                     invalid("The repository copy is not an age file. No changes were made.")
                 })?;
-                save_backup(&preview.host, &preview.id, &bytes)
+                save_backup(
+                    &preview.host,
+                    &preview.repository,
+                    &preview.id,
+                    &preview.target,
+                    super::SecretVariant::Repository,
+                    &bytes,
+                )
             })
             .transpose()?;
         if observe()?.snapshot != preview.snapshot {
             return Err(stale());
         }
         preview.manifest.approve().execute_locked(&preview.host)?;
-        if let Some(path) = &backup {
+        if let Some(saved) = &backup {
             slot.remove(&preview.encrypted).map_err(|error| invalid(format!(
                 "Dort removed the secret entry, but could not finish removing the encrypted file at {:?}. Backup: {:?}. {error}",
-                preview.encrypted, path,
+                preview.encrypted, saved.path,
             )))?;
         }
+        let backup = backup.map(|saved| saved.finish(true));
+        super::retention::after_write(&preview.host, &lock);
         Ok(backup)
     }
 }
