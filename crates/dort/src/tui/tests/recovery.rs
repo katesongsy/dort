@@ -104,6 +104,58 @@ fn recovery_action_hints_reject_uncertain_terminal_and_preparing_resume() {
     }
 }
 #[test]
+fn recovery_digits_switch_views_only_outside_the_filter() {
+    let mut app = App::new(false);
+    key(&mut app, KeyCode::Char('r'));
+    app.complete(Ok(Output::Data(Data {
+        history: vec![row(Some(2), Some(Phase::Completed), None, 'a')],
+        ..Default::default()
+    })));
+    let screen = render(&app, 48, 14);
+    for label in ["1 Interruptions", "2 History", "3 Backups"] {
+        assert!(screen.contains(label), "{screen}");
+    }
+    assert!(screen.contains("Recovery / Interruptions"), "{screen}");
+
+    key(&mut app, KeyCode::Char('2'));
+    let screen = render(&app, 48, 14);
+    assert!(
+        screen.contains("Recovery / History") && screen.contains("1 shown"),
+        "{screen}"
+    );
+    key(&mut app, KeyCode::Char('/'));
+    for digit in "123".chars() {
+        assert!(key(&mut app, KeyCode::Char(digit)).is_none());
+    }
+    let screen = render(&app, 48, 14);
+    assert!(
+        screen.contains("Recovery / History") && screen.contains("Filter operations [123"),
+        "{screen}"
+    );
+    assert!(screen.contains("No matches"), "{screen}");
+
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(
+        key(&mut app, KeyCode::Char('3')),
+        Some(Task::Backups)
+    ));
+    let screen = render(&app, 48, 14);
+    assert!(
+        screen.contains("Recovery / Backups") && screen.contains("Filter backups [ "),
+        "{screen}"
+    );
+    for old_key in "ihv".chars() {
+        key(&mut app, KeyCode::Char(old_key));
+        assert!(render(&app, 48, 14).contains("Recovery / Backups"));
+    }
+    key(&mut app, KeyCode::Char('1'));
+    let screen = render(&app, 48, 14);
+    assert!(
+        screen.contains("Recovery / Interruptions") && screen.contains("0 shown"),
+        "{screen}"
+    );
+}
+#[test]
 fn recovery_search_preserves_raw_identity_and_never_hides_global_blockers() {
     let mut app = App::new(false);
     app.tab = Tab::Recovery;
@@ -182,7 +234,7 @@ fn compact_long_history_keeps_selected_row_and_global_blockers_visible() {
         ..Default::default()
     })));
     assert_eq!(app.visible_history_rows(), [128]);
-    key(&mut app, KeyCode::Char('h'));
+    key(&mut app, KeyCode::Char('2'));
     for _ in 0..120 {
         key(&mut app, KeyCode::Down);
     }

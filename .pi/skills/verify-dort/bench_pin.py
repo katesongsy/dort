@@ -54,8 +54,9 @@ def run(binary, count, history, out):
                            for line in session.screen.text().splitlines())
             out.with_suffix('.managed').write_bytes(session.screen.text())
             session.press(b'r', b'Recovery /')
-            if b'Interruptions' in session.screen.text():
-                session.press(b'h', b'Change pinned')
+            screen = session.screen.text()
+            if b'Interruptions' in screen:
+                session.press(b'2' if b'2 History' in screen else b'h', b'Change pinned')
                 session.wait(b'N/A')
             else:
                 session.wait(b'Pinn Completed')

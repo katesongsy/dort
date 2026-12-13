@@ -899,6 +899,32 @@ impl App {
                 return self.activate(action);
             }
         }
+        if self.tab == Tab::Recovery
+            && key.modifiers.is_empty()
+            && let KeyCode::Char(ch) = key.code
+            && let Some(page) = crate::tui::recovery::Page::from_shortcut(ch)
+        {
+            use crate::tui::recovery::Page;
+            self.history.page = page;
+            self.history.search = Default::default();
+            self.history.viewport = Default::default();
+            self.history.region = Region::Queue;
+            self.selected = self.visible_history_rows().first().copied().unwrap_or(0);
+            self.details_scroll = 0;
+            return match page {
+                Page::Backups => Some(Task::Backups),
+                Page::History
+                    if self.data.as_ref().is_some_and(|d| {
+                        d.history
+                            .iter()
+                            .any(|r| r.problem.is_none() && r.summary.is_none())
+                    }) =>
+                {
+                    Some(Task::History)
+                }
+                _ => None,
+            };
+        }
         match key.code {
             KeyCode::PageDown => self.details_scroll = self.details_scroll.saturating_add(2),
             KeyCode::PageUp => self.details_scroll = self.details_scroll.saturating_sub(2),
@@ -917,31 +943,6 @@ impl App {
             KeyCode::Char('/') if self.tab == Tab::Files => {
                 self.inventory.details = false;
                 self.inventory.search_mut(self.files_page).editing = true
-            }
-            KeyCode::Char(ch @ ('i' | 'h' | 'v')) if self.tab == Tab::Recovery => {
-                use crate::tui::recovery::Page;
-                self.history.page = match ch {
-                    'i' => Page::Interruptions,
-                    'h' => Page::History,
-                    _ => Page::Backups,
-                };
-                self.history.search = Default::default();
-                self.history.viewport = Default::default();
-                self.history.region = Region::Queue;
-                self.selected = self.visible_history_rows().first().copied().unwrap_or(0);
-                self.details_scroll = 0;
-                if ch == 'v' {
-                    return Some(Task::Backups);
-                }
-                if ch == 'h'
-                    && self.data.as_ref().is_some_and(|d| {
-                        d.history
-                            .iter()
-                            .any(|r| r.problem.is_none() && r.summary.is_none())
-                    })
-                {
-                    return Some(Task::History);
-                }
             }
             KeyCode::Char('y')
                 if self.tab == Tab::Recovery && self.backup_selection().is_some() =>
@@ -1007,7 +1008,7 @@ impl App {
             }
             KeyCode::Char('c') => return self.activate(Action::CheckCurrent),
             KeyCode::Char('v')
-                if self.tab != Tab::Tools
+                if !matches!(self.tab, Tab::Tools | Tab::Recovery)
                     && !(self.tab == Tab::Files && self.files_page == FilesPage::Generated) =>
             {
                 return self.activate(Action::CheckStandalone);
