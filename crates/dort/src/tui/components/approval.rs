@@ -27,8 +27,9 @@ impl Approval {
         }
     }
     pub const KEY: &'static str = "y";
+    pub const CODE: KeyCode = KeyCode::Char('y');
     pub fn event() -> KeyEvent {
-        KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)
+        KeyEvent::new(Self::CODE, KeyModifiers::NONE)
     }
     pub fn accepts(self, key: KeyEvent) -> bool {
         matches!(self, Self::Ready)

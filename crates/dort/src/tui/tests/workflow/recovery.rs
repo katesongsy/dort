@@ -23,8 +23,10 @@ fn backups_copy_review_never_replaces_the_live_file_or_an_existing_copy() {
     run_task(&mut app, &f, adopt);
     key(&mut app, KeyCode::Enter);
     app.tab = crate::tui::app::Tab::Recovery;
-    let load = key(&mut app, KeyCode::Char('v')).expect("Backups opens its own catalog");
+    let load = key(&mut app, KeyCode::Char('3')).expect("Backups opens its own catalog");
     run_task(&mut app, &f, load);
+    let refresh = key(&mut app, KeyCode::Char('R')).expect("Refresh reloads backups");
+    run_task(&mut app, &f, refresh);
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, ".recovery-proof");
     key(&mut app, KeyCode::Enter);
@@ -158,7 +160,7 @@ fn all_repository_recovery_survives_bad_configuration_and_selected_root() {
     assert_eq!(app.data.as_ref().unwrap().history.len(), 2);
     assert_eq!(rows.len(), 2);
     assert_ne!(rows[0].repository_id, rows[1].repository_id);
-    key(&mut app, KeyCode::Char('h'));
+    key(&mut app, KeyCode::Char('2'));
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, &rows[1].transaction_id);
     key(&mut app, KeyCode::Enter);
@@ -186,7 +188,7 @@ fn recovery_lock_failure_needs_new_preview_and_confirmation_not_replayed_approva
     key(&mut app, KeyCode::Enter);
     app.tab = crate::tui::app::Tab::Recovery;
     run_task(&mut app, &fixture, Task::History);
-    key(&mut app, KeyCode::Char('h'));
+    key(&mut app, KeyCode::Char('2'));
     key(&mut app, KeyCode::Enter);
     let task = key(&mut app, KeyCode::Char('b')).unwrap();
     run_task(&mut app, &fixture, task);
@@ -205,7 +207,7 @@ fn recovery_lock_failure_needs_new_preview_and_confirmation_not_replayed_approva
     drop(lock);
     assert!(key(&mut app, KeyCode::Enter).is_none());
     key(&mut app, KeyCode::Char('r'));
-    key(&mut app, KeyCode::Char('h'));
+    key(&mut app, KeyCode::Char('2'));
     let task = key(&mut app, KeyCode::Char('b')).unwrap();
     run_task(&mut app, &fixture, task);
     assert!(app.preview.is_some());
@@ -334,7 +336,7 @@ fn selected_schema_one_rollback_withdraws_source_into_private_storage() {
     assert!(target.is_symlink());
     app.tab = crate::tui::app::Tab::Recovery;
     run_task(&mut app, &fixture, Task::History);
-    key(&mut app, KeyCode::Char('h'));
+    key(&mut app, KeyCode::Char('2'));
     assert_eq!(app.history_selection().unwrap().journal_schema, Some(1));
     let task = key(&mut app, KeyCode::Char('b')).unwrap();
     run_task(&mut app, &fixture, task);

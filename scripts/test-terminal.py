@@ -190,6 +190,18 @@ class Session:
         while time.monotonic() < deadline:
             self.pump()
 
+    def stable(self, limit=2.0):
+        """Return the screen once two consecutive pumps agree, so a refresh cannot land mid-compare."""
+        deadline = time.monotonic() + limit
+        previous = None
+        while time.monotonic() < deadline:
+            self.pump()
+            current = self.screen.text()
+            if current == previous:
+                return current
+            previous = current
+        return previous
+
     def press(self, key, marker):
         """Press a key until `marker` renders.
 
@@ -307,7 +319,7 @@ class Session:
 
     def destination(self, group):
         items = {"Overview": "Overview", "Files": "Managed", "Tools": "Declared tools",
-                 "Recovery": "All repositories", "Checks": "Manifest checks [m]"}
+                 "Recovery": "Interruptions", "Checks": "Manifest checks [m]"}
         if group == "Git":
             self.navigate("Git", "Choose Git scope [g]")
             self.send(b"\x1b")
@@ -900,7 +912,7 @@ def run():
             session.send(b"\x1b[C")  # Arrows do not switch destinations.
             session.settle()
             assert b"Files / Discover" in session.screen.text()
-            session.navigate("Recovery", "All repositories")
+            session.navigate("Recovery", "Interruptions")
             session.wait(b"Interruptions")
             session.navigate("Files", "Managed")
             session.wait(b"Files / Managed")  # destination chooses managed view
@@ -1352,7 +1364,7 @@ def run():
         with Session([binary, "tui"], env) as session:
             session.wait(b"loaded.")
             session.destination("Recovery")
-            session.send(b"h")
+            session.send(b"2")
             session.wait(b"UNDO")
             session.send(b"/q?/\x1b")
             session.wait(b"No matches")
@@ -1395,7 +1407,7 @@ def run():
         with Session([binary, "--dry-run", "tui"], env, (14, 48)) as session:
             session.wait(b"loaded.")
             session.destination("Recovery")
-            session.send(b"h")
+            session.send(b"2")
             session.wait(b"UNDO")
             session.send(b"/Completed\r")
             session.wait(b"Blocked writes: 0")
@@ -1425,9 +1437,25 @@ def run():
 
         with Session([binary, "--dry-run", "tui"], env, (24, 110)) as session:
             session.wait(b"loaded.")
-            session.navigate("Recovery", "All repositories")
-            session.send(b"h")
-            session.wait(b"UNDO")
+            session.navigate("Recovery", "Interruptions")
+            for label in (b"1 Interruptions", b"2 History", b"3 Backups"):
+                session.wait(label)
+            session.press(b"3", b"Recovery / Backups")
+            session.wait(b"saved copies shown")
+            session.click_label("2 History")
+            session.wait(b"Recovery / History")
+            session.send(b"/123")
+            session.wait(b"Filter operations [123")
+            session.click_label("3 Backups")
+            session.settle()
+            screen = session.screen.text()
+            assert b"Recovery / History" in screen and b"Filter operations [123" in screen
+            session.send(b"\r")
+            session.press(b"1", b"Recovery / Interruptions")
+            session.press(b"R", b"Recovery refreshed")
+            assert b"Recovery / Interruptions" in session.screen.text()
+            session.click_label("2 History")
+            session.wait(b"Recovery / History")
             session.send(b"/Completed\r")
             session.wait(b"1 shown")
             session.click_label("Available", min_row=5)
@@ -1437,13 +1465,12 @@ def run():
             session.wait(b"Operation details [Active]")
             assert session.screen.text().count(b"[Active]") == 1
             session.mouse(65, 90, 10)
-            session.settle()
-            scrolled = session.screen.text()
+            scrolled = session.stable()
             session.send(b"\x1b[Z")
             session.wait(b"Operations [Active]")
             session.send(b"\t")
             session.wait(b"Operation details [Active]")
-            assert scrolled == session.screen.text(), "Tab changed Recovery detail scroll or row"
+            assert scrolled == session.stable(), "Tab changed Recovery detail scroll or row"
             for width in (100, 99, 90):
                 session.resize((24, width))
                 session.wait(b"Operation details [Active]")
@@ -1464,7 +1491,7 @@ def run():
         assert checkpoints == {str(path.relative_to(state)): hashlib.sha256(path.read_bytes()).digest()
                                for path in state.rglob("*.json")}, "Wide Recovery browsing changed history"
         assert target.is_symlink() and (repo / "source").read_text() == "ordinary settings\n"
-        print("PASS direct Recovery mouse/keys, Home and compact inspect/back without writes")
+        print("PASS numbered Recovery views, clicks, digit filtering, refresh and detail browsing without writes")
 
         with Session([binary, "tui"], env) as session:
             session.wait(b"loaded.")
@@ -1600,7 +1627,7 @@ def run():
             batch_heads(batch_home, 1)
             session.destination("Recovery")
             session.wait(b"Recovery refreshed")
-            session.send(b"h")
+            session.send(b"2")
             session.wait(b"UNDO")
             session.send(b'b')
             session.wait(b'Undo: Adopt files')
