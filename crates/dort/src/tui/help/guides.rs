@@ -150,9 +150,9 @@ impl Topic {
                 )
             }
             Self::Recovery => {
-                guide!("Recovery", "Interruptions shows unfinished or damaged operations. Open History (h) for completed work. Filter either list with /.";
+                guide!("Recovery", "Interruptions (1) shows unfinished or damaged operations. Open History (2) for completed work. Press / to filter the current list.";
                     "Review an operation" => "Press Enter for details. Undo, Resume and Abandon appear when available. Read the effects before approving.",
-                    "Copy a backup" => "Open Backups (v). Select a saved copy and choose Copy to new path (y). Enter a new path, then review and approve the copy. Existing files stay in place.",
+                    "Copy a backup" => "Open Backups (3). Select a saved copy and choose Copy to new path (y). Enter a new path, then review and approve the copy. Existing files stay in place.",
                     "Review generated or environment work" => "Choose the recovery action beside the interrupted change. For an environment run, select its repository and choose Environment run (e).",
                 )
             }

@@ -113,7 +113,7 @@ fn declaration_real_preview_confirm_noop_and_all_repository_recovery_without_pro
     );
     key(&mut app, KeyCode::Esc);
     app.activate(Action::Destination(Tab::Recovery));
-    key(&mut app, KeyCode::Char('h'));
+    key(&mut app, KeyCode::Char('2'));
     app.complete(f.output(Task::History).map_err(|e| actions::diagnostic(&e)));
     let history = app.data.as_ref().unwrap();
     assert_eq!(history.history[0].journal_schema, Some(5));

@@ -13,6 +13,7 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::{Paragraph, Row},
 };
+use ui::approval::Approval;
 use ui::collection::{Collection, Header, RowTargets};
 use ui::design::Tone;
 use ui::reader::{field, section};
@@ -23,6 +24,19 @@ pub(super) enum Page {
     Interruptions,
     History,
     Backups,
+}
+impl Page {
+    const TABS: [(Self, &str, char); 3] = [
+        (Self::Interruptions, "1 Interruptions", '1'),
+        (Self::History, "2 History", '2'),
+        (Self::Backups, "3 Backups", '3'),
+    ];
+
+    pub(super) fn from_shortcut(key: char) -> Option<Self> {
+        Self::TABS
+            .into_iter()
+            .find_map(|(page, _, shortcut)| (shortcut == key).then_some(page))
+    }
 }
 
 pub(super) struct State {
@@ -260,7 +274,11 @@ fn backup_details(app: &App) -> Text<'static> {
         return Text::raw("No backup selected.");
     };
     if !app.history.search.editing {
-        app.presented("Copy to new path", "y", key('y'));
+        app.presented(
+            "Copy to new path",
+            Approval::KEY,
+            Target::Key(Approval::event()),
+        );
     }
     let mut lines = vec![
         section(row.kind().label()),
@@ -306,11 +324,7 @@ fn key(character: char) -> Target {
 fn navigation(frame: &mut Frame, area: Rect, app: &App) {
     let mut x = area.x;
     let mut tabs = Vec::new();
-    for (page, label, shortcut) in [
-        (Page::Interruptions, "i Interruptions", 'i'),
-        (Page::History, "h History", 'h'),
-        (Page::Backups, "v Backups", 'v'),
-    ] {
+    for (page, label, shortcut) in Page::TABS {
         let active = page == app.history.page;
         let width = label.len() as u16;
         if !app.history.search.editing {
@@ -319,14 +333,7 @@ fn navigation(frame: &mut Frame, area: Rect, app: &App) {
                 key(shortcut),
             );
         }
-        tabs.push(Span::styled(
-            label,
-            if active {
-                ui::heading().add_modifier(ratatui::style::Modifier::UNDERLINED)
-            } else {
-                ui::muted()
-            },
-        ));
+        tabs.push(Span::styled(label, ui::tab_label(active)));
         tabs.push(Span::raw("  "));
         x += width + 2;
     }

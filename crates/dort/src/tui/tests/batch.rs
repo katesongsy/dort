@@ -473,7 +473,7 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
         assert_eq!(manifest.files.len(), 1);
         assert_eq!(manifest.files[0].id, "only-c");
         super::tests::destination(&mut app, super::app::Tab::Recovery, 80, 24);
-        key(&mut app, KeyCode::Char('h'));
+        key(&mut app, KeyCode::Char('2'));
         f.run(&mut app, Task::History);
         key(&mut app, KeyCode::Home);
         let list = super::tests::render(&app, 80, 24);
