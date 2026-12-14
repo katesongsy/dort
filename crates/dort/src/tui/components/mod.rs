@@ -93,6 +93,13 @@ pub fn selected() -> Style {
 pub fn heading() -> Style {
     Style::default().add_modifier(Modifier::BOLD)
 }
+pub fn tab_label(active: bool) -> Style {
+    if active {
+        heading().add_modifier(Modifier::UNDERLINED)
+    } else {
+        muted()
+    }
+}
 pub fn warning() -> Style {
     TextRole::Warning.style()
 }

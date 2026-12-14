@@ -13,6 +13,7 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::{Paragraph, Row},
 };
+use ui::approval::Approval;
 use ui::collection::{Collection, Header, RowTargets};
 use ui::design::Tone;
 use ui::reader::{field, section};
@@ -273,7 +274,11 @@ fn backup_details(app: &App) -> Text<'static> {
         return Text::raw("No backup selected.");
     };
     if !app.history.search.editing {
-        app.presented("Copy to new path", "y", key('y'));
+        app.presented(
+            "Copy to new path",
+            Approval::KEY,
+            Target::Key(Approval::event()),
+        );
     }
     let mut lines = vec![
         section(row.kind().label()),
@@ -328,14 +333,7 @@ fn navigation(frame: &mut Frame, area: Rect, app: &App) {
                 key(shortcut),
             );
         }
-        tabs.push(Span::styled(
-            label,
-            if active {
-                ui::heading().add_modifier(ratatui::style::Modifier::UNDERLINED)
-            } else {
-                ui::muted()
-            },
-        ));
+        tabs.push(Span::styled(label, ui::tab_label(active)));
         tabs.push(Span::raw("  "));
         x += width + 2;
     }

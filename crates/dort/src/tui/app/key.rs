@@ -1,7 +1,7 @@
 use super::{App, DraftExit, Tab};
 use crate::tui::actions::{Data, Pending, Task};
 use crate::tui::choice::ControlChoice;
-use crate::tui::components::reader::ReviewStage;
+use crate::tui::components::{approval::Approval, reader::ReviewStage};
 use crate::tui::inventory::Page as FilesPage;
 use crate::tui::shell::{Action, Form, Intent, Overlay};
 use crate::tui::workspace::Region;
@@ -944,9 +944,7 @@ impl App {
                 self.inventory.details = false;
                 self.inventory.search_mut(self.files_page).editing = true
             }
-            KeyCode::Char('y')
-                if self.tab == Tab::Recovery && self.backup_selection().is_some() =>
-            {
+            Approval::CODE if self.tab == Tab::Recovery && self.backup_selection().is_some() => {
                 self.shell.backup_path = Default::default();
                 self.shell.form_feedback = None;
                 self.shell.overlay = Some(Overlay::Form(Form::BackupCopy));
