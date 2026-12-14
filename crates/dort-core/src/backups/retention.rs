@@ -256,14 +256,14 @@ fn verified_version(slot: &PrivateDir, store: Store<'_>, budget: &mut u64) -> Re
             .checked_sub(stamp.size as u64)
             .ok_or_else(unsafe_slot)?;
         let bytes = read(slot, name, &stamp, super::LIMIT)?;
-        if matches!(key, VersionKey::Manifest(_)) && name == "before.toml" {
-            if std::str::from_utf8(&bytes)
+        if matches!(key, VersionKey::Manifest(_))
+            && name == "before.toml"
+            && std::str::from_utf8(&bytes)
                 .ok()
                 .and_then(|s| crate::Manifest::parse(s).ok())
                 .is_none()
-            {
-                return Err(unsafe_slot());
-            }
+        {
+            return Err(unsafe_slot());
         }
         if name == CIPHERTEXT && age::Decryptor::new_buffered(bytes.as_slice()).is_err() {
             return Err(unsafe_slot());
