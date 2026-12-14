@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shutil
 import struct
 import subprocess
 import tarfile
@@ -20,10 +21,11 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 ELF64_LE, ELF64_BE, MACHO64 = b"\x7fELF\x02\x01", b"\x7fELF\x02\x02", b"\xcf\xfa\xed\xfe"
+S390X_TARGET = "s390x-unknown-linux-gnu"
 TARGETS = {
     "x86_64-unknown-linux-gnu": ("Linux", "x86_64", "Ubuntu 24.04 or newer (glibc 2.39+)", (ELF64_LE, "<H", 18, 62)),
     "aarch64-unknown-linux-gnu": ("Linux", "aarch64", "Ubuntu 24.04 or newer (glibc 2.39+)", (ELF64_LE, "<H", 18, 183)),
-    "s390x-unknown-linux-gnu": ("Linux", "s390x", "Ubuntu 24.04 or newer (glibc 2.39+)", (ELF64_BE, ">H", 18, 22)),
+    S390X_TARGET: ("Linux", "s390x", "Ubuntu 24.04 or newer (glibc 2.39+)", (ELF64_BE, ">H", 18, 22)),
     "x86_64-apple-darwin": ("Darwin", "x86_64", "macOS 15 or newer", (MACHO64, "<I", 4, 0x1000007)),
     "aarch64-apple-darwin": ("Darwin", "arm64", "macOS 15 or newer", (MACHO64, "<I", 4, 0x100000C)),
 }
@@ -57,6 +59,14 @@ def validate_tag(tag, expected):
 def head():
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
 
+
+def tagged_head(tag):
+    commit = head()
+    tagged = subprocess.check_output(["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"],
+                                     cwd=ROOT, text=True).strip()
+    if commit != tagged:
+        raise ValueError("checkout does not match the release tag commit")
+    return commit
 
 def require_clean():
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
@@ -142,6 +152,26 @@ def pack(output, tag, target, commit, binary, rustc, notices, rust_copyright):
     return name
 
 
+def collect_artifacts(artifacts, output, tag):
+    ci = artifacts / "ci"
+    expected = {f"release-{target}" for target in TARGETS if target != S390X_TARGET}
+    if ci.is_symlink() or not ci.is_dir() or {path.name for path in ci.iterdir()} != expected:
+        raise ValueError("expected exactly four native artifacts from push CI")
+    files = []
+    for target in TARGETS:
+        source = artifacts / "s390x" if target == S390X_TARGET else ci / f"release-{target}"
+        name = archive_name(tag, target)
+        expected = {name, name + ".sha256"}
+        if source.is_symlink() or not source.is_dir() or {path.name for path in source.iterdir()} != expected:
+            raise ValueError(f"expected {name} and its checksum in {source}")
+        for path in source.iterdir():
+            if path.is_symlink() or not path.is_file() or path.stat().st_size > LIMIT:
+                raise ValueError(f"unexpected artifact identity/size: {path}")
+            files.append(path)
+    output.mkdir(parents=True)
+    for path in files:
+        shutil.copyfile(path, output / path.name)
+
 def verify(output, tag, commit):
     names = {archive_name(tag, target) for target in TARGETS}
     expected = names | {name + ".sha256" for name in names}
@@ -226,17 +256,18 @@ def check_ci(commit):
     for _ in range(30):
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
             runs = json.load(response)["workflow_runs"]
-        successful = [r for r in runs if r["head_sha"] == commit and r["conclusion"] == "success" and r["event"] == "push"]
+        successful = [r for r in runs if r["head_sha"] == commit and r["conclusion"] == "success"
+                      and r["event"] == "push" and r["head_branch"] == "main"]
         if successful:
             run_id = successful[0]["id"]
-            if not isinstance(run_id, int):
+            if type(run_id) is not int or run_id <= 0:
                 raise ValueError("unexpected CI run identity")
             with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
                 output.write(f"run_id={run_id}\n")
             print(f"PASS successful CI for exact release commit: {run_id}")
             return
         time.sleep(20)
-    raise ValueError("no successful push CI for exact release commit")
+    raise ValueError("no successful main push CI for exact release commit")
 
 
 def notes(tag):
@@ -269,16 +300,89 @@ Dort is experimental. Start with a disposable HOME. File and Git patch previews 
 
 def self_test():
     class Guards(unittest.TestCase):
+        def fixture(self, output, target, commit="a" * 40):
+            magic, field, offset, value = TARGETS[target][3]
+            data = bytearray(64)
+            data[:len(magic)] = magic
+            struct.pack_into(field, data, offset, value)
+            pack(output, "v0.1.0", target, commit, bytes(data), "rustc 1.99.1 (fixture)",
+                 b"Third-party dependency notices\nfixture", b"Rust library fixture notice")
         def fixtures(self, output):
-            for target, (*_, (magic, field, offset, value)) in TARGETS.items():
-                data = bytearray(64)
-                data[:len(magic)] = magic
-                struct.pack_into(field, data, offset, value)
-                pack(output, "v0.1.0", target, "a" * 40, bytes(data), "rustc 1.99.1 (fixture)", b"Third-party dependency notices\nfixture", b"Rust library fixture notice")
+            for target in TARGETS:
+                self.fixture(output, target)
+        def downloads(self, artifacts, s390x_commit="a" * 40):
+            for target in TARGETS:
+                if target == S390X_TARGET:
+                    self.fixture(artifacts / "s390x", target, s390x_commit)
+                else:
+                    self.fixture(artifacts / "ci" / f"release-{target}", target)
         def test_tag(self):
             validate_tag("v0.1.0", "0.1.0")
             for tag in ["v0.2.0", "v0.1.0-dev", "../v0.1.0"]:
                 with self.assertRaises(ValueError): validate_tag(tag, "0.1.0")
+        def test_tagged_head_rejects_checkout_at_other_commit(self):
+            with tempfile.TemporaryDirectory() as scope, mock.patch(__name__ + ".ROOT", Path(scope)):
+                def git(*args):
+                    return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.com",
+                                                    "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args],
+                                                   cwd=ROOT, text=True).strip()
+                git("init", "-q")
+                git("commit", "-qm", "release", "--allow-empty")
+                git("tag", "-am", "release", "v0.1.0")
+                self.assertEqual(tagged_head("v0.1.0"), git("rev-parse", "HEAD"))
+                git("commit", "-qm", "different commit", "--allow-empty")
+                with self.assertRaises(ValueError): tagged_head("v0.1.0")
+        def test_check_ci_accepts_only_successful_exact_main_push(self):
+            commit = "a" * 40
+            good = {"id": 42, "head_sha": commit, "conclusion": "success", "event": "push", "head_branch": "main"}
+            rejected = [good | {"id": 41, **changes} for changes in (
+                {"head_sha": "b" * 40}, {"conclusion": "failure"}, {"conclusion": "skipped"},
+                {"event": "pull_request"}, {"head_branch": "other"},
+            )]
+            with tempfile.TemporaryDirectory() as scope:
+                output = Path(scope) / "output"
+                env = {"GITHUB_OUTPUT": str(output), "GITHUB_REPOSITORY": "fixture/dort", "GH_TOKEN": "fixture"}
+                def response(runs):
+                    return io.StringIO(json.dumps({"workflow_runs": runs}))
+                with mock.patch.dict(os.environ, env), mock.patch.object(time, "sleep"):
+                    with mock.patch.object(urllib.request, "urlopen", side_effect=lambda *a, **kw: response(rejected)):
+                        with self.assertRaises(ValueError): check_ci(commit)
+                        self.assertFalse(output.exists())
+                    with mock.patch.object(urllib.request, "urlopen", return_value=response(rejected + [good])) as fetch:
+                        check_ci(commit)
+                    self.assertIn(f"/actions/workflows/ci.yml/runs?head_sha={commit}", fetch.call_args.args[0].full_url)
+                    self.assertEqual(output.read_text(), "run_id=42\n")
+        def test_verify_downloads_from_two_sources(self):
+            with tempfile.TemporaryDirectory() as scope:
+                artifacts, output = Path(scope) / "artifacts", Path(scope) / "dist"
+                self.downloads(artifacts)
+                collect_artifacts(artifacts, output, "v0.1.0")
+                self.assertEqual(len(verify(output, "v0.1.0", "a" * 40).splitlines()), 5)
+        def test_ci_s390x_cannot_replace_release_run_artifact(self):
+            with tempfile.TemporaryDirectory() as scope:
+                artifacts, output = Path(scope) / "artifacts", Path(scope) / "dist"
+                self.downloads(artifacts)
+                s390x = artifacts / "s390x"
+                (s390x / (archive_name("v0.1.0", S390X_TARGET) + ".sha256")).unlink()
+                with self.assertRaises(ValueError): collect_artifacts(artifacts, output, "v0.1.0")
+                shutil.rmtree(s390x)
+                with self.assertRaises(ValueError): collect_artifacts(artifacts, output, "v0.1.0")
+                self.fixture(artifacts / "ci" / f"release-{S390X_TARGET}", S390X_TARGET)
+                with self.assertRaises(ValueError): collect_artifacts(artifacts, output, "v0.1.0")
+                self.assertFalse(output.exists())
+        def test_missing_ci_artifact_blocks_verification(self):
+            with tempfile.TemporaryDirectory() as scope:
+                artifacts, output = Path(scope) / "artifacts", Path(scope) / "dist"
+                self.downloads(artifacts)
+                shutil.rmtree(artifacts / "ci" / "release-x86_64-unknown-linux-gnu")
+                with self.assertRaises(ValueError): collect_artifacts(artifacts, output, "v0.1.0")
+                self.assertFalse(output.exists())
+        def test_verify_downloads_reject_stale_s390x(self):
+            with tempfile.TemporaryDirectory() as scope:
+                artifacts, output = Path(scope) / "artifacts", Path(scope) / "dist"
+                self.downloads(artifacts, s390x_commit="b" * 40)
+                collect_artifacts(artifacts, output, "v0.1.0")
+                with self.assertRaises(ValueError): verify(output, "v0.1.0", "a" * 40)
         def test_valid(self):
             with tempfile.TemporaryDirectory() as scope:
                 output = Path(scope); self.fixtures(output)
@@ -353,17 +457,22 @@ def main():
     parser.add_argument("--tag")
     parser.add_argument("--target", choices=TARGETS)
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
+    parser.add_argument("--artifacts", type=Path, help="separate CI and s390x download directories for --verify")
     args = parser.parse_args()
+    if args.artifacts and not args.verify: parser.error("--artifacts requires --verify")
     if args.self_test:
         self_test(); return
     validate_tag(args.tag or "", version())
-    if args.check_ci: check_ci(head())
+    if args.check_ci: check_ci(tagged_head(args.tag))
     elif args.package:
         if not args.target: parser.error("--package requires --target")
         package(args.output, args.tag, args.target)
     else:
         require_clean()
-        sums = verify(args.output, args.tag, head())
+        commit = tagged_head(args.tag)
+        if args.artifacts:
+            collect_artifacts(args.artifacts, args.output, args.tag)
+        sums = verify(args.output, args.tag, commit)
         for name, body in [("SHA256SUMS", sums), ("RELEASE.md", notes(args.tag))]:
             with (args.output / name).open("x") as output: output.write(body)
         print("PASS five archives, checksums, license, target and commit provenance")
