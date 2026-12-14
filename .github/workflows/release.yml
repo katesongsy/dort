@@ -12,7 +12,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  s390x:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+    outputs:
+      artifact_id: ${{ steps.archive.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Native s390x tests, disposable HOME and release archive
+        run: scripts/test-s390x.sh
+      - run: git diff --exit-code
+      - run: git diff --check
+      - name: Retain native s390x release archive
+        id: archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-s390x-unknown-linux-gnu-${{ github.run_attempt }}
+          path: |
+            dist/dort-${{ env.RELEASE_TAG }}-s390x-unknown-linux-gnu.tar.gz
+            dist/dort-${{ env.RELEASE_TAG }}-s390x-unknown-linux-gnu.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
+    needs: s390x
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -26,18 +53,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Require successful exact-commit CI
         id: ci
         run: python3 scripts/release.py --check-ci --tag "$RELEASE_TAG"
-      - uses: actions/download-artifact@v4
+      - name: Download four native CI artifacts
+        uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.ci.outputs.run_id }}
           pattern: release-*
+          path: ${{ runner.temp }}/release-artifacts/ci
+      - name: Download the s390x artifact from this release run
+        if: needs.s390x.outputs.artifact_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.s390x.outputs.artifact_id }}
           merge-multiple: true
-          path: dist
+          path: ${{ runner.temp }}/release-artifacts/s390x
       - name: Verify all native archives and provenance
-        run: python3 scripts/release.py --verify --tag "$RELEASE_TAG"
+        run: python3 scripts/release.py --verify --tag "$RELEASE_TAG" --artifacts "$RUNNER_TEMP/release-artifacts"
       - name: Create fully populated draft, then publish
         run: |
           gh release create "$RELEASE_TAG" dist/*.tar.gz dist/SHA256SUMS \

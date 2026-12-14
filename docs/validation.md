@@ -27,7 +27,7 @@ git diff --check
 
 Direct `cargo test` remains valid for debugging. Keep `--test-threads=1`: same-process tests can briefly share a fork-inherited file lock, and two tests in one binary interfere. Two at once is enough to lose a test on some runs. `scripts/test.py` avoids this by giving every test its own process.
 
-`scripts/test-s390x.sh` repeats the s390x CI job in an emulated Ubuntu 24.04 s390x container. It needs Docker with privileged containers, runs much slower than native, and must run as a normal user so outputs keep your file ownership.
+`scripts/test-s390x.sh` runs the s390x checks used by the [tag-triggered Release workflow](releases.md) in an emulated Ubuntu 24.04 s390x container. It needs Docker with privileged containers, runs much slower than native, and must run as a normal user so outputs keep your file ownership.
 
 The script builds the `dort-binfmt-s390x:qemu-10.2.3` image from `scripts/qemu-s390x` and registers its QEMU as the s390x emulator of the Docker host. This registration replaces any existing s390x emulator. Upstream QEMU 10.2.3 returns zero nanoseconds in s390x `fstat` timestamps, so `dort init` fails with `file changed before observation`. The image patches in the missing `TARGET_STAT_HAVE_NSEC` definition. Before it compiles Dort, the script fails if `fstat` still drops nanoseconds.
 

@@ -22,6 +22,15 @@ step() {
 host() {
   local common installed cache_key mounts=()
   [ "$(id -u)" -ne 0 ] || die "run as a normal user. Tests need one, and outputs keep its file ownership."
+  if [ -n "${RELEASE_TAG:-}" ]; then
+    python3 - "$ROOT/scripts/release.py" <<'PY'
+import os, runpy, sys
+release = runpy.run_path(sys.argv[1])
+tag = os.environ["RELEASE_TAG"]
+release["validate_tag"](tag, release["version"]())
+release["tagged_head"](tag)
+PY
+  fi
   command -v docker >/dev/null 2>&1 || die "Docker is required."
   step "Installing patched QEMU s390x emulator"
   docker build --load -t "$EMULATOR_IMAGE" "$ROOT/scripts/qemu-s390x"
@@ -35,7 +44,7 @@ host() {
   cache_key="$(printf '%s\n' "$ROOT" "$(id -u)" | git -C "$ROOT" hash-object --stdin)"
   mkdir -p "$ROOT/target"
   docker run --rm --platform linux/s390x \
-    -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e DORT_S390X_JOBS \
+    -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -e DORT_S390X_JOBS -e RELEASE_TAG \
     -v "$ROOT:/src" -v "dort-s390x-$cache_key-target:/src/target" -v "dort-s390x-$cache_key-home:/home/dort" ${mounts[@]+"${mounts[@]}"} \
     -w /src "$IMAGE" /src/scripts/test-s390x.sh --container
 }
@@ -96,7 +105,7 @@ container() {
   done
   exec setpriv --reuid="$HOST_UID" --regid="$HOST_GID" --init-groups \
     env -i HOME=/home/dort USER=dort LOGNAME=dort LANG=C.UTF-8 PYTHONUNBUFFERED=1 PATH="$USER_PATH" \
-    CARGO_BUILD_JOBS="$jobs" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
+    CARGO_BUILD_JOBS="$jobs" CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 RELEASE_TAG="${RELEASE_TAG:-}" \
     /src/scripts/test-s390x.sh --user
 }
 
@@ -140,7 +149,7 @@ PY
   python3 scripts/release.py --self-test
 
   step "Package stable-version native binary"
-  tag="v$(python3 -c 'import runpy; print(runpy.run_path("scripts/release.py")["version"]())')"
+  tag="${RELEASE_TAG:-v$(python3 -c 'import runpy; print(runpy.run_path("scripts/release.py")["version"]())')}"
   if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     rm -f "dist/dort-$tag-$TARGET.tar.gz" "dist/dort-$tag-$TARGET.tar.gz.sha256"
     python3 scripts/release.py --package --tag "$tag" --target "$TARGET"
