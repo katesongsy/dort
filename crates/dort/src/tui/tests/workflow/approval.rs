@@ -437,8 +437,9 @@ fn changed_destination_reviews_offer_named_choices_that_open_fresh_reviews() {
             drift: DriftPolicy::Refuse,
         })));
         let screen = crate::tui::tests::render(&app, 120, 40);
+        let normalized = screen.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            screen.contains("Expected a link to") && screen.contains("found a regular"),
+            normalized.contains("Expected a link to") && normalized.contains("found a regular"),
             "{screen}"
         );
         let keep = mode == UnmanageMode::Keep;
