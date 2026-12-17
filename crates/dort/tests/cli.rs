@@ -561,3 +561,167 @@ fn malformed_local_configuration_does_not_leak_variable_values() {
     );
     assert!(!sandbox.home.join(".local").exists());
 }
+
+fn tree(path: &std::path::Path, entries: &mut Vec<(PathBuf, u64, std::time::SystemTime)>) {
+    for entry in fs::read_dir(path).unwrap() {
+        let path = entry.unwrap().path();
+        let metadata = fs::symlink_metadata(&path).unwrap();
+        entries.push((path.clone(), metadata.len(), metadata.modified().unwrap()));
+        if metadata.is_dir() {
+            tree(&path, entries);
+        }
+    }
+    entries.sort();
+}
+
+#[test]
+fn manifest_check_lists_unreferenced_source_files_without_writes() {
+    let sandbox = Sandbox::new();
+    let path = sandbox.manifest(
+        "schema=1\n[profiles]\navailable=['work']\n\
+         [[files]]\nid='zshrc'\nsource='files/zsh/.zshrc'\ntarget='~/.zshrc'\nmode='link'\n\
+         [[files]]\nid='work'\nsource='files/work.conf'\ntarget='~/.work'\nmode='link'\n\
+         profiles=['work']\noverrides={macos='files/mac.conf',linux='files/linux.conf'}\n\
+         [[files]]\nid='gen'\nsource='templates/gen.jinja'\ntarget='~/.gen'\nmode='template'\n\
+         [[files]]\nid='nvim'\nsource='nvim/lua/init.lua'\ntarget='~/.config/nvim/init.lua'\nmode='link'\n\
+         [[secrets]]\nid='token'\ntarget='~/.token'\n",
+    );
+    let repository = path.parent().unwrap();
+    for folder in [
+        "files/zsh",
+        "templates",
+        "secrets",
+        "nvim/lua",
+        ".git",
+        "docs",
+    ] {
+        fs::create_dir_all(repository.join(folder)).unwrap();
+    }
+    for file in [
+        "files/zsh/.zshrc",
+        "files/work.conf",
+        "files/mac.conf",
+        "files/linux.conf",
+        "files/stale.txt",
+        "files/bad\u{1b}[31mname",
+        "templates/gen.jinja",
+        "templates/old.jinja",
+        "secrets/token.age",
+        "secrets/recipients.txt",
+        "secrets/gone.age",
+        "nvim/lua/init.lua",
+        "nvim/lua/extra.lua",
+        "README.md",
+        "docs/notes.txt",
+        ".git/config",
+    ] {
+        fs::write(repository.join(file), "DO-NOT-PRINT").unwrap();
+    }
+    let mut before = vec![];
+    tree(repository, &mut before);
+
+    let output = sandbox
+        .command()
+        .args(["--json", "manifest", "check", "--manifest"])
+        .arg(&path)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(
+        json["repository_files"],
+        serde_json::json!({
+            "folders": ["files", "nvim/lua", "secrets", "templates"],
+            "unreferenced": [
+                "files/bad\u{1b}[31mname",
+                "files/stale.txt",
+                "nvim/lua/extra.lua",
+                "secrets/gone.age",
+                "templates/old.jinja",
+            ],
+            "incomplete": [],
+        })
+    );
+    assert_eq!(json["filesystem_and_tools_inspected"], false);
+
+    let text = sandbox
+        .command()
+        .args(["manifest", "check", "--manifest"])
+        .arg(&path)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(text).unwrap();
+    assert!(text.contains("Unreferenced files: 5 not named in dort.toml (left in place)\n"));
+    assert!(text.contains("  files/bad\\u{1b}[31mname\n"), "{text}");
+    assert!(text.contains("Checked folders: files/, nvim/lua/, secrets/, templates/\n"));
+    assert!(!text.contains('\u{1b}') && !text.contains("DO-NOT-PRINT"));
+    assert!(!text.contains("README") && !text.contains("docs/") && !text.contains(".git"));
+
+    let mut after = vec![];
+    tree(repository, &mut after);
+    assert_eq!(before, after);
+    sandbox.assert_readonly();
+}
+
+#[test]
+fn manifest_check_reports_unscanned_links_and_folders_as_incomplete() {
+    let sandbox = Sandbox::new();
+    let outside = sandbox.root.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("external.txt"), "").unwrap();
+    let path = sandbox.manifest(
+        "schema=1\n[[files]]\nid='nvim'\nsource='nvim/init.lua'\ntarget='~/.vimrc'\nmode='link'\n",
+    );
+    let repository = path.parent().unwrap();
+    std::os::unix::fs::symlink(&outside, repository.join("nvim")).unwrap();
+    fs::create_dir_all(repository.join("files/locked")).unwrap();
+    std::os::unix::fs::symlink(&outside, repository.join("files/linked")).unwrap();
+    fs::write(repository.join("files/locked/hidden.txt"), "").unwrap();
+    fs::set_permissions(
+        repository.join("files/locked"),
+        fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+
+    let output = sandbox
+        .command()
+        .args(["--json", "manifest", "check", "--manifest"])
+        .arg(&path)
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    fs::set_permissions(
+        repository.join("files/locked"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    let files = &json["repository_files"];
+    assert_eq!(files["folders"], serde_json::json!(["files"]));
+    assert_eq!(files["unreferenced"], serde_json::json!([]));
+    let incomplete: Vec<_> = files["incomplete"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|warning| warning.as_str().unwrap())
+        .collect();
+    assert_eq!(incomplete.len(), 3, "{incomplete:?}");
+    assert_eq!(
+        incomplete[0],
+        "files/linked: symbolic link not followed; not checked"
+    );
+    assert!(incomplete[1].starts_with("files/locked: could not scan: "));
+    assert_eq!(
+        incomplete[2],
+        "nvim: symbolic link not followed; not checked"
+    );
+    assert!(!String::from_utf8(output).unwrap().contains("external.txt"));
+    sandbox.assert_readonly();
+}

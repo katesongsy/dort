@@ -6,6 +6,7 @@ use crate::{
     journal::{self, Diagnosis, Phase, Progress},
     model::ManagedFile,
     observation::{self, Entry, Kind, Parent},
+    planner::{DeclaredSource, DriftPolicy},
     state::PrivateDir,
 };
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,13 @@ pub(crate) struct Watch {
     pub mapping: ManagedFile,
     pub source: Entry,
     pub destination: Entry,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<DeclaredSource>,
+}
+impl Watch {
+    pub(crate) fn source_entries(&self) -> impl Iterator<Item = &Entry> {
+        std::iter::once(&self.source).chain(self.sources.iter().filter_map(|s| s.entry.as_ref()))
+    }
 }
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,6 +64,11 @@ pub(crate) struct Header {
     pub local_config: Entry,
     pub anchors: Vec<Parent>,
     pub backups: Vec<Backup>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed_sources: Vec<PathBuf>,
+    /// Unmanage and Delete only. Earlier releases wrote neither field and never removed sources.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drift: Option<DriftPolicy>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,10 +98,26 @@ struct Envelope {
     payload: String,
 }
 
-pub(crate) fn changed(h: &Header, w: &Watch) -> bool {
-    h.action != Action::Apply
-        || w.destination.kind != Kind::Symlink
-        || observation::link_path(&w.destination).as_ref() != Some(&w.source.path)
+pub(crate) fn mutates_destination(h: &Header, w: &Watch) -> bool {
+    match h.action {
+        Action::Apply => {
+            w.destination.kind != Kind::Symlink
+                || observation::link_path(&w.destination).as_ref() != Some(&w.source.path)
+        }
+        Action::Remove => w.destination.kind != Kind::Missing,
+        Action::Keep => {
+            h.drift != Some(DriftPolicy::KeepLocal) || w.destination.kind != Kind::Regular
+        }
+        Action::Adopt => true,
+    }
+}
+pub(crate) fn removed_sources(h: &Header) -> impl Iterator<Item = &Entry> {
+    h.removed_sources.iter().filter_map(|path| {
+        h.watches
+            .iter()
+            .flat_map(Watch::source_entries)
+            .find(|e| &e.path == path)
+    })
 }
 pub(crate) fn backup_specs(h: &Header) -> Result<Vec<Backup>> {
     let mut entries = vec![];
@@ -98,10 +127,11 @@ pub(crate) fn backup_specs(h: &Header) -> Result<Vec<Backup>> {
     entries.extend(
         h.watches
             .iter()
-            .filter(|w| changed(h, w))
+            .filter(|w| mutates_destination(h, w))
             .map(|w| &w.destination)
             .filter(|e| e.kind != Kind::Missing),
     );
+    entries.extend(removed_sources(h));
     entries
         .into_iter()
         .enumerate()
@@ -131,9 +161,9 @@ pub(crate) fn backup_specs(h: &Header) -> Result<Vec<Backup>> {
 // Pure expected live scope/order; journal strings cannot introduce arbitrary operations.
 pub(crate) fn expected(h: &Header) -> Result<Vec<(Role, Mutation, PathBuf)>> {
     let mut result = vec![];
-    if matches!(h.action, Action::Apply | Action::Adopt) {
+    if matches!(h.action, Action::Apply | Action::Adopt | Action::Keep) {
         let mut dirs = std::collections::BTreeSet::new();
-        for w in h.watches.iter().filter(|w| changed(h, w)) {
+        for w in h.watches.iter().filter(|w| mutates_destination(h, w)) {
             let entry = if h.action == Action::Adopt {
                 &w.source
             } else {
@@ -177,7 +207,7 @@ pub(crate) fn expected(h: &Header) -> Result<Vec<(Role, Mutation, PathBuf)>> {
         );
         result.push((Role::Manifest, Mutation::Exchange, h.manifest.path.clone()));
     }
-    for w in h.watches.iter().filter(|w| changed(h, w)) {
+    for w in h.watches.iter().filter(|w| mutates_destination(h, w)) {
         result.push((
             Role::Destination,
             match h.action {
@@ -188,6 +218,11 @@ pub(crate) fn expected(h: &Header) -> Result<Vec<(Role, Mutation, PathBuf)>> {
             w.destination.path.clone(),
         ));
     }
+    result.extend(
+        h.removed_sources
+            .iter()
+            .map(|path| (Role::Source, Mutation::Withdraw, path.clone())),
+    );
     if matches!(h.action, Action::Keep | Action::Remove) {
         result.push((Role::Manifest, Mutation::Exchange, h.manifest.path.clone()));
     }
@@ -292,6 +327,11 @@ fn structure(r: &Record, dir: &Path) -> Result<()> {
                 vec![]
             }
         || (h.action == Action::Apply) != h.new_manifest_sha256.is_none()
+        || (h.drift.is_some() && !matches!(h.action, Action::Keep | Action::Remove))
+        || (h.drift.is_none()
+            && (!h.removed_sources.is_empty() || h.watches.iter().any(|w| !w.sources.is_empty())))
+        || h.removed_sources.windows(2).any(|p| p[0] >= p[1])
+        || removed_sources(h).count() != h.removed_sources.len()
         || h.manifest.kind != Kind::Regular
         || h.backups != backup_specs(h)?
     {
@@ -337,6 +377,22 @@ fn structure(r: &Record, dir: &Path) -> Result<()> {
                 if op.before == h.manifest
                     && op.staged.kind == Kind::Regular
                     && op.staged.sha256 == h.new_manifest_sha256 => {}
+            Role::Source if mutation == Mutation::Withdraw => {
+                let sharing: Vec<_> = h
+                    .watches
+                    .iter()
+                    .flat_map(Watch::source_entries)
+                    .filter(|e| e.path == path)
+                    .collect();
+                if sharing.is_empty()
+                    || sharing.iter().any(|e| op.before != **e)
+                    || op.before.kind != Kind::Regular
+                    || op.staged.kind != Kind::Missing
+                    || op.staged.fingerprint.is_some()
+                {
+                    return Err(Error::Invalid("invalid source removal binding".into()));
+                }
+            }
             Role::Source => {
                 let w = h
                     .watches

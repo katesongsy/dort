@@ -438,12 +438,13 @@ fn attach_adopt_status_apply_keep_and_guarded_rollback_work_end_to_end() {
         .assert()
         .success();
     assert!(fs::symlink_metadata(s.home.join(".a")).unwrap().is_file());
+    assert!(!s.repo.join("files/a").exists());
     let history = s.history();
     let tx = history["transactions"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|d| d["journal_schema"] == 2)
+        .find(|d| d["journal_schema"] == 4)
         .unwrap();
     let rid = tx["repository_id"].as_str().unwrap();
     let tid = tx["transaction_id"].as_str().unwrap();
@@ -469,10 +470,13 @@ fn attach_adopt_status_apply_keep_and_guarded_rollback_work_end_to_end() {
             .unwrap()
             .is_symlink()
     );
-    assert!(s.repo.join("files/a").exists());
+    assert_eq!(
+        fs::read(s.repo.join("files/a")).unwrap(),
+        b"ordinary settings\n"
+    );
 }
 #[test]
-fn remove_binds_selected_id_and_optional_guard_must_match_retaining_source() {
+fn remove_binds_selected_id_and_optional_guard_must_match_and_removes_unused_source() {
     let s = Sandbox::new();
     s.init();
     s.add();
@@ -502,6 +506,170 @@ fn remove_binds_selected_id_and_optional_guard_must_match_retaining_source() {
         .assert()
         .success();
     assert!(!s.home.join(".a").exists());
+    assert!(!s.repo.join("files/a").exists());
+}
+#[test]
+fn changed_destinations_need_an_explicit_named_choice() {
+    let s = Sandbox::new();
+    s.init();
+    s.add();
+    let home = s.home.join(".a");
+    fs::remove_file(&home).unwrap();
+    fs::write(&home, "ordinary local edit\n").unwrap();
+    let inode = fs::metadata(&home).unwrap().ino();
+    let blocked = |args: &[&str], hint: &str| {
+        let out = s
+            .repo()
+            .args(args)
+            .assert()
+            .code(4)
+            .get_output()
+            .stdout
+            .clone();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("Found: a regular file"), "{text}");
+        assert!(text.contains(hint), "{text}");
+    };
+    blocked(
+        &["--yes", "files", "unmanage", "a", "--mode", "keep"],
+        "To continue, review again with --keep-local or --use-source.",
+    );
+    blocked(
+        &["files", "plan", "unmanage", "a", "--mode", "remove"],
+        "To continue, review again with --accept-drift.",
+    );
+    for wrong in [
+        &["files", "remove", "a", "--mode", "keep", "--accept-drift"][..],
+        &["files", "remove", "a", "--mode", "remove", "--keep-local"],
+        &["files", "remove", "a", "--mode", "remove", "--use-source"],
+        &[
+            "files",
+            "remove",
+            "a",
+            "--mode",
+            "keep",
+            "--keep-local",
+            "--use-source",
+        ],
+    ] {
+        s.repo().args(wrong).assert().code(2);
+    }
+    assert_eq!(fs::metadata(&home).unwrap().ino(), inode);
+    assert!(s.repo.join("files/a").is_file());
+    s.repo()
+        .args([
+            "--json",
+            "--yes",
+            "files",
+            "unmanage",
+            "a",
+            "--mode",
+            "keep",
+            "--keep-local",
+        ])
+        .assert()
+        .success();
+    assert_eq!(fs::metadata(&home).unwrap().ino(), inode);
+    assert_eq!(fs::read_to_string(&home).unwrap(), "ordinary local edit\n");
+    assert!(!s.repo.join("files/a").exists());
+}
+#[test]
+fn unmanage_diff_shows_contents_only_when_asked_and_only_as_text() {
+    let s = Sandbox::new();
+    s.init();
+    s.add();
+    let home = s.home.join(".a");
+    fs::remove_file(&home).unwrap();
+    fs::write(&home, "ordinary \x1b[31mlocal edit\n").unwrap();
+    let plan = |extra: &[&str]| {
+        let mut command = s.repo();
+        command.args(["files", "plan", "unmanage", "a", "--mode", "keep"]);
+        let out = command
+            .args(extra)
+            .assert()
+            .code(4)
+            .get_output()
+            .stdout
+            .clone();
+        String::from_utf8(out).unwrap()
+    };
+    let plain = plan(&[]);
+    assert!(!plain.contains("local edit"), "{plain}");
+    assert!(
+        plain.contains(
+            "To compare the copies first, run: dort files plan unmanage a --mode keep --diff"
+        ),
+        "{plain}"
+    );
+    let compared = plan(&["--diff"]);
+    for expected in [
+        "Compare copies (read only). This shows file contents.",
+        "Source | ordinary settings",
+        r"Local | ordinary \u{1b}[31mlocal edit",
+        "End of comparison",
+    ] {
+        assert!(compared.contains(expected), "{expected}\n{compared}");
+    }
+    assert!(
+        !compared.contains('\x1b') && !compared.contains("To compare"),
+        "{compared}"
+    );
+    for wrong in [
+        &[
+            "--json", "files", "plan", "unmanage", "a", "--mode", "keep", "--diff",
+        ][..],
+        &[
+            "files", "plan", "unmanage", "a", "--mode", "remove", "--diff",
+        ],
+        &["files", "remove", "a", "--mode", "keep", "--diff"],
+    ] {
+        let out = s.repo().args(wrong).assert().code(2).get_output().clone();
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("local edit"));
+    }
+    fs::write(&home, [0, 1, 2]).unwrap();
+    let binary = plan(&["--diff"]);
+    assert!(
+        binary.contains("No diff shown. Local copy: Binary"),
+        "{binary}"
+    );
+}
+#[test]
+fn accepted_delete_drift_backs_up_and_removes_the_local_file() {
+    let s = Sandbox::new();
+    s.init();
+    s.add();
+    let home = s.home.join(".a");
+    fs::remove_file(&home).unwrap();
+    fs::write(&home, "ordinary local edit\n").unwrap();
+    s.repo()
+        .args([
+            "--json",
+            "--yes",
+            "files",
+            "remove",
+            "a",
+            "--mode",
+            "remove",
+            "--accept-drift",
+        ])
+        .assert()
+        .success();
+    assert!(fs::symlink_metadata(&home).is_err());
+    assert!(!s.repo.join("files/a").exists());
+    let history = s.history();
+    let tx = history["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["journal_schema"] == 4)
+        .unwrap();
+    s.cmd()
+        .args(["--json", "--yes", "rollback"])
+        .arg(tx["repository_id"].as_str().unwrap())
+        .arg(tx["transaction_id"].as_str().unwrap())
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&home).unwrap(), "ordinary local edit\n");
     assert_eq!(
         fs::read(s.repo.join("files/a")).unwrap(),
         b"ordinary settings\n"

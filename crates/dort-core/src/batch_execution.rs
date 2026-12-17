@@ -9,7 +9,7 @@ use crate::{
     error::io_error,
     journal::{self, Phase, Progress},
     observation::{self, Entry, Fingerprint, Kind, PrivateDirectorySnapshot},
-    planner::{self, Outcome, Request, UnmanageMode},
+    planner::{self, DriftPolicy, Effect, Outcome, Request, UnmanageMode},
     state::WriterLock,
 };
 use rustix::fs::{self, Mode, OFlags, RenameFlags};
@@ -71,11 +71,20 @@ fn operation_labels(
 ) -> (&'static str, &'static str, &'static str) {
     match role {
         Role::Directory => ("Prepare folder", "Create folder", "Verify folder"),
+        Role::Source if mutation == Mutation::Withdraw => (
+            "Prepare repository file removal",
+            "Remove repository file",
+            "Verify repository file removal",
+        ),
         Role::Source => ("Prepare file", "Save file", "Verify file"),
         Role::Manifest => ("Prepare update to", "Update", "Verify"),
         Role::Destination => match (action, mutation) {
-            (Action::Keep, _) => ("Prepare local file", "Keep local file", "Verify local file"),
-            (Action::Remove, _) => ("Prepare link removal", "Delete link", "Verify link removal"),
+            (Action::Keep, _) => (
+                "Prepare local file",
+                "Restore local file",
+                "Verify local file",
+            ),
+            (Action::Remove, _) => ("Prepare deletion", "Delete local file", "Verify deletion"),
             (Action::Adopt, _) | (Action::Apply, Mutation::Publish) => {
                 ("Prepare link", "Create link", "Verify link")
             }
@@ -284,13 +293,29 @@ pub fn execute_with_metadata(
                     .destination
                     .clone()
                     .ok_or_else(|| Error::Invalid("missing batch destination snapshot".into()))?,
+                sources: f.sources.clone(),
             })
         })
         .collect::<Result<Vec<_>>>()?;
+    let removed_sources: std::collections::BTreeSet<_> = fresh
+        .items
+        .iter()
+        .flat_map(|p| &p.files)
+        .flat_map(|f| &f.effects)
+        .filter_map(|e| match e {
+            Effect::RemoveSource { path } => Some(path.clone()),
+            _ => None,
+        })
+        .collect();
+    let drift = match &fresh.inputs.items[0].request {
+        Request::Unmanage { drift, .. } => Some(*drift),
+        _ => None,
+    };
     let first = &fresh.inputs.items[0];
     let mut entries = vec![&first.manifest, &first.local_config];
     for w in &watches {
-        entries.extend([&w.source, &w.destination]);
+        entries.push(&w.destination);
+        entries.extend(w.source_entries());
     }
     let mut h = Header {
         repository_id: repo_id,
@@ -310,6 +335,8 @@ pub fn execute_with_metadata(
         manifest: first.manifest.clone(),
         local_config: first.local_config.clone(),
         backups: vec![],
+        removed_sources: removed_sources.into_iter().collect(),
+        drift,
     };
     if h.manifest
         .fingerprint
@@ -331,11 +358,14 @@ pub fn execute_with_metadata(
         let e = if b.path == h.manifest.path {
             &h.manifest
         } else {
-            &h.watches
+            h.watches
                 .iter()
-                .find(|w| w.destination.path == b.path)
-                .ok_or_else(|| Error::Invalid("missing backup destination".into()))?
-                .destination
+                .find_map(|w| {
+                    std::iter::once(&w.destination)
+                        .chain(w.source_entries())
+                        .find(|e| e.path == b.path)
+                })
+                .ok_or_else(|| Error::Invalid("missing backup entry".into()))?
         };
         let bytes = if e.kind == Kind::Symlink {
             e.link_target
@@ -357,7 +387,7 @@ pub fn execute_with_metadata(
         .watches
         .iter()
         .map(|w| {
-            if action == Action::Keep {
+            if action == Action::Keep && wire::mutates_destination(&h, w) {
                 checked_bytes(&w.source)
             } else if action == Action::Adopt {
                 checked_bytes(&w.destination)
@@ -385,13 +415,16 @@ pub fn execute_with_metadata(
     )
     .device;
     // Even watched sources stay on this device: consistent with the reviewed constraint.
-    for entry in std::iter::once(&j.record.header.manifest).chain(
-        j.record
-            .header
-            .watches
-            .iter()
-            .flat_map(|w| [&w.source, &w.destination]),
-    ) {
+    let header = &j.record.header;
+    for entry in std::iter::once(&header.manifest)
+        .chain(
+            header
+                .watches
+                .iter()
+                .flat_map(|w| [&w.source, &w.destination]),
+        )
+        .chain(wire::removed_sources(header))
+    {
         if entry
             .parents
             .last()
@@ -415,9 +448,9 @@ pub fn execute_with_metadata(
                 .header
                 .watches
                 .iter()
-                .find(|w| w.source.path == path)
+                .flat_map(Watch::source_entries)
+                .find(|e| e.path == path)
                 .ok_or_else(|| Error::Invalid("missing watched source".into()))?
-                .source
                 .clone(),
             Role::Destination => j
                 .record
@@ -460,6 +493,7 @@ pub fn execute_with_metadata(
                     .as_ref()
                     .ok_or_else(|| Error::Invalid("missing manifest fingerprint".into()))?,
             )?,
+            Role::Source if mutation == Mutation::Withdraw => {}
             Role::Source => {
                 let index = j
                     .record
@@ -665,7 +699,7 @@ fn validate_layout(host: &HostContext, j: &Journal) -> Result<()> {
     }
     check_parents(j, &config)?;
     for w in &h.watches {
-        if h.action != Action::Adopt {
+        if h.action != Action::Adopt && !h.removed_sources.contains(&w.source.path) {
             let source = observation::inspect_link_file(&w.source.path, true)?;
             if !same(&w.source, &source, true) {
                 return Err(Error::Invalid(format!(
@@ -675,7 +709,7 @@ fn validate_layout(host: &HostContext, j: &Journal) -> Result<()> {
             }
             check_parents(j, &source)?;
         }
-        if !wire::changed(h, w) {
+        if !wire::mutates_destination(h, w) {
             let current = observation::inspect_link_file(&w.destination.path, true)?;
             if !same(&w.destination, &current, true) {
                 return Err(Error::Invalid(format!(
@@ -864,8 +898,18 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
             }
         }
     }
+    let legacy = matches!(h.action, Action::Keep | Action::Remove) && h.drift.is_none();
+    let removing: std::collections::BTreeSet<_> = mappings.iter().map(|m| &m.id).collect();
     let mut snapshots = vec![];
     for w in &h.watches {
+        if legacy
+            && (w.destination.kind != Kind::Symlink
+                || observation::link_path(&w.destination).as_ref() != Some(&w.source.path))
+        {
+            return Err(Error::Invalid(
+                "earlier Unmanage records require the managed link".into(),
+            ));
+        }
         let source = w
             .mapping
             .source_for(host.platform)
@@ -876,6 +920,28 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
             return Err(Error::Invalid(
                 "batch journal mapping scope mismatch".into(),
             ));
+        }
+        let sources = if legacy || !matches!(h.action, Action::Keep | Action::Remove) {
+            vec![]
+        } else {
+            planner::declared_sources(&manifest, &w.mapping, &h.repository, |id| {
+                !removing.contains(&id.to_owned())
+            })
+        };
+        if sources.len() != w.sources.len()
+            || sources.iter().zip(&w.sources).any(|(declared, reviewed)| {
+                declared.path != reviewed.path
+                    || declared.used_by != reviewed.used_by
+                    || reviewed.linked_by.iter().any(|id| {
+                        removing.contains(id) || !manifest.files.iter().any(|m| &m.id == id)
+                    })
+                    || reviewed
+                        .entry
+                        .as_ref()
+                        .is_some_and(|e| e.path != reviewed.path || reviewed.path == w.source.path)
+            })
+        {
+            return Err(Error::Invalid("batch journal source scope mismatch".into()));
         }
         snapshots.push(planner::Snapshot {
             user_id: rustix::process::geteuid().as_raw(),
@@ -899,6 +965,7 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
                     } else {
                         UnmanageMode::Remove
                     },
+                    drift: h.drift.unwrap_or(DriftPolicy::Refuse),
                 },
             },
             files: vec![planner::FileSnapshot {
@@ -909,6 +976,7 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
                 source: Some(w.source.clone()),
                 destination: Some(w.destination.clone()),
                 blockers: vec![],
+                sources: w.sources.clone(),
             }],
         });
     }
@@ -917,7 +985,29 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
         items: snapshots,
         blockers: vec![],
     });
-    if plan.has_blockers() || batch::binding(&plan)? != h.approved_plan_sha256 {
+    let removed_sources: std::collections::BTreeSet<_> = plan
+        .items
+        .iter()
+        .flat_map(|p| &p.files)
+        .flat_map(|f| &f.effects)
+        .filter_map(|e| match e {
+            Effect::RemoveSource { path } => Some(path),
+            _ => None,
+        })
+        .collect();
+    // Earlier releases approved digests of different plan text and never removed sources.
+    let bound = if legacy {
+        true
+    } else {
+        let digest = batch::binding(&plan)?;
+        digest == h.approved_plan_sha256
+            || (matches!(h.action, Action::Apply | Action::Adopt)
+                && batch::legacy_binding(&plan)? == h.approved_plan_sha256)
+    };
+    if plan.has_blockers()
+        || !bound
+        || (!legacy && !removed_sources.iter().copied().eq(&h.removed_sources))
+    {
         return Err(Error::Invalid(
             "batch journal does not reconstruct approved combined plan".into(),
         ));

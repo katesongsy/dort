@@ -102,7 +102,7 @@ fn selected_keep_uses_u_while_jk_and_ctrl_u_keep_their_navigation_meaning() {
         let selected = app.data.as_ref().unwrap().files[app.selected].0.clone();
         let task = app.key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE), w, h);
         assert!(
-            matches!(task, Some(super::actions::Task::Files(dort_core::planner::Request::Unmanage { id, mode: dort_core::planner::UnmanageMode::Keep })) if id == selected)
+            matches!(task, Some(super::actions::Task::Files(dort_core::planner::Request::Unmanage { id, mode: dort_core::planner::UnmanageMode::Keep, drift: dort_core::planner::DriftPolicy::Refuse })) if id == selected)
         );
         assert!(app.preview.is_none());
     }
@@ -118,6 +118,7 @@ fn assert_unmanage_target(app: &mut App, expected: &str) {
         Some(super::actions::Task::Files(dort_core::planner::Request::Unmanage {
             id,
             mode: dort_core::planner::UnmanageMode::Keep,
+            drift: dort_core::planner::DriftPolicy::Refuse,
         })) if id == expected
     ));
     assert!(app.preview.is_none());
@@ -476,7 +477,7 @@ fn files_show_the_contextual_actions_that_their_keys_dispatch() {
         40,
     );
     assert!(
-        matches!(request, Some(Task::Files(dort_core::planner::Request::Unmanage { id, mode: dort_core::planner::UnmanageMode::Remove })) if id == "/synthetic/.row-000")
+        matches!(request, Some(Task::Files(dort_core::planner::Request::Unmanage { id, mode: dort_core::planner::UnmanageMode::Remove, .. })) if id == "/synthetic/.row-000")
     );
     assert!(app.preview.is_none());
 }

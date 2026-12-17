@@ -63,7 +63,7 @@ impl Topic {
                     "Template files" => "Press 5 to open Templates. Press 4 for Generated.",
                     "Choose which files to apply" => "Apply reviews the active profiles, even with a filter on screen. To review a subset, press Space to mark the mappings and use Apply marked. Marks can be hidden by the filter.",
                     "Pin marked files" => "Mark installed live links and choose Pin marked files (P). Review the exact commit and all marked files before you approve.",
-                    "Change what Dort manages" => "Add file mapping or Edit file mapping saves a declaration for later apply. Unmanage leaves a regular copy at the destination. Delete link removes the link at the destination. Both keep the repository source.",
+                    "Change what Dort manages" => "Add file mapping or Edit file mapping saves a declaration for later apply. Unmanage leaves a regular local file at the destination. Delete file removes the local file or link. Both remove the repository file when no other mapping uses it. If the destination changed, the review names what it found and offers Keep local copy (K), Use source copy (S) or Back up and delete (B).",
                     "Pin a link" => "Select an installed live link and choose Pin version (p). In Git, choose Check incoming (i) to review updates. To restore a missing pinned link, choose Repair pin (p).",
                     "Switch to live" => "Select a pinned link and choose Switch to live (s). Review the checkout source before approving. Future edits to that source appear at the Home path.",
                     "Take over links from an older repository" => "Open Apply or Apply marked. When links from another repository block the review, choose Review force take over and apply (L). This opens a preview without writing files. Review each previous and proposed link, the comparison, released pins and any remaining file changes. Press y once to take over the links, then apply the remaining files. Esc cancels before approval.",
@@ -72,7 +72,7 @@ impl Topic {
             }
             Self::ManagedDetails => {
                 guide!("Managed file details", "Compare Source in the repository with Destination in your home folder. Linked means the destination points to the expected source. If Blocked, read Reason and check the two file types.";
-                    "Choose a change" => "Edit file mapping changes the declaration. Review environment checks required tools before you apply. Unmanage leaves a regular copy at the destination. Delete link removes the link. Both keep the source.",
+                    "Choose a change" => "Edit file mapping changes the declaration. Review environment checks required tools before you apply. Unmanage leaves a regular local file at the destination. Delete file removes it. Both remove the repository file when no other mapping uses it.",
                     "Return to the list" => "Press Esc to choose a different mapping or mark a group. Apply marked uses the marks. Filtering alone never limits Apply.",
                 )
             }
@@ -448,12 +448,14 @@ impl Topic {
             }
             Self::KeepId => {
                 guide!("Unmanage and keep a local file", "In Exact ID, type the mapping name as shown in Managed. Choose Review read-only preview to check the destination before taking it out of Dort.";
-                    "What stays" => "Dort keeps the repository source and leaves a regular copy at the destination in place of the link.",
+                    "What stays" => "Dort leaves a regular local file at the destination, even if the link was deleted. It backs up and removes the repository file unless another mapping uses it.",
+                    "Changed destination" => "If a regular file replaced the link, choose Keep local copy (K) to leave it exactly as it is, or Use source copy (S) to back it up and restore the repository copy. View diff (V) compares the two copies first. Dort never follows another link.",
                 )
             }
             Self::RemoveId => {
-                guide!("Delete a managed link", "In Exact ID, type the mapping name as shown in Managed. Choose Review read-only preview to check the exact link to remove.";
-                    "What stays" => "The repository source stays. Dort removes the managed link without leaving a regular file at the destination. Use Unmanage if you want a local copy.",
+                guide!("Delete a file", "In Exact ID, type the mapping name as shown in Managed. Choose Review read-only preview to check the exact local destination to remove.";
+                    "What goes" => "Dort deletes the local destination, the mapping and the repository file unless another mapping uses it. Each is backed up first. Use Unmanage if you want a local copy.",
+                    "Changed destination" => "If something else replaced the link, choose Back up and delete (B) to remove it. Dort removes another link itself, never what it points to. Folders stay blocked; move them aside.",
                 )
             }
             Self::CreateProfile => {

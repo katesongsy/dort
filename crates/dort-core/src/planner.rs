@@ -8,7 +8,7 @@ use crate::{
     profiles::selected,
     secrets::protection::ProtectedPaths,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -22,15 +22,35 @@ use std::{
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum Request {
     Apply,
-    Adopt { mapping: ManagedFile },
-    Unmanage { id: String, mode: UnmanageMode },
+    Adopt {
+        mapping: ManagedFile,
+    },
+    Unmanage {
+        id: String,
+        mode: UnmanageMode,
+        drift: DriftPolicy,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnmanageMode {
+    /// Replace the Home path with a local copy of the repository file.
     Keep,
+    /// Delete the Home path.
     Remove,
+}
+
+/// How Unmanage or Delete resolves a Home path that is not the link Dort installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DriftPolicy {
+    Refuse,
+    /// Unmanage only: leave the regular file found there exactly as it is.
+    KeepLocal,
+    /// Back up what is there, then restore the repository copy (Unmanage) or delete it
+    /// (Delete). A link is never followed.
+    Replace,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -43,6 +63,46 @@ pub struct FileSnapshot {
     pub source: Option<Entry>,
     pub destination: Option<Entry>,
     pub blockers: Vec<String>,
+    /// Unmanage and Delete only: every repository source the mapping declares.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<DeclaredSource>,
+}
+
+/// A repository source of a mapping being removed, for this or another platform.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredSource {
+    pub path: PathBuf,
+    /// Remaining mappings, on any profile or platform, whose sources overlap this one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub used_by: Vec<String>,
+    /// Remaining mappings whose Home path still links here, even if their source changed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_by: Vec<String>,
+    /// Another platform's source, observed only when nothing keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<Entry>,
+}
+
+impl DeclaredSource {
+    pub fn retained(&self) -> bool {
+        !self.used_by.is_empty() || !self.linked_by.is_empty()
+    }
+
+    /// Why Unmanage and Delete keep this source, if they do.
+    pub fn kept_because(&self) -> Option<String> {
+        let mut reasons = vec![];
+        if !self.used_by.is_empty() {
+            reasons.push(format!("still used by {}", self.used_by.join(", ")));
+        }
+        if !self.linked_by.is_empty() {
+            reasons.push(format!(
+                "the Home path of {} still links to it",
+                self.linked_by.join(", ")
+            ));
+        }
+        (!reasons.is_empty()).then(|| reasons.join("; "))
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -94,6 +154,25 @@ pub(crate) fn observe_environment(
         Request::Apply,
         true,
         Selection::All,
+    )
+}
+
+pub(crate) fn observe_unmanage(
+    host: &HostContext,
+    repository: &Path,
+    profiles: &[String],
+    id: String,
+    mode: UnmanageMode,
+    drift: DriftPolicy,
+    batch: &BTreeSet<String>,
+) -> Result<Snapshot> {
+    observe_inner(
+        host,
+        repository,
+        profiles,
+        Request::Unmanage { id, mode, drift },
+        false,
+        Selection::Except(batch),
     )
 }
 
@@ -201,6 +280,56 @@ fn observe_inner(
         .into_iter()
         .map(|mapping| observer.observe(mapping, apply, environment))
         .collect::<Result<Vec<_>>>()?;
+    if let Request::Unmanage { id, .. } = &request {
+        let survives = |other: &str| other != id && selection.includes(other);
+        let mut links = vec![];
+        let mut link_blockers = vec![];
+        for other in manifest.files.iter().filter(|other| survives(&other.id)) {
+            match host
+                .target_path(&other.target, Some(repository))
+                .and_then(|target| observation::inspect(&target, false))
+            {
+                Ok(entry) => {
+                    if let Some(link) = observation::link_path(&entry) {
+                        links.push((other.id.as_str(), link));
+                    }
+                }
+                Err(error) => link_blockers.push(format!(
+                    "Could not check the destination for mapping {}: {error}. Check that path before removing repository files.",
+                    other.id
+                )),
+            }
+        }
+        for file in files.iter_mut().filter(|file| file.pinned.is_none()) {
+            file.sources = declared_sources(&manifest, &file.mapping, repository, survives);
+            let hash = file.blockers.is_empty();
+            for source in &mut file.sources {
+                source.linked_by = links
+                    .iter()
+                    .filter(|(_, link)| *link == source.path)
+                    .map(|(id, _)| (*id).to_owned())
+                    .collect();
+                if !source.retained() && file.source_path.as_ref() != Some(&source.path) {
+                    match observer.capture(&source.path, hash) {
+                        Ok(entry) => source.entry = Some(entry),
+                        Err(error) => file
+                            .blockers
+                            .push(format!("{}: {error}", source.path.display())),
+                    }
+                }
+            }
+            if file.sources.iter().any(|source| {
+                let entry = if file.source_path.as_ref() == Some(&source.path) {
+                    file.source.as_ref()
+                } else {
+                    source.entry.as_ref()
+                };
+                !source.retained() && entry.is_some_and(|entry| entry.kind != Kind::Missing)
+            }) {
+                file.blockers.extend(link_blockers.iter().cloned());
+            }
+        }
+    }
     let mut inactive_links = vec![];
     if matches!(request, Request::Apply) && !matches!(selection, Selection::One(_)) {
         for mapping in manifest.files.iter().filter(|f| {
@@ -250,6 +379,34 @@ fn observe_inner(
         request,
         files,
     })
+}
+
+pub(crate) fn declared_sources(
+    manifest: &Manifest,
+    mapping: &ManagedFile,
+    repository: &Path,
+    survives: impl Fn(&str) -> bool,
+) -> Vec<DeclaredSource> {
+    let paths: BTreeSet<&PathBuf> = mapping.source_paths().collect();
+    paths
+        .into_iter()
+        .map(|source| DeclaredSource {
+            path: repository.join(source),
+            used_by: manifest
+                .files
+                .iter()
+                .filter(|other| survives(&other.id))
+                .filter(|other| {
+                    other
+                        .source_paths()
+                        .any(|path| crate::manifest::paths_overlap(path, source))
+                })
+                .map(|other| other.id.clone())
+                .collect(),
+            linked_by: vec![],
+            entry: None,
+        })
+        .collect()
 }
 
 pub(crate) fn guard_adoption_target(
@@ -343,6 +500,7 @@ impl<'a> FileObserver<'a> {
                     .map(|error| error.to_string())
                     .into_iter()
                     .collect(),
+                sources: vec![],
             });
         }
         if let Err(error) = self.inventory.guard_target(&target_path) {
@@ -358,18 +516,7 @@ impl<'a> FileObserver<'a> {
             ));
         }
         let hash = blockers.is_empty();
-        let mut capture = |path: &Path| match (|| {
-            let blocked = || Error::Invalid("Path overlaps a protected secret file.".into());
-            if self.protected.path(path) {
-                return Err(blocked());
-            }
-            observation::inspect_link_file_checked(path, hash, |entry| {
-                if self.protected.entry(entry) {
-                    return Err(blocked());
-                }
-                Ok(())
-            })
-        })() {
+        let mut capture = |path: &Path| match self.capture(path, hash) {
             Ok(entry) => Some(entry),
             Err(error) => {
                 blockers.push(error.to_string());
@@ -386,6 +533,20 @@ impl<'a> FileObserver<'a> {
             source,
             destination,
             blockers,
+            sources: vec![],
+        })
+    }
+
+    fn capture(&self, path: &Path, hash: bool) -> Result<Entry> {
+        let blocked = || Error::Invalid("Path overlaps a protected secret file.".into());
+        if self.protected.path(path) {
+            return Err(blocked());
+        }
+        observation::inspect_link_file_checked(path, hash, |entry| {
+            if self.protected.entry(entry) {
+                return Err(blocked());
+            }
+            Ok(())
         })
     }
 }
@@ -461,6 +622,9 @@ pub enum Effect {
     RemoveDestination {
         target: PathBuf,
     },
+    RemoveSource {
+        path: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -484,6 +648,42 @@ pub struct FilePlan {
     pub requires_removal_acknowledgement: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub requires_plain_text_confirmation: bool,
+    /// Unmanage found something other than the managed link at the Home path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drift: Option<Drift>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Drift {
+    pub expected_link: PathBuf,
+    pub found: Kind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found_link: Option<PathBuf>,
+    /// Resolutions a fresh review could approve. Empty when the user must fix it outside Dort.
+    pub choices: Vec<DriftPolicy>,
+}
+
+impl Drift {
+    pub fn found_label(&self) -> String {
+        match (&self.found, &self.found_link) {
+            (Kind::Symlink, Some(link)) => format!("a link to {}", link.display()),
+            (Kind::Symlink, None) => "a link".into(),
+            (Kind::Regular, _) => "a regular file".into(),
+            (Kind::Directory, _) => "a folder".into(),
+            (Kind::Special, _) => "a special file".into(),
+            (Kind::Missing, _) => "nothing".into(),
+        }
+    }
+}
+
+impl FilePlan {
+    /// Drift resolutions the user can choose for this blocked Unmanage or Delete review.
+    pub fn drift_choices(&self) -> &[DriftPolicy] {
+        match &self.drift {
+            Some(drift) if !self.blockers.is_empty() => &drift.choices,
+            _ => &[],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -561,6 +761,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
             destructive: false,
             requires_removal_acknowledgement: false,
             requires_plain_text_confirmation: false,
+            drift: None,
         };
         if file.pinned.is_some() || generated {
             if file.pinned.is_some() {
@@ -588,11 +789,10 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                     .blockers
                     .push("destination appears sensitive; use Secrets in Files".into());
             }
-            if destination
-                .fingerprint
-                .as_ref()
-                .is_some_and(|f| f.links != 1 || f.uid != snapshot.user_id)
-            {
+            // A folder's link count counts its subfolders; folders get their own blocker.
+            if destination.fingerprint.as_ref().is_some_and(|f| {
+                (f.links != 1 && destination.kind != Kind::Directory) || f.uid != snapshot.user_id
+            }) {
                 result
                     .blockers
                     .push("destination must be owned by this user and not hard-linked".into());
@@ -669,31 +869,186 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                         });
                     }
                 }
-                Request::Unmanage { mode, .. } => {
-                    regular(source, "source", snapshot.user_id, &mut result.blockers);
-                    if destination.kind != Kind::Symlink
-                        || observation::link_path(destination).as_ref() != Some(source_path)
-                    {
-                        result.blockers.push("unmanage requires the currently correct managed link; destination drift is refused".into());
+                Request::Unmanage { mode, drift, .. } => {
+                    let keep = *mode == UnmanageMode::Keep;
+                    let action = if keep { "Unmanage" } else { "Delete" };
+                    let target = &file.target_path;
+                    let clean = result.blockers.is_empty();
+                    let source_missing = source.kind == Kind::Missing;
+                    let mut source_problems = vec![];
+                    if source_missing {
+                        source_problems.push(format!(
+                            "The repository source {} is missing, so Dort cannot restore a local copy. Restore it (for example with git restore), then review Unmanage again.",
+                            source_path.display()
+                        ));
+                    } else {
+                        regular(source, "source", snapshot.user_id, &mut source_problems);
                     }
-                    result.destructive = true;
-                    result.requires_removal_acknowledgement = *mode == UnmanageMode::Remove;
+                    let source_ok = source_problems.is_empty();
+                    let source_usable = source_ok || (source_missing && !keep);
+                    let managed = destination.kind == Kind::Symlink
+                        && observation::link_path(destination).as_ref() == Some(source_path);
+                    let mut replace_destination = true;
+                    let drifted = !managed && destination.kind != Kind::Missing;
+                    if !drifted && !source_usable {
+                        result.blockers.extend(source_problems.iter().cloned());
+                    }
+                    match destination.kind {
+                        Kind::Missing => {}
+                        _ if managed => {}
+                        Kind::Regular | Kind::Symlink => {
+                            let mut problems = vec![];
+                            if destination.kind == Kind::Regular {
+                                regular(
+                                    destination,
+                                    "destination",
+                                    snapshot.user_id,
+                                    &mut problems,
+                                );
+                            }
+                            let mut choices = vec![];
+                            if clean && problems.is_empty() {
+                                if keep
+                                    && destination.kind == Kind::Regular
+                                    && (source_ok || source_missing)
+                                {
+                                    choices.push(DriftPolicy::KeepLocal);
+                                }
+                                if source_usable {
+                                    choices.push(DriftPolicy::Replace);
+                                }
+                            }
+                            let found = Drift {
+                                expected_link: source_path.clone(),
+                                found: destination.kind.clone(),
+                                found_link: destination.link_target.clone(),
+                                choices,
+                            };
+                            let statement = format!(
+                                "{} is not the link Dort installed. Expected a link to {}; found {}.",
+                                target.display(),
+                                source_path.display(),
+                                found.found_label()
+                            );
+                            let hint = match (keep, found.choices.as_slice()) {
+                                (_, []) if destination.kind == Kind::Symlink => format!(
+                                    "Dort will not follow it. Move it aside, then review {action} again."
+                                ),
+                                (_, []) => format!("Move it aside, then review {action} again."),
+                                (true, [DriftPolicy::Replace]) => "Dort will not follow it. Choose Use source copy to back it up and restore the repository copy, or move it aside.".into(),
+                                (true, [DriftPolicy::KeepLocal]) => "The repository source is missing. Choose Keep local copy to leave this file unchanged.".into(),
+                                (true, _) => "Choose Keep local copy to leave it unchanged, or Use source copy to back it up and restore the repository copy.".into(),
+                                (false, _) => "Choose Back up and delete to remove it.".into(),
+                            };
+                            if *drift == DriftPolicy::Refuse || !found.choices.contains(drift) {
+                                if found.choices.is_empty() {
+                                    result.blockers.extend(problems);
+                                    if !source_usable {
+                                        result.blockers.extend(source_problems);
+                                    }
+                                }
+                                result.blockers.push(format!("{statement} {hint}"));
+                            } else if *drift == DriftPolicy::KeepLocal {
+                                replace_destination = false;
+                            }
+                            result.drift = Some(found);
+                        }
+                        Kind::Directory | Kind::Special => {
+                            let found = Drift {
+                                expected_link: source_path.clone(),
+                                found: destination.kind.clone(),
+                                found_link: None,
+                                choices: vec![],
+                            };
+                            result.blockers.push(format!(
+                                "{} is {}, not the link Dort installed. Move it aside, then review {action} again.",
+                                target.display(),
+                                found.found_label()
+                            ));
+                            result.drift = Some(found);
+                        }
+                    }
+                    let remove_source = !source_missing
+                        && file
+                            .sources
+                            .iter()
+                            .any(|s| &s.path == source_path && !s.retained());
+                    let mut other_sources = vec![];
+                    for declared in file
+                        .sources
+                        .iter()
+                        .filter(|s| &s.path != source_path && !s.retained())
+                    {
+                        let Some(entry) = &declared.entry else {
+                            if file.blockers.is_empty() {
+                                result.blockers.push("incomplete observation".into());
+                            }
+                            continue;
+                        };
+                        if entry.kind == Kind::Missing {
+                            continue;
+                        }
+                        let mut problems = vec![];
+                        let label = format!("Repository file {}", declared.path.display());
+                        regular(entry, &label, snapshot.user_id, &mut problems);
+                        if problems.is_empty() {
+                            other_sources.push(&declared.path);
+                        } else {
+                            result.blockers.extend(problems);
+                            result.blockers.push(format!(
+                                "Dort removes another platform's unused source only when it can back it up. Move {} aside, then review {action} again.",
+                                declared.path.display()
+                            ));
+                        }
+                    }
+                    let replaced = replace_destination && destination.kind != Kind::Missing;
+                    result.destructive = replaced || remove_source || !other_sources.is_empty();
+                    result.requires_removal_acknowledgement = !keep && result.destructive;
                     result.effects.push(Effect::Backup {
                         path: manifest.clone(),
                     });
-                    result.effects.push(Effect::Backup {
-                        path: file.target_path.clone(),
-                    });
-                    result.effects.push(match mode {
-                        UnmanageMode::Keep => Effect::Materialize {
+                    if replaced {
+                        result.effects.push(Effect::Backup {
+                            path: target.clone(),
+                        });
+                    }
+                    if remove_source {
+                        result.effects.push(Effect::Backup {
+                            path: source_path.clone(),
+                        });
+                    }
+                    for path in &other_sources {
+                        result.effects.push(Effect::Backup {
+                            path: (*path).clone(),
+                        });
+                    }
+                    if keep && destination.kind == Kind::Missing {
+                        result.effects.push(Effect::EnsureParents {
+                            path: target.clone(),
+                            permissions: "0700".into(),
+                        });
+                    }
+                    if replace_destination && keep {
+                        result.effects.push(Effect::Materialize {
                             source: source_path.clone(),
-                            target: file.target_path.clone(),
+                            target: target.clone(),
                             permissions: permissions(source),
-                        },
-                        UnmanageMode::Remove => Effect::RemoveDestination {
-                            target: file.target_path.clone(),
-                        },
-                    });
+                        });
+                    } else if replaced {
+                        result.effects.push(Effect::RemoveDestination {
+                            target: target.clone(),
+                        });
+                    }
+                    if remove_source {
+                        result.effects.push(Effect::RemoveSource {
+                            path: source_path.clone(),
+                        });
+                    }
+                    for path in other_sources {
+                        result
+                            .effects
+                            .push(Effect::RemoveSource { path: path.clone() });
+                    }
                     result.effects.push(Effect::RemoveMapping {
                         manifest: manifest.clone(),
                         id: file.mapping.id.clone(),
@@ -712,7 +1067,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
         }
         files.push(result);
     }
-    Plan { schema: 1, preview_only: true, inputs: snapshot, files, warnings: vec!["Preview only: planning creates no backups or journals. Core execution requires explicit approval, the writer lock and independent re-observation.".into(), "Backups must be durable and transaction intent persisted before destructive effects. Adoption's source copy, manifest edit and link replacement are one recoverable transaction, not independent writes.".into(), "Sensitivity checks are heuristic. Review content privately before adoption; no file contents are printed. Unmanage always retains the repository source.".into()] }
+    Plan { schema: 1, preview_only: true, inputs: snapshot, files, warnings: vec!["Preview only: planning creates no backups or journals. Core execution requires explicit approval, the writer lock and independent re-observation.".into(), "Backups must be durable and transaction intent persisted before destructive effects. Adoption's source copy, manifest edit and link replacement are one recoverable transaction, not independent writes.".into(), "Sensitivity checks are heuristic. Review content privately before adoption. Comparisons show file contents only on request.".into()] }
 }
 
 impl Plan {
@@ -784,6 +1139,23 @@ impl Plan {
             if let Some(note) = file.note {
                 let _ = writeln!(text, "  {note}");
             }
+            if let Some(drift) = &file.drift {
+                let _ = writeln!(
+                    text,
+                    "  Expected: a link to {}\n  Found: {}",
+                    drift.expected_link.display(),
+                    drift.found_label()
+                );
+            }
+            if file.blockers.is_empty()
+                && file.drift.is_some()
+                && let Request::Unmanage {
+                    drift: DriftPolicy::KeepLocal,
+                    ..
+                } = self.inputs.request
+            {
+                text.push_str("  Keep the local file unchanged.\n");
+            }
             for blocker in &file.blockers {
                 let _ = writeln!(text, "  BLOCKED: {blocker}");
             }
@@ -791,12 +1163,39 @@ impl Plan {
                 let _ = writeln!(text, "  {effect:?}");
             }
             if file.destructive {
-                text.push_str(
-                    "  Destructive destination replacement/removal; durable backup required.\n",
-                );
+                text.push_str("  Destructive replacement or removal; durable backup required.\n");
             }
             if file.requires_removal_acknowledgement {
                 text.push_str("  Separate destructive-removal acknowledgement required.\n");
+            }
+            if let Request::Unmanage { mode, .. } = self.inputs.request
+                && let Some(input) = self.inputs.files.iter().find(|i| i.mapping.id == file.id)
+            {
+                if input
+                    .destination
+                    .as_ref()
+                    .is_some_and(|d| d.kind == Kind::Missing)
+                {
+                    let _ = writeln!(
+                        text,
+                        "  {} is missing; {}",
+                        input.target_path.display(),
+                        if mode == UnmanageMode::Keep {
+                            "Unmanage recreates it as a local copy."
+                        } else {
+                            "it stays absent."
+                        }
+                    );
+                }
+                for source in &input.sources {
+                    if let Some(reason) = source.kept_because() {
+                        let _ = writeln!(
+                            text,
+                            "  Keep the repository source {}: {reason}.",
+                            source.path.display()
+                        );
+                    }
+                }
             }
         }
         for warning in &self.warnings {

@@ -481,6 +481,181 @@ def guarded_effects(binary):
             print('PASS guarded effects', mode, flush=True)
 
 
+def unmanage_journey(binary, record=lambda name, screen: None):
+    with tempfile.TemporaryDirectory(prefix='dort-unmanage-') as temporary:
+        base = Path(temporary).resolve()
+        home, repo, outside = base / 'h', base / 'r', base / 'outside'
+        home.mkdir(mode=0o700)
+        (repo / '.git').mkdir(parents=True)
+        outside.write_text('foreign settings\n')
+        manifest = 'schema=1\n'
+        for item, source in [('edited', 'edited'), ('foreign', 'foreign'), ('replaced', 'replaced'),
+                             ('restored', 'restored'), ('shared-a', 'shared'), ('shared-b', 'shared')]:
+            (repo / source).write_text(f'{source} repository settings\n')
+            manifest += (f"[[files]]\nid='{item}'\nsource='{source}'\n"
+                         f"target='~/.{item}'\nmode='link'\n")
+            (home / ('.' + item)).symlink_to(repo / source)
+        other = 'linux' if sys.platform == 'darwin' else 'macos'
+        manifest = manifest.replace("id='restored'\nsource='restored'\ntarget='~/.restored'\nmode='link'\n",
+                                    "id='restored'\nsource='restored'\ntarget='~/.restored'\nmode='link'\n"
+                                    f"[files.overrides]\n{other}='restored-other'\n")
+        (repo / 'restored-other').write_text('restored settings for another platform\n')
+        (repo / 'dort.toml').write_text(manifest)
+        identity = hashlib.sha256(os.fsencode(repo)).hexdigest()
+        config = home / '.config/dort'
+        config.mkdir(parents=True, mode=0o700)
+        (config / 'local.toml').write_text(f'schema=1\nactive_repository="{identity}"\n'
+                                           f'[repositories."{identity}"]\nroot={json.dumps(str(repo))}\n')
+        (config / 'local.toml').chmod(0o600)
+        (home / '.restored').unlink()
+        for item in ('edited', 'replaced'):
+            (home / ('.' + item)).unlink()
+            (home / ('.' + item)).write_text(f'{item} local edit\n')
+        (home / '.replaced').write_text('replaced local \x1b[31medit\n')
+        (home / '.foreign').unlink()
+        (home / '.foreign').symlink_to(outside)
+        state = home / '.local/state'
+        env = {'HOME': str(home), 'XDG_CONFIG_HOME': str(home / '.config'),
+               'XDG_STATE_HOME': str(state), 'PATH': '/no-external-programs',
+               'TERM': 'xterm-256color', 'LANG': 'C.UTF-8'}
+
+        def transactions():
+            return len(list(state.glob('dort/repositories/*/transactions/*')))
+
+        with Session([binary, 'tui'], env, (30, 100)) as session:
+            def select(name):
+                session.send(b'\x1b[H')
+                for _ in range(8):
+                    session.settle()
+                    if f'› [ ] .{name} '.encode() in session.screen.text():
+                        return
+                    session.send(b'j')
+                raise AssertionError('File row was not reachable: ' + name)
+
+            def confirm(name):
+                session.ready_review()
+                record(name + '-review', session.stable())
+                session.send(b'y')
+                session.wait(b'Finished')
+                record(name + '-result', session.stable())
+                session.click_action('Done')
+                session.wait(b'Dort / Files / Managed')
+
+            session.wait(b'loaded.')
+            session.destination('Files')
+            select('restored')
+            session.send(b'u')
+            session.wait(b'The local file is missing. Dort restores it from the repository copy.')
+            confirm('missing-link')
+            restored = home / '.restored'
+            assert not restored.is_symlink() and restored.read_text() == 'restored repository settings\n'
+            assert not (repo / 'restored').exists(), 'Unused repository file was kept'
+            assert not (repo / 'restored-other').exists(), 'Unused platform source was kept'
+
+            select('edited')
+            session.send(b'u')
+            session.wait(b'S Use source copy')
+            record('drift-choice', session.stable())
+            footer = session.screen.text().splitlines()[-1]
+            assert b'K Keep local copy' in footer and b'y Confirm' not in footer, footer
+            session.send(b'y')
+            session.resize((14, 47))
+            session.wait(b'terminal too small')
+            session.resize((30, 100))
+            session.wait(b'K Keep local copy')
+            session.send(b'\x1b')
+            session.wait(b'Dort / Files / Managed')
+            edited = home / '.edited'
+            assert edited.read_text() == 'edited local edit\n' and (repo / 'edited').is_file()
+            before = transactions()
+            session.send(b'u')
+            session.wait(b'K Keep local copy')
+            session.send(b'K')
+            session.wait(b'Keep local copy unchanged:')
+            session.ready_review()
+            edited.write_text('changed after review\n')
+            session.send(b'y')
+            session.wait(b'observe and approve again')
+            record('changed-after-review', session.stable())
+            session.click_action('Done')
+            assert (repo / 'edited').is_file() and transactions() == before, 'Stale approval wrote'
+            session.send(b'u')
+            session.wait(b'K Keep local copy')
+            session.send(b'K')
+            session.wait(b'Keep local copy unchanged:')
+            inode = edited.stat().st_ino
+            confirm('keep-local')
+            assert edited.stat().st_ino == inode and edited.read_text() == 'changed after review\n'
+            assert not (repo / 'edited').exists()
+
+            select('replaced')
+            session.send(b'u')
+            session.wait(b'V View diff')
+            session.send(b'V')
+            session.wait(b'Local replaced local \\u{1b}[31medit')
+            screen = session.stable()
+            record('view-diff', screen)
+            footer = screen.splitlines()[-1]
+            assert b'Source replaced repository settings' in screen, screen
+            assert b'S Use source copy' in footer and b'y Confirm' not in footer, footer
+            session.send(b'y')
+            session.send(b'\x1b')
+            session.wait(b'V View diff')
+            session.send(b'V')
+            session.wait(b'Compare local and source copies')
+            session.send(b'S')
+            session.wait(b'Restore local copy:')
+            assert (home / '.replaced').read_bytes() == b'replaced local \x1b[31medit\n'
+            confirm('use-source')
+            assert (home / '.replaced').read_text() == 'replaced repository settings\n'
+            assert any(path.is_file() and path.read_bytes() == b'replaced local \x1b[31medit\n'
+                       for path in state.rglob('*')), 'Replaced local file was not backed up'
+            assert not (repo / 'replaced').exists()
+
+            select('foreign')
+            session.send(b'd')
+            session.wait(b'B Back up and delete')
+            record('foreign-link', session.stable())
+            session.send(b'B')
+            session.wait(b'Delete file')
+            confirm('delete-foreign-link')
+            assert not os.path.lexists(home / '.foreign')
+            assert outside.read_text() == 'foreign settings\n', 'A foreign link was followed'
+            assert not (repo / 'foreign').exists()
+
+            for name in ('shared-a', 'shared-b'):
+                select(name)
+                session.send(b' ')
+            session.wait(b'2 marked')
+            session.send(b'D')
+            session.wait(b'One approval / one transaction')
+            confirm('delete-marked-shared')
+            assert not any(os.path.lexists(home / name) for name in ('.shared-a', '.shared-b'))
+            assert not (repo / 'shared').exists()
+            assert '[[files]]' not in (repo / 'dort.toml').read_text()
+
+            session.destination('Recovery')
+            session.wait(b'Recovery refreshed')
+            session.send(b'2')
+            session.wait(b'UNDO')
+            session.send(b'\r')
+            session.wait(b'Recovery options')
+            session.send(b'b')
+            session.wait(b'Undo:')
+            session.ready_review(b'y Undo operation')
+            record('undo-review', session.stable())
+            session.send(b'y')
+            session.wait(b'Results')
+            record('undo-result', session.stable())
+            session.send(b'q')
+            session.finish()
+        for name in ('.shared-a', '.shared-b'):
+            assert os.readlink(home / name) == str(repo / 'shared'), 'Rollback did not restore the link'
+        assert (repo / 'shared').read_text() == 'shared repository settings\n'
+        assert "id='shared-a'" in (repo / 'dort.toml').read_text()
+        print('PASS Unmanage and Delete file: drift choices, shared sources and rollback', flush=True)
+
+
 def run():
     screen = Screen((2, 20))
     screen.feed(b"Git executes\x1b[")
@@ -490,6 +665,7 @@ def run():
     binary = artifact(["build", "-p", "dort"], "binary")
     probe = artifact(["test", "-p", "dort", "--bin", "dort", "--no-run"], "test")
     guarded_effects(binary)
+    unmanage_journey(binary)
     with tempfile.TemporaryDirectory(prefix="dort-terminal-") as temporary:
         base = Path(temporary).resolve()
         home = base / "home"
@@ -1540,20 +1716,21 @@ def run():
             session.destination("Files")
             session.send(b"/notconfig\x1b")
             session.settle()
-            session.more_action('Delete managed link: enter exact mapping ID')
+            session.more_action('Delete file: enter exact mapping ID')
             session.edit_fields('Exact ID')
             session.send(b"config\r")
             session.ready_review()
             session.wait(b"config")
             assert candidate.is_symlink(), "Preview executed without activation"
+            assert (repo / "files/config").is_file(), "Preview removed the repository file"
             session.send(b"y")
             session.wait(b"Results")
             session.send(b"q")
             session.finish()
         assert not candidate.exists() and not candidate.is_symlink()
-        assert (repo / "files/config").read_text() == "ordinary adoption settings\n"
+        assert not (repo / "files/config").exists(), "Unused repository file was kept"
         assert target.is_symlink()
-        print("PASS selected-ID link deletion outside display filter with simple confirmation")
+        print("PASS selected-ID file deletion outside display filter with simple confirmation")
 
         # Each batch scenario has its own canonical disposable home and registry.
         def batch_fixture(name, managed):
@@ -1688,7 +1865,7 @@ def run():
                     assert (targets / name).read_text() == 'ordinary source settings\n'
                 else:
                     assert not (targets / name).exists()
-                assert (batch_repo / name).read_text() == 'ordinary source settings\n'
+                assert not (batch_repo / name).exists(), 'Unused repository file was kept'
             assert (targets / 'only-c').read_text() == 'ordinary settings\n'
             remaining = (batch_repo / 'dort.toml').read_text()
             assert 'only-a' not in remaining and 'only-b' not in remaining and 'only-c' in remaining
@@ -1733,7 +1910,7 @@ def run():
         for name in ('only-a', 'only-b'):
             assert not (targets / name).is_symlink()
             assert (targets / name).read_text() == 'ordinary source settings\n'
-            assert (batch_repo / name).is_file()
+            assert not (batch_repo / name).exists(), 'Unused repository file was kept'
         assert (targets / 'only-c').is_symlink()
         remaining = (batch_repo / 'dort.toml').read_text()
         assert 'only-a' not in remaining and 'only-b' not in remaining and 'only-c' in remaining
@@ -1753,5 +1930,7 @@ def run():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--guarded-effects"]:
         guarded_effects(artifact(["build", "-p", "dort"], "binary"))
+    elif sys.argv[1:] == ["--unmanage"]:
+        unmanage_journey(artifact(["build", "-p", "dort"], "binary"))
     else:
         run()

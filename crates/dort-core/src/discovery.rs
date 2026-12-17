@@ -11,8 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_DEPTH: usize = 8;
-const MAX_ENTRIES: usize = 100_000;
+pub(crate) const MAX_DEPTH: usize = 8;
+pub(crate) const MAX_ENTRIES: usize = 100_000;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Candidate {
@@ -77,6 +77,72 @@ fn preview(
     Ok(SelectedContent {
         text: text.to_owned(),
         followed: None,
+    })
+}
+
+/// Both copies behind an Unmanage copy choice, read only for display.
+/// Deliberately not Debug, Clone or Serialize, so plans, journals and logs never hold them.
+pub struct DriftCopies {
+    local: String,
+    source: String,
+}
+impl DriftCopies {
+    pub fn local(&self) -> &str {
+        &self.local
+    }
+    pub fn source(&self) -> &str {
+        &self.source
+    }
+}
+
+/// Read the regular Home file and repository source exactly as the review observed them.
+/// Links are never followed; changed, large, binary or protected content is withheld.
+pub fn drift_copies(
+    host: &HostContext,
+    repository: &Path,
+    file: &crate::planner::FileSnapshot,
+) -> std::result::Result<DriftCopies, String> {
+    let (Some(local), Some(source)) = (&file.destination, &file.source) else {
+        return Err("Not observed; review again".into());
+    };
+    let reason = match (&local.kind, &source.kind) {
+        (Kind::Regular, Kind::Regular) => None,
+        (Kind::Missing, _) => Some("The local file is missing; nothing to compare"),
+        (Kind::Symlink, _) => Some("The Home path is a link; Dort does not follow it"),
+        (Kind::Directory | Kind::Special, _) => {
+            Some("The Home path is not a regular file; nothing to compare")
+        }
+        (_, Kind::Missing) => Some("The repository source is missing; nothing to compare"),
+        _ => Some("The repository source is not a regular file; content withheld"),
+    };
+    if let Some(reason) = reason {
+        return Err(reason.into());
+    }
+    let protected = preview_protection(host, Some(repository))?;
+    let read = |entry: &Entry| {
+        if protected.path(&entry.path) || protected.entry(entry) {
+            return Err(SECRET_CONTENT);
+        }
+        if entry.sensitive {
+            return Err("Sensitive-looking path; content withheld");
+        }
+        let fp = entry.fingerprint.as_ref().ok_or("File unavailable")?;
+        if fp.links != 1 || fp.uid != rustix::process::geteuid().as_raw() {
+            return Err("Only owned, single-link ordinary files can be compared");
+        }
+        let reviewed = entry
+            .sha256
+            .as_deref()
+            .ok_or("No reviewed content fingerprint; content withheld")?;
+        let content = preview(&entry.path, entry)?;
+        if crate::journal::digest(content.text.as_bytes()) != reviewed {
+            return Err("File changed since the review; review again");
+        }
+        Ok(content.text)
+    };
+    Ok(DriftCopies {
+        local: read(local).map_err(|e| format!("Local copy: {e}"))?,
+        source: read(source).map_err(|e| format!("Source copy: {e}"))?,
     })
 }
 

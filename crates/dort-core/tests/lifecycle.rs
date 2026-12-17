@@ -1,11 +1,11 @@
 mod support;
 use dort_core::{
-    Error, Manifest, adoption,
+    Error, Manifest, adoption, batch,
     context::HostContext,
     journal::{self, Phase},
-    lifecycle::{self, Approval, Boundary, RemovalAcknowledgement},
+    lifecycle::{self, Approval, Boundary},
     local::{RepositoryRegistry, repository_state_path},
-    planner::{self, Request, UnmanageMode},
+    planner::{self, DriftPolicy, Request, UnmanageMode},
     platform::{Architecture, Platform},
     state::WriterLock,
 };
@@ -50,15 +50,62 @@ fn request(mode: Option<UnmanageMode>) -> Request {
         Some(mode) => Request::Unmanage {
             id: "b".into(),
             mode,
+            drift: DriftPolicy::Refuse,
         },
     }
 }
-fn approve(host: &HostContext, repo: &Path, mode: Option<UnmanageMode>) -> Approval {
+enum Approved {
+    Apply(Box<Approval>),
+    Unmanage(batch::Approval),
+}
+fn unmanage_plan(plan: planner::Plan, mode: UnmanageMode) -> batch::Plan {
+    batch::plan(batch::Snapshot {
+        action: match mode {
+            UnmanageMode::Keep => batch::Action::Keep,
+            UnmanageMode::Remove => batch::Action::Remove,
+        },
+        items: vec![plan.inputs],
+        blockers: vec![],
+    })
+}
+fn approve(host: &HostContext, repo: &Path, mode: Option<UnmanageMode>) -> Approved {
     let plan = planner::plan(planner::observe(host, repo, &[], request(mode)).unwrap());
-    if matches!(mode, Some(UnmanageMode::Remove)) {
-        Approval::from_removal_plan(plan, RemovalAcknowledgement::confirm("b")).unwrap()
+    match mode {
+        None => Approved::Apply(Box::new(Approval::from_plan(plan).unwrap())),
+        Some(UnmanageMode::Keep) => Approved::Unmanage(
+            batch::Approval::from_plan(unmanage_plan(plan, UnmanageMode::Keep)).unwrap(),
+        ),
+        Some(UnmanageMode::Remove) => Approved::Unmanage(
+            batch::Approval::from_removal_plan(
+                unmanage_plan(plan, UnmanageMode::Remove),
+                batch::RemovalAcknowledgements::confirm(vec!["b".into()]),
+            )
+            .unwrap(),
+        ),
+    }
+}
+fn execute(
+    host: &HostContext,
+    lock: &WriterLock,
+    approved: Approved,
+    observer: impl FnMut(&lifecycle::Event) -> dort_core::Result<()>,
+) -> dort_core::Result<Option<String>> {
+    match approved {
+        Approved::Apply(approval) => lifecycle::execute(host, lock, *approval, observer),
+        Approved::Unmanage(approval) => batch::execute(host, lock, approval, observer),
+    }
+}
+fn rollback(
+    host: &HostContext,
+    lock: &WriterLock,
+    ids: (&str, &str),
+    unmanage: bool,
+    observer: impl FnMut(&lifecycle::Event) -> dort_core::Result<()>,
+) -> dort_core::Result<()> {
+    if unmanage {
+        batch::rollback(host, lock, ids.0, ids.1, observer)
     } else {
-        Approval::from_plan(plan).unwrap()
+        lifecycle::rollback(host, lock, ids.0, ids.1, observer)
     }
 }
 impl Fixture {
@@ -99,7 +146,7 @@ impl Fixture {
         &self,
         observer: impl FnMut(&lifecycle::Event) -> dort_core::Result<()>,
     ) -> dort_core::Result<Option<String>> {
-        lifecycle::execute(
+        execute(
             &self.home.host,
             self.lock.as_ref().unwrap(),
             approve(&self.home.host, &self.repo, self.unmanage),
@@ -121,11 +168,11 @@ impl Fixture {
         &self,
         observer: impl FnMut(&lifecycle::Event) -> dort_core::Result<()>,
     ) -> dort_core::Result<()> {
-        lifecycle::rollback(
+        rollback(
             &self.home.host,
             self.lock.as_ref().unwrap(),
-            &self.id,
-            &self.tx(),
+            (&self.id, &self.tx()),
+            self.unmanage.is_some(),
             observer,
         )
     }
@@ -151,6 +198,10 @@ impl Fixture {
                 format!("ordinary editor setting {name}\n")
             );
         }
+        assert_eq!(
+            fs::metadata(self.repo.join("files/b")).unwrap().mode() & 0o777,
+            0o640
+        );
         assert!(
             journal::diagnose(&self.home.host)
                 .unwrap()
@@ -158,6 +209,10 @@ impl Fixture {
                 .all(|d| !d.blocks_writes())
         );
     }
+}
+fn target_is_link(f: &Fixture) -> bool {
+    fs::symlink_metadata(f.home.host.home.join(".config/editor/b"))
+        .is_ok_and(|meta| meta.file_type().is_symlink())
 }
 fn modes() -> [Option<UnmanageMode>; 3] {
     [None, Some(UnmanageMode::Keep), Some(UnmanageMode::Remove)]
@@ -285,7 +340,7 @@ fn apply_batches_shared_parents_backups_and_repeated_apply_is_a_true_noop() {
 }
 
 #[test]
-fn keep_and_remove_order_destination_before_manifest_and_never_change_source() {
+fn keep_and_remove_change_destination_and_source_before_manifest_and_rollback_restores_both() {
     for mode in [UnmanageMode::Keep, UnmanageMode::Remove] {
         let f = Fixture::new(Some(mode));
         let source = f.repo.join("files/b");
@@ -306,16 +361,15 @@ fn keep_and_remove_order_destination_before_manifest_and_never_change_source() {
                         }
                         UnmanageMode::Remove => assert!(fs::symlink_metadata(target).is_err()),
                     }
+                    if fs::symlink_metadata(&source).is_err() {
+                        assert!(!target_is_link(&f));
+                    }
                 }
             }
             Ok(())
         })
         .unwrap();
-        assert_eq!(fs::metadata(&source).unwrap().ino(), source_meta.ino());
-        assert_eq!(
-            fs::metadata(&source).unwrap().ctime_nsec(),
-            source_meta.ctime_nsec()
-        );
+        assert!(fs::symlink_metadata(&source).is_err());
         let text = fs::read_to_string(f.repo.join("dort.toml")).unwrap();
         assert!(text.starts_with("# retain root comment\nschema = 1 # retain inline comment"));
         assert!(text.contains("# last mapping and comments retained"));
@@ -330,6 +384,7 @@ fn keep_and_remove_order_destination_before_manifest_and_never_change_source() {
         );
         f.rollback(|_| Ok(())).unwrap();
         f.restored();
+        assert_eq!(fs::metadata(&source).unwrap().ino(), source_meta.ino());
         assert_eq!(
             fs::metadata(f.repo.join("dort.toml")).unwrap().ino(),
             manifest_ino
@@ -349,13 +404,14 @@ fn removal_requires_separate_matching_acknowledgement_and_tampered_previews_are_
     let plan =
         planner::plan(planner::observe(&f.home.host, &f.repo, &[], request(f.unmanage)).unwrap());
     assert!(Approval::from_plan(plan.clone()).is_err());
-    assert!(
-        Approval::from_removal_plan(plan.clone(), RemovalAcknowledgement::confirm("a")).is_err()
-    );
-    let mut changed = plan.clone();
-    changed.files[0].effects.clear();
-    assert!(Approval::from_removal_plan(changed, RemovalAcknowledgement::confirm("b")).is_err());
-    assert!(Approval::from_removal_plan(plan, RemovalAcknowledgement::confirm("b")).is_ok());
+    let ack = |id: &str| batch::RemovalAcknowledgements::confirm(vec![id.into()]);
+    let combined = unmanage_plan(plan, UnmanageMode::Remove);
+    assert!(batch::Approval::from_plan(combined.clone()).is_err());
+    assert!(batch::Approval::from_removal_plan(combined.clone(), ack("a")).is_err());
+    let mut changed = combined.clone();
+    changed.items[0].files[0].effects.clear();
+    assert!(batch::Approval::from_removal_plan(changed, ack("b")).is_err());
+    assert!(batch::Approval::from_removal_plan(combined, ack("b")).is_ok());
     assert!(journal::diagnose(&f.home.host).unwrap().is_empty());
 }
 
@@ -471,8 +527,7 @@ fn stale_approvals_and_callback_substitution_stop_before_any_live_mutation() {
             _ => unreachable!(),
         }
         assert!(
-            lifecycle::execute(&f.home.host, f.lock.as_ref().unwrap(), approved, |_| Ok(()))
-                .is_err(),
+            execute(&f.home.host, f.lock.as_ref().unwrap(), approved, |_| Ok(())).is_err(),
             "{which}"
         );
         assert!(journal::diagnose(&f.home.host).unwrap().is_empty());
@@ -863,7 +918,7 @@ fn wrong_lock_and_unregistered_repository_are_refused_before_journalling() {
     let other = support::TestHome::new();
     let wrong_lock = WriterLock::acquire(&other.host).unwrap();
     assert!(
-        lifecycle::execute(
+        execute(
             &f.home.host,
             &wrong_lock,
             approve(&f.home.host, &f.repo, None),
@@ -883,7 +938,7 @@ fn wrong_lock_and_unregistered_repository_are_refused_before_journalling() {
         .unwrap();
     }
     assert!(
-        lifecycle::execute(
+        execute(
             &f.home.host,
             f.lock.as_ref().unwrap(),
             approve(&f.home.host, &unregistered, None),
@@ -916,7 +971,7 @@ fn separate_filesystems_are_refused_without_live_mutations_when_available() {
     let lock = WriterLock::acquire(&home.host).unwrap();
     let id = RepositoryRegistry::register(&home.host, &lock, &repo).unwrap();
     assert!(
-        lifecycle::execute(&home.host, &lock, approve(&home.host, &repo, None), |_| Ok(
+        execute(&home.host, &lock, approve(&home.host, &repo, None), |_| Ok(
             ()
         ))
         .is_err()
@@ -967,16 +1022,19 @@ fn child_crash_probe() {
         Ok(())
     };
     if std::env::var_os("DORT_LIFECYCLE_UNDO").is_some() {
-        lifecycle::rollback(
+        rollback(
             &host,
             &lock,
-            &std::env::var("DORT_LIFECYCLE_ID").unwrap(),
-            &std::env::var("DORT_LIFECYCLE_TX").unwrap(),
+            (
+                &std::env::var("DORT_LIFECYCLE_ID").unwrap(),
+                &std::env::var("DORT_LIFECYCLE_TX").unwrap(),
+            ),
+            mode.is_some(),
             callback,
         )
         .unwrap();
     } else {
-        lifecycle::execute(&host, &lock, approve(&host, &repo, mode), callback).unwrap();
+        execute(&host, &lock, approve(&host, &repo, mode), callback).unwrap();
     }
     panic!("did not reach process interruption");
 }

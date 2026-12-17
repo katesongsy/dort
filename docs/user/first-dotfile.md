@@ -20,7 +20,7 @@ Read the file privately before adopting it. Don't adopt files that contain crede
 4. When **Adopt all** appears, press `y` once. This review covers one file. Dort copies and links the file in the same operation. No separate **Apply** is needed.
 5. Open **Managed** (`1`) and check that the file says **Linked**. Open `~/.tmux.conf` and compare its contents with your backup. tmux still reads `~/.tmux.conf`. Edit the repository copy when you want to change the settings.
 
-To back out, select the file in **Managed** and choose **F2 More**, then **Unmanage**. Check the file and its home path in the review, then approve **Confirm changes**. Dort removes the mapping and replaces the link with a regular local file. The repository copy stays.
+To back out, select the file in **Managed** and choose **Unmanage** (`u`). Check the file and its home path in the review, then approve **Confirm changes**. Dort restores a regular local file, removes the mapping, and deletes the repository source unless another mapping uses it.
 
 ## Commit your settings
 

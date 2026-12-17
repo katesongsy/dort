@@ -100,8 +100,8 @@ impl App {
                     Form::Init => "Session / Create or attach repository",
                     Form::Adopt => "Files / Adoption details",
                     Form::Check => "Checks / Standalone manifest",
-                    Form::KeepId => "Files / Keep local file",
-                    Form::RemoveId => "Files / Delete managed link",
+                    Form::KeepId => "Files / Unmanage",
+                    Form::RemoveId => "Files / Delete file",
                     Form::BackupCopy => "Recovery / Copy backup",
                 });
             }

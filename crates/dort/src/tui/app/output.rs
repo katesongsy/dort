@@ -68,6 +68,7 @@ impl App {
             Err(error) => self.accept_failure(error, activity, recovery, writing),
             Ok(
                 Output::DiscoverContent(_)
+                | Output::DriftDiff(_)
                 | Output::DiscoveryTree(_)
                 | Output::GitPreview(_)
                 | Output::TemplatePreview(..)
@@ -632,7 +633,7 @@ impl App {
         activity: Option<Activity>,
         operation: &'static str,
     ) -> Option<Task> {
-        let details = vec![
+        let mut details = vec![
             ResultDetail::Note(format!(
                 "Declarations are valid. Files: {}. Tools: {}.",
                 report.selected_files, report.selected_tools
@@ -645,8 +646,23 @@ impl App {
                     "current repository"
                 }
             )),
-            ResultDetail::Note("Choose Done to view the manifest report.".into()),
         ];
+        if let Some(files) = &report.repository_files
+            && (!files.unreferenced.is_empty() || !files.incomplete.is_empty())
+        {
+            details.push(ResultDetail::Note(format!(
+                "Unreferenced files: {}.{}",
+                files.unreferenced.len(),
+                if files.incomplete.is_empty() {
+                    ""
+                } else {
+                    " Scan incomplete."
+                }
+            )));
+        }
+        details.push(ResultDetail::Note(
+            "Choose Done to view the manifest report.".into(),
+        ));
         self.check = Some((report, standalone));
         self.showing_diagnostics = false;
         self.tab = Tab::Checks;
@@ -790,6 +806,7 @@ impl App {
                     pending,
                     text,
                     reader: ReviewScroll::default(),
+                    diff: None,
                 });
             }
             Err(error) => {

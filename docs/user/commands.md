@@ -10,7 +10,7 @@ Read-only commands never install packages. Writes and package-manager queries ne
 - `--repo PATH`: use a registered repository for this command.
 - `--dry-run`: preview only. No writes, locks, prompts or package-manager queries.
 - `--yes`: approve noninteractive writes and package-manager queries.
-- `--confirm-remove ID`: extra guard for link deletion.
+- `--confirm-remove ID`: extra guard for deleting a file mapping.
 
 JSON and nonterminal writes still need `--yes`.
 
@@ -41,12 +41,12 @@ After a failure, `R` retries a read or asks for a fresh preview. It never replay
 
 ### Files
 Press `f` to open **1 Managed**. Use `2` for **Discover**, `3` for **Ignored paths**, `4` for **Generated**, and `5` for **Templates**. `g` opens Git.
-- **Managed:** `u` Unmanage keeps the local file; `U` Unmanage marked does the same for marked files. `m` Manual adopt opens an adoption draft. `a` Apply reviews all active files; `A` Apply marked reviews marked files only.
+- **Managed:** `u` Unmanage restores a local copy and removes the mapping and unused repository source. `U` Unmanage marked does the same for marked files. `m` Manual adopt opens an adoption draft. `a` Apply reviews all active files; `A` Apply marked reviews marked files only.
 - **Discover:** `a` Adopt opens a draft for the selected file; `A` Adopt marked opens a batch draft. `i` Ignore reviews excluding the selected path from discovery. Press `R` to rescan after changes outside Dort.
 - **Ignored paths:** `Enter` opens the details for the selected path. `u` Unignore reviews removing it. The path stays where it is.
 - In **Managed**, use **Add file mapping** for a file already in the repository. Select a mapping and use **Edit file mapping** to change its declaration. Review and save before applying. Adoption also lets you choose active profiles.
 - In **Managed** and **Discover**, `Space` marks or unmarks. Hidden marks still count. In file lists, `Home` and `End` select the first and last rows.
-- **Delete link** and **Delete marked** are separate actions. Review the paths and confirm the exact mapping IDs before deleting links.
+- **Delete file** (`d`) removes the local destination, mapping, and unused repository source. **Delete marked** (`D`) does the same for marked files. Review the paths and any changed destination before approving.
 #### Generated files
 
 [Work with generated files](commands-generated.md#generated-files) and [repository templates](commands-generated.md#repository-template-files).
@@ -87,7 +87,7 @@ dort --repo PATH files plan unmanage editor
 
 Previews only. No writes, backups or history records.
 
-`adopt` copies an owned regular file into a new repository source and creates one mapping. `unmanage` previews removal of a mapping.
+`adopt` copies an owned regular file into a new repository source and creates one mapping. `unmanage` previews restoring a local copy and removing the mapping and unused source.
 
 ### Apply
 
@@ -105,19 +105,26 @@ dort --repo PATH files add --id editor --source files/editorrc ~/.editorrc
 
 Adopts one existing regular file, adds a base-profile mapping and creates the link.
 
-### Remove
+### Unmanage or delete
 
 ```sh
 dort --repo PATH files remove editor --mode keep
 dort --repo PATH files remove editor --mode remove
 ```
 
-- `keep`: keep the current file, remove the mapping.
-- `remove`: delete the managed link, keep the repository source.
+`keep` restores a regular local copy from the repository source, even if the link was deleted. `remove` deletes the local destination. Both remove the mapping and delete the source unless another mapping uses it.
 
-Add `--confirm-remove editor` for an extra guard.
+For an unexpected destination, review with `--dry-run` first. With `--mode keep`, add `--keep-local` to preserve a regular local file or `--use-source` to back it up and restore repository contents. With `--mode remove`, add `--accept-drift` to back up and delete the unexpected file or link. A directory or special file must be moved aside first.
 
-Remove supports ordinary-file links only.
+Compare readable text before choosing a copy:
+
+```sh
+dort --repo PATH files plan unmanage editor --mode keep --diff
+```
+
+The comparison prints file contents and cannot use `--json`. In the TUI review, choose **View diff** (`V`). Binary, large, or unavailable copies show a reason instead.
+
+These commands support ordinary-file link mappings only. Add `--confirm-remove editor` for an extra deletion guard.
 
 ## Secrets
 
@@ -201,7 +208,7 @@ dort --repo /path/to/dotfiles manifest check --profile dev
 
 `doctor` shows host and local state paths. Package checks and configuration repair stay manual.
 
-`manifest check` validates declarations and profiles. File sources and installed tools belong to the other checks. `--manifest` takes no `--repo`.
+`manifest check` validates declarations and profiles. It also warns about unreferenced files in dotfile source folders. Sources for every profile and operating system count as references. Warnings leave the manifest valid and do not delete files. Live home files and installed tools belong to the other checks. `--manifest` takes no `--repo`.
 
 ## Git
 

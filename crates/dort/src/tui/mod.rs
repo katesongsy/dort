@@ -15,6 +15,7 @@ mod batch_ui;
 #[path = "tests/calm_controls.rs"]
 mod calm_controls_tests;
 mod choice;
+mod compare;
 mod components;
 mod configuration;
 #[cfg(test)]
@@ -476,6 +477,7 @@ fn run_loop<'s>(
             && !app.loading_repository()
             && let Some(task) = app
                 .next_startup_page()
+                .or_else(|| compare::next(&mut app))
                 .or_else(|| discovery_tree::next(&app))
                 .or_else(|| discover_content::next(&mut app))
                 .or_else(|| templates::next(&mut app))
@@ -674,6 +676,7 @@ fn launch(
     if matches!(
         task,
         Task::DiscoverContent(_)
+            | Task::DriftDiff(_)
             | Task::DiscoveryTree(_)
             | Task::GitPreview(_)
             | Task::PreviewTemplate(..)

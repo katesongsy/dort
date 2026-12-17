@@ -6,6 +6,7 @@ use dort_core::{
     context::HostContext,
     journal,
     local::RepositoryRegistry,
+    planner::DriftPolicy,
     platform::{Architecture, Platform},
     state::WriterLock,
 };
@@ -26,8 +27,8 @@ fn request(action: Action) -> Request {
     match action {
         Action::Adopt => Request::Adopt(mappings().into_iter().take(2).collect()),
         Action::Apply => Request::Apply(ids),
-        Action::Keep => Request::Keep(ids),
-        Action::Remove => Request::Remove(ids),
+        Action::Keep => Request::Keep(ids, DriftPolicy::Refuse),
+        Action::Remove => Request::Remove(ids, DriftPolicy::Refuse),
     }
 }
 fn approve(host: &HostContext, repo: &std::path::Path, action: Action) -> Approval {

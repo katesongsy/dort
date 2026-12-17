@@ -20,7 +20,7 @@ An install can leave packages or other partial changes behind. Closing a record 
 ## Approvals
 
 - A **preview** lists proposed effects without writing. `--dry-run` also skips locks, prompts, and package-manager calls.
-- A **structural check** validates the declarations and profile selection. Use **Managed** for live links and a package-manager check for installed packages. If **Checks** offers a package-manager check, that step needs separate approval.
+- **Check manifest** validates declarations and profiles and warns about unreferenced files in dotfile source folders. It leaves files unchanged. Use **Managed** for live links and a package-manager check for installed packages. If **Checks** offers a package-manager check, that step needs separate approval.
 - A **package-manager check** runs the commands you approve. Those commands may read configuration or change caches. Dort keeps check results in memory until you quit or refresh them. Checks do not install packages or apply links.
 - **Apply** writes reviewed changes. File **Apply** creates or changes links for the selected scope. **Run environment** can also install tools. Adoption and secret or generated file deployment have their own approvals.
 
@@ -65,6 +65,10 @@ Keep these folders and any backups private. Secret backups are encrypted and use
 | Git not found | Git is required for repository and Git workflows | Install Git and put it on PATH |
 | HOME not safe | Target is HOME, Dort state or config, the repository, or an overlapping path | Choose another target |
 | Existing link or file | Adoption and apply refuse unexpected files | Inspect the path and decide whether to keep, remove, or move it |
+| Managed link changed | Another file or link replaced the expected link | Unmanage offers the local or source copy; Delete file requires approval to remove the entry |
+| Managed link deleted | The home destination is missing | Unmanage restores a local copy; Delete file keeps it absent. Both remove the mapping and unused repository source |
+| Repository source missing | The source copy is unavailable | Keep an existing local copy, or restore the source before using it |
+| Unreferenced files | Files in dotfile source folders have no manifest reference | Review each path and delete unwanted files outside Dort |
 | Unsafe parent or permissions | A parent is a symlink, is not writable, or belongs to another account | Fix ownership or permissions, or choose another path |
 | Package manager not found | Dort found no usable program | Open **Tool settings** and set the exact program path |
 | Homebrew folder refused | A required folder is missing or has unsafe permissions | Fix the folder or choose another Homebrew prefix |

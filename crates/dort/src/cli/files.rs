@@ -1,16 +1,18 @@
 use super::git::sync_change;
 use super::{
-    Cli, FilesCommand, PlanCommand, RemovalMode, TemplateCommand, approve, interactive,
+    Cli, DriftArgs, FilesCommand, PlanCommand, RemovalMode, TemplateCommand, approve, interactive,
     mutation_report, print_ascii_json, print_git_json, print_json,
 };
 use crate::services::history::{self, record};
-use crate::services::{adopt_request, generated_convert, generated_update, presentation};
+use crate::services::{
+    adopt_request, drift_diff, generated_convert, generated_update, presentation,
+};
 use dort_core::Error;
 use dort_core::context::HostContext;
 use dort_core::generated::{ConvertOutcome, UpdateAction, UpdateOutcome};
 use dort_core::history::{Action, Item};
 use dort_core::local::LocalConfig;
-use dort_core::planner::{self, Request, UnmanageMode};
+use dort_core::planner::{self, DriftPolicy, Request, UnmanageMode};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -174,19 +176,18 @@ pub(super) fn run(
         FilesCommand::Apply { profiles } => {
             return file_operation(cli, host, local, profiles, Request::Apply, true, false);
         }
-        FilesCommand::Remove { id, mode, profiles } => {
+        FilesCommand::Remove {
+            id,
+            mode,
+            drift,
+            profiles,
+        } => {
             return file_operation(
                 cli,
                 host,
                 local,
                 profiles,
-                Request::Unmanage {
-                    id: id.clone(),
-                    mode: match mode {
-                        RemovalMode::Keep => UnmanageMode::Keep,
-                        RemovalMode::Remove => UnmanageMode::Remove,
-                    },
-                },
+                unmanage_request(id, *mode, drift)?,
                 true,
                 false,
             );
@@ -264,14 +265,26 @@ pub(super) fn run(
             let request = match command {
                 PlanCommand::Apply => Request::Apply,
                 PlanCommand::Adopt { target, id, source } => adopt_request(target, id, source),
-                PlanCommand::Unmanage { id, mode } => Request::Unmanage {
-                    id: id.clone(),
-                    mode: match mode {
-                        RemovalMode::Keep => UnmanageMode::Keep,
-                        RemovalMode::Remove => UnmanageMode::Remove,
-                    },
-                },
+                PlanCommand::Unmanage { diff: true, .. } if cli.json => {
+                    return Err(Error::Invalid(
+                        "--diff prints file contents as text; it cannot be combined with --json"
+                            .into(),
+                    ));
+                }
+                PlanCommand::Unmanage {
+                    diff: true,
+                    mode: RemovalMode::Remove,
+                    ..
+                } => {
+                    return Err(Error::Invalid(
+                        "--diff compares the copies behind --mode keep".into(),
+                    ));
+                }
+                PlanCommand::Unmanage {
+                    id, mode, drift, ..
+                } => unmanage_request(id, *mode, drift)?,
             };
+            let diff = matches!(command, PlanCommand::Unmanage { diff: true, .. });
             let plan = planner::plan(crate::services::observe(
                 host,
                 local,
@@ -282,7 +295,13 @@ pub(super) fn run(
             if cli.json {
                 print_json(&plan)?;
             } else {
-                print!("{}", plan.human());
+                print!("{}{}", plan.human(), drift_hint(&plan, diff));
+            }
+            if diff {
+                match drift_diff::Files::from_plans([&plan]) {
+                    Some(files) => print!("\n{}", files.render(host)),
+                    None => println!("\nNo changed local file to compare."),
+                }
             }
             if plan.has_blockers() {
                 return Ok(ExitCode::from(4));
@@ -290,6 +309,74 @@ pub(super) fn run(
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn unmanage_request(id: &str, mode: RemovalMode, args: &DriftArgs) -> dort_core::Result<Request> {
+    let (mode, drift) = match (mode, args.keep_local, args.use_source, args.accept_drift) {
+        (RemovalMode::Keep, false, false, false) => (UnmanageMode::Keep, DriftPolicy::Refuse),
+        (RemovalMode::Keep, true, false, false) => (UnmanageMode::Keep, DriftPolicy::KeepLocal),
+        (RemovalMode::Keep, false, true, false) => (UnmanageMode::Keep, DriftPolicy::Replace),
+        (RemovalMode::Remove, false, false, accept) => (
+            UnmanageMode::Remove,
+            if accept {
+                DriftPolicy::Replace
+            } else {
+                DriftPolicy::Refuse
+            },
+        ),
+        (RemovalMode::Keep, ..) => {
+            return Err(Error::Invalid(
+                "--accept-drift applies to --mode remove; with --mode keep choose --keep-local or --use-source".into(),
+            ));
+        }
+        (RemovalMode::Remove, ..) => {
+            return Err(Error::Invalid(
+                "--keep-local and --use-source apply to --mode keep; with --mode remove use --accept-drift".into(),
+            ));
+        }
+    };
+    Ok(Request::Unmanage {
+        id: id.into(),
+        mode,
+        drift,
+    })
+}
+
+pub(super) fn drift_hint(plan: &planner::Plan, compared: bool) -> String {
+    let Some(choices) = plan
+        .files
+        .iter()
+        .map(|f| f.drift_choices())
+        .find(|c| !c.is_empty())
+    else {
+        return String::new();
+    };
+    let keep = matches!(
+        plan.inputs.request,
+        Request::Unmanage {
+            mode: UnmanageMode::Keep,
+            ..
+        }
+    );
+    let flags: Vec<_> = choices
+        .iter()
+        .map(|choice| match (choice, keep) {
+            (DriftPolicy::KeepLocal, _) => "--keep-local",
+            (_, true) => "--use-source",
+            _ => "--accept-drift",
+        })
+        .collect();
+    let mut hint = format!("To continue, review again with {}.\n", flags.join(" or "));
+    if let (false, Request::Unmanage { id, .. }) = (compared, &plan.inputs.request)
+        && choices.contains(&DriftPolicy::KeepLocal)
+        && choices.contains(&DriftPolicy::Replace)
+    {
+        hint.push_str(&format!(
+            "To compare the copies first, run: dort files plan unmanage {} --mode keep --diff\n",
+            presentation::inline(id)
+        ));
+    }
+    hint
 }
 
 fn templates(
@@ -686,6 +773,7 @@ pub(super) fn file_operation(
         Request::Unmanage {
             id,
             mode: UnmanageMode::Remove,
+            ..
         } => Some(id.clone()),
         _ => None,
     };
@@ -700,7 +788,7 @@ pub(super) fn file_operation(
         if cli.json {
             print_git_json(&plan)?;
         } else {
-            print!("{}", plan.human());
+            print!("{}{}", plan.human(), drift_hint(&plan, false));
         }
         return Ok(ExitCode::from(if plan.has_blockers() { 4 } else { 0 }));
     }

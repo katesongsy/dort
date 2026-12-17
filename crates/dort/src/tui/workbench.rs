@@ -29,6 +29,10 @@ pub fn shortcut(action: Action) -> &'static str {
         Action::BatchAdopt => "A",
         Action::ApplyMarked => "A",
         Action::TakeOverLinks => "L",
+        Action::KeepLocalCopy => "K",
+        Action::UseSourceCopy => "S",
+        Action::ViewDiff => "V",
+        Action::BackUpAndDelete => "B",
         Action::PinMarked => "P",
         Action::KeepMarked => "U",
         Action::RemoveMarked => "D",
@@ -72,7 +76,7 @@ fn short(action: Action) -> &'static str {
         Action::AdoptSelected => "Adopt",
         Action::Adopt => "Manual adopt",
         Action::Keep => "Unmanage",
-        Action::Remove => "Delete link",
+        Action::Remove => "Delete file",
         Action::Rollback => "Undo",
         Action::Resume => "Resume",
         Action::Abandon => "Abandon",
@@ -643,6 +647,24 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
         return;
     };
     use super::{actions::Pending, full_check::Destination};
+    if let Some(diff) = &preview.diff {
+        let text = diff.text.as_deref().unwrap_or("Reading both copies...\n");
+        ui::reader::Reader::new(&app.hits)
+            .with_wheel(Wheel::Preview)
+            .review(
+                frame,
+                area,
+                Some("Compare local and source copies"),
+                &ui::review_text(text),
+                ui::reader::ReviewStage::Changes,
+                &diff.reader,
+            );
+        for action in app.drift_actions() {
+            app.presented(action.label(), shortcut(action), Target::Action(action));
+        }
+        app.presented("Back to review", "Esc", Target::Back);
+        return;
+    }
     let environment = app.environment_review_open();
     let document = if environment
         || matches!(&preview.pending, Pending::FullCheck(check) if matches!(check.destination, Destination::Environment { .. }))
@@ -706,6 +728,16 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
             Action::TakeOverLinks.label(),
             "L",
             Target::Action(Action::TakeOverLinks),
+        );
+    }
+    for action in app.drift_actions() {
+        app.presented(action.label(), shortcut(action), Target::Action(action));
+    }
+    if app.diff_available() {
+        app.presented(
+            Action::ViewDiff.label(),
+            shortcut(Action::ViewDiff),
+            Target::Action(Action::ViewDiff),
         );
     }
     if !(app.tab == Tab::Overview && environment && super::navigation::local_available(app)) {

@@ -206,7 +206,7 @@ fn details(app: &App) -> Text<'static> {
                 lines.push(Line::raw("Use Git to review updates to this pin."));
             } else {
                 lines.push(Line::raw(
-                    "Keep writes a regular file. Both actions keep the source.",
+                    "Unmanage leaves a local copy; both remove unused sources.",
                 ));
             }
             lines.push(Line::default());

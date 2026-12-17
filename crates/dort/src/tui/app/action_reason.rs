@@ -240,6 +240,14 @@ impl App {
             Action::TakeOverLinks if !self.apply_takeover_available() => {
                 Some("Available only from a blocked Apply review.")
             }
+            Action::KeepLocalCopy | Action::UseSourceCopy | Action::BackUpAndDelete
+                if !self.drift_actions().contains(&action) =>
+            {
+                Some("Available only from an Unmanage or Delete review that offers this choice.")
+            }
+            Action::ViewDiff if !self.diff_available() => {
+                Some("Available only from an Unmanage review of a changed local file.")
+            }
             Action::Keep | Action::Remove
                 if self.tab != Tab::Files
                     || self.files_page != FilesPage::Managed

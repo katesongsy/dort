@@ -4,7 +4,7 @@ use crate::tui::inventory::Page as FilesPage;
 use crate::tui::shell::{Action, Form, Intent, Overlay};
 use crate::tui::workspace::Region;
 use dort_core::bootstrap::RecoveryAction;
-use dort_core::planner::{Request, UnmanageMode};
+use dort_core::planner::{DriftPolicy, FilePlan, Request, UnmanageMode};
 use std::path::PathBuf;
 
 type ApplyTakeoverContext = (
@@ -65,6 +65,7 @@ impl App {
                     } else {
                         UnmanageMode::Remove
                     },
+                    drift: DriftPolicy::Refuse,
                 }))
             }
             Intent::Known(index) => self
@@ -295,6 +296,79 @@ impl App {
         self.apply_takeover_context().is_some()
     }
 
+    pub(in crate::tui) fn drift_actions(&self) -> Vec<Action> {
+        use dort_core::batch::Action as Batch;
+        let (keep, files): (bool, Vec<&FilePlan>) = match self.preview.as_ref().map(|p| &p.pending)
+        {
+            Some(Pending::Files(plan)) => match plan.inputs.request {
+                Request::Unmanage { mode, .. } => {
+                    (mode == UnmanageMode::Keep, plan.files.iter().collect())
+                }
+                _ => return vec![],
+            },
+            Some(Pending::Batch(plan))
+                if plan.blockers.is_empty()
+                    && matches!(plan.inputs.action, Batch::Keep | Batch::Remove) =>
+            {
+                (
+                    plan.inputs.action == Batch::Keep,
+                    plan.items.iter().flat_map(|item| &item.files).collect(),
+                )
+            }
+            _ => return vec![],
+        };
+        let blocked: Vec<_> = files
+            .into_iter()
+            .filter(|f| !f.blockers.is_empty())
+            .collect();
+        if blocked.is_empty() {
+            return vec![];
+        }
+        [DriftPolicy::KeepLocal, DriftPolicy::Replace]
+            .into_iter()
+            .filter(|choice| blocked.iter().all(|f| f.drift_choices().contains(choice)))
+            .map(|choice| match (choice, keep) {
+                (DriftPolicy::KeepLocal, _) => Action::KeepLocalCopy,
+                (_, true) => Action::UseSourceCopy,
+                _ => Action::BackUpAndDelete,
+            })
+            .collect()
+    }
+
+    pub(in crate::tui) fn diff_available(&self) -> bool {
+        self.preview
+            .as_ref()
+            .is_some_and(|p| p.diff.is_none() && crate::tui::compare::available(&p.pending))
+    }
+
+    fn drift_review(&self, drift: DriftPolicy) -> Option<Task> {
+        use dort_core::batch::{Action as Batch, Request as BatchRequest};
+        Some(match &self.preview.as_ref()?.pending {
+            Pending::Files(plan) => match &plan.inputs.request {
+                Request::Unmanage { id, mode, .. } => Task::Files(Request::Unmanage {
+                    id: id.clone(),
+                    mode: *mode,
+                    drift,
+                }),
+                _ => return None,
+            },
+            Pending::Batch(plan) => {
+                let ids = plan
+                    .inputs
+                    .items
+                    .iter()
+                    .flat_map(|item| item.files.iter().map(|f| f.mapping.id.clone()))
+                    .collect();
+                Task::Batch(match plan.inputs.action {
+                    Batch::Keep => BatchRequest::Keep(ids, drift),
+                    Batch::Remove => BatchRequest::Remove(ids, drift),
+                    _ => return None,
+                })
+            }
+            _ => return None,
+        })
+    }
+
     pub(in crate::tui) fn activate(&mut self, action: Action) -> Option<Task> {
         if action == Action::Help {
             self.open_help();
@@ -485,8 +559,8 @@ impl App {
                 let ids = self.inventory.managed_marks.iter().cloned().collect();
                 return Some(Task::Batch(match action {
                     Action::ApplyMarked => dort_core::batch::Request::Apply(ids),
-                    Action::KeepMarked => dort_core::batch::Request::Keep(ids),
-                    _ => dort_core::batch::Request::Remove(ids),
+                    Action::KeepMarked => dort_core::batch::Request::Keep(ids, DriftPolicy::Refuse),
+                    _ => dort_core::batch::Request::Remove(ids, DriftPolicy::Refuse),
                 }));
             }
             Action::GitRoot => {
@@ -719,6 +793,21 @@ impl App {
                     crate::tui::actions::HandoffRequest::UnmanageRepository,
                 ));
             }
+            Action::ViewDiff => {
+                crate::tui::compare::open(self);
+                self.status = "Read only. Compare the copies, then choose or press Esc.".into();
+                return None;
+            }
+            Action::KeepLocalCopy | Action::UseSourceCopy | Action::BackUpAndDelete => {
+                let task = self.drift_review(if action == Action::KeepLocalCopy {
+                    DriftPolicy::KeepLocal
+                } else {
+                    DriftPolicy::Replace
+                })?;
+                self.preview = None;
+                self.hits.invalidate_review();
+                return Some(task);
+            }
             Action::TakeOverLinks => {
                 let (repository, profiles, blocked, remaining) = self.apply_takeover_context()?;
                 self.preview = None;
@@ -751,6 +840,7 @@ impl App {
                         } else {
                             UnmanageMode::Remove
                         },
+                        drift: DriftPolicy::Refuse,
                     }));
                 }
                 self.status = "Choose a managed mapping in Files first.".into();

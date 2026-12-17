@@ -34,12 +34,12 @@ pub(super) fn overlay_text(app: &App, overlay: &Overlay, _height: u16, _width: u
             app.data.as_ref().map(|d| &d.profiles)
         ),
         Overlay::Form(form @ (Form::KeepId | Form::RemoveId)) => format!(
-            "Mapping ID: {:?}\nAction: {}\n\nUses this exact ID, not the visible filter. Both actions keep the repository source. Keep writes a regular file; delete removes the link.",
+            "Mapping ID: {:?}\nAction: {}\n\nUses this exact ID, not the visible filter. Both actions remove the mapping and its repository file unless another mapping uses it. Unmanage leaves a regular local file; Delete file removes the local file or link.",
             app.shell.unmanage_id,
             if *form == Form::KeepId {
-                "Keep local file"
+                "Unmanage"
             } else {
-                "Delete managed link"
+                "Delete file"
             }
         ),
         Overlay::Form(Form::Check) => format!(

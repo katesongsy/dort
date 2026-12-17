@@ -896,6 +896,7 @@ fn manifest_check_final_screen_is_centered_and_done_reveals_the_report() {
                 tool_dependency_order: vec!["a".into()],
                 unsupported_capabilities: vec![],
                 filesystem_and_tools_inspected: true,
+                repository_files: None,
                 choices: ProfileChoices {
                     known: Default::default(),
                     defaults: vec![],

@@ -4,6 +4,8 @@ Dort stores shared configuration for files, tools, and profiles in `dort.toml`. 
 
 `schema = 1` is the manifest format version. Unknown fields, duplicate IDs, invalid paths and broken references are errors.
 
+**Check manifest** also lists unreferenced files in dotfile source folders. Sources for every profile and operating system, repository templates, and encrypted secrets count as references. These warnings leave the manifest valid. Review each path before deleting a file outside Dort. Folders that cannot be checked appear as scan warnings.
+
 ## Files
 
 ```toml

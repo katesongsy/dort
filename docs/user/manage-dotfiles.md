@@ -21,8 +21,17 @@ If Dort reports a conflict at the destination, read the reason in the file's det
 ## Edit or stop managing a file
 
 - To change a live file's contents, edit the repository source. Live links use those edits immediately. To keep a link at an approved commit instead, see [Update pinned files from Git](sync.md).
-- To change its profiles or required tools, select the row in **Managed** and choose **Edit file mapping**. Saving changes the mapping only. To change a live link's source or destination, unmanage it first, then add the new mapping. If you kept a local file at the intended destination, move it aside before applying the new link or adopt it instead.
-- To stop managing a link, select it in **Managed** and use **F2 More**. **Unmanage** removes the mapping and leaves a regular local copy in place of the link. **Delete link** removes the mapping and link without leaving a local copy. Both keep the repository source. Review the destination before approving.
+- To change its profiles or required tools, select the row in **Managed** and choose **Edit file mapping**. Saving changes the mapping only. To change a live link's source or destination, unmanage it first. Move the local copy if needed, then adopt it with the new paths.
+- To stop managing a link, select it in **Managed** and choose **Unmanage** (`u`). Dort restores a regular local copy, even if the link was already deleted.
+- To remove the local file too, choose **Delete file** (`d`). If the destination was already deleted, it stays absent. Both actions remove the mapping and delete the repository source unless another mapping uses it.
+
+If another file replaced the managed link, the review shows what Dort expected and what is there now. Choose **View diff** to compare readable text before deciding. For **Unmanage**, choose **Keep local copy** to preserve that file or **Use source copy** to back it up and restore repository contents. If another link replaced it, Dort can restore the source copy without changing the other link's target.
+
+The comparison shows one changed section in UTF-8 files up to 64 KiB each. Sensitive files and unsafe paths show a reason instead. For marked files, a copy choice applies to the whole selection.
+
+For **Delete file**, read the warning before approving removal of the unexpected file or link. Dort backs it up first. Cancel to leave everything unchanged. Move a directory or special file aside first. If the repository source is missing, restore it before choosing **Use source copy**.
+
+Dort checks other mappings, including inactive profiles, before removing repository sources. If a local path cannot be checked, correct that path and review again.
 
 ## Move links between repositories
 

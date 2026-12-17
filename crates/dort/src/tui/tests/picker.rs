@@ -47,6 +47,7 @@ fn profiles() -> App {
             tool_dependency_order: vec![],
             unsupported_capabilities: vec![],
             filesystem_and_tools_inspected: false,
+            repository_files: None,
             choices: ProfileChoices {
                 known: [
                     "base".into(),

@@ -7,11 +7,10 @@ use dort_core::{
     batch,
     bootstrap::{self, RecoveryAction},
     context::HostContext,
-    journal,
-    lifecycle::{self, RemovalAcknowledgement},
+    journal, lifecycle,
     local::{RepositoryRegistry, repository_state_path},
     model::{FileMode, ManagedFile},
-    planner::{self, Request, UnmanageMode},
+    planner::{self, DriftPolicy, Request, UnmanageMode},
     platform::{Architecture, Platform},
     recovery,
     state::WriterLock,
@@ -181,8 +180,8 @@ impl Fixture {
                     batch::Request::Adopt(["editor", "second"].into_iter().map(mapping).collect())
                 }
                 Action::BatchApply => batch::Request::Apply(ids),
-                Action::BatchKeep => batch::Request::Keep(ids),
-                Action::BatchRemove => batch::Request::Remove(ids),
+                Action::BatchKeep => batch::Request::Keep(ids, DriftPolicy::Refuse),
+                Action::BatchRemove => batch::Request::Remove(ids, DriftPolicy::Refuse),
                 _ => unreachable!(),
             };
             let plan = batch::plan(batch::observe(&self.host, &self.repo, &[], request)?);
@@ -222,6 +221,7 @@ impl Fixture {
                 } else {
                     UnmanageMode::Remove
                 },
+                drift: DriftPolicy::Refuse,
             },
             _ => unreachable!(),
         };
@@ -234,16 +234,34 @@ impl Fixture {
                 observer,
             )
             .map(|_| ())
+        } else if matches!(self.action, Action::Apply) {
+            lifecycle::execute(
+                &self.host,
+                &self.lock,
+                lifecycle::Approval::from_plan(plan)?,
+                observer,
+            )
+            .map(|_| ())
         } else {
-            let approval = if matches!(self.action, Action::Remove) {
-                lifecycle::Approval::from_removal_plan(
+            let remove = matches!(self.action, Action::Remove);
+            let plan = batch::plan(batch::Snapshot {
+                action: if remove {
+                    batch::Action::Remove
+                } else {
+                    batch::Action::Keep
+                },
+                items: vec![plan.inputs],
+                blockers: vec![],
+            });
+            let approval = if remove {
+                batch::Approval::from_removal_plan(
                     plan,
-                    RemovalAcknowledgement::confirm("editor"),
+                    batch::RemovalAcknowledgements::confirm(vec!["editor".into()]),
                 )?
             } else {
-                lifecycle::Approval::from_plan(plan)?
+                batch::Approval::from_plan(plan)?
             };
-            lifecycle::execute(&self.host, &self.lock, approval, observer).map(|_| ())
+            batch::execute(&self.host, &self.lock, approval, observer).map(|_| ())
         }
     }
     fn paths(&self) -> Vec<PathBuf> {

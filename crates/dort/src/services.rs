@@ -4,6 +4,7 @@ pub mod declaration;
 pub mod declared_tools;
 #[cfg(test)]
 pub(crate) mod declared_tools_tests;
+pub mod drift_diff;
 pub mod generated_convert;
 pub mod generated_delete;
 pub mod generated_update;
@@ -29,6 +30,7 @@ use dort_core::{
     model::{FileMode, ManagedFile},
     planner::{self, Plan, Request, Snapshot, UnmanageMode},
     profiles::selected,
+    repository_files::{self, RepositoryFileCheck},
     state::WriterLock,
 };
 
@@ -133,6 +135,8 @@ pub struct CheckReport {
     pub tool_dependency_order: Vec<String>,
     pub unsupported_capabilities: Vec<String>,
     pub filesystem_and_tools_inspected: bool,
+    /// Set by manifest checks. Profile choices skip the scan.
+    pub repository_files: Option<RepositoryFileCheck>,
     #[serde(skip)]
     pub choices: ProfileChoices,
 }
@@ -254,6 +258,7 @@ fn manifest_report(
         active_profiles: active,
         unsupported_capabilities: unsupported,
         filesystem_and_tools_inspected: false,
+        repository_files: validate_selection.then(|| repository_files::check(&root, &manifest)),
         choices,
     })
 }
@@ -372,6 +377,7 @@ impl BootstrapApproval {
 pub enum FileApproval {
     Adopt(adoption::Approval),
     Lifecycle(lifecycle::Approval),
+    Unmanage(dort_core::batch::Approval),
 }
 impl FileApproval {
     pub fn from_plain_text_plan(plan: Plan) -> Result<Self> {
@@ -379,24 +385,45 @@ impl FileApproval {
     }
 
     pub fn from_plan(plan: Plan, removal_ack: Option<&str>) -> Result<Self> {
-        match &plan.inputs.request {
-            Request::Adopt { .. } => Ok(Self::Adopt(adoption::Approval::from_plan(plan)?)),
+        use dort_core::batch;
+        let (id, action) = match &plan.inputs.request {
+            Request::Adopt { .. } => return Ok(Self::Adopt(adoption::Approval::from_plan(plan)?)),
+            Request::Apply => return Ok(Self::Lifecycle(lifecycle::Approval::from_plan(plan)?)),
             Request::Unmanage {
                 id,
-                mode: UnmanageMode::Remove,
-            } => {
-                if removal_ack != Some(id.as_str()) {
-                    return Err(dort_core::Error::Invalid(
-                        "link deletion requires its exact file ID".into(),
-                    ));
-                }
-                let ack = lifecycle::RemovalAcknowledgement::confirm(id.clone());
-                Ok(Self::Lifecycle(lifecycle::Approval::from_removal_plan(
-                    plan, ack,
-                )?))
-            }
-            _ => Ok(Self::Lifecycle(lifecycle::Approval::from_plan(plan)?)),
+                mode: UnmanageMode::Keep,
+                ..
+            } => (id.clone(), batch::Action::Keep),
+            Request::Unmanage { id, .. } => (id.clone(), batch::Action::Remove),
+        };
+        let combined = batch::plan(batch::Snapshot {
+            action,
+            items: vec![plan.inputs.clone()],
+            blockers: vec![],
+        });
+        let same = matches!(
+            (serde_json::to_value(&combined.items), serde_json::to_value([&plan])),
+            (Ok(a), Ok(b)) if a == b
+        );
+        if !same {
+            return Err(dort_core::Error::Invalid(
+                "approval requires an unmodified file plan".into(),
+            ));
         }
+        Ok(Self::Unmanage(match action {
+            batch::Action::Remove if removal_ack == Some(id.as_str()) => {
+                batch::Approval::from_removal_plan(
+                    combined,
+                    batch::RemovalAcknowledgements::confirm(vec![id]),
+                )?
+            }
+            batch::Action::Remove => {
+                return Err(dort_core::Error::Invalid(
+                    "file deletion requires its exact file ID".into(),
+                ));
+            }
+            _ => batch::Approval::from_plan(combined)?,
+        }))
     }
     pub fn execute(
         self,
@@ -420,6 +447,9 @@ impl FileApproval {
             }
             Self::Lifecycle(approval) => {
                 lifecycle::execute_with_metadata(host, &lock, approval, observer)
+            }
+            Self::Unmanage(approval) => {
+                dort_core::batch::execute_with_metadata(host, &lock, approval, observer)
             }
         }
     }

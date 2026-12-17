@@ -532,6 +532,7 @@ fn checked_dashboard_preserves_result_scope_union_and_limits_through_diagnostics
             tool_dependency_order: vec!["first-tool".into(), "second-tool".into()],
             unsupported_capabilities: vec!["tool inventory and installation".into()],
             filesystem_and_tools_inspected: false,
+            repository_files: None,
             choices: ProfileChoices {
                 known: Default::default(),
                 defaults: vec!["default".into()],

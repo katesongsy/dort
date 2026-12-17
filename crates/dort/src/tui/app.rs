@@ -34,6 +34,7 @@ pub struct Preview {
     pub pending: Pending,
     pub text: String,
     pub reader: ReviewScroll,
+    pub diff: Option<super::compare::Comparison>,
 }
 struct RowClick {
     at: std::time::Instant,
@@ -421,6 +422,10 @@ impl App {
     pub fn complete(&mut self, result: Result<Output, String>) -> Option<Task> {
         if let Ok(Output::DiscoverContent(report)) = result {
             self.content.accept(report);
+            return None;
+        }
+        if let Ok(Output::DriftDiff(report)) = result {
+            super::compare::accept(self, report);
             return None;
         }
         if let Ok(Output::TemplatePreview(path, source)) = result {
@@ -1057,7 +1062,10 @@ impl App {
         }
     }
     pub(super) fn preview_approval(&self) -> Approval {
-        let blocked = self.preview.as_ref().is_none_or(|p| p.pending.blocked());
+        let blocked = self
+            .preview
+            .as_ref()
+            .is_none_or(|p| p.pending.blocked() || p.diff.is_some());
         if self.preview.as_ref().is_some_and(|p| {
             matches!(
                 p.pending,

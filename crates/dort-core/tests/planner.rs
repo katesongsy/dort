@@ -1,7 +1,7 @@
 mod support;
 use dort_core::{
     model::{FileMode, ManagedFile},
-    planner::{self, Effect, Outcome, Request, UnmanageMode},
+    planner::{self, DriftPolicy, Effect, Outcome, Request, UnmanageMode},
 };
 use std::{
     fs,
@@ -228,8 +228,8 @@ fn unmanage_keep_materializes_and_remove_requires_distinct_acknowledgement() {
     let target = home.host.home.join(".zshrc");
     fs::write(&source, "retained").unwrap();
     symlink(&source, &target).unwrap();
-    for mode in [UnmanageMode::Keep, UnmanageMode::Remove] {
-        let plan = planner::plan(
+    let unmanage = |mode, drift| {
+        planner::plan(
             planner::observe(
                 &home.host,
                 &repo,
@@ -237,10 +237,14 @@ fn unmanage_keep_materializes_and_remove_requires_distinct_acknowledgement() {
                 Request::Unmanage {
                     id: "zshrc".into(),
                     mode,
+                    drift,
                 },
             )
             .unwrap(),
-        );
+        )
+    };
+    for mode in [UnmanageMode::Keep, UnmanageMode::Remove] {
+        let plan = unmanage(mode, DriftPolicy::Refuse);
         assert!(!plan.has_blockers());
         let file = &plan.files[0];
         assert!(matches!(
@@ -248,39 +252,52 @@ fn unmanage_keep_materializes_and_remove_requires_distinct_acknowledgement() {
             [
                 Effect::Backup { .. },
                 Effect::Backup { .. },
+                Effect::Backup { path },
                 _,
+                Effect::RemoveSource { path: removed },
                 Effect::RemoveMapping { .. }
-            ]
+            ] if path == &source && removed == &source
         ));
         assert_eq!(
             file.requires_removal_acknowledgement,
             mode == UnmanageMode::Remove
         );
         match mode {
-            UnmanageMode::Keep => assert!(matches!(file.effects[2], Effect::Materialize { .. })),
+            UnmanageMode::Keep => assert!(matches!(file.effects[3], Effect::Materialize { .. })),
             UnmanageMode::Remove => {
-                assert!(matches!(file.effects[2], Effect::RemoveDestination { .. }))
+                assert!(matches!(file.effects[3], Effect::RemoveDestination { .. }))
             }
         }
+        assert!(file.drift.is_none());
         assert!(target.is_symlink());
         assert_eq!(fs::read_to_string(&source).unwrap(), "retained");
     }
     fs::remove_file(&target).unwrap();
     fs::write(&target, "user drift").unwrap();
-    let plan = planner::plan(
-        planner::observe(
-            &home.host,
-            &repo,
-            &[],
-            Request::Unmanage {
-                id: "zshrc".into(),
-                mode: UnmanageMode::Remove,
-            },
-        )
-        .unwrap(),
-    );
+    let plan = unmanage(UnmanageMode::Remove, DriftPolicy::Refuse);
     assert!(plan.has_blockers());
     assert!(plan.files[0].effects.is_empty());
+    assert_eq!(plan.files[0].drift_choices(), [DriftPolicy::Replace]);
+    assert!(plan.files[0].blockers.iter().any(|b| b.contains(&format!(
+        "is not the link Dort installed. Expected a link to {}; found a regular file.",
+        source.display()
+    ))));
+    let plan = unmanage(UnmanageMode::Keep, DriftPolicy::Refuse);
+    assert_eq!(
+        plan.files[0].drift_choices(),
+        [DriftPolicy::KeepLocal, DriftPolicy::Replace]
+    );
+    assert!(unmanage(UnmanageMode::Remove, DriftPolicy::KeepLocal).has_blockers());
+    let plan = unmanage(UnmanageMode::Keep, DriftPolicy::KeepLocal);
+    assert!(!plan.has_blockers());
+    assert!(
+        !plan.files[0]
+            .effects
+            .iter()
+            .any(|e| matches!(e, Effect::Backup { path } if path == &target)
+                || matches!(e, Effect::Materialize { .. }))
+    );
+    assert!(plan.human().contains("Keep the local file unchanged."));
     assert_eq!(fs::read_to_string(target).unwrap(), "user drift");
 }
 

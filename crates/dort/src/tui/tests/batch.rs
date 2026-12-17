@@ -446,6 +446,17 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
         key(&mut app, KeyCode::Esc);
         let task = key(&mut app, KeyCode::Char(operation)).unwrap();
         f.run(&mut app, task);
+        let report = app.preview.as_ref().unwrap().pending.report().unwrap();
+        assert!(report.contains("Remove repository file:"), "{report}");
+        assert!(
+            report.contains(if operation == 'U' {
+                "Restore local copy:"
+            } else {
+                "Delete local destination:"
+            }),
+            "{report}"
+        );
+        assert!(!report.contains("RemoveSource {"), "{report}");
         if operation == 'D' {
             let screen = render(&app, 140, 40);
             assert!(screen.contains("only-a") && screen.contains("only-b"));
@@ -468,7 +479,7 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
             } else {
                 assert!(!path.exists());
             }
-            assert!(f.repo.join(id).is_file());
+            assert!(!f.repo.join(id).exists());
         }
         let history = journal::diagnose(&f.host).unwrap();
         assert_eq!(history.len(), 2);
@@ -528,7 +539,7 @@ fn sequential_keep_removes_completed_marks_and_preserves_other_hidden_marks() {
         key(&mut app, KeyCode::Char(' '));
         let task = key(&mut app, KeyCode::Char('U')).unwrap();
         assert!(
-            matches!(&task, Task::Batch(dort_core::batch::Request::Keep(ids)) if ids.contains(&"only-b".to_owned()) && !ids.contains(&"only-a".to_owned()) && ids.len() == if first == 'u' { 2 } else { 1 })
+            matches!(&task, Task::Batch(dort_core::batch::Request::Keep(ids, _)) if ids.contains(&"only-b".to_owned()) && !ids.contains(&"only-a".to_owned()) && ids.len() == if first == 'u' { 2 } else { 1 })
         );
         f.run(&mut app, task);
         assert!(app.error.is_none());
@@ -542,7 +553,7 @@ fn sequential_keep_removes_completed_marks_and_preserves_other_hidden_marks() {
                 fs::read_to_string(target).unwrap(),
                 "ordinary source settings\n"
             );
-            assert!(f.repo.join(id).is_file());
+            assert!(!f.repo.join(id).exists());
         }
     }
 }

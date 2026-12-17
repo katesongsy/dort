@@ -32,7 +32,7 @@ struct Cli {
     /// Approve writes or package-manager queries without prompting.
     #[arg(long, global = true)]
     yes: bool,
-    /// Optional extra ID guard for link deletion; must match the selected mapping.
+    /// Optional extra ID guard for file deletion; must match the selected mapping.
     #[arg(long, global = true)]
     confirm_remove: Option<String>,
     #[command(subcommand)]
@@ -278,12 +278,15 @@ enum FilesCommand {
         #[arg(long = "profile")]
         profiles: Vec<String>,
     },
-    /// Remove a mapping, keeping its source. Keep writes a file; remove deletes the link.
+    /// Remove a mapping and its source when no other mapping uses it.
+    /// Keep leaves a regular local file; remove deletes the local file or link.
     #[command(alias = "unmanage")]
     Remove {
         id: String,
         #[arg(long, value_enum)]
         mode: RemovalMode,
+        #[command(flatten)]
+        drift: DriftArgs,
         #[arg(long = "profile")]
         profiles: Vec<String>,
     },
@@ -390,13 +393,33 @@ enum PlanCommand {
         #[arg(long)]
         source: PathBuf,
     },
-    /// Preview removing a mapping. Keeps the source.
+    /// Preview removing a mapping and its source when no other mapping uses it.
     Unmanage {
         id: String,
-        /// Keep writes a regular file; remove deletes the link.
+        /// Keep leaves a regular local file; remove deletes the local file or link.
         #[arg(long, value_enum)]
         mode: RemovalMode,
+        #[command(flatten)]
+        drift: DriftArgs,
+        /// With --mode keep: also show how a changed local file differs from the repository copy.
+        /// Prints file contents; text output only.
+        #[arg(long)]
+        diff: bool,
     },
+}
+
+/// How to resolve a Home path that is not the link Dort installed.
+#[derive(clap::Args)]
+struct DriftArgs {
+    /// With --mode keep: leave the changed local file exactly as it is.
+    #[arg(long, conflicts_with_all = ["use_source", "accept_drift"])]
+    keep_local: bool,
+    /// With --mode keep: back up what is there, then restore the repository copy.
+    #[arg(long, conflicts_with = "accept_drift")]
+    use_source: bool,
+    /// With --mode remove: back up what is there, then delete it. Links are not followed.
+    #[arg(long)]
+    accept_drift: bool,
 }
 
 #[derive(clap::Args)]

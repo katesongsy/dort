@@ -62,6 +62,10 @@ impl Approval {
 // Directory timestamps/link counts change when state or siblings are created. Bind their
 // identities, ownership and permissions, not unrelated directory churn.
 pub(crate) fn canonical(plan: &impl Serialize) -> Result<String> {
+    journal::encode(&canonical_value(plan)?)
+}
+
+pub(crate) fn canonical_value(plan: &impl Serialize) -> Result<serde_json::Value> {
     let mut value =
         serde_json::to_value(plan).map_err(|_| Error::Invalid("cannot encode approval".into()))?;
     fn normalize(value: &mut serde_json::Value) {
@@ -91,7 +95,7 @@ pub(crate) fn canonical(plan: &impl Serialize) -> Result<String> {
         }
     }
     normalize(&mut value);
-    journal::encode(&value)
+    Ok(value)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

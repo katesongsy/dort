@@ -97,15 +97,13 @@ fn approved_apply_remove_and_recovery_use_the_same_guarded_services() {
     app.complete(Ok(fixture.prepare(Request::Unmanage {
         id: "editor".into(),
         mode: UnmanageMode::Remove,
+        drift: DriftPolicy::Refuse,
     })));
     assert!(crate::tui::tests::render(&app, 80, 24).contains("editor"));
     let task = approve(&mut app);
     fixture.execute(task);
     assert!(!fixture.host.home.join(".editor").exists());
-    assert_eq!(
-        fs::read_to_string(fixture.root.join("source")).unwrap(),
-        "ordinary settings\n"
-    );
+    assert!(!fixture.root.join("source").exists());
     let data = actions::load(&fixture.host, Some(&fixture.root)).unwrap();
     // Only the most recent transaction's original-manifest guards remain current.
     let row = data
@@ -127,6 +125,10 @@ fn approved_apply_remove_and_recovery_use_the_same_guarded_services() {
     let task = approve(&mut app);
     fixture.execute(task);
     assert!(fixture.host.home.join(".editor").is_symlink());
+    assert_eq!(
+        fs::read_to_string(fixture.root.join("source")).unwrap(),
+        "ordinary settings\n"
+    );
 }
 #[test]
 fn stale_approval_and_lock_contention_are_not_bypassed() {
@@ -180,10 +182,11 @@ fn mouse_confirmation_binds_displayed_exact_id_without_typing() {
     app.complete(Ok(fixture.prepare(Request::Unmanage {
         id: "editor".into(),
         mode: UnmanageMode::Remove,
+        drift: DriftPolicy::Refuse,
     })));
     let screen = crate::tui::tests::render(&app, 48, 14);
     assert!(
-        screen.contains("Remove managed link") && !screen.contains("y Confirm"),
+        screen.contains("Delete file") && !screen.contains("y Confirm"),
         "{screen}"
     );
     let press = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE), 48, 14);
@@ -206,7 +209,7 @@ fn mouse_confirmation_binds_displayed_exact_id_without_typing() {
         .unwrap();
     fixture.execute(task);
     assert!(!fixture.host.home.join(".editor").exists());
-    assert!(fixture.root.join("source").is_file());
+    assert!(!fixture.root.join("source").exists());
 }
 #[test]
 fn review_exposes_one_clickable_approval_action_and_consumes_the_review_once() {
@@ -320,6 +323,7 @@ fn ascii_monochrome_real_removal_keeps_consent_and_shrink_guards() {
         app.complete(Ok(fixture.prepare(Request::Unmanage {
             id: "editor".into(),
             mode: UnmanageMode::Remove,
+            drift: DriftPolicy::Refuse,
         })));
         let screen = crate::tui::tests::render(&app, w, h);
         assert!(screen.is_ascii(), "{screen}");
@@ -347,7 +351,7 @@ fn blocked_preview_cannot_confirm_and_errors_remain_inspectable() {
 }
 
 #[test]
-fn correct_apply_is_noop_and_keep_retains_source() {
+fn correct_apply_is_noop_and_unmanage_removes_the_unused_source() {
     let fixture = Fixture::new(true);
     let mut app = App::new(false);
     app.complete(Ok(fixture.prepare(Request::Apply)));
@@ -362,6 +366,7 @@ fn correct_apply_is_noop_and_keep_retains_source() {
     app.complete(Ok(fixture.prepare(Request::Unmanage {
         id: "editor".into(),
         mode: UnmanageMode::Keep,
+        drift: DriftPolicy::Refuse,
     })));
     fixture.execute(approve(&mut app));
     assert!(!fixture.host.home.join(".editor").is_symlink());
@@ -369,5 +374,258 @@ fn correct_apply_is_noop_and_keep_retains_source() {
         fs::read_to_string(fixture.host.home.join(".editor")).unwrap(),
         "ordinary settings\n"
     );
-    assert!(fixture.root.join("source").is_file());
+    assert!(!fixture.root.join("source").exists());
+}
+
+#[test]
+fn unmanage_restores_a_deleted_link_as_a_local_file_and_removes_the_unused_source() {
+    let fixture = Fixture::new(true);
+    let mut app = App::new(false);
+    app.complete(Ok(fixture.prepare(Request::Apply)));
+    fixture.execute(approve(&mut app));
+    let home = fixture.host.home.join(".editor");
+    fs::remove_file(&home).unwrap();
+    app.complete(Ok(Output::Data(
+        actions::load(&fixture.host, Some(&fixture.root)).unwrap(),
+    )));
+    key(&mut app, KeyCode::Char('f'));
+    let task = app
+        .activate(crate::tui::shell::Action::Keep)
+        .expect("Unmanage reviews the selected mapping");
+    fixture_review(&fixture, &mut app, task);
+    let review = crate::tui::tests::render(&app, 120, 40);
+    assert!(!review.contains("Blocker"), "{review}");
+    fixture.execute(approve(&mut app));
+    assert!(!home.is_symlink());
+    assert_eq!(fs::read_to_string(&home).unwrap(), "ordinary settings\n");
+    assert!(!fixture.root.join("source").exists());
+    let manifest = fs::read_to_string(fixture.root.join("dort.toml")).unwrap();
+    assert!(!manifest.contains("editor"), "{manifest}");
+}
+
+fn fixture_review(fixture: &Fixture, app: &mut App, task: Task) {
+    app.complete(Ok(actions::perform(
+        task,
+        &fixture.host,
+        Some(fixture.root.clone()),
+        |_| Ok(()),
+    )
+    .unwrap()));
+}
+
+#[test]
+fn changed_destination_reviews_offer_named_choices_that_open_fresh_reviews() {
+    let shift = |app: &mut App, c| {
+        app.key(
+            KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT),
+            120,
+            40,
+        )
+    };
+    for mode in [UnmanageMode::Keep, UnmanageMode::Remove] {
+        let fixture = Fixture::new(true);
+        let mut app = App::new(false);
+        app.complete(Ok(fixture.prepare(Request::Apply)));
+        fixture.execute(approve(&mut app));
+        let home = fixture.host.home.join(".editor");
+        fs::remove_file(&home).unwrap();
+        fs::write(&home, "ordinary local edit\n").unwrap();
+        let inode = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&home).unwrap());
+        app.complete(Ok(fixture.prepare(Request::Unmanage {
+            id: "editor".into(),
+            mode,
+            drift: DriftPolicy::Refuse,
+        })));
+        let screen = crate::tui::tests::render(&app, 120, 40);
+        assert!(
+            screen.contains("Expected a link to") && screen.contains("found a regular"),
+            "{screen}"
+        );
+        let keep = mode == UnmanageMode::Keep;
+        assert_eq!(screen.contains("K Keep local copy"), keep, "{screen}");
+        assert_eq!(screen.contains("S Use source copy"), keep, "{screen}");
+        assert_eq!(screen.contains("B Back up and delete"), !keep, "{screen}");
+        assert!(crate::tui::tests::approve_ready(&mut app, 120, 40).is_none());
+        assert!(shift(&mut app, if keep { 'B' } else { 'K' }).is_none());
+        assert!(app.preview.is_some());
+        let task = shift(&mut app, if keep { 'K' } else { 'B' }).unwrap();
+        let expected = if keep {
+            DriftPolicy::KeepLocal
+        } else {
+            DriftPolicy::Replace
+        };
+        assert!(
+            matches!(&task, Task::Files(Request::Unmanage { id, mode: m, drift }) if id == "editor" && *m == mode && *drift == expected)
+        );
+        assert!(app.preview.is_none());
+        fixture_review(&fixture, &mut app, task);
+        let review = crate::tui::tests::render(&app, 120, 40);
+        assert!(!review.contains("Blocker"), "{review}");
+        assert_eq!(fs::read_to_string(&home).unwrap(), "ordinary local edit\n");
+        fixture.execute(approve(&mut app));
+        if keep {
+            assert_eq!(
+                std::os::unix::fs::MetadataExt::ino(&fs::metadata(&home).unwrap()),
+                inode
+            );
+            assert_eq!(fs::read_to_string(&home).unwrap(), "ordinary local edit\n");
+        } else {
+            assert!(fs::symlink_metadata(&home).is_err());
+        }
+        assert!(!fixture.root.join("source").exists());
+    }
+}
+
+#[test]
+fn view_diff_compares_the_reviewed_copies_before_a_fresh_copy_choice() {
+    let press = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE), 120, 40);
+    let shift = |app: &mut App, c| {
+        app.key(
+            KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT),
+            120,
+            40,
+        )
+    };
+    let fixture = Fixture::new(true);
+    let mut app = App::new(false);
+    app.complete(Ok(fixture.prepare(Request::Apply)));
+    fixture.execute(approve(&mut app));
+    let home = fixture.host.home.join(".editor");
+    fs::remove_file(&home).unwrap();
+    fs::write(&home, "ordinary local \x1b[31medit\n").unwrap();
+    let inode = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&home).unwrap());
+    let read = |app: &mut App| {
+        let task = crate::tui::compare::next(app).expect("one read per comparison");
+        assert!(matches!(task, Task::DriftDiff(_)));
+        assert!(crate::tui::compare::next(app).is_none());
+        actions::perform(task, &fixture.host, Some(fixture.root.clone()), |_| Ok(())).unwrap()
+    };
+    let review = |app: &mut App, drift| {
+        app.complete(Ok(fixture.prepare(Request::Unmanage {
+            id: "editor".into(),
+            mode: UnmanageMode::Keep,
+            drift,
+        })));
+    };
+    review(&mut app, DriftPolicy::Refuse);
+    assert!(crate::tui::tests::render(&app, 120, 40).contains("V View diff"));
+    assert!(
+        crate::tui::compare::next(&mut app).is_none(),
+        "nothing read until asked"
+    );
+
+    assert!(shift(&mut app, 'V').is_none());
+    let stale = read(&mut app);
+    assert!(press(&mut app, KeyCode::Esc).is_none());
+    assert!(app.preview.as_ref().unwrap().diff.is_none());
+    assert!(app.complete(Ok(stale)).is_none());
+    assert!(app.preview.as_ref().unwrap().diff.is_none());
+
+    assert!(shift(&mut app, 'V').is_none());
+    assert!(crate::tui::tests::render(&app, 120, 40).contains("Reading both copies"));
+    let output = read(&mut app);
+    app.complete(Ok(output));
+    let screen = crate::tui::tests::render(&app, 120, 40);
+    for expected in [
+        "Compare local and source copies",
+        "Source ordinary settings",
+        r"Local ordinary local \u{1b}[31medit",
+        "K Keep local copy",
+        "S Use source copy",
+        "Esc Back to review",
+    ] {
+        assert!(screen.contains(expected), "{expected}\n{screen}");
+    }
+    assert!(!screen.contains('\x1b'), "{screen}");
+    assert!(!screen.contains("V View diff"), "{screen}");
+    assert!(press(&mut app, KeyCode::End).is_none());
+    assert!(
+        press(&mut app, KeyCode::Char('y')).is_none(),
+        "no approval while comparing"
+    );
+    assert!(app.preview.is_some());
+
+    let task = shift(&mut app, 'K').unwrap();
+    assert!(matches!(
+        &task,
+        Task::Files(Request::Unmanage {
+            drift: DriftPolicy::KeepLocal,
+            ..
+        })
+    ));
+    assert!(app.preview.is_none());
+    fixture_review(&fixture, &mut app, task);
+    assert!(crate::tui::tests::render(&app, 120, 40).contains("V View diff"));
+    assert!(shift(&mut app, 'V').is_none());
+    let output = read(&mut app);
+    app.complete(Ok(output));
+    crate::tui::tests::render(&app, 120, 40);
+    assert!(press(&mut app, KeyCode::End).is_none());
+    crate::tui::tests::render(&app, 120, 40);
+    assert!(
+        press(&mut app, KeyCode::Char('y')).is_none(),
+        "no approval while comparing"
+    );
+    assert!(press(&mut app, KeyCode::Esc).is_none());
+    assert!(press(&mut app, KeyCode::Char('y')).is_none());
+    assert!(app.preview.as_ref().unwrap().diff.is_none());
+
+    fs::write(&home, "ORDINARY LOCAL \x1b[31mEDIT\n").unwrap();
+    assert!(shift(&mut app, 'V').is_none());
+    let output = read(&mut app);
+    app.complete(Ok(output));
+    let screen = crate::tui::tests::render(&app, 120, 40);
+    assert!(
+        screen.contains("No diff shown. Local copy: File changed"),
+        "{screen}"
+    );
+    assert!(!screen.contains("ORDINARY"), "{screen}");
+    assert!(press(&mut app, KeyCode::Esc).is_none());
+    let approved = approve(&mut app);
+    let refused = actions::perform(approved, &fixture.host, Some(fixture.root.clone()), |_| {
+        Ok(())
+    });
+    assert!(refused.is_err(), "approval binds the reviewed bytes");
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::ino(&fs::metadata(&home).unwrap()),
+        inode
+    );
+    assert!(fixture.root.join("source").exists());
+}
+
+#[test]
+fn unmanage_review_names_removed_platform_sources_and_why_others_stay() {
+    let fixture = Fixture::new(true);
+    fs::write(
+        fixture.root.join("dort.toml"),
+        "schema=1\n[[files]]\nid='editor'\nsource='shared'\ntarget='~/.editor'\nmode='link'\n[files.overrides]\nlinux='source'\nmacos='source-macos'\n[[files]]\nid='other'\nsource='shared'\ntarget='~/.other'\nmode='link'\n",
+    )
+    .unwrap();
+    for name in ["source-macos", "shared"] {
+        fs::write(fixture.root.join(name), "ordinary settings\n").unwrap();
+    }
+    let mut app = App::new(false);
+    app.complete(Ok(fixture.prepare(Request::Apply)));
+    fixture.execute(approve(&mut app));
+    app.complete(Ok(fixture.prepare(Request::Unmanage {
+        id: "editor".into(),
+        mode: UnmanageMode::Keep,
+        drift: DriftPolicy::Refuse,
+    })));
+    let text = &app.preview.as_ref().unwrap().text;
+    let root = &fixture.root;
+    for expected in [
+        format!("Remove repository file: {:?}", root.join("source")),
+        format!("Remove repository file: {:?}", root.join("source-macos")),
+        format!(
+            "Keep the repository file {:?}: still used by other",
+            root.join("shared")
+        ),
+    ] {
+        assert!(text.contains(&expected), "{expected}\n{text}");
+    }
+    fixture.execute(approve(&mut app));
+    assert!(!root.join("source").exists() && !root.join("source-macos").exists());
+    assert!(root.join("shared").exists());
+    assert!(fixture.host.home.join(".other").is_symlink());
 }

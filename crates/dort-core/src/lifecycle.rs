@@ -18,53 +18,22 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Separate caller confirmation, not preview deserialization or a generic approval flag.
-pub struct RemovalAcknowledgement {
-    id: String,
-}
-impl RemovalAcknowledgement {
-    /// Call only after separately presenting/confirming deletion of this mapping's link.
-    pub fn confirm(id: impl Into<String>) -> Self {
-        Self { id: id.into() }
-    }
-}
 /// Opaque and not deserializable. The caller must present and explicitly approve the plan.
+/// Unmanage and Delete run as selected-file batches, which can remove unused sources.
 pub struct Approval {
     plan: Plan,
     digest: String,
 }
 impl Approval {
     pub fn from_plan(plan: Plan) -> Result<Self> {
-        Self::approve(plan, None)
-    }
-    pub fn from_removal_plan(plan: Plan, acknowledgement: RemovalAcknowledgement) -> Result<Self> {
-        Self::approve(plan, Some(acknowledgement))
-    }
-    fn approve(plan: Plan, ack: Option<RemovalAcknowledgement>) -> Result<Self> {
-        let valid = match (&plan.inputs.request, ack) {
-            (
-                Request::Apply
-                | Request::Unmanage {
-                    mode: UnmanageMode::Keep,
-                    ..
-                },
-                None,
-            ) => true,
-            (
-                Request::Unmanage {
-                    id,
-                    mode: UnmanageMode::Remove,
-                },
-                Some(ack),
-            ) => *id == ack.id,
-            _ => false,
-        };
-        if !valid
+        if !matches!(plan.inputs.request, Request::Apply)
             || plan.has_blockers()
             || plan.inputs.files.len() > 128
             || canonical(&plan)? != canonical(&planner::plan(plan.inputs.clone()))?
         {
-            return Err(Error::Invalid("approval requires an unmodified, unblocked lifecycle plan; removal needs separate matching acknowledgement".into()));
+            return Err(Error::Invalid(
+                "approval requires an unmodified, unblocked Apply plan".into(),
+            ));
         }
         let digest = journal::digest(canonical(&plan)?.as_bytes());
         Ok(Self { plan, digest })
@@ -298,14 +267,6 @@ fn execute_inner(
     }
     let action = match inputs.request {
         Request::Apply => Action::Apply,
-        Request::Unmanage {
-            mode: UnmanageMode::Keep,
-            ..
-        } => Action::Keep,
-        Request::Unmanage {
-            mode: UnmanageMode::Remove,
-            ..
-        } => Action::Remove,
         _ => return Err(Error::Invalid("unsupported lifecycle request".into())),
     };
     let watches: Vec<_> = fresh
@@ -881,6 +842,16 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
             return Err(Error::Invalid("journal mapping scope mismatch".into()));
         }
     }
+    if h.action != Action::Apply
+        && h.watches.iter().any(|w| {
+            w.destination.kind != Kind::Symlink
+                || observation::link_path(&w.destination).as_ref() != Some(&w.source.path)
+        })
+    {
+        return Err(Error::Invalid(
+            "earlier Unmanage records require the managed link".into(),
+        ));
+    }
     let snapshot = planner::Snapshot {
         user_id: rustix::process::geteuid().as_raw(),
         host: host.clone(),
@@ -893,6 +864,7 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
         inactive_links: vec![],
         request: match h.action {
             Action::Apply => Request::Apply,
+            // Earlier releases only; recovery checks the managed link was still in place.
             Action::Keep | Action::Remove => Request::Unmanage {
                 id: h.watches[0].mapping.id.clone(),
                 mode: if h.action == Action::Keep {
@@ -900,6 +872,7 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
                 } else {
                     UnmanageMode::Remove
                 },
+                drift: planner::DriftPolicy::Refuse,
             },
         },
         files: h
@@ -913,6 +886,7 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
                 source: Some(w.source.clone()),
                 destination: Some(w.destination.clone()),
                 blockers: vec![],
+                sources: vec![],
             })
             .collect(),
     };

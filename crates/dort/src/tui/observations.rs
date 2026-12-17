@@ -336,6 +336,29 @@ pub fn checks(frame: &mut Frame, area: Rect, app: &App) {
                 lines.push(field("Not covered here", capability, Tone::Attention));
             }
         }
+        if let Some(files) = &report.repository_files {
+            start_section(&mut lines, "Unreferenced files");
+            if files.unreferenced.is_empty() {
+                lines.push(note("None found.", Tone::Neutral));
+            } else {
+                lines.push(note(
+                    "Not named in dort.toml. Dort leaves them in place.",
+                    Tone::Neutral,
+                ));
+                for file in &files.unreferenced {
+                    lines.push(field("Unreferenced", &path_text(file), Tone::Attention));
+                }
+            }
+            let folders: Vec<_> = files
+                .folders
+                .iter()
+                .map(|folder| format!("{}/", path_text(folder)))
+                .collect();
+            lines.push(fact("Checked folders", names(&folders)));
+            for warning in &files.incomplete {
+                lines.push(field("Incomplete scan", warning, Tone::Attention));
+            }
+        }
 
         start_section(&mut lines, "Manifest and profiles");
         lines.push(fact("Manifest", path_text(&report.manifest)));

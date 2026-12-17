@@ -1,7 +1,9 @@
 use super::{Cli, print_json};
+use crate::services::presentation::inline;
 use dort_core::Error;
 use dort_core::context::HostContext;
 use dort_core::local::LocalConfig;
+use dort_core::repository_files::RepositoryFileCheck;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -45,7 +47,41 @@ pub(super) fn check(
         for capability in &report.unsupported_capabilities {
             println!("Not covered here: {capability}");
         }
+        if let Some(files) = &report.repository_files {
+            print_repository_files(files);
+        }
         println!("Read-only structural check; live files and installed tools were not inspected.");
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn print_repository_files(files: &RepositoryFileCheck) {
+    let path = |path: &Path| inline(&path.to_string_lossy());
+    if files.unreferenced.is_empty() {
+        println!("Unreferenced files: none");
+    } else {
+        println!(
+            "Unreferenced files: {} not named in dort.toml (left in place)",
+            files.unreferenced.len()
+        );
+        for file in &files.unreferenced {
+            println!("  {}", path(file));
+        }
+    }
+    let folders: Vec<_> = files
+        .folders
+        .iter()
+        .map(|folder| format!("{}/", path(folder)))
+        .collect();
+    println!(
+        "Checked folders: {}",
+        if folders.is_empty() {
+            "none found".into()
+        } else {
+            folders.join(", ")
+        }
+    );
+    for warning in &files.incomplete {
+        println!("Incomplete scan: {}", inline(warning));
+    }
 }

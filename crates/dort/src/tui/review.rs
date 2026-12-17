@@ -1,7 +1,8 @@
 //! File reviews built from typed plans.
 use dort_core::{
     handoff::{self, Comparison, Preview as HandoffPreview, Row as HandoffRow},
-    planner::{Effect, Outcome, Plan, Request, UnmanageMode},
+    observation::Kind,
+    planner::{DriftPolicy, Effect, FilePlan, Outcome, Plan, Request, UnmanageMode},
 };
 use std::fmt::Write;
 
@@ -12,11 +13,11 @@ pub(super) fn file_action(request: &Request) -> &'static str {
         Request::Unmanage {
             mode: UnmanageMode::Keep,
             ..
-        } => "Keep local file",
+        } => "Unmanage",
         Request::Unmanage {
             mode: UnmanageMode::Remove,
             ..
-        } => "Remove managed link",
+        } => "Delete file",
     }
 }
 
@@ -83,11 +84,12 @@ pub(super) fn files_report(plan: &Plan) -> String {
             if file.requires_plain_text_confirmation {
                 text.push_str("  Warning: This file may contain a secret. Adoption saves a plain-text copy.\n");
             }
+            unmanage_notes(&mut text, plan, file);
             for effect in &file.effects {
                 describe_effect(&mut text, effect);
             }
             if file.requires_removal_acknowledgement {
-                text.push_str("  Removing this link requires a separate confirmation.\n");
+                text.push_str("  Deleting requires a separate confirmation.\n");
             }
         }
     }
@@ -115,10 +117,79 @@ pub(super) fn files_report(plan: &Plan) -> String {
         Request::Adopt { .. } => {
             text.push_str("\nReview file contents privately before adopting.\n")
         }
-        Request::Unmanage { .. } => text.push_str("\nThe repository copy stays in place.\n"),
-        Request::Apply => {}
+        Request::Unmanage { .. } | Request::Apply => {}
     }
     text
+}
+
+pub(super) fn unmanage_batch_report(plan: &dort_core::batch::Plan) -> String {
+    let action = if plan.inputs.action == dort_core::batch::Action::Keep {
+        "Unmanage marked files"
+    } else {
+        "Delete marked files"
+    };
+    let mut text = format!(
+        "{action}\nSelected files: {}\nOne approval / one transaction\n\n",
+        plan.items.len()
+    );
+    for blocker in &plan.blockers {
+        let _ = writeln!(text, "Blocker: {blocker}");
+    }
+    for item in &plan.items {
+        text.push_str(&files_report(item));
+        text.push('\n');
+    }
+    text
+}
+
+fn unmanage_notes(text: &mut String, plan: &Plan, file: &FilePlan) {
+    let Request::Unmanage { mode, drift, .. } = plan.inputs.request else {
+        return;
+    };
+    let Some(input) = plan.inputs.files.iter().find(|i| i.mapping.id == file.id) else {
+        return;
+    };
+    if let Some(found) = &file.drift {
+        let _ = writeln!(
+            text,
+            "  Expected: a link to {:?}\n  Found: {}",
+            found.expected_link,
+            found.found_label()
+        );
+        if drift == DriftPolicy::KeepLocal {
+            let _ = writeln!(text, "  Keep local copy unchanged: {:?}", input.target_path);
+        }
+    }
+    if input
+        .destination
+        .as_ref()
+        .is_some_and(|d| d.kind == Kind::Missing)
+    {
+        text.push_str(if mode == UnmanageMode::Keep {
+            "  The local file is missing. Dort restores it from the repository copy.\n"
+        } else {
+            "  The local file is already missing. It stays absent.\n"
+        });
+    }
+    let missing = input
+        .source
+        .as_ref()
+        .is_some_and(|s| s.kind == Kind::Missing);
+    for source in &input.sources {
+        if missing && input.source_path.as_ref() == Some(&source.path) {
+            continue;
+        }
+        if let Some(reason) = source.kept_because() {
+            let _ = writeln!(
+                text,
+                "  Keep the repository file {:?}: {reason}",
+                source.path
+            );
+        }
+    }
+    if missing {
+        text.push_str("  The repository file is already missing.\n");
+    }
 }
 
 fn describe_effect(text: &mut String, effect: &Effect) {
@@ -159,9 +230,12 @@ fn describe_effect(text: &mut String, effect: &Effect) {
             permissions,
         } => writeln!(
             text,
-            "  Replace link with a copy: {source:?} to {target:?} (permissions: {permissions})"
+            "  Restore local copy: {source:?} to {target:?} (permissions: {permissions})"
         ),
-        Effect::RemoveDestination { target } => writeln!(text, "  Remove link: {target:?}"),
+        Effect::RemoveDestination { target } => {
+            writeln!(text, "  Delete local destination: {target:?}")
+        }
+        Effect::RemoveSource { path } => writeln!(text, "  Remove repository file: {path:?}"),
     };
 }
 

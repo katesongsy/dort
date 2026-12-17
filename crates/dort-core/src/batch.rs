@@ -1,17 +1,17 @@
 //! Selected-file batch planning.
 use crate::{
     Error, Manifest, Result,
-    adoption::{canonical, same},
+    adoption::{canonical, canonical_value, same},
     context::HostContext,
     journal,
     local::LocalConfig,
     model::ManagedFile,
     observation,
-    planner::{self, FileObserver, Request as Single, UnmanageMode},
+    planner::{self, DriftPolicy, FileObserver, Request as Single, UnmanageMode},
     secrets::protection::ProtectedPaths,
 };
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 pub const MAX_FILES: usize = 32;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,16 +26,18 @@ pub enum Action {
 pub enum Request {
     Adopt(Vec<ManagedFile>),
     Apply(Vec<String>),
-    Keep(Vec<String>),
-    Remove(Vec<String>),
+    /// Unmanage: restore local copies.
+    Keep(Vec<String>, DriftPolicy),
+    /// Delete the local Home paths.
+    Remove(Vec<String>, DriftPolicy),
 }
 impl Request {
     pub fn action(&self) -> Action {
         match self {
             Self::Adopt(_) => Action::Adopt,
             Self::Apply(_) => Action::Apply,
-            Self::Keep(_) => Action::Keep,
-            Self::Remove(_) => Action::Remove,
+            Self::Keep(..) => Action::Keep,
+            Self::Remove(..) => Action::Remove,
         }
     }
 }
@@ -61,7 +63,7 @@ pub fn observe(
 ) -> Result<Snapshot> {
     let count = match &request {
         Request::Adopt(mappings) => mappings.len(),
-        Request::Apply(ids) | Request::Keep(ids) | Request::Remove(ids) => ids.len(),
+        Request::Apply(ids) | Request::Keep(ids, _) | Request::Remove(ids, _) => ids.len(),
     };
     if !(1..=MAX_FILES).contains(&count) {
         return Err(Error::Invalid(
@@ -69,21 +71,20 @@ pub fn observe(
         ));
     }
     let action = request.action();
-    let ids = match request {
+    let (ids, unmanage) = match request {
         Request::Adopt(mappings) => return observe_adoptions(host, repository, profiles, mappings),
-        Request::Apply(ids) | Request::Keep(ids) | Request::Remove(ids) => ids,
+        Request::Apply(ids) => (ids, None),
+        Request::Keep(ids, drift) => (ids, Some((UnmanageMode::Keep, drift))),
+        Request::Remove(ids, drift) => (ids, Some((UnmanageMode::Remove, drift))),
     };
+    let batch: BTreeSet<String> = ids.iter().cloned().collect();
     let mut items = Vec::with_capacity(count);
     for id in ids {
-        let observed = if action == Action::Apply {
-            planner::observe_file_apply(host, repository, profiles, &id)?
-        } else {
-            let mode = if action == Action::Keep {
-                UnmanageMode::Keep
-            } else {
-                UnmanageMode::Remove
-            };
-            planner::observe(host, repository, profiles, Single::Unmanage { id, mode })?
+        let observed = match unmanage {
+            None => planner::observe_file_apply(host, repository, profiles, &id)?,
+            Some((mode, drift)) => {
+                planner::observe_unmanage(host, repository, profiles, id, mode, drift, &batch)?
+            }
         };
         items.push(observed);
     }
@@ -223,6 +224,12 @@ pub(crate) fn validate_adoptions(
     }
     Ok(())
 }
+fn drift(request: &Single) -> Option<DriftPolicy> {
+    match request {
+        Single::Unmanage { drift, .. } => Some(*drift),
+        _ => None,
+    }
+}
 fn overlap(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
@@ -251,7 +258,7 @@ pub fn plan(inputs: Snapshot) -> Plan {
                         ..
                     }
                 )
-        );
+        ) && drift(&item.request) == drift(&inputs.items[0].request);
         if item.files.len() != 1 || !valid_request {
             blockers.push("batch item scope mismatch".into());
             continue;
@@ -268,11 +275,15 @@ pub fn plan(inputs: Snapshot) -> Plan {
             }
             for a in &item.files {
                 for b in &other.files {
+                    let shared_unmanage_source =
+                        drift(&item.request).is_some() && a.source_path == b.source_path;
                     if a.mapping.id == b.mapping.id
                         || overlap(&a.target_path, &b.target_path)
                         || a.source_path.iter().any(|path| {
                             overlap(path, &b.target_path)
-                                || b.source_path.iter().any(|other| overlap(path, other))
+                                || b.source_path
+                                    .iter()
+                                    .any(|other| !shared_unmanage_source && overlap(path, other))
                         })
                         || b.source_path
                             .iter()
@@ -324,11 +335,17 @@ impl Plan {
             .flat_map(|s| s.files.iter().map(|f| f.mapping.clone()))
             .collect();
         let ids = mappings.iter().map(|m| m.id.clone()).collect();
+        let drift = self
+            .inputs
+            .items
+            .first()
+            .and_then(|item| drift(&item.request))
+            .unwrap_or(DriftPolicy::Refuse);
         match self.inputs.action {
             Action::Adopt => Request::Adopt(mappings),
             Action::Apply => Request::Apply(ids),
-            Action::Keep => Request::Keep(ids),
-            Action::Remove => Request::Remove(ids),
+            Action::Keep => Request::Keep(ids, drift),
+            Action::Remove => Request::Remove(ids, drift),
         }
     }
 }
@@ -339,7 +356,7 @@ impl RemovalAcknowledgements {
         Self(ids)
     }
 }
-pub(crate) fn binding(plan: &Plan) -> Result<String> {
+fn stored(plan: &Plan) -> Plan {
     let mut stored = plan.clone();
     for input in stored
         .inputs
@@ -351,7 +368,22 @@ pub(crate) fn binding(plan: &Plan) -> Result<String> {
         input.temporary_profiles.clear();
         input.inactive_links.clear();
     }
-    Ok(journal::digest(canonical(&stored)?.as_bytes()))
+    stored
+}
+pub(crate) fn binding(plan: &Plan) -> Result<String> {
+    Ok(journal::digest(canonical(&stored(plan))?.as_bytes()))
+}
+/// The digest an Apply or Adopt plan had before Unmanage and Delete removed unused sources.
+/// Recovery accepts it so journals from earlier releases can still finish or roll back.
+pub(crate) fn legacy_binding(plan: &Plan) -> Result<String> {
+    const WARNING: &str = "Sensitivity checks are heuristic. Review content privately before adoption; no file contents are printed. Unmanage always retains the repository source.";
+    let mut value = canonical_value(&stored(plan))?;
+    for item in value["items"].as_array_mut().into_iter().flatten() {
+        if let Some(warning) = item["warnings"].get_mut(2) {
+            *warning = WARNING.into();
+        }
+    }
+    Ok(journal::digest(journal::encode(&value)?.as_bytes()))
 }
 
 pub(crate) fn journal_binding(plan: &Plan) -> Result<String> {

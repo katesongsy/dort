@@ -140,8 +140,8 @@ fn batch_label(action: dort_core::batch::Action) -> &'static str {
     match action {
         dort_core::batch::Action::Adopt => "Adopt selected files",
         dort_core::batch::Action::Apply => "Apply selected file links",
-        dort_core::batch::Action::Keep => "Keep selected local files",
-        dort_core::batch::Action::Remove => "Delete selected managed links",
+        dort_core::batch::Action::Keep => "Unmanage selected files",
+        dort_core::batch::Action::Remove => "Delete selected files",
     }
 }
 impl Activity {
@@ -169,6 +169,7 @@ impl Activity {
             Task::ToolsInstallMissingPrepare(_) => "Review missing tools",
             Task::ToolsInstallMissing(_) => "Install missing tools",
             Task::DiscoverContent(_)
+            | Task::DriftDiff(_)
             | Task::DiscoveryTree(_)
             | Task::GitPreview(_)
             | Task::PreviewTemplate(..) => {
@@ -455,8 +456,8 @@ impl Activity {
                         items.iter().map(|m| m.id.clone()).collect::<Vec<_>>()
                     }
                     dort_core::batch::Request::Apply(ids)
-                    | dort_core::batch::Request::Keep(ids)
-                    | dort_core::batch::Request::Remove(ids) => ids.clone(),
+                    | dort_core::batch::Request::Keep(ids, _)
+                    | dort_core::batch::Request::Remove(ids, _) => ids.clone(),
                 };
                 scope.push(("Mapping IDs", ids.join(", ")));
             }

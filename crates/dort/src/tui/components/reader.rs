@@ -115,16 +115,17 @@ pub fn review_text(body: &str) -> Text<'static> {
 pub(crate) fn review_line(index: usize, line: &str) -> Line<'static> {
     let trimmed = line.trim_start_matches(' ');
     if let Some((label, value)) = line.split_once(" | ")
-        && matches!(label.trim(), "OLD" | "NEW" | "SAME")
+        && let Some((role, text)) = match label.trim() {
+            "OLD" => Some((TextRole::Blocker, TextRole::Blocker)),
+            "NEW" => Some((TextRole::Success, TextRole::Success)),
+            "SAME" | "Same" => Some((TextRole::Note, TextRole::Note)),
+            "Source" | "Local" => Some((TextRole::Label, TextRole::Value)),
+            _ => None,
+        }
     {
-        let role = match label.trim() {
-            "OLD" => TextRole::Blocker,
-            "NEW" => TextRole::Success,
-            _ => TextRole::Note,
-        };
         return Line::from(vec![
             Span::styled(format!("{label} "), role.style()),
-            Span::styled(inline(value), role.style()),
+            Span::styled(inline(value), text.style()),
         ]);
     }
     let label = trimmed.split_once(':').map_or(trimmed, |(label, _)| label);

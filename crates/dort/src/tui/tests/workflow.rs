@@ -13,7 +13,7 @@ use super::{
 use dort_core::{
     context::HostContext,
     local::RepositoryRegistry,
-    planner::{Request, UnmanageMode},
+    planner::{DriftPolicy, Request, UnmanageMode},
     platform::{Architecture, Platform},
     state::WriterLock,
 };
@@ -615,6 +615,7 @@ fn shrinking_requires_fresh_removal_confirmation() {
     app.complete(Ok(fixture.prepare(Request::Unmanage {
         id: "editor".into(),
         mode: UnmanageMode::Remove,
+        drift: DriftPolicy::Refuse,
     })));
     app.resize(47, 14);
     assert!(
@@ -1078,8 +1079,8 @@ fn standalone_check_is_independent_and_preserves_path_profile_drafts_on_errors()
 
 fn choose_action(app: &mut App, query: &str) {
     let action = match query {
-        "delete managed link: enter" => super::shell::Action::RemoveId,
-        "keep local file: enter" => super::shell::Action::KeepId,
+        "delete file: enter" => super::shell::Action::RemoveId,
+        "unmanage file: enter" => super::shell::Action::KeepId,
         other => panic!("unknown action {other}"),
     };
     assert!(app.activate(action).is_none());
@@ -1206,9 +1207,9 @@ fn exact_id_forms_can_keep_or_delete_a_mapping_outside_the_display_filter() {
         choose_action(
             &mut app,
             if remove {
-                "delete managed link: enter"
+                "delete file: enter"
             } else {
-                "keep local file: enter"
+                "unmanage file: enter"
             },
         );
         assert!(matches!(
@@ -1223,10 +1224,7 @@ fn exact_id_forms_can_keep_or_delete_a_mapping_outside_the_display_filter() {
         assert!(run_task(&mut app, &fixture, task).is_none());
         assert_eq!(fixture.host.home.join(".editor").exists(), !remove);
         assert!(!fixture.host.home.join(".editor").is_symlink());
-        assert_eq!(
-            fs::read_to_string(fixture.root.join("source")).unwrap(),
-            "ordinary settings\n"
-        );
+        assert!(!fixture.root.join("source").exists());
         assert!(app.data.as_ref().unwrap().files.is_empty());
         assert!(
             app.result
@@ -1325,6 +1323,51 @@ fn structural_check_reports_dependencies_and_capability_limits_without_observing
     assert!(screen.contains("Generated"), "{screen}");
     assert!(screen.contains("Secret"), "{screen}");
     assert!(!fixture.root.join("templates").exists() && !fixture.root.join("secrets").exists());
+    assert!(!fixture.host.config_dir.exists() && !fixture.host.state_dir.exists());
+}
+
+#[test]
+fn manifest_check_shows_unreferenced_files_but_profile_choices_skip_the_scan() {
+    let fixture = Fixture::new(false);
+    let manifest = fixture.root.join("dort.toml");
+    fs::write(
+        &manifest,
+        "schema=1\n[[files]]\nid='zshrc'\nsource='files/.zshrc'\ntarget='~/.zshrc'\nmode='link'\n",
+    )
+    .unwrap();
+    fs::create_dir(fixture.root.join("files")).unwrap();
+    fs::write(fixture.root.join("files/.zshrc"), "").unwrap();
+    fs::write(fixture.root.join("files/old\u{202e}txt"), "").unwrap();
+    std::os::unix::fs::symlink(fixture.root.join(".git"), fixture.root.join("files/linked"))
+        .unwrap();
+    let local = Default::default();
+    let picker =
+        crate::services::profile_picker(&fixture.host, &local, manifest.clone(), &[]).unwrap();
+    assert!(picker.repository_files.is_none());
+    let report = crate::services::check_manifest(&fixture.host, &local, manifest, &[]).unwrap();
+    let mut app = App::new(false);
+    app.complete(Ok(Output::Checked {
+        report: Box::new(report),
+        standalone: false,
+    }));
+    let result = render(&app, 160, 40);
+    assert!(
+        result.contains("Unreferenced files: 1. Scan incomplete."),
+        "{result}"
+    );
+    key(&mut app, KeyCode::Enter);
+    let screen = render(&app, 160, 60);
+    assert!(screen.contains("Declarations are valid"), "{screen}");
+    assert!(
+        screen.contains("Unreferenced: files/old\\u{202e}txt"),
+        "{screen}"
+    );
+    assert!(!screen.contains('\u{202e}') && !screen.contains("Unreferenced: source"));
+    assert!(screen.contains("Checked folders: files/"), "{screen}");
+    assert!(
+        screen.contains("Incomplete scan: files/linked: symbolic link not followed"),
+        "{screen}"
+    );
     assert!(!fixture.host.config_dir.exists() && !fixture.host.state_dir.exists());
 }
 

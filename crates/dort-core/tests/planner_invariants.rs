@@ -25,7 +25,7 @@ use dort_core::{
     context::HostContext,
     model::{FileMode, ManagedFile},
     observation::{Entry, Fingerprint, Kind},
-    planner::{self, Effect, FilePlan, Outcome, Request, Snapshot, UnmanageMode},
+    planner::{self, DriftPolicy, Effect, FilePlan, Outcome, Request, Snapshot, UnmanageMode},
     platform::{Architecture, Platform},
 };
 use std::{collections::BTreeSet, path::PathBuf};
@@ -234,29 +234,32 @@ fn materialize(class: EntryClass, path: &str, source_path: &str) -> Entry {
     }
 }
 
-/// The four shapes of `Request`. `Adopt`'s mapping mode is enumerated by
-/// `Case::mode`, so the request itself only needs the branch.
 #[derive(Clone, Copy, Debug)]
 enum RequestClass {
     Apply,
     Adopt,
-    Unmanage(UnmanageMode),
+    Unmanage(UnmanageMode, DriftPolicy),
 }
 
-const REQUESTS: [RequestClass; 4] = [
+const REQUESTS: [RequestClass; 8] = [
     RequestClass::Apply,
     RequestClass::Adopt,
-    RequestClass::Unmanage(UnmanageMode::Keep),
-    RequestClass::Unmanage(UnmanageMode::Remove),
+    RequestClass::Unmanage(UnmanageMode::Keep, DriftPolicy::Refuse),
+    RequestClass::Unmanage(UnmanageMode::Keep, DriftPolicy::KeepLocal),
+    RequestClass::Unmanage(UnmanageMode::Keep, DriftPolicy::Replace),
+    RequestClass::Unmanage(UnmanageMode::Remove, DriftPolicy::Refuse),
+    RequestClass::Unmanage(UnmanageMode::Remove, DriftPolicy::KeepLocal),
+    RequestClass::Unmanage(UnmanageMode::Remove, DriftPolicy::Replace),
 ];
 
 fn request_of(class: RequestClass, mapping: ManagedFile) -> Request {
     match class {
         RequestClass::Apply => Request::Apply,
         RequestClass::Adopt => Request::Adopt { mapping },
-        RequestClass::Unmanage(mode) => Request::Unmanage {
+        RequestClass::Unmanage(mode, drift) => Request::Unmanage {
             id: mapping.id,
             mode,
+            drift,
         },
     }
 }
@@ -374,6 +377,7 @@ impl Case {
                 } else {
                     vec![]
                 },
+                sources: vec![],
             }],
         }
     }
@@ -399,9 +403,7 @@ fn every_case() -> impl Iterator<Item = Case> {
                 with_none(fingerprinted(KIND_CLASSES.as_slice(), &[Pointer::Absent])),
                 &[FileMode::Link, FileMode::Template, FileMode::Secret],
             ),
-            // `Unmanage` calls `regular` on the source, and reads the
-            // destination only as "is it the correct symlink".
-            RequestClass::Unmanage(_) => (
+            RequestClass::Unmanage(..) => (
                 with_none(fingerprinted(KIND_CLASSES.as_slice(), &[Pointer::Absent])),
                 with_none(fingerprinted(KIND_CLASSES.as_slice(), &POINTERS)),
                 &[FileMode::Link, FileMode::Template],
@@ -445,6 +447,7 @@ fn destroyed_path(effect: &Effect) -> Option<&PathBuf> {
         Effect::Link { target, .. }
         | Effect::Materialize { target, .. }
         | Effect::RemoveDestination { target } => Some(target),
+        Effect::RemoveSource { path } => Some(path),
         _ => None,
     }
 }
@@ -459,12 +462,11 @@ fn backed_up_before(effects: &[Effect], index: usize, path: &PathBuf) -> bool {
 /// from? A `Link` onto a missing destination replaces nothing and needs no
 /// backup, so this premise is what makes the backup rule precise.
 fn existed(plan: &planner::Plan, path: &PathBuf) -> bool {
-    plan.inputs
-        .files
-        .iter()
-        .find(|file| &file.target_path == path)
-        .and_then(|file| file.destination.as_ref())
-        .is_some_and(|entry| entry.kind != Kind::Missing)
+    let present = |entry: Option<&Entry>| entry.is_some_and(|entry| entry.kind != Kind::Missing);
+    plan.inputs.files.iter().any(|file| {
+        (&file.target_path == path && present(file.destination.as_ref()))
+            || (file.source_path.as_ref() == Some(path) && present(file.source.as_ref()))
+    })
 }
 
 fn is_destination_path(plan: &planner::Plan, path: &PathBuf) -> bool {
@@ -578,9 +580,10 @@ fn assert_invariants(case: &Case, plan: &planner::Plan) {
     // 8. A removal acknowledgement is only ever asked for alongside a removal.
     if file.requires_removal_acknowledgement {
         assert!(
-            file.effects
-                .iter()
-                .any(|effect| matches!(effect, Effect::RemoveDestination { .. })),
+            file.effects.iter().any(|effect| matches!(
+                effect,
+                Effect::RemoveDestination { .. } | Effect::RemoveSource { .. }
+            )),
             "a removal acknowledgement must accompany a removal{context}"
         );
     }
@@ -612,7 +615,7 @@ fn planner_invariants_hold_for_every_case() {
             let branch = match case.request {
                 RequestClass::Apply => "apply",
                 RequestClass::Adopt => "adopt",
-                RequestClass::Unmanage(_) => "unmanage",
+                RequestClass::Unmanage(..) => "unmanage",
             };
             *destructive.entry(branch).or_default() += 1;
         }
