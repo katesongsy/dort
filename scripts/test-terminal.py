@@ -282,6 +282,12 @@ class Session:
         # The single foreground strip owns actions; body prose is never a hit.
         self.click_label(label, min_row=len(self.screen.cells) - 1)
 
+    def done(self):
+        self.wait(b'Dort / Results')
+        self.wait(b'Enter Done')
+        footer = self.screen.text().splitlines()[-1]
+        assert b'Enter Done' in footer, footer
+        self.send(b'\r')
     def ready_review(self, action=b'y Confirm'):
         self.settle()
         if b'End Read' in self.screen.text().splitlines()[-1]:
@@ -725,6 +731,7 @@ def run():
                 session.send(b'c')
                 session.wait(b'Checks / Manifest')
                 session.send(b'2')
+                session.done()
                 session.wait(b'Checks / Diagnostics')
                 session.send(b'o')
                 session.wait(b'Dort / Overview')
@@ -869,6 +876,7 @@ def run():
             session.wait(b'Ignore discovery path')
             session.ready_review()
             session.send(b'y')
+            session.done()
             session.wait(b'Filter files')
             session.send(b'q')
             session.finish()
@@ -887,6 +895,7 @@ def run():
             session.wait(b'Unignore discovery path')
             session.ready_review()
             session.send(b'y')
+            session.done()
             session.wait(b'Filter files')
             session.send(b'q')
             session.finish()
@@ -931,6 +940,7 @@ def run():
             session.edit_fields('Manifest path')
             session.send(os.fsencode(standalone) + b"\r")
             session.wait(b"Declarations are valid")
+            session.done()
             session.wait(b"Checks / Manifest")
             session.wait(b"Valid")
             session.wait(b"Declarations are valid")
@@ -939,6 +949,7 @@ def run():
             session.send(b"\x1b[H")
             session.wait(b"Manifest check")
             session.send(b"j")
+            session.done()
             session.wait(b"Checks / Diagnostics")
             session.send(b"m")
             session.wait(b"Checks / Manifest")
@@ -1015,11 +1026,12 @@ def run():
         with Session([binary, "tui"], env) as session:
             session.wait(b"loaded.")
             session.navigate("Checks", "Diagnostics [j]")
+            session.done()
             session.wait(b"Checks / Diagnostics")
             session.wait(b"Registered repositories: 0")
             session.send(b"R")
+            session.done()
             session.wait(b"Diagnostics | Dort")
-            session.settle()  # identical refresh result may still be the prior frame
             session.navigate("Session", "About")
             session.wait(b"About")
             session.wait(b"Local repository create/attach")
@@ -1037,6 +1049,7 @@ def run():
         with Session([binary, "tui"], env, (14, 48)) as session:
             session.wait(b"loaded.")
             session.navigate("Checks", "Diagnostics [j]")
+            session.done()
             session.wait(b"Registered repositories: Unknown")
             session.wait(b"Operations: 0")
             session.wait(b"Blocked writes: 0")
@@ -1704,7 +1717,7 @@ def run():
             session.send(b"\r")  # retained Review -> fresh preview
             session.ready_review(b"y Adopt all")
             session.send(b"y")  # Adopt all: one explicit approval, no typed yes.
-            session.wait(b"Enter Details")
+            session.wait(b"Enter Done")
             session.send(b"q")
             session.finish()
         assert candidate.is_symlink() and candidate.resolve() == repo / "files/config"
@@ -1802,7 +1815,8 @@ def run():
             session.wait(b'One approval / one transaction')
             session.ready_review(b'y Adopt all')
             session.send(b'y')  # Adopt all consumes the real combined preview once.
-            session.wait(b'Enter Details')
+            session.done()
+            session.wait(b'Files / Discover')
             assert all((targets / name).is_symlink() for name in ('only-a', 'only-b'))
             for name in ('only-a', 'only-b'):
                 assert (targets / name).resolve() == batch_repo / 'files/.config/bundle' / name
@@ -1839,8 +1853,8 @@ def run():
                 assert all((targets / name).is_symlink() for name in ('only-a', 'only-b'))
                 assert not (targets / 'only-c').is_symlink()
                 batch_heads(batch_home, 1)
-                session.send(b'\x1b')
-                session.settle()
+                session.done()
+                session.wait(b'Files / Managed')
                 session.send(operation.encode())
                 session.wait(b'One approval / one transaction')
                 if operation == 'D':
@@ -1882,9 +1896,9 @@ def run():
             session.wait(b'Enter Done')
             session.click_action('Done')
             session.wait(b'Dort / Files / Managed')
-            session.press(b'l', b'bundle')
+            session.press(b'l', '› [v] .config'.encode())
             session.press(b'j', '›   [>] bundle'.encode())
-            session.press(b'l', b'only-a')
+            session.press(b'l', '›   [v] bundle'.encode())
             session.press(b'j', '›     [ ] only-a'.encode())
             session.send(b' u')  # Mark A, then unmanage it.
             session.ready_review()

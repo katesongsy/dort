@@ -113,8 +113,8 @@ def check(session, home):
     session.settle()
     assert calls(home) == before, 'Check preparation executed a package manager'
     session.send(b'y')
+    session.done()
     session.wait(b'Missing')
-    session.settle()
 
 
 def normal_installs(Session, binary, base, env):
@@ -137,6 +137,7 @@ def normal_installs(Session, binary, base, env):
                 session.send(b's')
                 session.wait(b'Global package prefix')
                 session.send(b'\t\t\t\t\x15' + str(home / 'globals').encode() + b'\r')
+                session.done()
                 session.wait(b'Tool details')
                 assert calls(home) == '', 'Saving settings executed Node/npm'
             session.send(b'\x1b')
@@ -161,9 +162,7 @@ def normal_installs(Session, binary, base, env):
             session.settle()
             assert calls(home) == before, 'Enter approved installation'
             session.send(b'yy')
-            session.wait(b'Install results')
-            session.settle()
-            session.send(b'\r')
+            session.done()
             session.wait(b'Tool details')
             session.send(b'\x1b')
             session.wait(b'Installed')
@@ -176,7 +175,8 @@ def normal_installs(Session, binary, base, env):
             session.send(b'q')
             session.finish()
             assert b'PRIVATE_PROVIDER_OUTPUT' not in session.data and b'PRIVATE_CLI_BODY' not in session.data
-        assert (home / 'installed').exists()
+        assert (home / 'installed').read_text() == 'installed'
+        assert calls(home).count('I') == 1, 'Approved installation was replayed'
         print('PASS simple declared check/install, stable Enter, compact exact approval and history', provider)
 
 
@@ -214,8 +214,8 @@ def batch_guards(Session, binary, base, env):
                 continue
             session.ready_review(b'y Run checks')
             session.send(b'y')
+            session.done()
             session.wait(b'Missing')
-            session.settle()
             assert calls(home) == 'Q'
             session.send(b'i')
             if mode == 'attention':
@@ -239,7 +239,7 @@ def batch_guards(Session, binary, base, env):
                 (home / 'release').write_text('fixture')
                 session.finish()
             else:
-                session.wait(b'Install results')
+                session.wait(b'Dort / Results')
                 session.send(b'\x1b[6~' * 12)
                 session.wait(b'Not started')
                 session.send(b'q')
@@ -259,6 +259,7 @@ def discovery_declarations(Session, binary, base, env):
         session.ready_review(b'y Check')
         assert calls(home) == ''
         session.send(b'y')
+        session.done()
         session.wait(b'observed')
         session.settle()
         session.send(b'\r')
@@ -280,6 +281,7 @@ def discovery_declarations(Session, binary, base, env):
         session.ready_review()
         assert 'observed' not in (repo / 'dort.toml').read_text()
         session.send(b'y')
+        session.done()
         session.wait(b'Installed packages')
         session.wait(b'PACKAGE / MANAGER')
         session.wait(b'VERSION / STATUS')
@@ -298,17 +300,16 @@ def discovery_declarations(Session, binary, base, env):
         session.send(b'y')
         session.wait(b'Save tool declaration')
         session.wait(b'Finished')
-        session.settle()
-        session.send(b'\r')
+        session.done()
         session.wait(b'observed')
+        assert 'binary = "changed-command"' in (repo / 'dort.toml').read_text()
         session.send(b'd')
         session.wait(b'Remove tool declaration')
         session.ready_review()
         session.send(b'y')
         session.wait(b'Results')
         session.wait(b'Finished')
-        session.settle()
-        session.send(b'\r')
+        session.done()
         session.wait(b'No declared tools')
         session.send(b'q')
         session.finish()
@@ -345,6 +346,7 @@ def damaged_history(Session, binary, base, env):
         session.ready_review()
         assert calls(home) == ''
         session.send(b'y')
+        session.done()
         session.wait(b'Explicitly closed')
         session.send(b'q')
         session.finish()
@@ -366,6 +368,7 @@ def npm_without_repository(Session, binary, base, env):
         session.ready_review(b'y Check')
         assert calls(home) == '', 'Preparing PATH inventory executed npm'
         session.send(b'y')
+        session.done()
         session.wait(b'demo')
         session.settle()
         session.send(b'\r')
