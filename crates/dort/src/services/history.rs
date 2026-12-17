@@ -112,7 +112,6 @@ use dort_core::{
     backups::{Backup, Catalog, Reference},
     history::JournalRef,
     journal::{Diagnosis, Phase},
-    recovery::Operation,
 };
 use std::{collections::BTreeSet, path::PathBuf, time::UNIX_EPOCH};
 
@@ -217,19 +216,7 @@ impl Snapshot {
                     _ => Outcome::Interrupted,
                 },
                 repository: summary.map(|s| s.repository.clone()),
-                items: summary
-                    .into_iter()
-                    .flat_map(|s| {
-                        s.targets
-                            .iter()
-                            .cloned()
-                            .map(Item::Path)
-                            .chain(match &s.operation {
-                                Operation::Tool { id, .. } => Some(Item::Id(id.clone())),
-                                _ => None,
-                            })
-                    })
-                    .collect(),
+                items: summary.into_iter().flat_map(Item::from_summary).collect(),
                 backups: vec![],
                 journals: vec![JournalRef {
                     repository_id: row.repository_id.clone(),
@@ -268,6 +255,22 @@ pub fn item_label(item: &Item) -> std::borrow::Cow<'_, str> {
 }
 
 impl Entry {
+    pub fn timestamp(&self) -> String {
+        let Some(time) = self
+            .started_unix_millis
+            .and_then(|ms| time::OffsetDateTime::from_unix_timestamp((ms / 1000) as i64).ok())
+        else {
+            return "Unknown".into();
+        };
+        format!(
+            "{} {:02}:{:02}:{:02} UTC",
+            time.date(),
+            time.hour(),
+            time.minute(),
+            time.second()
+        )
+    }
+
     pub fn matches(&self, matches: impl Fn(&str) -> bool) -> bool {
         matches(&self.id)
             || matches(self.operation)

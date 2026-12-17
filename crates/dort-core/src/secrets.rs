@@ -642,6 +642,11 @@ impl Scope {
         mut progress: impl FnMut(&'static str),
     ) -> Result<SecretResult> {
         let operation = self.review.operation;
+        crate::history::action(match operation {
+            SecretOperation::Edit => crate::history::Action::EditSecret,
+            SecretOperation::Import => crate::history::Action::ImportSecret,
+            SecretOperation::Deploy => crate::history::Action::DeploySecret,
+        });
         crate::history::repository(&self.repo);
         crate::history::affected(crate::history::Item::Id(self.review.id.clone()));
         let (path, reviewed) = match operation {

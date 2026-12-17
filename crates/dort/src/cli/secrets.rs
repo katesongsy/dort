@@ -39,9 +39,8 @@ pub(super) fn secrets_command(
                 }
             } else {
                 approve(cli)?;
-                let recipient = record(host, Action::SecretChange, None, vec![], || {
-                    secrets::init(host)
-                })?;
+                let recipient =
+                    record(host, Action::SetupKey, None, vec![], || secrets::init(host))?;
                 if cli.json {
                     print_ascii_json(
                         &json!({"recipient": recipient}),
@@ -84,7 +83,7 @@ pub(super) fn secrets_command(
                 }
             } else {
                 approve(cli)?;
-                let recipient = record(host, Action::SecretChange, Some(&root), vec![], || {
+                let recipient = record(host, Action::AddRecipient, Some(&root), vec![], || {
                     secrets::add_recipient(host, &root, recipient.as_deref())
                 })?;
                 if cli.json {
@@ -253,7 +252,7 @@ fn add_secret(
     }
     let backup = record(
         host,
-        Action::SecretChange,
+        Action::AddSecret,
         Some(&root),
         history::id(id),
         || preview.approve().execute(host),

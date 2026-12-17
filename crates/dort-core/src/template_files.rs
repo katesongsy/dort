@@ -735,6 +735,11 @@ impl Approval {
         mut progress: impl FnMut(&'static str),
     ) -> Result<Outcome> {
         let p = self.0;
+        crate::history::action(match p.change.action() {
+            Action::Create => crate::history::Action::CreateTemplate,
+            Action::Edit => crate::history::Action::EditTemplate,
+            Action::Delete => crate::history::Action::DeleteTemplate,
+        });
         crate::history::repository(&p.root);
         crate::history::affected(crate::history::Item::Path(p.change.path().to_owned()));
         if host.home != p.home

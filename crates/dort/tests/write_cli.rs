@@ -70,6 +70,13 @@ impl Sandbox {
             .assert()
             .success();
     }
+    fn events(&self) -> Vec<serde_json::Value> {
+        let output = self.cmd().args(["--json", "history"]).assert().success();
+        let history: serde_json::Value =
+            serde_json::from_slice(&output.get_output().stdout).unwrap();
+        history["events"].as_array().unwrap().clone()
+    }
+
     fn history(&self) -> serde_json::Value {
         let o = self
             .cmd()
@@ -338,6 +345,41 @@ fn secrets_import_previews_and_saves_only_the_encrypted_copy() {
     assert_eq!(after.ino(), original.ino());
     assert_eq!(after.mode(), original.mode());
     assert_eq!(after.modified().unwrap(), original.modified().unwrap());
+
+    fs::write(&target, "other private contents").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    s.repo()
+        .args(["--yes", "secrets", "deploy", "settings"])
+        .assert()
+        .success();
+    s.repo()
+        .args(["--yes", "secrets", "recipients", "add"])
+        .assert()
+        .success();
+    let events = s.events();
+    for action in [
+        "setup_key",
+        "add_recipient",
+        "add_secret",
+        "import_secret",
+        "deploy_secret",
+    ] {
+        assert_eq!(
+            events.iter().filter(|e| e["action"] == action).count(),
+            1,
+            "{action}"
+        );
+    }
+    let deploy = events
+        .iter()
+        .find(|e| e["action"] == "deploy_secret")
+        .unwrap();
+    let copies = deploy["saved_copies"].as_array().unwrap();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0]["available"], true);
+    assert_eq!(copies[0]["reference"]["kind"], "encrypted_secret");
+    let log = serde_json::to_string(&events).unwrap();
+    assert!(!log.contains(marker) && !log.contains("other private contents"));
 }
 
 #[test]
@@ -1046,6 +1088,24 @@ fn template_files_cli_reviews_exact_bytes_and_keeps_displaced_copies() {
     let result = write("edit", &["--json", "--yes"]).success();
     let result: serde_json::Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
     assert_eq!(result["outcome"], "edited");
+    let events = s.events();
+    let edit = events
+        .iter()
+        .find(|e| e["action"] == "edit_template")
+        .unwrap();
+    assert_eq!(edit["saved_copies"][0]["available"], true);
+    assert_eq!(
+        edit["saved_copies"][0]["reference"]["path"],
+        result["retained"]["displaced"]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["action"] == "create_template")
+            .count(),
+        1
+    );
+    assert!(!serde_json::to_string(&events).unwrap().contains("key="));
     assert_eq!(fs::read(&destination).unwrap(), b"key=2\n");
     for name in ["reviewed", "displaced"] {
         assert_eq!(

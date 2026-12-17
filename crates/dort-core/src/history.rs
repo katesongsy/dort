@@ -17,7 +17,17 @@ pub enum Action {
     ToolInstall,
     ToolRecovery,
     SecretChange,
+    SetupKey,
+    AddRecipient,
+    AddSecret,
+    EditSecret,
+    ImportSecret,
+    DeploySecret,
+    DeleteSecret,
     TemplateChange,
+    CreateTemplate,
+    EditTemplate,
+    DeleteTemplate,
     GeneratedChange,
     SettingsChange,
     Sync,
@@ -36,7 +46,17 @@ impl Action {
             Self::ToolInstall => "Tool install",
             Self::ToolRecovery => "Tool recovery",
             Self::SecretChange => "Secret change",
+            Self::SetupKey => "Set up secret key",
+            Self::AddRecipient => "Add recipient",
+            Self::AddSecret => "Add secret",
+            Self::EditSecret => "Edit secret",
+            Self::ImportSecret => "Import secret",
+            Self::DeploySecret => "Deploy secret",
+            Self::DeleteSecret => "Delete secret",
             Self::TemplateChange => "Template change",
+            Self::CreateTemplate => "Create template",
+            Self::EditTemplate => "Edit template",
+            Self::DeleteTemplate => "Delete template",
             Self::GeneratedChange => "Generated file change",
             Self::SettingsChange => "Settings change",
             Self::Sync => "Sync",
@@ -109,6 +129,15 @@ fn valid_path(path: &Path) -> bool {
 }
 
 impl Item {
+    pub fn from_summary(summary: &crate::recovery::Summary) -> impl Iterator<Item = Self> + '_ {
+        let tool = match &summary.operation {
+            crate::recovery::Operation::Tool { id, .. } => Some(Item::Id(id.clone())),
+            _ => None,
+        };
+        tool.into_iter()
+            .chain(summary.targets.iter().cloned().map(Item::Path))
+    }
+
     fn valid(&self) -> bool {
         match self {
             Self::Path(path) => valid_path(path),
@@ -244,20 +273,9 @@ impl Recorder {
                                 if active.event.repository.is_none()
                                     && valid_path(&summary.repository)
                                 {
-                                    active.event.repository = Some(summary.repository);
+                                    active.event.repository = Some(summary.repository.clone());
                                 }
-                                for item in
-                                    summary
-                                        .targets
-                                        .into_iter()
-                                        .map(Item::Path)
-                                        .chain(match summary.operation {
-                                            crate::recovery::Operation::Tool { id, .. } => {
-                                                Some(Item::Id(id))
-                                            }
-                                            _ => None,
-                                        })
-                                {
+                                for item in Item::from_summary(&summary) {
                                     if item.valid()
                                         && active.event.items.len() < 512
                                         && !active.event.items.contains(&item)
@@ -312,6 +330,14 @@ pub fn unchanged() {
     ACTIVE.with_borrow_mut(|active| {
         if let Some(active) = active {
             active.unchanged = true;
+        }
+    });
+}
+
+pub(crate) fn action(action: Action) {
+    ACTIVE.with_borrow_mut(|active| {
+        if let Some(active) = active {
+            active.event.action = action;
         }
     });
 }

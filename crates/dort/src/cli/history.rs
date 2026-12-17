@@ -65,7 +65,8 @@ pub(super) fn list(
             });
         } else {
             println!(
-                "{}  {}  {}",
+                "{}  {}  {}  {}",
+                entry.timestamp(),
                 entry.id,
                 entry.outcome.label(),
                 entry.operation
@@ -77,9 +78,6 @@ pub(super) fn list(
                 println!("  {}", inline(&item_label(item)));
             }
             if id.is_some() {
-                if let Some(time) = entry.started_unix_millis {
-                    println!("  Time: {time} (Unix milliseconds)");
-                }
                 for copy in &copies {
                     let status = match catalog.as_ref() {
                         Some(catalog)

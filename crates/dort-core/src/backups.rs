@@ -627,8 +627,8 @@ pub fn copy(host: &HostContext, approval: Approval) -> Result<PathBuf> {
         parents,
         hash,
     } = approval.0;
-    crate::history::backup(backup.reference());
     crate::history::affected(crate::history::Item::Path(target.clone()));
+    crate::history::affected(crate::history::Item::Id(backup.reference().id));
     if backup.host_state != host.state_dir {
         return Err(stale());
     }
