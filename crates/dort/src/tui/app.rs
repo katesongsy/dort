@@ -980,10 +980,10 @@ impl App {
         if self.tab == Tab::Files && self.discovering() {
             Task::Discover
         } else if self.tab == Tab::Recovery {
-            if self.history.page == super::recovery::Page::Backups {
-                Task::Backups
-            } else {
-                Task::History
+            match self.history.page {
+                super::recovery::Page::Backups => Task::RebuildBackups,
+                super::recovery::Page::History => Task::OperationHistory,
+                super::recovery::Page::Interruptions => Task::History,
             }
         } else if self.tab == Tab::Checks && self.showing_diagnostics {
             Task::Diagnostics

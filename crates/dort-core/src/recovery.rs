@@ -1,9 +1,9 @@
 //! Read-only rollback previews and single-use approvals.
 use crate::{Error, Result, adoption, context::HostContext, journal, lifecycle, state::WriterLock};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Operation {
     Files(crate::batch::Action),
     Setup,
@@ -42,7 +42,7 @@ impl Operation {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Summary {
     pub updated: Option<std::time::SystemTime>,
     pub operation: Operation,

@@ -1431,6 +1431,39 @@ fn action_history_links_exact_backups_without_replaying_or_disclosing_content() 
 }
 
 #[test]
+fn earlier_journal_history_is_imported_once_and_can_be_found_by_id() {
+    let s = Sandbox::new();
+    s.init();
+    s.add();
+    let state = s.home.join(".local/state/dort");
+    fs::rename(
+        state.join("history.sqlite3"),
+        s.root.join("new-history.sqlite3"),
+    )
+    .unwrap();
+    let before = s.events();
+    let adoption = before
+        .iter()
+        .find(|event| event["operation"] == "Adopt files")
+        .unwrap();
+    assert_eq!(adoption["legacy"], true);
+    assert_eq!(adoption["outcome"], "succeeded");
+    fs::create_dir(state.join("repositories").join("unrelated-invalid-id")).unwrap();
+    assert_eq!(s.events(), before);
+    let output = s
+        .cmd()
+        .args(["--json", "history", adoption["id"].as_str().unwrap()])
+        .assert()
+        .success();
+    let report: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(report["legacy_unavailable"], false);
+    assert_eq!(
+        report["events"].as_array().unwrap(),
+        std::slice::from_ref(adoption)
+    );
+}
+
+#[test]
 fn action_history_leaves_recovery_available_when_the_database_is_unreadable() {
     let s = Sandbox::new();
     s.init();

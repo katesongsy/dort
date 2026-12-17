@@ -1373,7 +1373,9 @@ pub enum Task {
     DiscoverContent(super::discover_content::Read),
     DriftDiff(super::compare::Read),
     History,
+    OperationHistory,
     Backups,
+    RebuildBackups,
     ReviewBackup(Box<dort_core::backups::Backup>, PathBuf),
     Diagnostics,
     HostValues,
@@ -1490,6 +1492,7 @@ pub enum Output {
     DiscoverContent(super::discover_content::Report),
     DriftDiff(super::compare::Report),
     Backups(dort_core::backups::Catalog),
+    OperationHistory(Box<action_history::Snapshot>),
     BackupCopied(PathBuf, Box<action_history::Snapshot>),
     History {
         operation_history: Option<action_history::Snapshot>,
@@ -1954,8 +1957,18 @@ pub fn perform_scoped_with_install_progress(
         Task::DiscoverContent(read) => Ok(Output::DiscoverContent(read.perform(host))),
         Task::DriftDiff(read) => Ok(Output::DriftDiff(read.perform(host))),
         Task::Backups => {
-            work_observer("Searching saved copies", None);
+            work_observer("Reading saved copies", None);
             dort_core::backups::catalog(host).map(Output::Backups)
+        }
+        Task::RebuildBackups => {
+            work_observer("Checking saved copies", None);
+            dort_core::backups::rebuild(host).map(Output::Backups)
+        }
+        Task::OperationHistory => {
+            work_observer("Reading action history", None);
+            Ok(Output::OperationHistory(Box::new(
+                action_history::Snapshot::read_saved(host),
+            )))
         }
         Task::ReviewBackup(backup, path) => {
             work_observer("Reviewing saved copy", None);

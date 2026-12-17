@@ -634,7 +634,11 @@ fn waits_for_startup(app: &App, task: &Task) -> bool {
             && (writes(task)
                 || matches!(
                     task,
-                    Task::Select(_) | Task::Refresh | Task::RefreshMappings(_) | Task::History
+                    Task::Select(_)
+                        | Task::Refresh
+                        | Task::RefreshMappings(_)
+                        | Task::History
+                        | Task::OperationHistory
                 )))
 }
 

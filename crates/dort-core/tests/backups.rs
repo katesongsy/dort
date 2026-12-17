@@ -1,7 +1,7 @@
 mod support;
 use dort_core::{
     Manifest, adoption,
-    backups::{self, Capacity, Kind},
+    backups::{self, Availability, Capacity, Index, Kind},
     local::RepositoryRegistry,
     planner::{self, Request},
     state::WriterLock,
@@ -22,6 +22,9 @@ fn catalog_finds_retained_adoption_template_and_secret_copies() {
     fs::write(&manifest, "schema = 1\n").unwrap();
     let lock = WriterLock::acquire(&f.host).unwrap();
     RepositoryRegistry::register(&f.host, &lock, &root).unwrap();
+    drop(lock);
+    assert!(backups::catalog(&f.host).unwrap().rows.is_empty());
+    let lock = WriterLock::acquire(&f.host).unwrap();
     let original = f.host.home.join(".settings");
     fs::write(&original, "original settings\n").unwrap();
     let mapping = Manifest::parse("schema=1\n[[files]]\nid='settings'\nsource='files/settings'\ntarget='~/.settings'\nmode='link'\n").unwrap().files.remove(0);
@@ -31,7 +34,16 @@ fn catalog_finds_retained_adoption_template_and_secret_copies() {
         &f.host,
         &lock,
         adoption::Approval::from_plan(plan).unwrap(),
-        |_| Ok(()),
+        |event| {
+            if event.action == "Preparing recovery record" {
+                assert!(backups::catalog(&f.host).unwrap().rows.is_empty());
+                assert!(matches!(
+                    backups::rebuild(&f.host),
+                    Err(dort_core::Error::Locked)
+                ));
+            }
+            Ok(())
+        },
     )
     .unwrap();
     drop(lock);
@@ -72,6 +84,42 @@ fn catalog_finds_retained_adoption_template_and_secret_copies() {
     let stored_secret = encrypted.join(format!("sample-{}.age", "1".repeat(64)));
     fs::write(&stored_secret, &bytes).unwrap();
     let catalog = backups::catalog(&f.host).unwrap();
+    assert_eq!(catalog.rows.len(), 3);
+    assert!(
+        !catalog
+            .rows
+            .iter()
+            .any(|row| row.kind() == Kind::EncryptedSecret)
+    );
+    let key = catalog
+        .rows
+        .iter()
+        .find_map(|row| row.journal().cloned())
+        .unwrap();
+    let index = Index::open(&f.host).unwrap();
+    let journal = index.journal_references(&key).unwrap();
+    assert_eq!(journal.len(), 2);
+    assert!(
+        journal
+            .iter()
+            .any(|reference| reference.kind == Kind::OriginalFile)
+    );
+    assert!(
+        journal
+            .iter()
+            .all(|reference| index.lookup(reference).unwrap().is_some())
+    );
+    let before = catalog
+        .rows
+        .iter()
+        .map(|backup| backup.reference())
+        .collect::<Vec<_>>();
+    let catalog = backups::rebuild(&f.host).unwrap();
+    assert!(
+        before
+            .iter()
+            .all(|reference| catalog.rows.iter().any(|row| row.reference() == *reference))
+    );
     assert!(
         catalog
             .rows
@@ -121,25 +169,27 @@ fn catalog_finds_retained_adoption_template_and_secret_copies() {
 }
 
 #[test]
-fn catalog_warns_before_a_backup_folder_reaches_its_listing_limit() {
+fn catalog_imports_a_backup_folder_past_the_old_listing_limit() {
     let f = support::TestHome::new();
     drop(WriterLock::acquire(&f.host).unwrap());
     let repairs = f.host.state_dir.join("manifest-repairs");
     fs::create_dir(&repairs).unwrap();
     fs::set_permissions(&repairs, fs::Permissions::from_mode(0o700)).unwrap();
-    for n in 0..3700 {
+    for n in 0..4096 {
         fs::write(repairs.join(format!("unrecognized-{n}")), b"keep").unwrap();
     }
+    let slot = repairs.join("a".repeat(64));
+    fs::create_dir(&slot).unwrap();
+    fs::set_permissions(&slot, fs::Permissions::from_mode(0o700)).unwrap();
+    let saved = slot.join("before.toml");
+    fs::write(&saved, "schema = 1").unwrap();
+    fs::set_permissions(&saved, fs::Permissions::from_mode(0o600)).unwrap();
     let catalog = backups::catalog(&f.host).unwrap();
-    assert_eq!(catalog.capacity, Capacity::NearLimit);
+    assert_eq!(catalog.capacity, Capacity::Normal);
     assert_eq!(catalog.skipped, 0);
-    for n in 3700..4097 {
-        fs::write(repairs.join(format!("unrecognized-{n}")), b"keep").unwrap();
-    }
-    let catalog = backups::catalog(&f.host).unwrap();
-    assert_eq!(catalog.capacity, Capacity::AtLimit);
-    assert_eq!(catalog.skipped, 1);
-    assert_eq!(fs::read_dir(repairs).unwrap().count(), 4097);
+    assert_eq!(catalog.rows.len(), 1);
+    assert_eq!(catalog.rows[0].source(), saved);
+    assert_eq!(backups::rebuild(&f.host).unwrap().rows.len(), 1);
 }
 
 #[test]
@@ -193,4 +243,108 @@ fn copy_refuses_changed_paths_and_keeps_racing_files() {
     assert!(backups::copy(&f.host, reviewed.approve()).is_err());
     assert!(!fresh.exists());
     assert_eq!(fs::read(&outside).unwrap(), b"existing bytes");
+}
+
+#[test]
+fn detached_rows_are_checked_on_selection_without_rescanning_other_sources() {
+    let f = support::TestHome::new();
+    drop(WriterLock::acquire(&f.host).unwrap());
+    let repairs = f.host.state_dir.join("manifest-repairs");
+    let private_dir = |path: &Path| {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    private_dir(&repairs);
+    let put = |id: &str| {
+        let slot = repairs.join(id.repeat(64));
+        private_dir(&slot);
+        let path = slot.join("before.toml");
+        fs::write(&path, "schema = 1\n# saved copy\n").unwrap();
+        path
+    };
+    let changed = put("a");
+    let removed = put("b");
+    let catalog = backups::catalog(&f.host).unwrap();
+    let changed_row = catalog
+        .rows
+        .iter()
+        .find(|row| row.source() == changed)
+        .unwrap();
+    let removed_row = catalog
+        .rows
+        .iter()
+        .find(|row| row.source() == removed)
+        .unwrap();
+    let unexpected = put("c");
+    fs::remove_file(&removed).unwrap();
+    fs::write(&changed, "new bytes at the original path").unwrap();
+    let reader = Index::open(&f.host).unwrap();
+    assert_eq!(backups::catalog(&f.host).unwrap().rows.len(), 2);
+    assert_eq!(
+        reader.status(&removed_row.reference()).unwrap(),
+        Availability::Missing
+    );
+    assert!(reader.lookup(&removed_row.reference()).unwrap().is_none());
+    assert!(backups::preview(&f.host, changed_row.clone(), &f.host.home.join("copy")).is_err());
+    drop(reader);
+    let reader = Index::open(&f.host).unwrap();
+    assert_eq!(
+        reader.status(&changed_row.reference()).unwrap(),
+        Availability::Unreadable
+    );
+    let detached = backups::catalog(&f.host).unwrap();
+    assert!(detached.rows.is_empty());
+    assert_eq!(detached.skipped, 2);
+    let rebuilt = backups::rebuild(&f.host).unwrap();
+    assert_eq!(rebuilt.skipped, 0);
+    assert!(rebuilt.rows.iter().any(|row| row.source() == unexpected));
+    assert!(
+        !rebuilt
+            .rows
+            .iter()
+            .any(|row| row.reference() == changed_row.reference())
+    );
+}
+
+#[test]
+fn bad_catalog_does_not_stop_adoption_or_recovery() {
+    let f = support::TestHome::new();
+    let repo = f.repository("repository");
+    fs::write(repo.join("dort.toml"), "schema = 1\n").unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    RepositoryRegistry::register(&f.host, &lock, &repo).unwrap();
+    let db = f.host.state_dir.join("backup-catalog.sqlite3");
+    fs::write(&db, b"not a database").unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o600)).unwrap();
+    let target = f.host.home.join(".settings");
+    fs::write(&target, "settings retained during catalog failure").unwrap();
+    let mapping = Manifest::parse("schema=1\n[[files]]\nid='settings'\nsource='files/settings'\ntarget='~/.settings'\nmode='link'\n").unwrap().files.remove(0);
+    let plan =
+        planner::plan(planner::observe(&f.host, &repo, &[], Request::Adopt { mapping }).unwrap());
+    adoption::execute(
+        &f.host,
+        &lock,
+        adoption::Approval::from_plan(plan).unwrap(),
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert!(target.is_symlink());
+    assert!(backups::catalog(&f.host).is_err());
+    assert_eq!(fs::read(&db).unwrap(), b"not a database");
+    let records = dort_core::journal::diagnose(&f.host).unwrap();
+    assert_eq!(records.len(), 1);
+    let record = &records[0];
+    adoption::rollback(
+        &f.host,
+        &lock,
+        &record.repository_id,
+        &record.transaction_id,
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert!(!target.is_symlink());
+    assert_eq!(
+        fs::read_to_string(target).unwrap(),
+        "settings retained during catalog failure"
+    );
 }

@@ -1031,7 +1031,10 @@ pub fn draw(frame: &mut Frame, app: &App) {
             super::batch_ui::draw(frame, body, app, editor);
         } else if let Some(current) = &app.shell.overlay {
             overlay(frame, body, app, current);
-        } else if app.loading_history && app.tab == Tab::Recovery {
+        } else if app.loading_history
+            && app.tab == Tab::Recovery
+            && app.history.page == super::recovery::Page::Interruptions
+        {
             ui::prose(frame, body, "Loading recovery history...", ui::muted());
         } else if app.loading_files == Some(super::startup::Loading::List)
             && app.tab == Tab::Files

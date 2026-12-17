@@ -1,12 +1,12 @@
-use super::{Event, Log};
+use super::{Event, Log, PastJournal};
 use crate::{Error, Result, context::HostContext, error::io_error, state::PrivateDir, state_db};
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use rustix::fs::Dir;
 use std::path::{Path, PathBuf};
 
 const NAME: &str = "history.sqlite3";
-const APPLICATION_ID: i32 = 0x444f_5254; // DORT
-const VERSION: i32 = 1;
+const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORT");
+const VERSION: i32 = 2;
 const SCHEMA: &str = "
     CREATE TABLE events (
         id TEXT PRIMARY KEY,
@@ -18,6 +18,16 @@ const SCHEMA: &str = "
         singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
         skipped INTEGER NOT NULL CHECK(skipped >= 0)
     ) STRICT;
+";
+const ARCHIVE_SCHEMA: &str = "
+    CREATE TABLE past_journals (
+        repository_id TEXT NOT NULL,
+        transaction_id TEXT NOT NULL,
+        entry TEXT NOT NULL,
+        PRIMARY KEY(repository_id, transaction_id)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX past_journals_transaction ON past_journals(transaction_id);
+    CREATE TABLE journal_import (complete INTEGER PRIMARY KEY CHECK(complete = 1)) STRICT;
 ";
 const INSERT: &str = "INSERT INTO events (id, started, event) VALUES (?1, ?2, ?3)";
 
@@ -33,7 +43,7 @@ impl Store {
         };
         let path = dir.path.join(NAME);
         if let Some(db) = state_db::open(&dir, NAME, write)? {
-            if ready(&db, &path)? {
+            if version(&db, &path)? == VERSION {
                 return Ok(Some(Self { db, path }));
             }
         } else {
@@ -107,6 +117,73 @@ impl Store {
             .transpose()
     }
 
+    pub(super) fn archive(&self, id: Option<&str>) -> Result<Option<Vec<PastJournal>>> {
+        if !archive_ready(&self.db, &self.path)? {
+            return Ok(None);
+        }
+        let args = [id.unwrap_or_default()];
+        let (query, args) = match id {
+            Some(_) => (
+                "SELECT entry FROM past_journals WHERE transaction_id = ?1",
+                &args[..],
+            ),
+            None => ("SELECT entry FROM past_journals", &[][..]),
+        };
+        let mut statement = self.sql(self.db.prepare(query))?;
+        let mut rows = self.sql(statement.query(rusqlite::params_from_iter(args)))?;
+        let mut archive = Vec::new();
+        while let Some(row) = self.sql(rows.next())? {
+            let value = self.sql(row.get_ref(0))?;
+            let text = self.sql(value.as_str().map_err(Into::into))?;
+            let journal: PastJournal = serde_json::from_str(text)
+                .map_err(|_| Error::Invalid("Could not read earlier operation history.".into()))?;
+            if !crate::journal::valid_id(&journal.key.repository_id)
+                || !crate::journal::valid_id(&journal.key.transaction_id)
+            {
+                return Err(Error::Invalid(
+                    "Could not read earlier operation history.".into(),
+                ));
+            }
+            archive.push(journal);
+        }
+        Ok(Some(archive))
+    }
+
+    pub(super) fn save_archive(&mut self, entries: &[PastJournal]) -> Result<()> {
+        let path = &self.path;
+        let tx = state_db::sql(
+            path,
+            self.db
+                .transaction_with_behavior(TransactionBehavior::Immediate),
+        )?;
+        if !archive_ready(&tx, path)? {
+            {
+                let mut insert = state_db::sql(
+                    path,
+                    tx.prepare("INSERT INTO past_journals VALUES (?1, ?2, ?3)"),
+                )?;
+                for entry in entries {
+                    let text = serde_json::to_string(entry).map_err(|_| {
+                        Error::Invalid("Could not import earlier operation history.".into())
+                    })?;
+                    state_db::sql(
+                        path,
+                        insert.execute(params![
+                            entry.key.repository_id,
+                            entry.key.transaction_id,
+                            text
+                        ]),
+                    )?;
+                }
+            }
+            state_db::sql(
+                path,
+                tx.execute("INSERT INTO journal_import VALUES (1)", []),
+            )?;
+        }
+        state_db::sql(path, tx.commit())
+    }
+
     fn decode(&self, row: &Row<'_>) -> Result<Event> {
         let id: String = self.sql(row.get(0))?;
         let started: [u8; 8] = self.sql(row.get(1))?;
@@ -136,7 +213,16 @@ fn require_db(dir: &PrivateDir, write: bool) -> Result<Connection> {
     })
 }
 
-fn ready(db: &Connection, path: &Path) -> Result<bool> {
+fn archive_ready(db: &Connection, path: &Path) -> Result<bool> {
+    state_db::sql(
+        path,
+        db.query_row("SELECT EXISTS (SELECT 1 FROM journal_import)", [], |row| {
+            row.get(0)
+        }),
+    )
+}
+
+fn version(db: &Connection, path: &Path) -> Result<i32> {
     let application_id: i32 = state_db::sql(
         path,
         db.pragma_query_value(None, "application_id", |row| row.get(0)),
@@ -152,8 +238,7 @@ fn ready(db: &Connection, path: &Path) -> Result<bool> {
         db.pragma_query_value(None, "user_version", |row| row.get(0)),
     )?;
     match version {
-        0 => Ok(false),
-        VERSION => Ok(true),
+        0..=VERSION => Ok(version),
         _ => Err(Error::Invalid(format!(
             "Unsupported history database version {version}: {}",
             path.display()
@@ -166,13 +251,17 @@ fn initialize(db: &mut Connection, dir: &PrivateDir, path: &Path) -> Result<()> 
         path,
         db.transaction_with_behavior(TransactionBehavior::Immediate),
     )?;
-    if !ready(&tx, path)? {
+    let current = version(&tx, path)?;
+    if current == 0 {
         state_db::sql(path, tx.execute_batch(SCHEMA))?;
         let skipped = import_legacy(&tx, dir, path)?;
         state_db::sql(
             path,
             tx.execute("INSERT INTO history_meta VALUES (1, ?1)", [skipped]),
         )?;
+    }
+    if current < VERSION {
+        state_db::sql(path, tx.execute_batch(ARCHIVE_SCHEMA))?;
         state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
     }
     state_db::sql(path, tx.commit())

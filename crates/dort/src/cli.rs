@@ -67,7 +67,7 @@ enum Command {
         #[arg(long = "profile")]
         profiles: Vec<String>,
     },
-    /// Read-only operation history across repositories.
+    /// Show operation history across repositories.
     History {
         /// Show one event by its ID.
         id: Option<String>,
@@ -77,6 +77,9 @@ enum Command {
         /// Show events linked to a saved copy ID.
         #[arg(long)]
         backup: Option<String>,
+        /// Check saved copies and rebuild the backup list.
+        #[arg(long, conflicts_with_all = ["id", "search", "backup"])]
+        rebuild_backups: bool,
     },
     /// Preview or approve rollback of a file, pin or declaration operation.
     Rollback {
@@ -601,7 +604,16 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
             repository_id,
             transaction_id,
         } => recovery::rollback(cli, &host, repository_id, transaction_id),
-        Command::History { id, search, backup } => history::list(
+        Command::History {
+            rebuild_backups: true,
+            ..
+        } => history::rebuild_backups(cli, &host),
+        Command::History {
+            id,
+            search,
+            backup,
+            rebuild_backups: false,
+        } => history::list(
             cli,
             &host,
             id.as_deref(),

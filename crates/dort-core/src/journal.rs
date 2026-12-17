@@ -741,7 +741,24 @@ pub(crate) fn diagnose_with_names(
     Ok(reports)
 }
 
-pub(crate) fn diagnose_transaction(
+pub fn diagnose_id(host: &HostContext, id: &str) -> Result<Vec<Diagnosis>> {
+    if !valid_id(id) {
+        return Ok(Vec::new());
+    }
+    let root = host.state_dir.join("repositories");
+    diagnose_with_names(host, |path| {
+        if path == root {
+            return observation::names(path, 4096);
+        }
+        if observation::inspect(&path.join(id), false)?.kind == observation::Kind::Missing {
+            Ok(Vec::new())
+        } else {
+            Ok(vec![id.into()])
+        }
+    })
+}
+
+pub fn diagnose_transaction(
     host: &HostContext,
     repository_id: &str,
     transaction_id: &str,

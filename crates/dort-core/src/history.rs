@@ -117,6 +117,8 @@ pub struct Event {
     pub id: String,
     pub started_unix_millis: u64,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<crate::recovery::Operation>,
     pub outcome: Outcome,
     pub repository: Option<PathBuf>,
     pub items: Vec<Item>,
@@ -202,6 +204,7 @@ impl Active {
                 .try_into()
                 .unwrap_or(u64::MAX),
             action,
+            operation: None,
             outcome: Outcome::Interrupted,
             repository: repository.filter(|p| valid_path(p)).map(Path::to_owned),
             items: items.into_iter().filter(Item::valid).take(512).collect(),
@@ -275,6 +278,9 @@ impl Recorder {
                                 active.outcome.get_or_insert(Outcome::Partial);
                             }
                             if let Some(summary) = row.summary {
+                                if active.event.journals.len() == 1 {
+                                    active.event.operation = Some(summary.operation.clone());
+                                }
                                 if active.event.repository.is_none()
                                     && valid_path(&summary.repository)
                                 {
@@ -404,6 +410,62 @@ pub(crate) fn has_active() -> bool {
 pub struct Log {
     pub events: Vec<Event>,
     pub skipped: usize,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct PastJournal {
+    pub key: JournalRef,
+    pub phase: Option<journal::Phase>,
+    pub schema: Option<u32>,
+    pub summary: Option<crate::recovery::Summary>,
+}
+
+impl PastJournal {
+    pub fn from_diagnosis(row: &journal::Diagnosis) -> Option<Self> {
+        if row.problem.is_some() {
+            return None;
+        }
+        Some(Self {
+            key: JournalRef {
+                repository_id: row.repository_id.clone(),
+                transaction_id: row.transaction_id.clone(),
+            },
+            phase: row.phase,
+            schema: row.journal_schema,
+            summary: row.summary.clone(),
+        })
+    }
+}
+
+pub fn archived_id(host: &HostContext, id: &str) -> Result<Option<Vec<PastJournal>>> {
+    match store::Store::open(host, false)? {
+        Some(store) => store.archive(Some(id)),
+        None => Ok(None),
+    }
+}
+
+pub fn archive(host: &HostContext) -> Result<Vec<PastJournal>> {
+    let store_exists = if let Some(store) = store::Store::open(host, false)? {
+        if let Some(rows) = store.archive(None)? {
+            return Ok(rows);
+        }
+        true
+    } else {
+        false
+    };
+    let journals = journal::diagnose_with_names(host, |path| {
+        crate::observation::names(path, crate::state_db::IMPORT_ENTRY_LIMIT)
+    })?;
+    let entries = journals
+        .iter()
+        .filter_map(PastJournal::from_diagnosis)
+        .collect::<Vec<_>>();
+    if (store_exists || !journals.is_empty())
+        && let Some(mut store) = store::Store::open(host, true)?
+    {
+        store.save_archive(&entries)?;
+    }
+    Ok(entries)
 }
 
 /// Read events newest first. The first read of legacy history imports it into private state.

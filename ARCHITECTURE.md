@@ -26,7 +26,7 @@ File writes use same-filesystem atomic rename, private backups and safe path che
 - Repository history: `state/repositories/<id>/`
 - Tool install history: `state/tools-attempts/`
 
-Backups are private, not encrypted. File and install history are separate.
+SQLite stores operation history and a rebuildable backup list. Backup files and recovery journals stay on disk. Recovery checks the journals and files directly before changing them. Tool install history is separate.
 
 ## Safety limits
 

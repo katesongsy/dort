@@ -3,8 +3,40 @@ use crate::services::{
     history::{Snapshot, item_label},
     presentation::inline,
 };
-use dort_core::{Error, Result, backups, context::HostContext, journal};
+use dort_core::{Error, Result, backups, context::HostContext};
 use std::process::ExitCode;
+
+fn require_host_scope(cli: &Cli) -> Result<()> {
+    if cli.repo.is_some() {
+        return Err(Error::Invalid(
+            "History covers all local repositories. Omit --repo.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn rebuild_backups(cli: &Cli, host: &HostContext) -> Result<ExitCode> {
+    require_host_scope(cli)?;
+    if cli.dry_run {
+        return Err(Error::Invalid(
+            "Omit --dry-run to rebuild the backup list.".into(),
+        ));
+    }
+    let catalog = backups::rebuild(host)?;
+    let count = catalog.rows.len();
+    if cli.json {
+        print_ascii_json(
+            &serde_json::json!({"schema": 1, "backups": count, "skipped": catalog.skipped}),
+            "could not encode backup list summary",
+        )?;
+    } else {
+        println!("Backup list rebuilt. Found {count} saved copies.");
+        if catalog.skipped != 0 {
+            eprintln!("Some saved copies could not be read.");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
 
 pub(super) fn list(
     cli: &Cli,
@@ -13,14 +45,12 @@ pub(super) fn list(
     search: Option<&str>,
     backup_id: Option<&str>,
 ) -> Result<ExitCode> {
-    if cli.repo.is_some() {
-        return Err(Error::Invalid(
-            "History covers all local repositories. Omit --repo.".into(),
-        ));
-    }
-    let journals = journal::diagnose(host);
-    let history = Snapshot::read(host, journals.as_deref().ok());
-    let catalog = backups::catalog(host).ok();
+    require_host_scope(cli)?;
+    let history = match id {
+        Some(id) => Snapshot::read_id(host, id)?,
+        None => Snapshot::read_saved(host),
+    };
+    let mut index = None;
     let search = search.map(str::to_lowercase);
     #[derive(serde::Serialize)]
     struct Row<'a> {
@@ -42,21 +72,28 @@ pub(super) fn list(
         {
             continue;
         }
-        let copies = entry.saved_copies(catalog.as_ref());
+        let index = if !entry.backups.is_empty() || !entry.journals.is_empty() {
+            index
+                .get_or_insert_with(|| backups::Index::open(host).ok())
+                .as_ref()
+        } else {
+            None
+        };
+        let copies = entry.indexed_copies(index);
         if backup_id.is_some_and(|id| !copies.iter().any(|copy| copy.id == id)) {
             continue;
         }
+        let available = |reference: &backups::Reference| {
+            index
+                .and_then(|index| index.status(reference).ok())
+                .map(|status| status == backups::Availability::Available)
+        };
         if cli.json {
             let saved_copies = copies
                 .into_iter()
-                .map(|reference| {
-                    let available = catalog
-                        .as_ref()
-                        .map(|catalog| catalog.rows.iter().any(|row| row.reference() == reference));
-                    SavedCopy {
-                        reference,
-                        available,
-                    }
+                .map(|reference| SavedCopy {
+                    available: available(&reference),
+                    reference,
                 })
                 .collect();
             entries.push(Row {
@@ -79,13 +116,9 @@ pub(super) fn list(
             }
             if id.is_some() {
                 for copy in &copies {
-                    let status = match catalog.as_ref() {
-                        Some(catalog)
-                            if catalog.rows.iter().any(|row| row.reference() == *copy) =>
-                        {
-                            "saved"
-                        }
-                        Some(_) => "unavailable",
+                    let status = match available(copy) {
+                        Some(true) => "saved",
+                        Some(false) => "unavailable",
                         None => "not checked",
                     };
                     println!(

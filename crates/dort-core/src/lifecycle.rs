@@ -375,6 +375,12 @@ fn execute_inner(
         j.directory.create(&backup.name, bytes)?;
     }
     j.verify_backups()?;
+    crate::backups::publish_transaction(
+        host,
+        &j.record.header.repository_id,
+        &j.record.header.transaction_id,
+        j.record.schema,
+    );
     let device = Fingerprint::from_stat(
         &fs::fstat(&j.directory.file)
             .map_err(|e| io_error("inspect transaction filesystem", &j.directory.path, e))?,

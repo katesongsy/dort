@@ -789,6 +789,13 @@ impl Approval {
         };
         if let Some(old) = old {
             state.create(BEFORE, old.text.as_bytes())?;
+            crate::backups::publish_copy(
+                host,
+                crate::backups::Kind::Template,
+                &state.path.join(BEFORE),
+                absolute.display().to_string(),
+                None,
+            );
         }
         let mut file = File::from(
             fs::openat(
@@ -882,12 +889,29 @@ impl Approval {
                     )
                 });
         let retained = old.map(|_| p.retained());
-        if old.is_some() {
-            let copy = if competing_change { BEFORE } else { DISPLACED };
-            crate::backups::record_saved_copy(
-                crate::backups::Kind::Template,
-                &state.path.join(copy),
-            );
+        if let Some(old) = old {
+            let reviewed = state.path.join(BEFORE);
+            if !competing_change
+                && !durability_unknown
+                && retention::complete_template(&state, p.change.path(), false, old.text.as_bytes())
+            {
+                if let Some(row) = crate::backups::publish_copy(
+                    host,
+                    crate::backups::Kind::Template,
+                    &state.path.join(DISPLACED),
+                    absolute.display().to_string(),
+                    Some(&reviewed),
+                ) {
+                    crate::history::backup(row.reference());
+                }
+            } else {
+                crate::backups::record_saved_copy(
+                    host,
+                    crate::backups::Kind::Template,
+                    &reviewed,
+                    absolute.display().to_string(),
+                );
+            }
         }
         if competing_change || durability_unknown {
             Ok(Outcome::NeedsAttention {
@@ -898,9 +922,6 @@ impl Approval {
                 durability_unknown,
             })
         } else {
-            if let Some(old) = old {
-                retention::complete_template(&state, p.change.path(), false, old.text.as_bytes());
-            }
             Ok(retained.map_or(Outcome::Created { folder_created }, Outcome::Edited))
         }
     }
@@ -956,10 +977,16 @@ fn delete(
         true,
     );
     let gone = matches!(entry(handle, absolute), Ok(None));
-    let durability_unknown =
-        durability_unknown || !handle.directory.sync_all().is_ok() || !state.sync().is_ok();
-    if moved {
-        crate::backups::record_saved_copy(crate::backups::Kind::Template, &kept);
+    let destination_synced = handle.directory.sync_all().is_ok();
+    let stage_synced = state.sync().is_ok();
+    let durability_unknown = durability_unknown || !destination_synced || !stage_synced;
+    if moved && stage_synced {
+        crate::backups::record_saved_copy(
+            host,
+            crate::backups::Kind::Template,
+            &kept,
+            absolute.display().to_string(),
+        );
     }
     let removed = Removed { path: kept };
     if moved && gone && !durability_unknown {

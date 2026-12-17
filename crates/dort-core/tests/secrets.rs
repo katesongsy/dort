@@ -417,6 +417,7 @@ fn edit_never_opens_a_blank_editor_for_an_existing_local_file() {
 fn redact_edit_and_deployment_round_trip_with_encrypted_backups() {
     let f = Fixture::new();
     RepositoryRegistry::register(&f.host, &WriterLock::acquire(&f.host).unwrap(), &f.repo).unwrap();
+    assert!(backups::catalog(&f.host).unwrap().rows.is_empty());
     assert!(f.deploy().err().unwrap().to_string().contains("Set up"));
     f.setup();
     assert_eq!(mode(&f.key()), 0o600);

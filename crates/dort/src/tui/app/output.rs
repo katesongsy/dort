@@ -132,6 +132,21 @@ impl App {
                 self.clamp_history_selection();
                 None
             }
+            Ok(Output::OperationHistory(history)) => {
+                let selected = self.event_selection().map(|entry| entry.id.clone());
+                let incomplete = history.events_unavailable || history.legacy_unavailable;
+                self.data
+                    .get_or_insert_with(Default::default)
+                    .operation_history = Some(*history);
+                self.restore_history_selection(selected.as_deref());
+                self.status = if incomplete {
+                    "Some history could not be read."
+                } else {
+                    "History refreshed."
+                }
+                .into();
+                None
+            }
             Ok(Output::BackupCopied(path, history)) => {
                 self.data
                     .get_or_insert_with(Default::default)
@@ -162,20 +177,7 @@ impl App {
                 data.environments = environments;
                 let task =
                     self.accept_history(rows, error, generated_recovery, conversion_recovery);
-                if self.history.page == crate::tui::recovery::Page::History {
-                    self.selected = self
-                        .data
-                        .as_ref()
-                        .and_then(|data| data.operation_history.as_ref())
-                        .and_then(|history| {
-                            history
-                                .entries
-                                .iter()
-                                .position(|entry| selected_event.as_ref() == Some(&entry.id))
-                        })
-                        .or_else(|| self.visible_history_rows().first().copied())
-                        .unwrap_or(0);
-                }
+                self.restore_history_selection(selected_event.as_deref());
                 task
             }
             Ok(Output::Diagnostics(report)) => self.accept_diagnostics(report, activity),
@@ -421,6 +423,23 @@ impl App {
         self.show_result(operation, activity, failed, Some(details));
 
         None
+    }
+
+    fn restore_history_selection(&mut self, id: Option<&str>) {
+        if self.history.page == crate::tui::recovery::Page::History {
+            self.selected = self
+                .data
+                .as_ref()
+                .and_then(|data| data.operation_history.as_ref())
+                .and_then(|history| {
+                    history
+                        .entries
+                        .iter()
+                        .position(|entry| id == Some(entry.id.as_str()))
+                })
+                .or_else(|| self.visible_history_rows().first().copied())
+                .unwrap_or(0);
+        }
     }
 
     pub(super) fn accept_history(

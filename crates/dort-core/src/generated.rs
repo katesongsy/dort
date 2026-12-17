@@ -39,6 +39,8 @@ pub use update::{
 use template::OUTPUT_LIMIT;
 pub use template::{SOURCE_LIMIT as TEMPLATE_LIMIT, VALUE_LIMIT};
 
+pub(crate) use record::retained_artifact;
+
 pub(crate) fn retained_copies(
     host: &HostContext,
     id: &str,

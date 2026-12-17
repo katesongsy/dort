@@ -902,10 +902,12 @@ fn recover_pending(
             if placement != Placement::Published {
                 return Err(conflict());
             }
-            if intent.old.action() != UpdateAction::Recreate {
-                slot.note_retained(&intent.location().artifact);
-            }
-            return Ok(match slot.sync().and_then(|()| clear_pending(&state)) {
+            return Ok(match slot.sync().and_then(|()| {
+                if intent.old.action() != UpdateAction::Recreate {
+                    slot.note_retained(&intent.location().artifact);
+                }
+                clear_pending(&state)
+            }) {
                 Ok(()) => UpdateOutcome::Updated {
                     location: intent.location(),
                 },

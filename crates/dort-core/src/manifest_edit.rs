@@ -913,8 +913,14 @@ impl Approval {
         }
         backup.create("before.toml", &p.original)?;
         crate::backups::record_saved_copy(
+            host,
             crate::backups::Kind::Manifest,
             &backup_path.join("before.toml"),
+            if p.repair_git.is_some() {
+                "Manifest repaired in Checks".into()
+            } else {
+                path.display().to_string()
+            },
         );
         backup.create("replacement.toml", p.replacement.as_bytes())?;
         let file = std::fs::File::from(

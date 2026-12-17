@@ -6,6 +6,8 @@ use rustix::{
 };
 use std::{path::Path, time::Duration};
 
+pub(crate) const IMPORT_ENTRY_LIMIT: usize = 65_536;
+
 pub(crate) fn directory(host: &HostContext, create: bool) -> Result<Option<PrivateDir>> {
     let path = &host.state_dir;
     #[cfg(target_os = "macos")]
@@ -106,7 +108,6 @@ fn connect(path: &Path, write: bool) -> Result<Connection> {
 
 pub(crate) fn seed(dir: &PrivateDir, name: &str, application_id: i32) -> Result<()> {
     let path = dir.path.join(name);
-    // Publish a private, recognizable seed so an empty or truncated database never looks new.
     let seed = tempfile::Builder::new()
         .prefix(".database-")
         .tempfile_in(&dir.path)

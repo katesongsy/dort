@@ -767,7 +767,12 @@ fn save_backup(
             "Could not sync the encrypted backup. The secret was not replaced.",
         ));
     }
-    crate::backups::record_saved_copy(crate::backups::Kind::EncryptedSecret, &path);
+    crate::backups::record_saved_copy(
+        host,
+        crate::backups::Kind::EncryptedSecret,
+        &path,
+        format!("Secret {id}"),
+    );
     Ok(SavedBackup { path, record })
 }
 
