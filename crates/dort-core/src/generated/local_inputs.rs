@@ -134,10 +134,13 @@ impl Approval {
     /// Returns whether the settings changed.
     pub fn execute(self) -> Result<bool> {
         let p = self.0;
+        crate::history::repository(&p.repository);
+        crate::history::affected(crate::history::Item::Id(p.slot.identity.mapping.clone()));
         let _lock = WriterLock::acquire(&p.host)?;
         journal::ensure_writable(&p.host)?;
         p.check()?;
         if p.before.values == p.proposed {
+            crate::history::unchanged();
             return Ok(false);
         }
         let text = serde_json::to_string(&StoredFile {

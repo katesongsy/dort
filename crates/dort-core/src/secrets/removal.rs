@@ -81,6 +81,8 @@ impl Approval {
         mut progress: impl FnMut(&'static str),
     ) -> Result<Option<PathBuf>> {
         let preview = self.0;
+        crate::history::repository(&preview.repository);
+        crate::history::affected(crate::history::Item::Id(preview.id.clone()));
         progress("Checking operation history");
         let lock = write_lock(&preview.host)?;
         let observe = || Slot::observe(observation::checked_parent(&preview.encrypted)?);

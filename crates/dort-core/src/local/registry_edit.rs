@@ -124,6 +124,10 @@ impl Approval {
         let lock = WriterLock::acquire(host)?;
         journal::ensure_writable(host)?;
         let p = self.0;
+        crate::history::repository(p.change.root());
+        if let Change::Reconnect { destination, .. } = &p.change {
+            crate::history::affected(crate::history::Item::Path(destination.clone()));
+        }
         let fresh = Preview::prepare(host, p.change.clone())?;
         if p.repository_id != fresh.repository_id
             || !same(&p.previous, &fresh.previous, true)

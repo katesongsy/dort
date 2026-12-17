@@ -1,5 +1,7 @@
 use super::{Cli, approve, print_git_json};
+use crate::services::history::record;
 use dort_core::context::HostContext;
+use dort_core::history::Action;
 use dort_core::{Error, bootstrap};
 use std::path::Path;
 use std::process::ExitCode;
@@ -25,7 +27,10 @@ pub(super) fn init(cli: &Cli, host: &HostContext, path: &Path) -> dort_core::Res
             print_git_json(&report)?;
         }
         approve(cli)?;
-        let tid = preview.approve()?.execute(host, |_| Ok(()))?;
+        let approval = preview.approve()?;
+        let tid = record(host, Action::RepositorySetup, Some(&root), vec![], || {
+            approval.execute(host, |_| Ok(()))
+        })?;
         print_git_json(
             &serde_json::json!({"schema":1,"operation":"init","completed":true,"repository":root,"transaction_id":tid}),
         )?;
@@ -57,7 +62,9 @@ pub(super) fn clone(
         }
     } else {
         approve(cli)?;
-        let id = preview.approve().execute(host)?;
+        let id = record(host, Action::RepositorySetup, Some(&path), vec![], || {
+            preview.approve().execute(host)
+        })?;
         print_git_json(
             &serde_json::json!({"operation":"clone", "repository":path, "repository_id":id}),
         )?;

@@ -3,10 +3,12 @@ use super::{
     Cli, FilesCommand, PlanCommand, RemovalMode, TemplateCommand, approve, interactive,
     mutation_report, print_ascii_json, print_git_json, print_json,
 };
+use crate::services::history::{self, record};
 use crate::services::{adopt_request, generated_convert, generated_update, presentation};
 use dort_core::Error;
 use dort_core::context::HostContext;
 use dort_core::generated::{ConvertOutcome, UpdateAction, UpdateOutcome};
+use dort_core::history::{Action, Item};
 use dort_core::local::LocalConfig;
 use dort_core::planner::{self, Request, UnmanageMode};
 use std::path::PathBuf;
@@ -27,7 +29,7 @@ pub(super) fn run(
                 FilesCommand::RepairPin { .. } => FileAction::Repair,
                 _ => FileAction::SwitchToLive,
             };
-            return sync_change(cli, action.review(host, &root, id)?);
+            return sync_change(cli, host, &root, action.review(host, &root, id)?);
         }
         FilesCommand::Pins => {
             let root = local.select_repository(cli.repo.as_deref())?;
@@ -121,7 +123,11 @@ pub(super) fn run(
                 }
             } else {
                 approve(cli)?;
-                let result = deployment.approve().execute()?;
+                let result = record(host, Action::GeneratedChange, None, history::id(id), || {
+                    let result = deployment.approve().execute()?;
+                    history::deployed(&result);
+                    Ok(result)
+                })?;
                 if cli.json {
                     print_ascii_json(&result, "could not encode generated deployment result")?;
                 } else {
@@ -375,7 +381,12 @@ fn templates(
         print!("{}", report::review(preview.review()));
     }
     approve(cli)?;
-    let outcome = preview.approve().execute(host)?;
+    let items = vec![Item::Path(preview.review().path.to_owned())];
+    let outcome = record(host, Action::TemplateChange, Some(&root), items, || {
+        let outcome = preview.approve().execute(host)?;
+        history::template(&outcome);
+        Ok(outcome)
+    })?;
     if cli.json {
         encode(match &outcome {
             Outcome::Created { folder_created } => {
@@ -441,7 +452,19 @@ fn change_local_input(
         return Ok(ExitCode::SUCCESS);
     }
     approve(cli)?;
-    let changed = preview.approve().execute()?;
+    let changed = record(
+        host,
+        Action::SettingsChange,
+        Some(&root),
+        history::id(id),
+        || {
+            let changed = preview.approve().execute()?;
+            if !changed {
+                dort_core::history::unchanged();
+            }
+            Ok(changed)
+        },
+    )?;
     if cli.json {
         print_ascii_json(
             &serde_json::json!({"schema": 1, "action": action, "id": id, "name": name, "changed": changed}),
@@ -488,7 +511,19 @@ fn change_generated(
         return Ok(ExitCode::SUCCESS);
     }
     approve(cli)?;
-    generated_update_result(cli, update.approve().execute()?, false)
+    let repository = change.repository.to_owned();
+    let outcome = record(
+        host,
+        Action::GeneratedChange,
+        Some(&repository),
+        history::id(id),
+        || {
+            let outcome = update.approve().execute()?;
+            history::updated(&outcome, false);
+            Ok(outcome)
+        },
+    )?;
+    generated_update_result(cli, outcome, false)
 }
 
 fn convert_generated(
@@ -518,7 +553,19 @@ fn convert_generated(
         return Ok(ExitCode::SUCCESS);
     }
     approve(cli)?;
-    conversion_result(cli, conversion.approve().execute()?)
+    let repository = change.repository.to_owned();
+    let outcome = record(
+        host,
+        Action::GeneratedChange,
+        Some(&repository),
+        history::id(id),
+        || {
+            let outcome = conversion.approve().execute()?;
+            history::converted(&outcome);
+            Ok(outcome)
+        },
+    )?;
+    conversion_result(cli, outcome)
 }
 
 /// Remove one generated mapping from dort.toml. Every other file and record stays.
@@ -559,7 +606,14 @@ fn delete_generated(cli: &Cli, host: &HostContext, id: &str) -> dort_core::Resul
         return Ok(ExitCode::SUCCESS);
     }
     approve(cli)?;
-    let backup = preview.approve().execute(host)?.ok_or_else(|| {
+    let backup = record(
+        host,
+        Action::GeneratedChange,
+        Some(&root),
+        history::id(id),
+        || preview.approve().execute(host),
+    )?
+    .ok_or_else(|| {
         Error::Invalid("The manifest already holds this deletion. Review it again.".into())
     })?;
     if cli.json {
@@ -683,7 +737,14 @@ pub(super) fn file_operation(
         approve(cli)?;
         crate::services::FileApproval::from_plan(plan, removal.as_deref())?
     };
-    let tid = approval.execute(host, |_| Ok(()))?;
+    let root = local.select_repository(cli.repo.as_deref())?;
+    let tid = record(host, Action::FileChange, Some(&root), vec![], || {
+        let id = approval.execute(host, |_| Ok(()))?;
+        if id.is_none() {
+            dort_core::history::unchanged();
+        }
+        Ok(id)
+    })?;
     mutation_report("files", tid)?;
     Ok(ExitCode::SUCCESS)
 }

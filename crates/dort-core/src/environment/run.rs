@@ -122,6 +122,19 @@ impl Run {
                 .iter()
                 .all(|step| matches!(step.progress, StepState::Confirmed { .. }))
     }
+    pub fn may_have_effects(&self) -> bool {
+        self.steps.iter().any(|step| {
+            matches!(
+                step.progress,
+                StepState::InProgress { .. }
+                    | StepState::Uncertain { .. }
+                    | StepState::Confirmed {
+                        operation: Some(_),
+                        ..
+                    }
+            )
+        })
+    }
     pub fn human(&self) -> String {
         let mut text = format!(
             "Environment run {}{}\n",
@@ -223,6 +236,7 @@ impl AbandonApproval {
     pub fn execute(self, host: &HostContext) -> Result<Run> {
         let _lock = WriterLock::acquire(host)?;
         let p = self.0;
+        crate::history::repository(&p.repository);
         let fresh = AbandonPreview::prepare_with_generation(
             host,
             &p.repository,
@@ -396,6 +410,7 @@ impl Approval {
         journal::ensure_writable(host)?;
         let p = self.0;
         let root = &p.plan.input.files.repository;
+        crate::history::repository(root);
         let temporary = &p.plan.input.files.temporary_profiles;
         let fresh = Preview::prepare(host, root, temporary, p.resume, p.plan.check.as_ref())?;
         if fresh.blocked() || fresh.binding()? != p.binding()? {
@@ -421,6 +436,7 @@ impl Approval {
                 stale_check: fresh.previous.and_then(|run| run.stale_check),
             }
         };
+        crate::history::affected(crate::history::Item::Id(run.id.clone()));
         run.problem = None;
         save(&dir, "run.json", &run)?;
         let mut check = fresh.plan.check;
@@ -472,6 +488,9 @@ impl Approval {
                     check: check_id.clone(),
                 };
                 save(&dir, "run.json", &run)?;
+                crate::history::affected(crate::history::Item::Id(
+                    run.steps[idx].item.id().to_owned(),
+                ));
                 step_observer(&StepEvent {
                     item: run.steps[idx].item.clone(),
                     position: idx + 1,

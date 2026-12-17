@@ -1,6 +1,8 @@
 use super::tools::declared_tools;
 use super::{Cli, EnvironmentCommand, approve, print_git_json};
+use crate::services::history::{self, record};
 use dort_core::context::HostContext;
+use dort_core::history::Action;
 use dort_core::local::LocalConfig;
 use std::process::ExitCode;
 
@@ -26,7 +28,9 @@ pub(super) fn run(
                 }
             } else {
                 approve(cli)?;
-                let run = preview.approve().execute(host)?;
+                let run = record(host, Action::Recovery, Some(&root), vec![], || {
+                    preview.approve().execute(host)
+                })?;
                 if cli.json {
                     print_git_json(&run)?;
                 } else {
@@ -72,9 +76,12 @@ pub(super) fn run(
         return Ok(ExitCode::from(if blocked { 4 } else { 0 }));
     }
     approve(cli)?;
-    let run = preview
-        .approve()?
-        .execute(host, |_| Ok(()), |_| Ok(()), |_, _| {})?;
+    let approval = preview.approve()?;
+    let run = record(host, Action::EnvironmentRun, Some(&root), vec![], || {
+        let run = approval.execute(host, |_| Ok(()), |_| Ok(()), |_, _| {})?;
+        history::environment(&run);
+        Ok(run)
+    })?;
     if cli.json {
         print_git_json(&run)?;
     } else {

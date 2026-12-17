@@ -735,6 +735,8 @@ impl Approval {
         mut progress: impl FnMut(&'static str),
     ) -> Result<Outcome> {
         let p = self.0;
+        crate::history::repository(&p.root);
+        crate::history::affected(crate::history::Item::Path(p.change.path().to_owned()));
         if host.home != p.home
             || host.state_dir != p.state_dir
             || host.local_config_path() != p.config.path

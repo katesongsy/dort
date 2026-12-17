@@ -2,8 +2,10 @@ use super::{
     Cli, DeclaredToolsArgs, InstallationProvider, InstalledToolsArgs, ToolsCommand, approve,
     confirmed, interactive, mutation_report, print_git_json,
 };
+use crate::services::history::{self, record};
 use dort_core::Error;
 use dort_core::context::HostContext;
+use dort_core::history::{Action, Item};
 use dort_core::local::LocalConfig;
 use dort_core::state::WriterLock;
 use std::process::ExitCode;
@@ -167,7 +169,17 @@ pub(super) fn declared_tools(
             let deferred = preview.deferred.len();
             let approval = preview.approve()?;
             let lock = WriterLock::acquire(host)?;
-            let installed = approval.execute(host, &lock, |_, _| {});
+            let manifest = approval.scope().0.to_owned();
+            let items = approval
+                .tools()
+                .into_iter()
+                .map(|id| Item::Id(id.into()))
+                .collect();
+            let installed = record(host, Action::ToolInstall, manifest.parent(), items, || {
+                let result = approval.execute(host, &lock, |_, _| {});
+                history::installed(&result);
+                Ok(result)
+            })?;
             exit = if !installed.succeeded() {
                 1
             } else if deferred > 0
@@ -339,7 +351,20 @@ pub(super) fn tools_command(
             approve(cli)?;
             let approval = dort_core::tools::declaration::Approval::from_preview(preview)?;
             let lock = WriterLock::acquire(host)?;
-            let tx = dort_core::tools::declaration::execute(host, &lock, approval, |_| Ok(()))?;
+            let tx = record(
+                host,
+                Action::ToolDeclaration,
+                Some(&repository),
+                vec![],
+                || {
+                    let tx =
+                        dort_core::tools::declaration::execute(host, &lock, approval, |_| Ok(()))?;
+                    if tx.is_none() {
+                        dort_core::history::unchanged();
+                    }
+                    Ok(tx)
+                },
+            )?;
             if cli.json {
                 mutation_report(
                     match command {
@@ -451,7 +476,9 @@ pub(super) fn tools_command(
         if !cli.dry_run {
             approve(cli)?;
             let lock = WriterLock::acquire(host)?;
-            let attempt = dort_core::tools::install::close(host, &lock, preview.approve())?;
+            let attempt = record(host, Action::ToolRecovery, None, history::id(id), || {
+                dort_core::tools::install::close(host, &lock, preview.approve())
+            })?;
             if cli.json {
                 print_git_json(&attempt)?;
             } else {

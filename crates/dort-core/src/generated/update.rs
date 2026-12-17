@@ -290,11 +290,14 @@ impl UpdateApproval {
     ) -> Result<UpdateOutcome> {
         let update = self.0;
         let p = &update.prepared;
+        crate::history::repository(&p.repository);
+        crate::history::affected(crate::history::Item::Id(p.slot.identity.mapping_id.clone()));
         let _lock = WriterLock::acquire(&update.host)?;
         journal::ensure_writable(&update.host)?;
         update.verify()?;
         let state = open_locked_state(&update.host)?;
         let destination = Path::new(&p.slot.identity.destination);
+        crate::history::affected(crate::history::Item::Path(destination.to_owned()));
         let handle = open_destination(destination, &p.scope.destination_parents)?;
         let id = update.transaction.clone();
         let stage_name = format!("{STAGE_PREFIX}{id}");
@@ -887,6 +890,7 @@ fn recover_pending(
                 .into(),
         ));
     }
+    crate::history::affected(crate::history::Item::Id(slot.identity.mapping_id.clone()));
     crate::pin_journal::guard_pending(host)?;
     crate::pins::guard_target(host, intent.destination())?;
     let outcome = (|| {
@@ -897,6 +901,9 @@ fn recover_pending(
         if receipt.as_ref() == Some(&intent.terminal_receipt()) {
             if placement != Placement::Published {
                 return Err(conflict());
+            }
+            if intent.old.action() != UpdateAction::Recreate {
+                slot.note_retained(&intent.location().artifact);
             }
             return Ok(match slot.sync().and_then(|()| clear_pending(&state)) {
                 Ok(()) => UpdateOutcome::Updated {

@@ -166,6 +166,7 @@ impl Approval {
             ));
         }
         let preview = self.0;
+        crate::history::affected(crate::history::Item::Path(preview.path.clone()));
         if preview.host.home != host.home
             || preview.host.config_dir != host.config_dir
             || preview.host.state_dir != host.state_dir

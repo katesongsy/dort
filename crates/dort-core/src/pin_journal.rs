@@ -723,6 +723,7 @@ pub(crate) fn execute(
     .map_err(|e| io_error("publish pin operation intent", &path, e))?;
     staging.sync()?;
     parent.sync()?;
+    crate::history::journal_created(host, &record.repository_id, &txid);
     source
         .directory
         .sync_all()

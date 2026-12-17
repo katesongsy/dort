@@ -55,6 +55,7 @@ pub enum Outcome {
     Failed,
     Partial,
     Interrupted,
+    RolledBack,
 }
 
 impl Outcome {
@@ -64,6 +65,7 @@ impl Outcome {
             Self::Failed => "Failed",
             Self::Partial => "Partial",
             Self::Interrupted => "Unfinished",
+            Self::RolledBack => "Rolled back",
         }
     }
 }
@@ -126,6 +128,8 @@ struct Active {
     host: HostContext,
     event: Event,
     outcome: Option<Outcome>,
+    unchanged: bool,
+    effects: bool,
 }
 
 thread_local! { static ACTIVE: RefCell<Option<Active>> = const { RefCell::new(None) }; }
@@ -171,6 +175,8 @@ impl Active {
             host: host.clone(),
             event,
             outcome: None,
+            unchanged: false,
+            effects: false,
         };
         active.save();
         Ok(Some(active))
@@ -208,7 +214,59 @@ impl Recorder {
         if self.0 {
             ACTIVE.with_borrow_mut(|active| {
                 if let Some(mut active) = active.take() {
+                    if active.effects && outcome == Outcome::Failed {
+                        active.outcome.get_or_insert(Outcome::Partial);
+                    }
+                    if active.unchanged
+                        && !active.effects
+                        && active.event.journals.is_empty()
+                        && active.event.backups.is_empty()
+                    {
+                        let _ = fs::unlinkat(&active.dir.file, "event.json", fs::AtFlags::empty());
+                        let _ = std::fs::remove_dir(&active.dir.path);
+                        return;
+                    }
                     for key in &active.event.journals {
+                        if let Ok(row) = journal::diagnose_transaction(
+                            &active.host,
+                            &key.repository_id,
+                            &key.transaction_id,
+                        ) {
+                            if outcome == Outcome::Failed
+                                && row.phase.is_some_and(|p| {
+                                    p != journal::Phase::RolledBack
+                                        && p != journal::Phase::Preparing
+                                })
+                            {
+                                active.outcome.get_or_insert(Outcome::Partial);
+                            }
+                            if let Some(summary) = row.summary {
+                                if active.event.repository.is_none()
+                                    && valid_path(&summary.repository)
+                                {
+                                    active.event.repository = Some(summary.repository);
+                                }
+                                for item in
+                                    summary
+                                        .targets
+                                        .into_iter()
+                                        .map(Item::Path)
+                                        .chain(match summary.operation {
+                                            crate::recovery::Operation::Tool { id, .. } => {
+                                                Some(Item::Id(id))
+                                            }
+                                            _ => None,
+                                        })
+                                {
+                                    if item.valid()
+                                        && active.event.items.len() < 512
+                                        && !active.event.items.contains(&item)
+                                    {
+                                        active.event.items.push(item);
+                                    }
+                                }
+                            }
+                        }
                         for reference in crate::backups::transaction_copies(&active.host, key) {
                             if !active.event.backups.contains(&reference) {
                                 active.event.backups.push(reference);
@@ -238,6 +296,34 @@ pub fn outcome(outcome: Outcome) {
     ACTIVE.with_borrow_mut(|active| {
         if let Some(active) = active {
             active.outcome = Some(outcome);
+        }
+    });
+}
+
+pub fn effect() {
+    ACTIVE.with_borrow_mut(|active| {
+        if let Some(active) = active {
+            active.effects = true;
+        }
+    });
+}
+
+pub fn unchanged() {
+    ACTIVE.with_borrow_mut(|active| {
+        if let Some(active) = active {
+            active.unchanged = true;
+        }
+    });
+}
+
+pub(crate) fn repository(path: &Path) {
+    ACTIVE.with_borrow_mut(|active| {
+        if let Some(active) = active
+            && active.event.repository.is_none()
+            && valid_path(path)
+        {
+            active.event.repository = Some(path.to_owned());
+            active.save();
         }
     });
 }

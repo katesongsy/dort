@@ -7,6 +7,7 @@ pub(crate) mod declared_tools_tests;
 pub mod generated_convert;
 pub mod generated_delete;
 pub mod generated_update;
+pub mod history;
 pub mod inspection_defaults;
 #[cfg(test)]
 mod inspection_defaults_tests;
@@ -15,6 +16,7 @@ pub mod installed_tools;
 pub mod presentation;
 pub mod reconciliation;
 pub mod recovery;
+
 pub mod secrets;
 pub mod sync;
 pub mod template_files;

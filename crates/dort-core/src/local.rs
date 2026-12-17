@@ -290,6 +290,8 @@ impl ProfileApproval {
     pub fn execute(self, host: &HostContext) -> Result<()> {
         let lock = WriterLock::acquire(host)?;
         let p = self.0;
+        crate::history::repository(&p.repository);
+        crate::history::affected(crate::history::Item::Id(p.name.clone()));
         let fresh = ProfilePreview::prepare(host, &p.repository, &p.name, p.choice)?;
         if !crate::adoption::same(&p.manifest, &fresh.manifest, true)
             || !crate::adoption::same(&p.config, &fresh.config, true)

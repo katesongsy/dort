@@ -1,7 +1,9 @@
 use super::{Cli, GitCommand, approve, print_git_json};
+use crate::services::history::{self, record};
 use dort_core::Error;
 use dort_core::context::HostContext;
 use dort_core::git;
+use dort_core::history::Action;
 use dort_core::local::LocalConfig;
 use std::process::ExitCode;
 
@@ -34,7 +36,9 @@ pub(super) fn run(
                 println!("{}", report.human());
             }
             approve(cli)?;
-            let incoming = preview.approve().execute()?;
+            let incoming = record(host, Action::Sync, Some(&root), vec![], || {
+                preview.approve().execute()
+            })?;
             if cli.json {
                 print_git_json(&incoming)?;
             } else {
@@ -62,7 +66,7 @@ pub(super) fn run(
             )?;
             match incoming {
                 dort_core::sync::Incoming::Available { review } => {
-                    return sync_change(cli, *review);
+                    return sync_change(cli, host, &root, *review);
                 }
                 other => {
                     if cli.json {
@@ -87,7 +91,7 @@ pub(super) fn run(
         GitCommand::RestoreVersion { full_commit_id } => {
             let commit = dort_core::pins::CommitOid::parse(full_commit_id)?;
             let preview = dort_core::sync::Preview::restore_version(host, &root, commit)?;
-            return sync_change(cli, preview);
+            return sync_change(cli, host, &root, preview);
         }
         GitCommand::CleanupVersions => {
             let preview = dort_core::sync::CleanupPreview::prepare(host, &root)?;
@@ -101,10 +105,12 @@ pub(super) fn run(
                 return Ok(ExitCode::SUCCESS);
             }
             approve(cli)?;
-            let outcome = preview
-                .approve()
-                .expect("review has copies to remove")
-                .execute()?;
+            let approval = preview.approve().expect("review has copies to remove");
+            let outcome = record(host, Action::Sync, Some(&root), vec![], || {
+                let outcome = approval.execute()?;
+                history::cleanup(&outcome);
+                Ok(outcome)
+            })?;
             if cli.json {
                 print_git_json(&outcome)?;
             } else {
@@ -161,6 +167,8 @@ pub(super) fn run(
 
 pub(super) fn sync_change(
     cli: &Cli,
+    host: &HostContext,
+    root: &std::path::Path,
     preview: dort_core::sync::Preview,
 ) -> dort_core::Result<ExitCode> {
     if !cli.json {
@@ -173,7 +181,9 @@ pub(super) fn sync_change(
         return Ok(ExitCode::SUCCESS);
     }
     approve(cli)?;
-    let applied = preview.approve().execute()?;
+    let applied = record(host, Action::Sync, Some(root), vec![], || {
+        preview.approve().execute()
+    })?;
     if cli.json {
         print_git_json(&applied)?;
     } else if applied.review.action == dort_core::sync::Action::SwitchToLive {

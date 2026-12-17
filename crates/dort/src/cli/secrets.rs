@@ -1,9 +1,11 @@
 use super::{
     Cli, RecipientsCommand, SecretsCommand, approve, confirmed, interactive, print_ascii_json,
 };
+use crate::services::history::{self, record};
 use crate::services::presentation;
 use dort_core::Error;
 use dort_core::context::HostContext;
+use dort_core::history::Action;
 use dort_core::local::LocalConfig;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -37,7 +39,9 @@ pub(super) fn secrets_command(
                 }
             } else {
                 approve(cli)?;
-                let recipient = secrets::init(host)?;
+                let recipient = record(host, Action::SecretChange, None, vec![], || {
+                    secrets::init(host)
+                })?;
                 if cli.json {
                     print_ascii_json(
                         &json!({"recipient": recipient}),
@@ -80,7 +84,9 @@ pub(super) fn secrets_command(
                 }
             } else {
                 approve(cli)?;
-                let recipient = secrets::add_recipient(host, &root, recipient.as_deref())?;
+                let recipient = record(host, Action::SecretChange, Some(&root), vec![], || {
+                    secrets::add_recipient(host, &root, recipient.as_deref())
+                })?;
                 if cli.json {
                     print_ascii_json(
                         &json!({"recipient":recipient}),
@@ -167,7 +173,18 @@ pub(super) fn secrets_command(
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let result = prepared.approve().execute()?;
+    let root = root()?;
+    let id = match command {
+        SecretsCommand::Import { id }
+        | SecretsCommand::Edit { id }
+        | SecretsCommand::Deploy { id } => history::id(id),
+        _ => vec![],
+    };
+    let result = record(host, Action::SecretChange, Some(&root), id, || {
+        let result = prepared.approve().execute()?;
+        history::secret(&result);
+        Ok(result)
+    })?;
     if cli.json {
         print_ascii_json(&result, "could not encode secret result")?;
     } else {
@@ -234,10 +251,14 @@ fn add_secret(
         }
         return Ok(ExitCode::SUCCESS);
     }
-    let backup = preview
-        .approve()
-        .execute(host)?
-        .expect("a new secret changes the manifest");
+    let backup = record(
+        host,
+        Action::SecretChange,
+        Some(&root),
+        history::id(id),
+        || preview.approve().execute(host),
+    )?
+    .expect("a new secret changes the manifest");
     if cli.json {
         print_ascii_json(
             &json!({"action":"add", "entry":entry, "repository":root, "backup":backup}),

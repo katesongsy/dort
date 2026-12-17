@@ -301,7 +301,8 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
         match crate::generated::retained_copies(host, id, &repo.root, |path| {
             limited_names(path, &mut catalog.capacity)
         }) {
-            Ok(copies) => {
+            Ok((copies, skipped)) => {
+                catalog.skipped += skipped;
                 for (source, target) in copies {
                     catalog.note(source, Kind::Generated, target.display().to_string(), None);
                 }
@@ -603,7 +604,6 @@ fn target_parent(host: &HostContext, path: &Path) -> Result<ParentHandle> {
 }
 
 pub fn preview(host: &HostContext, backup: Backup, target: &Path) -> Result<Preview> {
-    crate::history::backup(backup.reference());
     if backup.host_state != host.state_dir {
         return Err(stale());
     }
@@ -627,6 +627,8 @@ pub fn copy(host: &HostContext, approval: Approval) -> Result<PathBuf> {
         parents,
         hash,
     } = approval.0;
+    crate::history::backup(backup.reference());
+    crate::history::affected(crate::history::Item::Path(target.clone()));
     if backup.host_state != host.state_dir {
         return Err(stale());
     }
