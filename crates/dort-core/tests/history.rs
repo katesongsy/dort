@@ -1,59 +1,302 @@
 mod support;
-use dort_core::history::{self, Action, Item, Outcome, Recorder};
-use std::{fs, os::unix::fs::PermissionsExt};
+use dort_core::{
+    context::HostContext,
+    history::{self, Action, Item, Outcome, Recorder},
+    state::WriterLock,
+};
+use std::{
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::{Path, PathBuf},
+    sync::Barrier,
+};
+
+const OLD_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const FIRST_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SECOND_ID: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+fn mode(path: &Path, bits: u32) {
+    fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
+}
+
+fn private_folder(path: &Path) {
+    fs::create_dir_all(path).unwrap();
+    mode(path, 0o700);
+}
+
+fn legacy(host: &HostContext) -> PathBuf {
+    let root = host.state_dir.join("history-v1");
+    private_folder(&root);
+    mode(&host.state_dir, 0o700);
+    root
+}
+
+fn legacy_event(root: &Path, id: &str, time: u64) -> PathBuf {
+    let folder = root.join(id);
+    private_folder(&folder);
+    let file = folder.join("event.json");
+    fs::write(
+        &file,
+        format!(
+            r#"{{"schema":1,"id":"{id}","started_unix_millis":{time},"action":"file_change",
+            "outcome":"interrupted","repository":null,"items":[{{"kind":"id","value":"old"}},
+            {{"kind":"id","value":"invalid id"}}],"backups":[],"journals":[
+            {{"repository_id":"bad","transaction_id":"bad"}}]}}"#
+        ),
+    )
+    .unwrap();
+    mode(&file, 0o600);
+    file
+}
+
+fn record(host: &HostContext, item: &str) -> Recorder {
+    Recorder::start(host, Action::FileChange, None, vec![Item::Id(item.into())])
+}
 
 #[test]
-fn private_independent_records_survive_unfinished_work_and_bad_neighbors() {
+fn empty_reads_create_no_state_or_database() {
     let f = support::TestHome::new();
     assert!(history::read(&f.host).unwrap().events.is_empty());
+    assert!(history::read_event(&f.host, OLD_ID).unwrap().is_none());
     assert!(!f.host.state_dir.exists());
+
+    let root = legacy(&f.host);
+    assert!(history::read(&f.host).unwrap().events.is_empty());
+    assert!(history::read_event(&f.host, OLD_ID).unwrap().is_none());
+    assert_eq!(fs::read_dir(&f.host.state_dir).unwrap().count(), 1);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}
+
+#[test]
+fn records_updates_interruption_no_effect_and_partial_without_taking_writer_lock() {
+    let f = support::TestHome::new();
     let root = f.repository("repo");
-    std::thread::scope(|threads| {
-        for (name, outcome) in [("one", Some(Outcome::Succeeded)), ("two", None)] {
-            let host = &f.host;
-            let root = &root;
-            threads.spawn(move || {
-                let record = Recorder::start(
-                    host,
-                    Action::FileChange,
-                    Some(root),
-                    vec![Item::Id(name.into())],
-                );
-                if let Some(outcome) = outcome {
-                    record.finish(outcome);
-                }
-            });
-        }
-    });
-    let folder = f.host.state_dir.join("history-v1");
+    let _lock = WriterLock::acquire(&f.host).unwrap();
+    let finished = Recorder::start(&f.host, Action::FileChange, Some(&root), vec![]);
+    let live = history::read(&f.host).unwrap();
+    let [event] = live.events.as_slice() else {
+        panic!("expected one event")
+    };
+    assert_eq!(event.outcome, Outcome::Interrupted);
+    assert_eq!(event.repository.as_deref(), Some(root.as_path()));
+    history::affected(Item::Id("finished".into()));
     assert_eq!(
-        fs::metadata(&folder).unwrap().permissions().mode() & 0o777,
-        0o700
+        history::read_event(&f.host, &event.id)
+            .unwrap()
+            .unwrap()
+            .items,
+        [Item::Id("finished".into())]
     );
-    let malformed = folder.join("a".repeat(64));
-    fs::create_dir(&malformed).unwrap();
-    fs::set_permissions(&malformed, fs::Permissions::from_mode(0o700)).unwrap();
-    let contents = malformed.join("event.json");
-    fs::write(&contents, "not a record").unwrap();
-    fs::set_permissions(&contents, fs::Permissions::from_mode(0o600)).unwrap();
+    finished.finish(Outcome::Succeeded);
+    assert_eq!(
+        history::read_event(&f.host, &event.id)
+            .unwrap()
+            .unwrap()
+            .outcome,
+        Outcome::Succeeded
+    );
+    assert!(
+        history::read_event(&f.host, &event.id[..63])
+            .unwrap()
+            .is_none()
+    );
+    drop(record(&f.host, "interrupted"));
+    let no_effect = record(&f.host, "no-effect");
+    history::unchanged();
+    no_effect.finish(Outcome::Succeeded);
+    let partial = record(&f.host, "partial");
+    history::effect();
+    partial.finish(Outcome::Failed);
+
     let log = history::read(&f.host).unwrap();
-    assert_eq!(log.skipped, 1);
-    assert_eq!(log.events.len(), 2);
-    for (id, outcome) in [("one", Outcome::Succeeded), ("two", Outcome::Interrupted)] {
-        let row = log
-            .events
-            .iter()
-            .find(|event| event.items == [Item::Id(id.into())])
-            .unwrap();
-        assert_eq!(row.outcome, outcome);
-        assert_eq!(row.repository.as_deref(), Some(root.as_path()));
-        assert_eq!(
-            fs::metadata(folder.join(&row.id).join("event.json"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
+    assert_eq!(log.skipped, 0);
+    assert_eq!(log.events.len(), 3);
+    for (item, outcome) in [
+        ("finished", Outcome::Succeeded),
+        ("interrupted", Outcome::Interrupted),
+        ("partial", Outcome::Partial),
+    ] {
+        assert!(
+            log.events
+                .iter()
+                .any(|row| row.items == [Item::Id(item.into())] && row.outcome == outcome)
         );
     }
+    let db = f.host.state_dir.join("history.sqlite3");
+    assert_eq!(
+        fs::metadata(&db).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!f.host.state_dir.join("history-v1").exists());
+    mode(&db, 0o400);
+    assert_eq!(history::read(&f.host).unwrap().events.len(), 3);
+}
+
+#[test]
+fn legacy_import_preserves_ids_validates_events_and_never_scans_again() {
+    let f = support::TestHome::new();
+    let root = legacy(&f.host);
+    let old = legacy_event(&root, OLD_ID, 3);
+    let old_bytes = fs::read(&old).unwrap();
+    legacy_event(&root, FIRST_ID, u64::MAX);
+    legacy_event(&root, SECOND_ID, u64::MAX);
+    fs::write(root.join("invalid-neighbor"), "not an event").unwrap();
+    let event = history::read_event(&f.host, OLD_ID).unwrap().unwrap();
+    assert_eq!(event.id, OLD_ID);
+    assert_eq!(event.outcome, Outcome::Interrupted);
+    assert_eq!(event.items, [Item::Id("old".into())]);
+    assert!(event.journals.is_empty());
+    let log = history::read(&f.host).unwrap();
+    let ids: Vec<_> = log.events.iter().map(|event| event.id.as_str()).collect();
+    assert_eq!(ids, [SECOND_ID, FIRST_ID, OLD_ID]);
+    assert_eq!(log.skipped, 1);
+    assert_eq!(fs::read(&old).unwrap(), old_bytes);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 4);
+
+    // A later legacy write and an unsafe legacy root must not affect the canonical log.
+    legacy_event(&root, &"d".repeat(64), 0);
+    mode(&root, 0o755);
+    assert!(
+        history::read_event(&f.host, &"d".repeat(64))
+            .unwrap()
+            .is_none()
+    );
+    record(&f.host, "new").finish(Outcome::Succeeded);
+    let log = history::read(&f.host).unwrap();
+    assert_eq!(log.skipped, 1);
+    assert_eq!(log.events.len(), 4);
+    assert!(
+        log.events
+            .iter()
+            .any(|event| event.items == [Item::Id("new".into())])
+    );
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 5);
+}
+
+#[test]
+fn failed_import_is_retryable_and_recording_remains_advisory() {
+    let f = support::TestHome::new();
+    let root = legacy(&f.host);
+    legacy_event(&root, OLD_ID, 12);
+    mode(&root, 0o755);
+    record(&f.host, "during failure").finish(Outcome::Succeeded);
+    assert!(history::read(&f.host).is_err());
+
+    mode(&root, 0o700);
+    assert_eq!(
+        history::read_event(&f.host, OLD_ID).unwrap().unwrap().id,
+        OLD_ID
+    );
+    record(&f.host, "after retry").finish(Outcome::Succeeded);
+    assert_eq!(history::read(&f.host).unwrap().events.len(), 2);
+    assert_eq!(history::read(&f.host).unwrap().skipped, 0);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+}
+
+#[test]
+fn concurrent_import_and_recording_keep_all_events() {
+    let f = support::TestHome::new();
+    legacy_event(&legacy(&f.host), OLD_ID, 36);
+    let workers = 6;
+    let barrier = Barrier::new(workers + 1);
+    let host = &f.host;
+    std::thread::scope(|threads| {
+        for index in 0..workers {
+            let barrier = &barrier;
+            threads.spawn(move || {
+                barrier.wait();
+                record(host, &format!("writer-{index}")).finish(Outcome::Succeeded);
+            });
+        }
+        barrier.wait();
+        assert_eq!(
+            history::read_event(host, OLD_ID).unwrap().unwrap().id,
+            OLD_ID
+        );
+    });
+    let log = history::read(host).unwrap();
+    assert_eq!(log.events.len(), workers + 1);
+    assert_eq!(log.skipped, 0);
+    for index in 0..workers {
+        assert!(
+            log.events
+                .iter()
+                .any(|event| event.items == [Item::Id(format!("writer-{index}"))]
+                    && event.outcome == Outcome::Succeeded)
+        );
+    }
+}
+
+#[test]
+fn bad_database_is_not_overwritten_or_hidden_by_legacy_history() {
+    let f = support::TestHome::new();
+    legacy_event(&legacy(&f.host), OLD_ID, 1);
+    let db = f.host.state_dir.join("history.sqlite3");
+    for contents in ["not a database", ""] {
+        fs::write(&db, contents).unwrap();
+        mode(&db, 0o600);
+        assert!(history::read(&f.host).is_err());
+        assert!(history::read_event(&f.host, OLD_ID).is_err());
+        record(&f.host, "advisory").finish(Outcome::Succeeded);
+        assert_eq!(fs::read_to_string(&db).unwrap(), contents);
+    }
+    fs::remove_file(&db).unwrap();
+    assert_eq!(history::read(&f.host).unwrap().events.len(), 1);
+    let connection = rusqlite::Connection::open(&db).unwrap();
+    connection.pragma_update(None, "user_version", 99).unwrap();
+    drop(connection);
+    let Err(error) = history::read(&f.host) else {
+        panic!("expected an unsupported-version error")
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("Unsupported history database version 99")
+    );
+    record(&f.host, "advisory").finish(Outcome::Succeeded);
+    assert!(history::read_event(&f.host, OLD_ID).is_err());
+}
+
+#[test]
+fn history_rejects_symlinks_and_nonprivate_database_files() {
+    let f = support::TestHome::new();
+    record(&f.host, "original").finish(Outcome::Succeeded);
+    let db = f.host.state_dir.join("history.sqlite3");
+    mode(&db, 0o644);
+    assert!(history::read(&f.host).is_err());
+    mode(&db, 0o600);
+    let other = db.with_file_name("other.db");
+    fs::rename(&db, &other).unwrap();
+    symlink(&other, &db).unwrap();
+    assert!(history::read(&f.host).is_err());
+    record(&f.host, "advisory").finish(Outcome::Succeeded);
+    assert!(db.is_symlink());
+    fs::remove_file(&db).unwrap();
+    fs::hard_link(&other, &db).unwrap();
+    assert!(history::read(&f.host).is_err());
+    fs::remove_file(&other).unwrap();
+    let journal = db.with_file_name("history.sqlite3-journal");
+    symlink(&db, &journal).unwrap();
+    assert!(history::read(&f.host).is_err());
+    fs::remove_file(&journal).unwrap();
+    let log = history::read(&f.host).unwrap();
+    assert_eq!(log.events.len(), 1);
+    assert_eq!(log.events[0].items, [Item::Id("original".into())]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn history_accepts_the_macos_tmp_alias_but_not_arbitrary_symlinks() {
+    let f = support::TestHome::new();
+    let temp = tempfile::tempdir_in("/private/tmp").unwrap();
+    let mut host = f.host.clone();
+    host.state_dir = Path::new("/tmp")
+        .join(temp.path().file_name().unwrap())
+        .join("state");
+    record(&host, "alias").finish(Outcome::Succeeded);
+    assert_eq!(history::read(&host).unwrap().events.len(), 1);
+    let link = temp.path().join("link");
+    symlink(&host.state_dir, &link).unwrap();
+    host.state_dir = link;
+    assert!(history::read(&host).is_err());
 }

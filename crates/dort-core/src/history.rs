@@ -1,6 +1,7 @@
 //! Private action history. Recovery journals remain the authority for recovery.
-use crate::{Result, backups::Reference, context::HostContext, journal, state::PrivateDir};
-use rustix::fs::{self, Mode};
+mod store;
+
+use crate::{Error, Result, backups::Reference, context::HostContext, journal};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
@@ -123,6 +124,25 @@ pub struct Event {
     pub journals: Vec<JournalRef>,
 }
 
+impl Event {
+    fn decode(id: &str, text: &str) -> Option<Self> {
+        let mut event: Self = serde_json::from_str(text).ok()?;
+        if event.schema != 1
+            || event.id != id
+            || !journal::valid_id(id)
+            || event.repository.as_deref().is_some_and(|p| !valid_path(p))
+        {
+            return None;
+        }
+        event.items.retain(Item::valid);
+        event.journals.retain(|j| {
+            journal::valid_id(&j.repository_id) && journal::valid_id(&j.transaction_id)
+        });
+        event.backups.retain(Reference::valid);
+        Some(event)
+    }
+}
+
 fn valid_path(path: &Path) -> bool {
     path.to_str()
         .is_some_and(|s| !s.is_empty() && s.len() <= 4096 && !s.chars().any(char::is_control))
@@ -153,7 +173,7 @@ impl Item {
 }
 
 struct Active {
-    dir: PrivateDir,
+    store: store::Store,
     host: HostContext,
     event: Event,
     outcome: Option<Outcome>,
@@ -169,23 +189,12 @@ impl Active {
         action: Action,
         repository: Option<&Path>,
         items: Vec<Item>,
-    ) -> Result<Option<Self>> {
-        let root = host.state_dir.join("history-v1");
-        let Some(parent) = PrivateDir::open(&root, true)? else {
-            return Ok(None);
-        };
-        let id = crate::adoption::transaction_id();
-        fs::mkdirat(
-            &parent.file,
-            id.as_str(),
-            Mode::RUSR | Mode::WUSR | Mode::XUSR,
-        )
-        .map_err(|e| crate::error::io_error("create history record", &root, e))?;
-        parent.sync()?;
-        let dir = parent.child(id.as_ref())?;
+    ) -> Result<Self> {
+        let store = store::Store::open(host, true)?
+            .ok_or_else(|| Error::Invalid("History database is missing".into()))?;
         let event = Event {
             schema: 1,
-            id,
+            id: crate::adoption::transaction_id(),
             started_unix_millis: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -199,22 +208,19 @@ impl Active {
             backups: Vec::new(),
             journals: Vec::new(),
         };
-        let active = Self {
-            dir,
+        store.insert(&event)?;
+        Ok(Self {
+            store,
             host: host.clone(),
             event,
             outcome: None,
             unchanged: false,
             effects: false,
-        };
-        active.save();
-        Ok(Some(active))
+        })
     }
 
     fn save(&self) {
-        if let Ok(text) = serde_json::to_string(&self.event) {
-            let _ = self.dir.replace("event.json", &text);
-        }
+        let _ = self.store.update(&self.event);
     }
 }
 
@@ -231,7 +237,7 @@ impl Recorder {
     ) -> Self {
         Self(ACTIVE.with_borrow_mut(|active| {
             if active.is_none() {
-                *active = Active::new(host, action, repository, items).ok().flatten();
+                *active = Active::new(host, action, repository, items).ok();
                 active.is_some()
             } else {
                 false
@@ -251,8 +257,7 @@ impl Recorder {
                         && active.event.journals.is_empty()
                         && active.event.backups.is_empty()
                     {
-                        let _ = fs::unlinkat(&active.dir.file, "event.json", fs::AtFlags::empty());
-                        let _ = std::fs::remove_dir(&active.dir.path);
+                        let _ = active.store.remove(&active.event.id);
                         return;
                     }
                     for key in &active.event.journals {
@@ -401,58 +406,21 @@ pub struct Log {
     pub skipped: usize,
 }
 
+/// Read events newest first. The first read of legacy history imports it into private state.
 pub fn read(host: &HostContext) -> Result<Log> {
-    let mut log = Log {
-        events: Vec::new(),
-        skipped: 0,
-    };
-    let Some(root) = PrivateDir::open(&host.state_dir.join("history-v1"), false)? else {
-        return Ok(log);
-    };
-    let names = fs::Dir::read_from(&root.file)
-        .map_err(|e| crate::error::io_error("list history", &root.path, e))?;
-    for name in names {
-        let entry = match name {
-            Ok(name) => name,
-            Err(_) => {
-                log.skipped += 1;
-                continue;
-            }
-        };
-        let Ok(id) = entry.file_name().to_str() else {
-            log.skipped += 1;
-            continue;
-        };
-        if matches!(id, "." | "..") {
-            continue;
-        }
-        let event = (|| {
-            if !journal::valid_id(id) {
-                return None;
-            }
-            let dir = root.child(id.as_ref()).ok()?;
-            let text = dir.read_bounded("event.json", 4 * 1024 * 1024).ok()??;
-            let mut event: Event = serde_json::from_str(&text).ok()?;
-            if event.schema != 1 || event.id != id {
-                return None;
-            }
-            if event.repository.as_deref().is_some_and(|p| !valid_path(p)) {
-                return None;
-            }
-            event.items.retain(Item::valid);
-            event.journals.retain(|j| {
-                journal::valid_id(&j.repository_id) && journal::valid_id(&j.transaction_id)
-            });
-            event.backups.retain(Reference::valid);
-            Some(event)
-        })();
-        match event {
-            Some(event) => log.events.push(event),
-            None => log.skipped += 1,
-        }
+    match store::Store::open(host, false)? {
+        Some(store) => store.read(),
+        None => Ok(Log {
+            events: Vec::new(),
+            skipped: 0,
+        }),
     }
-    log.events.sort_unstable_by(|a, b| {
-        (b.started_unix_millis, &b.id).cmp(&(a.started_unix_millis, &a.id))
-    });
-    Ok(log)
+}
+
+/// Look up one event by its full ID.
+pub fn read_event(host: &HostContext, id: &str) -> Result<Option<Event>> {
+    match store::Store::open(host, false)? {
+        Some(store) => store.read_event(id),
+        None => Ok(None),
+    }
 }

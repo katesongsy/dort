@@ -1426,19 +1426,30 @@ fn action_history_links_exact_backups_without_replaying_or_disclosing_content() 
         .unwrap();
     assert_eq!(copy["available"], false);
     assert!(s.home.join(".a").is_symlink());
-    let folder = s.home.join(".local/state/dort/history-v1");
-    for entry in fs::read_dir(&folder).unwrap() {
-        let text = fs::read_to_string(entry.unwrap().path().join("event.json")).unwrap();
-        assert!(!text.contains("not-for-history-plaintext"));
-    }
-    let malformed = folder.join("a".repeat(64));
-    fs::create_dir(&malformed).unwrap();
-    fs::set_permissions(&malformed, fs::Permissions::from_mode(0o700)).unwrap();
-    fs::write(malformed.join("event.json"), "invalid history content").unwrap();
-    let report = history(&[]);
-    assert_eq!(report["skipped"], 1);
-    assert_eq!(report["events"].as_array().unwrap().len(), 2);
-    assert!(!report.to_string().contains("invalid history content"));
+    assert_eq!(report["skipped"], 0);
+    assert!(!report.to_string().contains("not-for-history-plaintext"));
+}
+
+#[test]
+fn action_history_leaves_recovery_available_when_the_database_is_unreadable() {
+    let s = Sandbox::new();
+    s.init();
+    let db = s.home.join(".local/state/dort/history.sqlite3");
+    fs::write(&db, "invalid history database").unwrap();
+    s.add();
+    assert!(s.home.join(".a").is_symlink());
+    assert_eq!(fs::read_to_string(db).unwrap(), "invalid history database");
+    let output = s.cmd().args(["--json", "history"]).assert().success();
+    let report: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+    assert_eq!(report["events_unavailable"], true);
+    assert_eq!(report["legacy_unavailable"], false);
+    assert!(
+        report["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| { event["legacy"] == true && event["outcome"] == "succeeded" })
+    );
 }
 
 #[test]
