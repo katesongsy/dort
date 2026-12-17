@@ -278,10 +278,11 @@ impl App {
                 self.replace_data(*data);
                 self.startup = Startup::OpenSelectedPage;
             }
-            Update::History(history) => {
-                self.data
-                    .get_or_insert_with(Data::default)
-                    .install_history(*history);
+            Update::History(mut history) => {
+                let data = self.data.get_or_insert_with(Data::default);
+                history.operation_history =
+                    data.operation_history.take().or(history.operation_history);
+                data.install_history(*history);
                 self.loading_history = false;
                 self.clamp_history_selection();
             }
