@@ -246,9 +246,11 @@ impl App {
                 }
                 None
             }
-            Target::Destination(tab) => {
-                self.go_place(crate::tui::navigation::Place::Destination(tab))
-            }
+            Target::Destination(tab) => self.go_place(if tab == Tab::Recovery {
+                crate::tui::navigation::Place::History
+            } else {
+                crate::tui::navigation::Place::Destination(tab)
+            }),
             Target::NavigationBlocked => {
                 let reason = self
                     .navigation_block()

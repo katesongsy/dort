@@ -119,10 +119,10 @@ impl App {
             });
         }
         if self.tab == Tab::Recovery && self.history.region == super::workspace::Region::Details {
-            return Some(if self.history.page == super::recovery::Page::Backups {
-                "Recovery / Backup details"
-            } else {
-                "Recovery / Operation details"
+            return Some(match self.history.page {
+                super::recovery::Page::Backups => "Recovery / Backup details",
+                super::recovery::Page::History => "History / Event details",
+                super::recovery::Page::Interruptions => "Recovery / Operation details",
             });
         }
         if self.tab == Tab::Git && self.git_view.browsing_details() && !self.git_view.editing_root {

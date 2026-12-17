@@ -8,6 +8,7 @@ use dort_core::{
 use std::{collections::BTreeMap, path::PathBuf};
 
 pub struct Status {
+    pub operation_history: Option<super::history::Snapshot>,
     pub environments: BTreeMap<PathBuf, String>,
     pub transactions: Result<Vec<Diagnosis>>,
     pub update: Result<Option<UpdateLocation>>,
@@ -17,6 +18,7 @@ pub struct Status {
 impl Status {
     pub fn read(host: &HostContext) -> Self {
         Self {
+            operation_history: None,
             environments: BTreeMap::new(),
             transactions: journal::diagnose(host),
             update: pending_update(host),
@@ -38,6 +40,11 @@ impl Status {
             progress("Checking recovery actions");
             dort_core::recovery::check_actions(host, rows);
         }
+        progress("Reading action history");
+        status.operation_history = Some(super::history::Snapshot::read(
+            host,
+            status.transactions.as_deref().ok(),
+        ));
         if let Ok(local) = dort_core::local::LocalConfig::load(host)
             && !local.repositories.is_empty()
         {

@@ -63,13 +63,15 @@ pub fn context_key(key: &'static str) -> &'static str {
 const SECTION_HINTS: [(&str, char); 6] = [
     ("Overview", 'o'),
     ("Files", 'f'),
-    ("Recovery", 'r'),
+    ("History", 'H'),
     ("Checks", 'c'),
     ("Git", 'g'),
     ("Tools", 't'),
 ];
-/// A section key opens its first page, matching the rail and digit keys.
 pub fn section_shortcut(key: char) -> Option<Place> {
+    if key == 'r' {
+        return Some(Place::Destination(Tab::Recovery));
+    }
     let group = SECTION_HINTS
         .iter()
         .position(|&(_, shortcut)| shortcut == key)?
@@ -80,6 +82,7 @@ pub fn section_place(tab: Tab) -> Place {
     match tab {
         Tab::Checks => Place::Manifest,
         Tab::Files => Place::Files(FilesPage::Managed),
+        Tab::Recovery => Place::History,
         tab => Place::Destination(tab),
     }
 }
@@ -92,6 +95,7 @@ pub enum Place {
     Destination(Tab),
     Files(FilesPage),
     Manifest,
+    History,
     Action(Action),
 }
 /// The rail and digit keys share one catalog per section.
@@ -165,7 +169,7 @@ pub fn location(app: &App) -> &'static str {
         Tab::Files => app.files_page.location(),
         Tab::Recovery => match app.history.page {
             super::recovery::Page::Interruptions => "Recovery / Interruptions",
-            super::recovery::Page::History => "Recovery / History",
+            super::recovery::Page::History => "History",
             super::recovery::Page::Backups => "Recovery / Backups",
         },
         Tab::Checks if app.showing_diagnostics => "Checks / Diagnostics",
@@ -219,6 +223,12 @@ impl App {
                     return self.load_templates();
                 }
                 None
+            }
+            Place::History => {
+                self.go_tab(Tab::Recovery);
+                self.history.linked = None;
+                self.open_history_page(super::recovery::Page::History);
+                (!self.loading_history).then_some(super::actions::Task::History)
             }
             Place::Destination(tab) => self.activate(Action::Destination(tab)),
             Place::Action(action) => self.activate(action),

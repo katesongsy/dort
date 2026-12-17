@@ -87,11 +87,13 @@ fn recovery_action_hints_reject_uncertain_terminal_and_preparing_resume() {
         let mut app = App::new(false);
         app.tab = Tab::Recovery;
         app.history.page = recovery::Page::History;
+        let history = vec![diagnosis];
         app.complete(Ok(Output::Data(Data {
-            history: vec![diagnosis],
+            operation_history: Some(crate::services::history::Snapshot::legacy(&history)),
+            history,
             ..Default::default()
         })));
-        for (code, eligible) in [('b', rollback), ('s', resume), ('x', abandon)] {
+        for (code, eligible) in [('b', rollback), ('s', false), ('x', false)] {
             let visible = app.page_actions().iter().any(|action| {
                 matches!(
                     (code, action),
@@ -107,8 +109,10 @@ fn recovery_action_hints_reject_uncertain_terminal_and_preparing_resume() {
 fn recovery_digits_switch_views_only_outside_the_filter() {
     let mut app = App::new(false);
     key(&mut app, KeyCode::Char('r'));
+    let history = vec![row(Some(2), Some(Phase::Completed), None, 'a')];
     app.complete(Ok(Output::Data(Data {
-        history: vec![row(Some(2), Some(Phase::Completed), None, 'a')],
+        operation_history: Some(crate::services::history::Snapshot::legacy(&history)),
+        history,
         ..Default::default()
     })));
     let screen = render(&app, 48, 14);
@@ -120,7 +124,7 @@ fn recovery_digits_switch_views_only_outside_the_filter() {
     key(&mut app, KeyCode::Char('2'));
     let screen = render(&app, 48, 14);
     assert!(
-        screen.contains("Recovery / History") && screen.contains("1 shown"),
+        screen.contains("History") && screen.contains("1 event"),
         "{screen}"
     );
     key(&mut app, KeyCode::Char('/'));
@@ -129,7 +133,7 @@ fn recovery_digits_switch_views_only_outside_the_filter() {
     }
     let screen = render(&app, 48, 14);
     assert!(
-        screen.contains("Recovery / History") && screen.contains("Filter operations [123"),
+        screen.contains("History") && screen.contains("Filter history [123"),
         "{screen}"
     );
     assert!(screen.contains("No matches"), "{screen}");
@@ -176,10 +180,7 @@ fn recovery_search_preserves_raw_identity_and_never_hides_global_blockers() {
     key(&mut app, KeyCode::Esc);
     super::tests::destination(&mut app, super::app::Tab::Overview, 80, 24);
     super::tests::destination(&mut app, super::app::Tab::Recovery, 80, 24);
-    assert_eq!(
-        app.selected, 1,
-        "returning to filtered history selects a displayed row"
-    );
+    assert_eq!(app.selected, 1, "returning selects the first interruption");
     assert!(render(&app, 100, 30).contains("Blocked writes: 2"));
     key(&mut app, KeyCode::Enter);
     let text = render(&app, 140, 45);
@@ -190,6 +191,7 @@ fn recovery_search_preserves_raw_identity_and_never_hides_global_blockers() {
         matches!(key(&mut app, KeyCode::Char('x')), Some(Task::Bootstrap(r,t,_)) if r == "b".repeat(64) && t == "b".repeat(64))
     );
     app.complete(Ok(Output::History {
+        operation_history: None,
         environments: Default::default(),
         conversion_recovery: None,
         rows: vec![
@@ -229,7 +231,13 @@ fn compact_long_history_keeps_selected_row_and_global_blockers_visible() {
         })
         .collect();
     history.push(row(Some(3), Some(Phase::Preparing), None, 'b'));
+    let time = std::time::SystemTime::UNIX_EPOCH;
+    for (index, row) in history.iter_mut().enumerate() {
+        row.summary.as_mut().unwrap().updated =
+            Some(time + std::time::Duration::from_secs((128 - index) as u64));
+    }
     app.complete(Ok(Output::Data(Data {
+        operation_history: Some(crate::services::history::Snapshot::legacy(&history)),
         history,
         ..Default::default()
     })));
@@ -245,7 +253,7 @@ fn compact_long_history_keeps_selected_row_and_global_blockers_visible() {
         assert_eq!(app.selected, 120);
     }
     let screen = render(&app, 48, 14);
-    assert!(screen.contains("129 shown") && screen.contains("Blocked writes: 1"));
+    assert!(screen.contains("129 events") && screen.contains("Blocked writes: 1"));
     assert!(screen.contains("ACTION") && screen.contains("TARGET"));
     app.history.search.query = "00000078".into();
     assert!(render(&app, 48, 14).contains("Blocked writes: 1"));
@@ -259,6 +267,7 @@ fn unavailable_history_is_not_empty_or_an_actionable_stale_selection() {
     let mut app = App::new(false);
     app.tab = Tab::Recovery;
     app.complete(Ok(Output::History {
+        operation_history: None,
         environments: Default::default(),
         conversion_recovery: None,
         rows: vec![],
@@ -274,6 +283,7 @@ fn unavailable_history_is_not_empty_or_an_actionable_stale_selection() {
         Some(Task::History)
     ));
     app.complete(Ok(Output::History {
+        operation_history: None,
         environments: Default::default(),
         conversion_recovery: None,
         rows: vec![row(None, None, Some("unsafe\u{1b}[31m tail"), 'a')],
@@ -298,6 +308,7 @@ fn preparing_table_enter_inspects_then_the_visible_action_uses_raw_identity() {
     let mut app = App::new(false);
     app.tab = Tab::Recovery;
     app.complete(Ok(Output::History {
+        operation_history: None,
         environments: Default::default(),
         conversion_recovery: None,
         rows: vec![row(Some(3), Some(Phase::Preparing), None, 'b')],
@@ -363,6 +374,7 @@ fn recovery_split_focus_survives_resize_and_compact_return() {
     let mut app = App::new(false);
     app.tab = Tab::Recovery;
     app.complete(Ok(Output::History {
+        operation_history: None,
         environments: Default::default(),
         conversion_recovery: None,
         rows: ('a'..='z')

@@ -202,7 +202,8 @@ impl App {
             }
         }
         if section_shortcuts
-            && key.modifiers == KeyModifiers::NONE
+            && (key.modifiers == KeyModifiers::NONE
+                || key == KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT))
             && !self.key_text_entry()
             && let KeyCode::Char(letter) = key.code
             && !(letter == 'c' && self.c_means_conversion_or_environment_check())
@@ -786,7 +787,7 @@ impl App {
             if self.tab == Tab::Recovery
                 && self.history.region == Region::Queue
                 && self.data.as_ref().is_some_and(|d| {
-                    self.history.page == crate::tui::recovery::Page::Backups
+                    self.history.page != crate::tui::recovery::Page::Interruptions
                         || d.history_error.is_none()
                 })
                 && let Some((backwards, count)) = movement(self.history.viewport.page())
@@ -914,23 +915,11 @@ impl App {
             && let Some(page) = crate::tui::recovery::Page::from_shortcut(ch)
         {
             use crate::tui::recovery::Page;
-            self.history.page = page;
-            self.history.search = Default::default();
-            self.history.viewport = Default::default();
-            self.history.region = Region::Queue;
-            self.selected = self.visible_history_rows().first().copied().unwrap_or(0);
-            self.details_scroll = 0;
+            self.history.linked = None;
+            self.open_history_page(page);
             return match page {
                 Page::Backups => Some(Task::Backups),
-                Page::History
-                    if self.data.as_ref().is_some_and(|d| {
-                        d.history
-                            .iter()
-                            .any(|r| r.problem.is_none() && r.summary.is_none())
-                    }) =>
-                {
-                    Some(Task::History)
-                }
+                Page::History if !self.loading_history => Some(Task::History),
                 _ => None,
             };
         }
@@ -968,7 +957,7 @@ impl App {
                 self.clamp_history_selection();
             }
             KeyCode::Enter if self.tab == Tab::Recovery => {
-                if self.history_selection().is_some() || self.backup_selection().is_some() {
+                if self.visible_history_rows().contains(&self.selected) {
                     self.history.region = Region::Details;
                 }
                 self.details_scroll = 0;
@@ -1051,6 +1040,7 @@ impl App {
             {
                 return Some(Task::ReviewGeneratedRecovery);
             }
+            KeyCode::Char('v') if self.tab == Tab::Recovery => return self.follow_history_link(),
             KeyCode::Char('b') if self.tab == Tab::Recovery => {
                 return self.activate(Action::Rollback);
             }

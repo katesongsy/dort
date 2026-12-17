@@ -1460,6 +1460,7 @@ fn repository_load_history_and_diagnostics_stream_phases() {
             "Checking files",
             "Checking operation history",
             "Checking recovery actions",
+            "Reading action history",
             "Reading environment runs"
         ]
     );
@@ -1487,6 +1488,7 @@ fn repository_load_history_and_diagnostics_stream_phases() {
         [
             "Checking operation history",
             "Checking recovery actions",
+            "Reading action history",
             "Reading environment runs"
         ]
     );
@@ -1501,6 +1503,7 @@ fn repository_load_history_and_diagnostics_stream_phases() {
             "Checking files",
             "Checking operation history",
             "Checking recovery actions",
+            "Reading action history",
             "Reading environment runs"
         ]
     );

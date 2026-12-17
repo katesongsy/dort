@@ -92,10 +92,16 @@ fn selected_declaration_edit_remove_use_one_exact_approval_and_refresh_list() {
             .data
             .as_ref()
             .unwrap()
-            .history
+            .operation_history
+            .as_ref()
+            .unwrap()
+            .entries
             .iter()
-            .position(|d| {
-                dort_core::recovery::preview(&f.host, &d.repository_id, &d.transaction_id).is_ok()
+            .position(|entry| {
+                entry.journals.iter().any(|d| {
+                    dort_core::recovery::preview(&f.host, &d.repository_id, &d.transaction_id)
+                        .is_ok()
+                })
             })
             .unwrap();
         assert!(app.page_actions().contains(&Action::Rollback));

@@ -67,6 +67,23 @@ fn backups_copy_review_never_replaces_the_live_file_or_an_existing_copy() {
     assert!(screen.contains("That path already exists"), "{screen}");
     assert_eq!(fs::read_to_string(new_path).unwrap(), body);
     assert!(live.is_symlink());
+
+    let mut app = App::new(false);
+    let load = key(&mut app, KeyCode::Char('H')).unwrap();
+    run_task(&mut app, &f, load);
+    key(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, "my-copy");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.visible_history_rows().len(), 1);
+    let event = app.event_selection().unwrap();
+    assert!(event.journals.is_empty() && event.backups.is_empty());
+    key(&mut app, KeyCode::Enter);
+    let details = render(&app, 80, 24);
+    assert!(
+        details.contains("Event details") && details.contains("my-copy"),
+        "{details}"
+    );
+    assert!(!details.contains(body.trim()));
 }
 
 #[test]
@@ -431,4 +448,59 @@ fn malformed_journal_tail_is_a_global_blocker_not_a_recovery_permission() {
         fs::read_to_string(transaction.join("999999.json")).unwrap(),
         "deliberately malformed fixture tail"
     );
+}
+
+#[test]
+fn action_history_shows_outcome_search_and_bidirectional_saved_copies() {
+    let f = Fixture::new(true);
+    let live = f.host.home.join(".history-proof");
+    fs::write(&live, "only backup contains this\n").unwrap();
+    let mut app = App::new(false);
+    app.repository = Some(f.root.clone());
+    run_task(
+        &mut app,
+        &f,
+        Task::Files(crate::services::adopt_request(
+            &live,
+            "history-proof",
+            std::path::Path::new("files/history-proof"),
+        )),
+    );
+    let confirm = approve(&mut app);
+    run_task(&mut app, &f, confirm);
+    key(&mut app, KeyCode::Enter);
+    let load = key(&mut app, KeyCode::Char('H')).unwrap();
+    run_task(&mut app, &f, load);
+    let screen = render(&app, 80, 24);
+    assert!(
+        screen.contains("OUTCOME") && screen.contains("Succeeded"),
+        "{screen}"
+    );
+    key(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, ".history-proof");
+    key(&mut app, KeyCode::Enter);
+    let id = app.event_selection().unwrap().id.clone();
+    key(&mut app, KeyCode::Enter);
+    assert!(super::super::tests::has_action(&app, "View saved copies"));
+    let load = key(&mut app, KeyCode::Char('v')).unwrap();
+    run_task(&mut app, &f, load);
+    assert_eq!(app.visible_history_rows().len(), 2);
+    app.history.search.query = "Original file".into();
+    app.selected = app.visible_history_rows()[0];
+    key(&mut app, KeyCode::Enter);
+    let screen = render(&app, 80, 24);
+    assert!(
+        screen.contains("Original file") && screen.contains("1 linked event"),
+        "{screen}"
+    );
+    assert!(!screen.contains("only backup contains this"));
+    let load = key(&mut app, KeyCode::Char('v')).unwrap();
+    run_task(&mut app, &f, load);
+    assert_eq!(app.visible_history_rows().len(), 1);
+    assert_eq!(app.event_selection().unwrap().id, id);
+    assert!(matches!(
+        key(&mut app, KeyCode::Char('b')),
+        Some(Task::Rollback(_, _))
+    ));
+    assert!(live.is_symlink());
 }

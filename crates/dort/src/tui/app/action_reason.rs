@@ -252,10 +252,9 @@ impl App {
             }
             Action::Inspect
                 if self.tab == Tab::Recovery
-                    && self.history_selection().is_none()
-                    && self.backup_selection().is_none() =>
+                    && !self.visible_history_rows().contains(&self.selected) =>
             {
-                Some("Select an operation record, or clear the filter.")
+                Some("Select a row or clear the filter.")
             }
             Action::Inspect if self.tab == Tab::Git && !self.git_view.has_selection() => {
                 Some("Select a Git entry, or clear the filter.")
@@ -309,6 +308,7 @@ impl App {
             }
             Action::Resume
                 if self.tab != Tab::Recovery
+                    || self.history.page != crate::tui::recovery::Page::Interruptions
                     || self
                         .history_selection()
                         .is_none_or(|r| !crate::tui::recovery::resume(r)) =>
@@ -317,6 +317,7 @@ impl App {
             }
             Action::Abandon
                 if self.tab != Tab::Recovery
+                    || self.history.page != crate::tui::recovery::Page::Interruptions
                     || self
                         .history_selection()
                         .is_none_or(|r| !crate::tui::recovery::abandon(r)) =>

@@ -102,58 +102,125 @@ impl App {
         }
     }
     pub fn visible_history_rows(&self) -> Vec<usize> {
-        use crate::tui::recovery::{self, Page};
-        if self.history.page == Page::Backups {
-            return self
-                .history
-                .backups
-                .as_ref()
-                .map_or_else(Vec::new, |catalog| {
-                    catalog
-                        .rows
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, row)| recovery::backup_matches(&self.history.search, row))
-                        .map(|(i, _)| i)
-                        .collect()
-                });
-        }
-        self.data
+        use crate::tui::recovery::{self, Links, Page};
+        let log = self
+            .data
             .as_ref()
-            .filter(|d| d.history_error.is_none())
-            .map(|d| {
-                let mut visible: Vec<_> = d
-                    .history
-                    .iter()
+            .and_then(|d| d.operation_history.as_ref());
+        match self.history.page {
+            Page::Backups => {
+                let from = match &self.history.linked {
+                    Some(Links::FromEvent { id }) => {
+                        log.and_then(|log| log.entries.iter().find(|row| &row.id == id))
+                    }
+                    _ => None,
+                };
+                self.history
+                    .backups
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|catalog| catalog.rows.iter())
                     .enumerate()
                     .filter(|(_, row)| {
-                        (self.history.page == Page::History || row.blocks_writes())
-                            && recovery::matches(&self.history.search, row)
+                        recovery::backup_matches(&self.history.search, row)
+                            && (!matches!(self.history.linked, Some(Links::FromEvent { .. }))
+                                || from.is_some_and(|entry| entry.related(row)))
                     })
                     .map(|(i, _)| i)
-                    .collect();
-                if self.history.page == Page::History {
-                    visible.sort_by_key(|&i| {
-                        std::cmp::Reverse(d.history[i].summary.as_ref().and_then(|s| s.updated))
-                    });
-                }
-                visible
-            })
-            .unwrap_or_default()
+                    .collect()
+            }
+            Page::History => log
+                .into_iter()
+                .flat_map(|log| log.entries.iter())
+                .enumerate()
+                .filter(|(_, row)| {
+                    row.matches(|value| self.history.search.matches(value))
+                        && match &self.history.linked {
+                            Some(Links::FromBackup(copy)) => row.related(copy),
+                            _ => true,
+                        }
+                })
+                .map(|(i, _)| i)
+                .collect(),
+            Page::Interruptions => self
+                .data
+                .as_ref()
+                .filter(|d| d.history_error.is_none())
+                .into_iter()
+                .flat_map(|d| &d.history)
+                .enumerate()
+                .filter(|(_, row)| {
+                    row.blocks_writes() && recovery::matches(&self.history.search, row)
+                })
+                .map(|(i, _)| i)
+                .collect(),
+        }
     }
-    pub fn history_selection(&self) -> Option<&dort_core::journal::Diagnosis> {
-        if self.history.page == crate::tui::recovery::Page::Backups
+    pub fn event_selection(&self) -> Option<&crate::services::history::Entry> {
+        if self.history.page != crate::tui::recovery::Page::History
             || !self.visible_history_rows().contains(&self.selected)
         {
             return None;
         }
-        self.data.as_ref()?.history.get(self.selected)
+        self.data
+            .as_ref()?
+            .operation_history
+            .as_ref()?
+            .entries
+            .get(self.selected)
+    }
+    pub fn history_selection(&self) -> Option<&dort_core::journal::Diagnosis> {
+        use crate::tui::recovery::Page;
+        let data = self.data.as_ref()?;
+        match self.history.page {
+            Page::History => {
+                let entry = self.event_selection()?;
+                let [key] = entry.journals.as_slice() else {
+                    return None;
+                };
+                data.history.iter().find(|r| {
+                    r.repository_id == key.repository_id && r.transaction_id == key.transaction_id
+                })
+            }
+            Page::Interruptions if self.visible_history_rows().contains(&self.selected) => {
+                data.history.get(self.selected)
+            }
+            _ => None,
+        }
     }
     pub fn backup_selection(&self) -> Option<&dort_core::backups::Backup> {
         if self.history.page == crate::tui::recovery::Page::Backups
             && self.visible_history_rows().contains(&self.selected)
         {
             return self.history.backups.as_ref()?.rows.get(self.selected);
+        }
+        None
+    }
+    pub(in crate::tui) fn open_history_page(&mut self, page: crate::tui::recovery::Page) {
+        self.history.page = page;
+        self.history.search = Default::default();
+        self.history.viewport = Default::default();
+        self.history.region = crate::tui::workspace::Region::Queue;
+        self.details_scroll = 0;
+        self.selected = self.visible_history_rows().first().copied().unwrap_or(0);
+    }
+
+    pub(super) fn follow_history_link(&mut self) -> Option<super::Task> {
+        use crate::tui::recovery::{Links, Page};
+        if let Some(event) = self.event_selection() {
+            if !crate::tui::recovery::has_copy_links(self, event) {
+                return None;
+            }
+            self.history.linked = Some(Links::FromEvent {
+                id: event.id.clone(),
+            });
+            self.open_history_page(Page::Backups);
+            return Some(super::Task::Backups);
+        }
+        if let Some(backup) = self.backup_selection() {
+            self.history.linked = Some(Links::FromBackup(Box::new(backup.clone())));
+            self.open_history_page(Page::History);
+            return Some(super::Task::History);
         }
         None
     }
