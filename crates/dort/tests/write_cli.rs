@@ -507,6 +507,18 @@ fn remove_binds_selected_id_and_optional_guard_must_match_and_removes_unused_sou
         .success();
     assert!(!s.home.join(".a").exists());
     assert!(!s.repo.join("files/a").exists());
+    let events = s.events();
+    let event = events
+        .iter()
+        .find(|event| event["operation"] == "Stop managing (remove files)")
+        .unwrap();
+    let copies = event["saved_copies"].as_array().unwrap();
+    let source = copies
+        .iter()
+        .find(|copy| copy["reference"]["kind"] == "original_file" && copy["available"] == true)
+        .expect("the removed repository source is linked to the event");
+    let backup = source["reference"]["path"].as_str().unwrap();
+    assert_eq!(fs::read(backup).unwrap(), b"ordinary settings\n");
 }
 #[test]
 fn changed_destinations_need_an_explicit_named_choice() {

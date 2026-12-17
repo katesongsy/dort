@@ -417,10 +417,12 @@ fn journal_copies(
                 let kind = if b.path == j.record.header.manifest.path {
                     Kind::Manifest
                 } else {
-                    if !j.record.header.watches.iter().any(|w| {
-                        w.destination.path == b.path
-                            && w.destination.kind == observation::Kind::Regular
-                    }) {
+                    if !j.record.header.removed_sources.contains(&b.path)
+                        && !j.record.header.watches.iter().any(|w| {
+                            w.destination.path == b.path
+                                && w.destination.kind == observation::Kind::Regular
+                        })
+                    {
                         continue;
                     }
                     Kind::OriginalFile
