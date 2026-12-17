@@ -495,7 +495,9 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
         key(&mut app, KeyCode::Home);
         let list = super::tests::render(&app, 80, 24);
         assert!(
-            list.contains("Available") && list.contains("Blocked"),
+            list.contains("OUTCOME")
+                && list.matches("Succeeded").count() == 2
+                && !list.contains("UNDO"),
             "{list}"
         );
         assert!(app.page_actions().contains(&super::shell::Action::Rollback));

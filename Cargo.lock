@@ -569,6 +569,7 @@ dependencies = [
  "serde_json",
  "shlex",
  "tempfile",
+ "time",
  "tracing",
  "tracing-subscriber",
  "unicode-segmentation",

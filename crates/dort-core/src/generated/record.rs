@@ -152,8 +152,40 @@ impl Slot {
     }
 
     pub(super) fn replace(&self, deployment: DeploymentRecord) -> Result<()> {
+        let retained = deployment.retained.clone();
         let text = self.encode(deployment)?;
-        self.directory()?.replace(&self.name, &text)
+        if let Ok(Some(previous)) = self.load() {
+            self.archive(&previous);
+        }
+        self.directory()?.replace(&self.name, &text)?;
+        if let Some(source) = retained {
+            self.note_retained(&source);
+        }
+        Ok(())
+    }
+
+    fn archive(&self, previous: &DeploymentRecord) {
+        let Some(id) = previous
+            .retained
+            .as_deref()
+            .and_then(|path| retained_artifact(path, Path::new(&self.identity.destination)))
+        else {
+            return;
+        };
+        let Ok(text) = self.encode(previous.clone()) else {
+            return;
+        };
+        if let Ok(Some(dir)) =
+            PrivateDir::open(&self.folder.with_file_name("generated-copies"), true)
+        {
+            let _ = dir.create(&format!("{id}.json"), text.as_bytes());
+        }
+    }
+
+    pub(super) fn note_retained(&self, path: &Path) {
+        if retained_artifact(path, Path::new(&self.identity.destination)).is_some() {
+            crate::backups::record_saved_copy(crate::backups::Kind::Generated, path);
+        }
     }
 
     pub(super) fn sync(&self) -> Result<()> {
@@ -184,59 +216,82 @@ pub(super) fn retained_copies(
     host: &HostContext,
     id: &str,
     root: &Path,
-    list: impl FnOnce(&Path) -> Result<Vec<std::ffi::OsString>>,
-) -> Result<Vec<(PathBuf, PathBuf)>> {
-    let folder = repository_state_path(host, id)?.join("generated");
-    let Some(dir) = PrivateDir::open(&folder, false)? else {
-        return Ok(vec![]);
-    };
+    mut list: impl FnMut(&Path) -> Result<Vec<std::ffi::OsString>>,
+) -> Result<(Vec<(PathBuf, PathBuf)>, usize)> {
+    let repository_state = repository_state_path(host, id)?;
     let mut copies = vec![];
-    for name in list(&folder)? {
-        let Some(file) = name.to_str() else {
-            continue;
+    let mut skipped = 0;
+    for (store, archived) in [("generated", false), ("generated-copies", true)] {
+        let folder = repository_state.join(store);
+        let dir = match PrivateDir::open(&folder, false) {
+            Ok(Some(dir)) => dir,
+            Ok(None) => continue,
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
         };
-        if !file.strip_suffix(".json").is_some_and(transaction_id_valid) {
-            continue;
+        let names = match list(&folder) {
+            Ok(names) => names,
+            Err(_) => {
+                skipped += 1;
+                continue;
+            }
+        };
+        for name in names {
+            let Some(file) = name.to_str() else {
+                continue;
+            };
+            if !file.strip_suffix(".json").is_some_and(transaction_id_valid) {
+                continue;
+            }
+            let entry = (|| {
+                let path = folder.join(&name);
+                let stat = fs::statat(&dir.file, &name, fs::AtFlags::SYMLINK_NOFOLLOW).ok()?;
+                let fp = Fingerprint::from_stat(&stat);
+                if !owned_regular(&stat, &fp) || fp.mode & 0o7077 != 0 {
+                    return None;
+                }
+                let bytes =
+                    observation::read_at_checked(&dir.file, &name, &path, &fp, LIMIT).ok()?;
+                let receipt: Receipt = serde_json::from_slice(&bytes).ok()?;
+                let target = host
+                    .target_path(Path::new(&receipt.identity.destination), Some(root))
+                    .ok()?;
+                let slot = Slot::new(host, id, &receipt.identity.mapping_id, &target).ok()?;
+                if receipt.schema != SCHEMA
+                    || receipt.identity != slot.identity
+                    || (!archived && slot.name != file)
+                    || !receipt.deployed.valid()
+                {
+                    return None;
+                }
+                let source = receipt.retained?;
+                let tx = retained_artifact(&source, &target)?;
+                if archived && file.strip_suffix(".json") != Some(tx) {
+                    return None;
+                }
+                Some((source, target))
+            })();
+            copies.extend(entry);
         }
-        let entry = (|| {
-            let path = folder.join(&name);
-            let stat = fs::statat(&dir.file, &name, fs::AtFlags::SYMLINK_NOFOLLOW).ok()?;
-            let fp = Fingerprint::from_stat(&stat);
-            if !owned_regular(&stat, &fp) || fp.mode & 0o7077 != 0 {
-                return None;
-            }
-            let bytes = observation::read_at_checked(&dir.file, &name, &path, &fp, LIMIT).ok()?;
-            let receipt: Receipt = serde_json::from_slice(&bytes).ok()?;
-            let target = host
-                .target_path(Path::new(&receipt.identity.destination), Some(root))
-                .ok()?;
-            let slot = Slot::new(host, id, &receipt.identity.mapping_id, &target).ok()?;
-            if receipt.schema != SCHEMA
-                || receipt.identity != slot.identity
-                || slot.name != file
-                || !receipt.deployed.valid()
-            {
-                return None;
-            }
-            let source = receipt.retained?;
-            let stage = source.parent()?;
-            let tx = stage
-                .file_name()?
-                .to_str()?
-                .strip_prefix(super::update::STAGE_PREFIX)?;
-            if !transaction_id_valid(tx)
-                || stage.parent()? != target.parent()?
-                || source.file_name()? != "file"
-            {
-                return None;
-            }
-            Some((source, target))
-        })();
-        copies.extend(entry);
     }
-    Ok(copies)
+    copies.sort_unstable();
+    copies.dedup();
+    Ok((copies, skipped))
 }
 
+fn retained_artifact<'a>(source: &'a Path, target: &Path) -> Option<&'a str> {
+    let stage = source.parent()?;
+    let tx = stage
+        .file_name()?
+        .to_str()?
+        .strip_prefix(super::update::STAGE_PREFIX)?;
+    (transaction_id_valid(tx)
+        && stage.parent()? == target.parent()?
+        && source.file_name()? == "file")
+        .then_some(tx)
+}
 pub(super) fn invalid() -> Error {
     Error::Invalid(
         "Cannot verify the deployment record. Check Dort's local state before trying again.".into(),

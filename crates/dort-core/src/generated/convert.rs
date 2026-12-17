@@ -270,6 +270,9 @@ impl ConvertApproval {
         mut at: impl FnMut(Boundary) -> rustix::io::Result<()>,
     ) -> Result<ConvertOutcome> {
         let c = self.0;
+        crate::history::repository(&c.prepared.repository);
+        crate::history::affected(crate::history::Item::Id(c.prepared.file.id.clone()));
+        crate::history::affected(crate::history::Item::Path(c.prepared.destination.clone()));
         let _lock = WriterLock::acquire(&c.host)?;
         journal::ensure_writable(&c.host)?;
         c.verify()?;

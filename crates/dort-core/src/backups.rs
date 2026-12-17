@@ -13,6 +13,7 @@ use rustix::{
     fs::{self, AtFlags, FileType, Mode, OFlags},
     io::Errno,
 };
+use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
     io::Write,
@@ -48,7 +49,8 @@ fn limited_names(path: &Path, capacity: &mut Capacity) -> Result<Vec<std::ffi::O
     listed
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     OriginalFile,
     Manifest,
@@ -69,6 +71,51 @@ impl Kind {
     }
 }
 
+/// Identity of a specific saved file, not a destination to restore.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reference {
+    pub kind: Kind,
+    pub path: PathBuf,
+    pub id: String,
+}
+
+impl Reference {
+    fn new(kind: Kind, path: &Path, fp: &Fingerprint) -> Self {
+        let id = journal::digest(
+            format!(
+                "{}:{}:{:?}:{:?}",
+                fp.device, fp.inode, fp.modified, fp.changed
+            )
+            .as_bytes(),
+        );
+        Self {
+            kind,
+            path: path.to_owned(),
+            id,
+        }
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        self.path.to_str().is_some_and(|p| p.len() <= 4096)
+            && crate::context::validate_absolute(&self.path).is_ok()
+            && journal::valid_id(&self.id)
+    }
+}
+
+pub(crate) fn record_saved_copy(kind: Kind, path: &Path) {
+    if crate::history::has_active()
+        && let Ok(parent) = observation::checked_parent(path)
+        && !parent.missing
+        && let Ok(Some(fp)) = private_source(&parent, path)
+    {
+        let reference = Reference::new(kind, path, &fp);
+        if reference.valid() {
+            crate::history::backup(reference);
+        }
+    }
+}
+
 pub struct Catalog {
     pub rows: Vec<Backup>,
     pub skipped: usize,
@@ -85,9 +132,17 @@ pub struct Backup {
     fingerprint: Fingerprint,
     parents: Vec<Parent>,
     expected: Option<String>,
+    journal: Option<crate::history::JournalRef>,
 }
 
 impl Backup {
+    pub fn reference(&self) -> Reference {
+        Reference::new(self.kind, &self.source, &self.fingerprint)
+    }
+    pub fn journal(&self) -> Option<&crate::history::JournalRef> {
+        self.journal.as_ref()
+    }
+
     pub fn kind(&self) -> Kind {
         self.kind
     }
@@ -120,6 +175,7 @@ impl Catalog {
                 fingerprint: fp,
                 parents: parent.parents,
                 expected,
+                journal: None,
             }))
         })();
         match result {
@@ -245,7 +301,8 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
         match crate::generated::retained_copies(host, id, &repo.root, |path| {
             limited_names(path, &mut catalog.capacity)
         }) {
-            Ok(copies) => {
+            Ok((copies, skipped)) => {
+                catalog.skipped += skipped;
                 for (source, target) in copies {
                     catalog.note(source, Kind::Generated, target.display().to_string(), None);
                 }
@@ -309,6 +366,7 @@ fn journal_copies(
     row: &journal::Diagnosis,
 ) -> Result<()> {
     let (id, tx) = (row.repository_id.as_str(), row.transaction_id.as_str());
+    let before = catalog.rows.len();
     let mut add = |dir: &PrivateDir, name: &str, path: &Path, kind, hash| {
         catalog.note(
             dir.path.join(name),
@@ -359,10 +417,12 @@ fn journal_copies(
                 let kind = if b.path == j.record.header.manifest.path {
                     Kind::Manifest
                 } else {
-                    if !j.record.header.watches.iter().any(|w| {
-                        w.destination.path == b.path
-                            && w.destination.kind == observation::Kind::Regular
-                    }) {
+                    if !j.record.header.removed_sources.contains(&b.path)
+                        && !j.record.header.watches.iter().any(|w| {
+                            w.destination.path == b.path
+                                && w.destination.kind == observation::Kind::Regular
+                        })
+                    {
                         continue;
                     }
                     Kind::OriginalFile
@@ -393,7 +453,31 @@ fn journal_copies(
         }
         _ => {}
     }
+    for copy in &mut catalog.rows[before..] {
+        copy.journal = Some(crate::history::JournalRef {
+            repository_id: id.into(),
+            transaction_id: tx.into(),
+        });
+    }
     Ok(())
+}
+
+pub(crate) fn transaction_copies(
+    host: &HostContext,
+    key: &crate::history::JournalRef,
+) -> Vec<Reference> {
+    let mut catalog = Catalog {
+        rows: Vec::new(),
+        skipped: 0,
+        capacity: Capacity::Normal,
+        host_state: host.state_dir.clone(),
+    };
+    if let Ok(row) = journal::diagnose_transaction(host, &key.repository_id, &key.transaction_id)
+        && row.problem.is_none()
+    {
+        let _ = journal_copies(&mut catalog, host, &row);
+    }
+    catalog.rows.iter().map(Backup::reference).collect()
 }
 
 fn invalid(message: &str) -> Error {
@@ -545,6 +629,8 @@ pub fn copy(host: &HostContext, approval: Approval) -> Result<PathBuf> {
         parents,
         hash,
     } = approval.0;
+    crate::history::affected(crate::history::Item::Path(target.clone()));
+    crate::history::affected(crate::history::Item::Id(backup.reference().id));
     if backup.host_state != host.state_dir {
         return Err(stale());
     }

@@ -2,11 +2,13 @@ use super::files::{conversion_result, generated_update_result, print_update_revi
 use super::{
     Cli, RecoveryCommand, approve, mutation_report, print_ascii_json, print_git_json, print_json,
 };
+use crate::services::history::{self, record};
 use crate::services::{generated_convert, generated_update, presentation, recovery::Status};
 use dort_core::context::HostContext;
 use dort_core::generated::{
     pending_conversion, pending_update, recover_reviewed_conversion, recover_reviewed_update,
 };
+use dort_core::history::{Action, Item};
 use dort_core::recovery;
 use dort_core::state::WriterLock;
 use dort_core::{Error, bootstrap};
@@ -64,7 +66,13 @@ pub(super) fn rollback(
         approve(cli)?;
         let approval = recovery::Approval::from_preview(report)?;
         let lock = WriterLock::acquire(host)?;
-        recovery::execute(host, &lock, approval)?;
+        record(
+            host,
+            Action::Undo,
+            None,
+            history::id(transaction_id),
+            || recovery::execute(host, &lock, approval),
+        )?;
         mutation_report("rollback", Some(transaction_id.to_owned()))?;
     }
     Ok(ExitCode::SUCCESS)
@@ -87,7 +95,13 @@ fn recovery_bootstrap(
         approve(cli)?;
         let approval = bootstrap::RecoveryApproval::from_preview(report)?;
         let lock = WriterLock::acquire(host)?;
-        bootstrap::recover(host, &lock, approval, |_| Ok(()))?;
+        record(
+            host,
+            Action::Recovery,
+            None,
+            history::id(transaction_id),
+            || bootstrap::recover(host, &lock, approval, |_| Ok(())),
+        )?;
         mutation_report("bootstrap_recovery", Some(transaction_id.to_owned()))?;
     }
     Ok(ExitCode::SUCCESS)
@@ -196,7 +210,21 @@ fn recover_generated_conversion(cli: &Cli, host: &HostContext) -> dort_core::Res
             return Ok(ExitCode::SUCCESS);
         }
         approve(cli)?;
-        if let Some(outcome) = recover_reviewed_conversion(host, &location)? {
+        if let Some(outcome) = record(
+            host,
+            Action::Recovery,
+            None,
+            vec![Item::Path(location.destination.clone())],
+            || {
+                let outcome = recover_reviewed_conversion(host, &location)?;
+                if let Some(outcome) = &outcome {
+                    history::converted(outcome);
+                } else {
+                    dort_core::history::unchanged();
+                }
+                Ok(outcome)
+            },
+        )? {
             return conversion_result(cli, outcome);
         }
     }
@@ -230,7 +258,21 @@ fn recover_generated_update(cli: &Cli, host: &HostContext) -> dort_core::Result<
             return Ok(ExitCode::SUCCESS);
         }
         approve(cli)?;
-        if let Some(outcome) = recover_reviewed_update(host, &location)? {
+        if let Some(outcome) = record(
+            host,
+            Action::Recovery,
+            None,
+            vec![Item::Path(location.destination.clone())],
+            || {
+                let outcome = recover_reviewed_update(host, &location)?;
+                if let Some(outcome) = &outcome {
+                    history::updated(outcome, true);
+                } else {
+                    dort_core::history::unchanged();
+                }
+                Ok(outcome)
+            },
+        )? {
             return generated_update_result(cli, outcome, true);
         }
     }

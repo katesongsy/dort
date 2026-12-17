@@ -419,6 +419,7 @@ fn check_generated_recovery(
     w.app.key(key(KeyCode::Char('r')), w.width, w.height);
     assert!(w.app.tab == crate::tui::app::Tab::Recovery);
     w.app.complete(Ok(Output::History {
+        operation_history: None,
         environments: Default::default(),
         conversion_recovery: None,
         rows: vec![],

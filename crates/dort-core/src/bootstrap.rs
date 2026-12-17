@@ -256,11 +256,15 @@ impl CloneApproval {
         let staged = observation::inspect(&stage, false)?;
         let backend = Git::new(p.git.path.clone())?;
         if let Err(error) = backend.clone_private(&stage, &p.source) {
-            let _ = fs::unlinkat(
+            if fs::unlinkat(
                 &parent.directory,
                 stage_name.as_str(),
                 fs::AtFlags::REMOVEDIR,
-            );
+            )
+            .is_err()
+            {
+                crate::history::effect();
+            }
             return Err(Error::Invalid(format!(
                 "{error} Any partial clone is at {stage:?}."
             )));
@@ -280,6 +284,7 @@ impl CloneApproval {
             RenameFlags::NOREPLACE,
         )
         .map_err(|e| io_error("publish clone without replacement", &stage, e))?;
+        crate::history::effect();
         parent
             .directory
             .sync_all()
@@ -993,6 +998,7 @@ pub fn execute(
     )
     .map_err(|e| io_error("allocate bootstrap transaction", &txroot, e))?;
     parent.sync()?;
+    crate::history::journal_created(host, &fresh.repository_id, &tid);
     let directory = PrivateDir::open(&txroot.join(&tid), false)?.expect("allocated bootstrap");
     let mut j = Journal {
         directory,
@@ -1167,6 +1173,7 @@ pub fn recover(
         return Err(invalid("bootstrap recovery approval stale"));
     }
     let mut j = Journal::open(host, &p.repository_id, &p.transaction_id)?;
+    crate::history::repository(j.record.repository());
     if p.action == RecoveryAction::Abandon {
         j.record.step = Step::Abandoned;
         j.save("Mark setup abandoned", None, &mut observer)

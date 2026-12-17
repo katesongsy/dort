@@ -21,13 +21,14 @@ Run `dort` or `dort tui`.
 - `F1`: Help.
 - `Ctrl-P`: Choose a repository. `Ctrl-T`: Open its profiles. You can also click the scope in the header. Leave a review before switching.
 - `F2`: More actions, including preview-only mode and About.
-- Sections: Overview `o`, Files `f`, Tools `t`, Recovery `r`, Checks `c`, Git `g`.
+- Sections: Overview `o`, Files `f`, Tools `t`, History `H`, Checks `c`, Git `g`.
+- `r`: open Recovery to review interruptions.
 - `Enter`: open the selected item or invoke the primary action.
 - `Esc`: back.
 - `q` / `Ctrl-C`: quit. Active work finishes first.
 
 Wide lists show details for the selected row on the right. Press `Enter` to read the details, `Tab` to move focus, and `Esc` to go back. `F3` also opens details in Ignored paths, the repository picker and the standalone profile picker.
-In Files, Recovery, Git and Tools lists, `Ctrl-F` and `Ctrl-B` work like `PgDn` and `PgUp`. They move selection. Use `/` where a filter is offered.
+In Files, History, Recovery, Git and Tools lists, `Ctrl-F` and `Ctrl-B` work like `PgDn` and `PgUp`. They move selection. Use `/` where a filter is offered.
 Named actions start checks, installs or reviews. Numbers switch collection tabs; in fields and filters they are text.
 
 Press `Tab` to enter a form. In a text field, use Left and Right to move the cursor, and Home and End to jump to either end. In a path field, `~` means your home folder when the field accepts a home path. Repository source paths stay relative to the repository.

@@ -29,7 +29,7 @@ impl Topic {
                 guide!("Overview", "Start with a repository, the folder Dort uses to store and share your settings. Choose repository (Ctrl-P) to open one, or use Create/attach to set one up.";
                     "Bring a file into Dort" => "Open Files, then Discover. Select a regular file to adopt. Dort shows where it will copy the file and what link will replace the original before you approve.",
                     "Read the counts" => "Linked files point to the expected source. Needs apply counts links that need work. Blocked mappings have a conflict. Open Files to see why.",
-                    "Find other work" => "Use Tools to check or install packages listed by the repository. Use Git to see repository changes. Use Recovery to inspect earlier operations and see what you can undo.",
+                    "Find other work" => "Use Tools to check or install packages listed by the repository. Use Git to see repository changes. Use History to see what changed and open saved copies.",
                     "Move links out of this repository" => "Open F2 More and choose Unmanage repository. Review every installed link, skipped entry and released pin. Dort copies the bytes currently in use on this machine to regular Home files. The repository files, manifest and registration stay in place.",
                     "Use a repository you already have" => "Open Profiles to choose groups of files and tools. Open Checks to validate the repository's dort.toml file. Open Environment to see tool and file changes for this machine.",
                 )
@@ -153,8 +153,9 @@ impl Topic {
                 )
             }
             Self::Recovery => {
-                guide!("Recovery", "Interruptions (1) shows unfinished or damaged operations. Open History (2) for completed work. Press / to filter the current list.";
-                    "Review an operation" => "Press Enter for details. Undo, Resume and Abandon appear when available. Read the effects before approving.",
+                guide!("History and recovery", "History (H or 2) shows write outcomes. Interruptions (r or 1) shows work that needs recovery. Press / to filter the list.";
+                    "Review an operation" => "Press Enter for details. Review the effects before approving Undo, Resume, or Abandon.",
+                    "Find linked copies or events" => "In details, press v when View saved copies or View linked history appears.",
                     "Copy a backup" => "Open Backups (3). Select a saved copy and choose Copy to new path (y). Enter a new path, then review and approve the copy. Existing files stay in place.",
                     "Review generated or environment work" => "Choose the recovery action beside the interrupted change. For an environment run, select its repository and choose Environment run (e).",
                 )

@@ -847,6 +847,8 @@ impl Approval {
     pub(crate) fn execute_locked(self, host: &HostContext) -> Result<Option<PathBuf>> {
         let p = self.0;
         let path = &p.manifest.path;
+        crate::history::repository(&p.repository);
+        crate::history::affected(crate::history::Item::Path(path.clone()));
         let compare = || -> Result<()> {
             let config = match &p.repair_git {
                 Some(git) => verify_repair_scope(host, &p.repository, git)?,
@@ -886,6 +888,7 @@ impl Approval {
         compare()?;
         crate::pins::guard_manifest(host, &p.repository, &Manifest::parse(&p.replacement)?)?;
         if p.original == p.replacement.as_bytes() {
+            crate::history::unchanged();
             return Ok(None);
         }
         let handle = observation::parent_handle(path)?;
@@ -909,6 +912,10 @@ impl Approval {
             ));
         }
         backup.create("before.toml", &p.original)?;
+        crate::backups::record_saved_copy(
+            crate::backups::Kind::Manifest,
+            &backup_path.join("before.toml"),
+        );
         backup.create("replacement.toml", p.replacement.as_bytes())?;
         let file = std::fs::File::from(
             fs::openat(
@@ -946,6 +953,7 @@ impl Approval {
             fs::RenameFlags::EXCHANGE,
         )
         .map_err(|e| io_error("replace manifest", path, e))?;
+        crate::history::effect();
         fs::renameat(
             &backup.file,
             "replacement.toml",

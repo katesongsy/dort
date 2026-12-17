@@ -6,6 +6,7 @@ use std::{path::PathBuf, process::ExitCode};
 mod environment;
 mod files;
 mod git;
+mod history;
 mod manifest;
 mod profiles;
 mod recovery;
@@ -67,7 +68,16 @@ enum Command {
         profiles: Vec<String>,
     },
     /// Read-only operation history across repositories.
-    History,
+    History {
+        /// Show one event by its ID.
+        id: Option<String>,
+        /// Search actions, outcomes, repositories, paths or tool IDs.
+        #[arg(long)]
+        search: Option<String>,
+        /// Show events linked to a saved copy ID.
+        #[arg(long)]
+        backup: Option<String>,
+    },
     /// Preview or approve rollback of a file, pin or declaration operation.
     Rollback {
         repository_id: String,
@@ -591,7 +601,13 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
             repository_id,
             transaction_id,
         } => recovery::rollback(cli, &host, repository_id, transaction_id),
-        Command::History => recovery::list(cli, &host),
+        Command::History { id, search, backup } => history::list(
+            cli,
+            &host,
+            id.as_deref(),
+            search.as_deref(),
+            backup.as_deref(),
+        ),
         Command::Recovery { command } => recovery::run(cli, &host, command),
         Command::Git { command } => git::run(cli, &host, &local, command),
         Command::Secrets { command } => secrets::secrets_command(cli, &host, &local, command),

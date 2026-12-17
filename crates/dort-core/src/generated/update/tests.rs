@@ -703,3 +703,52 @@ fn recovery_keeps_the_approved_render_after_context_and_source_change() {
     fs::write(&settings, original.replace("helix", "vim")).unwrap();
     assert_eq!(f.status(), DriftStatus::UpdateAvailable);
 }
+
+#[test]
+fn successive_updates_keep_distinct_exportable_backups_and_exact_history_links() {
+    use crate::{
+        backups,
+        history::{self, Action, Outcome, Recorder},
+    };
+    let root = tempfile::tempdir().unwrap();
+    let f = Fixture::new(&root.path().canonicalize().unwrap());
+    for version in [NEXT, "third version"] {
+        fs::write(f.repo.join("source"), version).unwrap();
+        let attempt = Recorder::start(&f.host, Action::GeneratedChange, Some(&f.repo), vec![]);
+        assert!(matches!(
+            f.approve().execute().unwrap(),
+            UpdateOutcome::Updated { .. }
+        ));
+        attempt.finish(Outcome::Succeeded);
+    }
+    let history = history::read(&f.host).unwrap();
+    assert_eq!(history.events.len(), 2);
+    assert!(history.events.iter().all(|event| event.backups.len() == 1));
+    assert_ne!(history.events[0].backups, history.events[1].backups);
+    let catalog = backups::catalog(&f.host).unwrap();
+    let rows: Vec<_> = catalog
+        .rows
+        .into_iter()
+        .filter(|copy| copy.kind() == backups::Kind::Generated)
+        .collect();
+    assert_eq!(rows.len(), 2);
+    let mut restored = Vec::new();
+    for (i, row) in rows.into_iter().enumerate() {
+        assert!(
+            history
+                .events
+                .iter()
+                .any(|event| event.backups == [row.reference()])
+        );
+        let target = f.host.home.join(format!("old-{i}"));
+        backups::copy(
+            &f.host,
+            backups::preview(&f.host, row, &target).unwrap().approve(),
+        )
+        .unwrap();
+        restored.push(fs::read_to_string(target).unwrap());
+    }
+    restored.sort();
+    assert_eq!(restored, [NEXT, OLD]);
+    assert_eq!(fs::read_to_string(&f.dest).unwrap(), "third version");
+}

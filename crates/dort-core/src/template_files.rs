@@ -735,6 +735,13 @@ impl Approval {
         mut progress: impl FnMut(&'static str),
     ) -> Result<Outcome> {
         let p = self.0;
+        crate::history::action(match p.change.action() {
+            Action::Create => crate::history::Action::CreateTemplate,
+            Action::Edit => crate::history::Action::EditTemplate,
+            Action::Delete => crate::history::Action::DeleteTemplate,
+        });
+        crate::history::repository(&p.root);
+        crate::history::affected(crate::history::Item::Path(p.change.path().to_owned()));
         if host.home != p.home
             || host.state_dir != p.state_dir
             || host.local_config_path() != p.config.path
@@ -875,6 +882,13 @@ impl Approval {
                     )
                 });
         let retained = old.map(|_| p.retained());
+        if old.is_some() {
+            let copy = if competing_change { BEFORE } else { DISPLACED };
+            crate::backups::record_saved_copy(
+                crate::backups::Kind::Template,
+                &state.path.join(copy),
+            );
+        }
         if competing_change || durability_unknown {
             Ok(Outcome::NeedsAttention {
                 retained,
@@ -944,6 +958,9 @@ fn delete(
     let gone = matches!(entry(handle, absolute), Ok(None));
     let durability_unknown =
         durability_unknown || !handle.directory.sync_all().is_ok() || !state.sync().is_ok();
+    if moved {
+        crate::backups::record_saved_copy(crate::backups::Kind::Template, &kept);
+    }
     let removed = Removed { path: kept };
     if moved && gone && !durability_unknown {
         retention::complete_template(&state, p.change.path(), true, source.text.as_bytes());

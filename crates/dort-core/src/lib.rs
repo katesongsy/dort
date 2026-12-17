@@ -17,6 +17,7 @@ pub mod generated;
 pub mod git;
 pub mod handoff;
 mod handoff_journal;
+pub mod history;
 pub mod journal;
 pub mod lifecycle;
 mod lifecycle_journal;

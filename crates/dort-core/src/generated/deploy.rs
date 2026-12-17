@@ -144,6 +144,9 @@ impl Approval {
     pub fn execute(self) -> Result<Published> {
         let deployment = self.0;
         let p = deployment.prepared;
+        crate::history::repository(&p.repository);
+        crate::history::affected(crate::history::Item::Id(p.preview.id.clone()));
+        crate::history::affected(crate::history::Item::Path(p.preview.destination.clone()));
         let _lock = WriterLock::acquire(&deployment.host)?;
         journal::ensure_writable(&deployment.host)?;
         let path = &p.preview.destination;

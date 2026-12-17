@@ -45,6 +45,12 @@ pub(super) struct State {
     pub(super) region: Region,
     pub(super) viewport: super::navigation::ListViewport,
     pub(super) backups: Option<backups::Catalog>,
+    pub(super) linked: Option<Links>,
+}
+
+pub(super) enum Links {
+    FromEvent { id: String },
+    FromBackup(Box<backups::Backup>),
 }
 
 impl Default for State {
@@ -55,6 +61,7 @@ impl Default for State {
             region: Region::Queue,
             viewport: Default::default(),
             backups: None,
+            linked: None,
         }
     }
 }
@@ -162,6 +169,102 @@ fn status(row: &Diagnosis) -> (&'static str, Tone) {
     }
 }
 
+pub(super) fn has_copy_links(app: &App, entry: &crate::services::history::Entry) -> bool {
+    !entry.backups.is_empty()
+        || ((entry.legacy || entry.outcome == dort_core::history::Outcome::Interrupted)
+            && app.data.as_ref().is_some_and(|data| {
+                data.history.iter().any(|row| {
+                    matches!(row.journal_schema, Some(1 | 2 | 4 | 5 | 6))
+                        && entry.journals.iter().any(|key| {
+                            key.repository_id == row.repository_id
+                                && key.transaction_id == row.transaction_id
+                        })
+                })
+            }))
+}
+
+fn event_details(app: &App) -> Text<'static> {
+    use dort_core::history::Outcome;
+    let Some(entry) = app.event_selection() else {
+        return Text::raw("No event selected.");
+    };
+    let tone = match entry.outcome {
+        Outcome::Succeeded => Tone::Success,
+        Outcome::Failed => Tone::Error,
+        Outcome::Partial | Outcome::Interrupted => Tone::Attention,
+        Outcome::RolledBack => Tone::Neutral,
+    };
+    let mut lines = vec![
+        section(entry.operation),
+        field("Outcome", entry.outcome.label(), tone),
+    ];
+    lines.push(field("When", &entry.timestamp(), Tone::Neutral));
+    if let Some(root) = &entry.repository {
+        lines.push(field(
+            "Repository",
+            &root.display().to_string(),
+            Tone::Neutral,
+        ));
+    }
+    for item in &entry.items {
+        lines.push(field(
+            "Affected",
+            &crate::services::history::item_label(item),
+            Tone::Neutral,
+        ));
+    }
+    lines.push(field("Event ID", &entry.id, Tone::Neutral));
+    if entry.legacy {
+        lines.push(Line::raw("Earlier recovery record"));
+    }
+    let copies = entry.saved_copies(app.history.backups.as_ref());
+    if has_copy_links(app, entry) {
+        lines.push(Line::default());
+        lines.push(section("Saved copies"));
+        if copies.is_empty() {
+            lines.push(Line::raw(if app.history.backups.is_some() {
+                "No linked copies available."
+            } else {
+                "Open Backups to check for earlier copies."
+            }));
+        }
+        for copy in copies {
+            if let Some(catalog) = &app.history.backups {
+                let status = if catalog.rows.iter().any(|row| row.reference() == copy) {
+                    "Available"
+                } else {
+                    "Unavailable"
+                };
+                lines.push(field(copy.kind.label(), status, Tone::Neutral));
+            } else {
+                lines.push(Line::raw(copy.kind.label()));
+            }
+        }
+        if !app.history.search.editing {
+            app.presented("View saved copies", "v", key('v'));
+        }
+    }
+    if let Some(row) = app.history_selection() {
+        recovery_options(app, row, &mut lines, true);
+    }
+    if !entry.journals.is_empty() {
+        lines.extend([Line::default(), section("Recovery records")]);
+        for journal in &entry.journals {
+            lines.push(field(
+                "Repository ID",
+                &journal.repository_id,
+                Tone::Neutral,
+            ));
+            lines.push(field(
+                "Operation ID",
+                &journal.transaction_id,
+                Tone::Neutral,
+            ));
+        }
+    }
+    Text::from(lines)
+}
+
 fn details(app: &App) -> Text<'static> {
     let Some(row) = app.history_selection() else {
         return Text::raw("No operation record selected.");
@@ -197,7 +300,33 @@ fn details(app: &App) -> Text<'static> {
                 .map(|path| field("Target", &path.display().to_string(), Tone::Neutral)),
         );
     }
-    lines.extend([Line::default(), section("Recovery options")]);
+    recovery_options(app, row, &mut lines, false);
+    lines.extend([
+        Line::default(),
+        section("Operation record"),
+        field("Operation ID", &row.transaction_id, Tone::Neutral),
+        field("Repository ID", &row.repository_id, Tone::Neutral),
+        field(
+            "Saved steps",
+            &row.valid_checkpoints.to_string(),
+            Tone::Neutral,
+        ),
+    ]);
+    Text::from(lines)
+}
+
+fn recovery_options(app: &App, row: &Diagnosis, lines: &mut Vec<Line<'static>>, undo_only: bool) {
+    if undo_only && !row.actions.undo.available() {
+        return;
+    }
+    lines.extend([
+        Line::default(),
+        section(if undo_only {
+            "Undo"
+        } else {
+            "Recovery options"
+        }),
+    ]);
     let options = [
         (&row.actions.undo, "Undo", "b", Action::Rollback),
         (&row.actions.resume, "Resume", "s", Action::Resume),
@@ -225,7 +354,10 @@ fn details(app: &App) -> Text<'static> {
             },
         ));
     }
-    for (eligibility, label, key, action) in options {
+    for (eligibility, label, key, action) in options
+        .into_iter()
+        .filter(|(_, _, _, action)| !undo_only || *action == Action::Rollback)
+    {
         match eligibility {
             Eligibility::NotChecked => {}
             Eligibility::Unavailable(reason) => lines.push(field(label, reason, Tone::Attention)),
@@ -255,18 +387,6 @@ fn details(app: &App) -> Text<'static> {
             }
         }
     }
-    lines.extend([
-        Line::default(),
-        section("Operation record"),
-        field("Operation ID", &row.transaction_id, Tone::Neutral),
-        field("Repository ID", &row.repository_id, Tone::Neutral),
-        field(
-            "Saved steps",
-            &row.valid_checkpoints.to_string(),
-            Tone::Neutral,
-        ),
-    ]);
-    Text::from(lines)
 }
 
 fn backup_details(app: &App) -> Text<'static> {
@@ -291,12 +411,38 @@ fn backup_details(app: &App) -> Text<'static> {
         field("Modified", &age(row.modified_unix_seconds()), Tone::Neutral),
         Line::raw("Review a copy to a new path. Existing files stay in place."),
     ];
+    let linked = app
+        .data
+        .as_ref()
+        .and_then(|data| data.operation_history.as_ref())
+        .map_or(0, |history| {
+            history
+                .entries
+                .iter()
+                .filter(|event| event.related(row))
+                .count()
+        });
+    if linked != 0 {
+        lines.push(field(
+            "History",
+            &format!("{linked} linked {}", event_noun(linked)),
+            Tone::Neutral,
+        ));
+        if !app.history.search.editing {
+            app.presented("View linked history", "v", key('v'));
+        }
+    } else {
+        lines.push(Line::raw("No linked history found."));
+    }
     if row.kind() == backups::Kind::EncryptedSecret {
         lines.push(Line::raw("Copies stay encrypted. Decrypt privately using age and a matching identity. Keep the identity and decrypted file private."));
     }
     Text::from(lines)
 }
 
+fn event_noun(count: usize) -> &'static str {
+    if count == 1 { "event" } else { "events" }
+}
 fn age(modified: i64) -> String {
     let now = std::time::UNIX_EPOCH
         .elapsed()
@@ -399,8 +545,29 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         .to_string()
     };
     let topline = match page {
-        Page::Interruptions | Page::History => {
-            format!("{} shown | Blocked writes: {writes}", visible.len())
+        Page::Interruptions => format!("{} shown | Blocked writes: {writes}", visible.len()),
+        Page::History => {
+            let modifier = if app.history.linked.is_some() {
+                "linked "
+            } else {
+                ""
+            };
+            let mut status = format!("{} {modifier}{}", visible.len(), event_noun(visible.len()));
+            if let Some(history) = data.and_then(|d| d.operation_history.as_ref()) {
+                if history.skipped != 0 {
+                    status.push_str(&format!(" | {} unreadable", history.skipped));
+                }
+                if history.events_unavailable || history.legacy_unavailable {
+                    status.push_str(" | Some history unavailable");
+                }
+            }
+            if writes != "0" {
+                status.push_str(&format!(" | Blocked writes: {writes}"));
+            }
+            status
+        }
+        Page::Backups if app.history.linked.is_some() => {
+            format!("{} linked saved copies", visible.len())
         }
         Page::Backups => app.history.backups.as_ref().map_or_else(
             || "Backups not loaded. r retries.".into(),
@@ -490,7 +657,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 }),
         );
     }
-    if page != Page::Backups
+    if page == Page::Interruptions
         && !app.history.search.editing
         && app.history.region == Region::Queue
         && data
@@ -513,6 +680,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         rows[5],
         if page == Page::Backups {
             "Filter backups"
+        } else if page == Page::History {
+            "Filter history"
         } else {
             "Filter operations"
         },
@@ -532,7 +701,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     } else if !visible.is_empty() {
         app.presented("Details", "Enter", Target::Action(Action::Inspect));
     }
-    if page != Page::Backups
+    if page == Page::Interruptions
         && let Some(error) = data.and_then(|d| d.history_error.as_ref())
     {
         ui::reader::Reader::new(&app.hits).report(
@@ -556,10 +725,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let workspace = Workspace::new(Scope::Recovery, rows[6], active, !visible.is_empty());
     workspace.bind(&app.hits);
     if let Some(pane) = workspace.details {
-        let (title, report) = if page == Page::Backups {
-            ("Backup details", backup_details(app))
-        } else {
-            ("Operation details", details(app))
+        let (title, report) = match page {
+            Page::Backups => ("Backup details", backup_details(app)),
+            Page::History => ("Event details", event_details(app)),
+            Page::Interruptions => ("Operation details", details(app)),
         };
         ui::reader::Reader::new(&app.hits).report(
             frame,
@@ -573,10 +742,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let Some(list) = workspace.queue else {
         return;
     };
-    let title = if page == Page::Backups {
-        "Backups"
-    } else {
-        "Operations"
+    let title = match page {
+        Page::Backups => "Backups",
+        Page::History => "History",
+        Page::Interruptions => "Operations",
     };
     let focused = active == Region::Queue;
     if visible.is_empty() {
@@ -588,37 +757,47 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             Page::Interruptions => {
                 "No interrupted file or setup operations. Open History for earlier changes."
             }
-            Page::History => "No saved operations.",
+            Page::History if app.history.linked.is_some() => {
+                "No linked events. Press 2 for all history."
+            }
+            Page::History => "No saved events.",
+            Page::Backups if app.history.linked.is_some() => {
+                "No linked copies available. Press 3 for all backups."
+            }
             Page::Backups => "No saved copies found.",
         };
         ui::text_view(frame, inner, Text::raw(empty), 0);
         return;
     }
+    let show_time = page == Page::History && list.width >= 64;
     let widths = match (page, list.width) {
         (Page::History, ..=44) => [
             Constraint::Length(11),
             Constraint::Min(6),
-            Constraint::Length(9),
+            Constraint::Length(11),
+            Constraint::Length(0),
         ],
         (_, ..=38) => [
             Constraint::Length(13),
             Constraint::Min(9),
+            Constraint::Length(0),
             Constraint::Length(0),
         ],
         _ => [
             Constraint::Length(20),
             Constraint::Min(9),
             Constraint::Length(11),
+            Constraint::Length(if show_time { 12 } else { 0 }),
         ],
     };
     let collection = Collection::new(
         widths,
         Header::Heading(if page == Page::Backups {
-            ["KIND", "SAVED FROM", "MODIFIED"]
+            ["KIND", "SAVED FROM", "MODIFIED", ""]
         } else if page == Page::History {
-            ["ACTION", "TARGET", "UNDO"]
+            ["ACTION", "TARGET", "OUTCOME", "WHEN"]
         } else {
-            ["ACTION", "TARGET", "STATUS"]
+            ["ACTION", "TARGET", "STATUS", ""]
         }),
     )
     .titled(title, focused);
@@ -631,22 +810,39 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 row.kind().label().to_owned(),
                 ui::inline(&queue_path(row.context())),
                 age(row.modified_unix_seconds()),
+                String::new(),
+            ]
+        } else if page == Page::History {
+            let entry = &data
+                .and_then(|d| d.operation_history.as_ref())
+                .expect("loaded history")
+                .entries[i];
+            let target = entry
+                .items
+                .first()
+                .map(crate::services::history::item_label)
+                .or_else(|| {
+                    entry
+                        .repository
+                        .as_deref()
+                        .map(std::path::Path::to_string_lossy)
+                });
+            [
+                entry.operation.into(),
+                target.map_or_else(|| "—".into(), |target| ui::inline(&queue_path(&target))),
+                entry.outcome.label().into(),
+                entry
+                    .started_unix_millis
+                    .map_or_else(String::new, |ms| age((ms / 1000) as i64)),
             ]
         } else {
             let row = &data.expect("loaded recovery").history[i];
-            let state = if page == Page::History
-                && row.phase == Some(Phase::Completed)
-                && row.problem.is_none()
-            {
-                match &row.actions.undo {
-                    Eligibility::Available { .. } => "Available",
-                    Eligibility::Unavailable(_) => "Blocked",
-                    Eligibility::NotChecked => "N/A",
-                }
-            } else {
-                status(row).0
-            };
-            [kind(row).into(), ui::inline(&target(row)), state.into()]
+            [
+                kind(row).into(),
+                ui::inline(&target(row)),
+                status(row).0.into(),
+                String::new(),
+            ]
         };
         (i, Row::new(cells))
     });

@@ -132,7 +132,10 @@ impl App {
                 self.clamp_history_selection();
                 None
             }
-            Ok(Output::BackupCopied(path)) => {
+            Ok(Output::BackupCopied(path, history)) => {
+                self.data
+                    .get_or_insert_with(Default::default)
+                    .operation_history = Some(*history);
                 self.shell.overlay = None;
                 self.shell.backup_path = Default::default();
                 self.form_focus = None;
@@ -146,14 +149,34 @@ impl App {
                 None
             }
             Ok(Output::History {
+                operation_history,
                 rows,
                 environments,
                 error,
                 generated_recovery,
                 conversion_recovery,
             }) => {
-                self.data.get_or_insert_with(Default::default).environments = environments;
-                self.accept_history(rows, error, generated_recovery, conversion_recovery)
+                let selected_event = self.event_selection().map(|entry| entry.id.clone());
+                let data = self.data.get_or_insert_with(Default::default);
+                data.operation_history = operation_history;
+                data.environments = environments;
+                let task =
+                    self.accept_history(rows, error, generated_recovery, conversion_recovery);
+                if self.history.page == crate::tui::recovery::Page::History {
+                    self.selected = self
+                        .data
+                        .as_ref()
+                        .and_then(|data| data.operation_history.as_ref())
+                        .and_then(|history| {
+                            history
+                                .entries
+                                .iter()
+                                .position(|entry| selected_event.as_ref() == Some(&entry.id))
+                        })
+                        .or_else(|| self.visible_history_rows().first().copied())
+                        .unwrap_or(0);
+                }
+                task
             }
             Ok(Output::Diagnostics(report)) => self.accept_diagnostics(report, activity),
             Ok(Output::HostValues(values)) => self.accept_host_values(values),
@@ -427,7 +450,12 @@ impl App {
         } else if identity.is_some() && position.is_none() {
             self.status = "Operation gone. Showing the nearest row.".into();
         } else {
-            self.status = "Recovery refreshed. Previews recheck files.".into();
+            self.status = if self.history.page == crate::tui::recovery::Page::History {
+                "History refreshed."
+            } else {
+                "Recovery refreshed. Previews recheck files."
+            }
+            .into();
         }
         self.selected = position
             .unwrap_or(self.selected)

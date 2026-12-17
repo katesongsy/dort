@@ -612,6 +612,7 @@ fn recovery_table_has_typed_columns_selection_and_integrity_styles_at_all_sizes(
     let mut app = App::new(false);
     app.tab = Tab::Recovery;
     app.complete(Ok(Output::History {
+        operation_history: None,
         environments: Default::default(),
         conversion_recovery: None,
         rows: vec![
@@ -663,13 +664,6 @@ fn recovery_details_distinguish_sections_fields_and_status() {
     use dort_core::journal::Phase;
     for (phase, problem, status, color, emphasis) in [
         (
-            Phase::Completed,
-            None,
-            "[Completed]",
-            SUCCESS,
-            Modifier::empty(),
-        ),
-        (
             Phase::Running,
             None,
             "[Unfinished]",
@@ -686,8 +680,8 @@ fn recovery_details_distinguish_sections_fields_and_status() {
     ] {
         let mut app = App::new(false);
         app.tab = Tab::Recovery;
-        app.history.page = super::recovery::Page::History;
         app.complete(Ok(Output::History {
+            operation_history: None,
             environments: Default::default(),
             conversion_recovery: None,
             rows: vec![history_row(Some(1), Some(phase), problem, 'a')],
@@ -704,13 +698,6 @@ fn recovery_details_distinguish_sections_fields_and_status() {
         locate(&b, &format!("Repository ID: {}", "a".repeat(64)));
         assert_style(&b, "Repository ID:", LABEL, Modifier::BOLD);
         assert_style(&b, &"a".repeat(64), INK, Modifier::empty());
-        if phase == Phase::Completed {
-            let task_y = locate(&b, "Undo: Available for review").1;
-            assert!(task_y < locate(&b, "Repository ID:").1);
-            assert!(task_y < locate(&b, "Saved steps:").1);
-            assert_style(&b, "Undo:", LABEL, Modifier::BOLD);
-            assert_style(&b, "Available for review", INK, Modifier::empty());
-        }
     }
 }
 #[test]
@@ -719,6 +706,7 @@ fn compact_recovery_shows_option_before_identifiers_and_keeps_it_during_scroll()
     let mut app = App::new(false);
     app.tab = Tab::Recovery;
     app.complete(Ok(Output::History {
+        operation_history: None,
         environments: Default::default(),
         conversion_recovery: None,
         rows: vec![history_row(Some(3), Some(Phase::Preparing), None, 'a')],
@@ -959,17 +947,15 @@ fn compact_status_marks_cell_truncation_and_keeps_metadata_escaped() {
 fn recovery_details_keep_full_ids_and_guards_inspectable_without_mutating_diagnosis() {
     use dort_core::journal::Phase;
     for (schema, phase, problem) in [
-        (Some(1), Some(Phase::Completed), None),
         (Some(2), Some(Phase::RollingBack), None),
         (Some(3), Some(Phase::Preparing), None),
         (Some(3), Some(Phase::Running), None),
-        (Some(3), Some(Phase::Completed), None),
         (None, None, Some("unsafe\u{1b}[31m tail")),
     ] {
         let mut app = App::new(false);
         app.tab = Tab::Recovery;
-        app.history.page = super::recovery::Page::History;
         app.complete(Ok(Output::History {
+            operation_history: None,
             environments: Default::default(),
             conversion_recovery: None,
             rows: vec![history_row(schema, phase, problem, 'a')],

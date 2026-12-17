@@ -53,7 +53,7 @@ impl Fixture {
         serde_json::from_slice(
             &self
                 .cmd()
-                .args(["--json", "history"])
+                .args(["--json", "recovery", "list"])
                 .assert()
                 .success()
                 .get_output()

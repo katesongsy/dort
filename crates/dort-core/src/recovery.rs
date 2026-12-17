@@ -314,6 +314,24 @@ pub fn execute_with_observer(
     if fresh.binding != old.binding {
         return Err(Error::Invalid("rollback approval is stale".into()));
     }
+    if crate::history::has_active() {
+        let key = crate::history::JournalRef {
+            repository_id: fresh.repository_id.clone(),
+            transaction_id: fresh.transaction_id.clone(),
+        };
+        if let Ok(row) =
+            journal::diagnose_transaction(host, &key.repository_id, &key.transaction_id)
+            && let Some(summary) = row.summary
+        {
+            crate::history::repository(&summary.repository);
+            for path in summary.targets {
+                crate::history::affected(crate::history::Item::Path(path));
+            }
+        }
+        for copy in crate::backups::transaction_copies(host, &key) {
+            crate::history::backup(copy);
+        }
+    }
     match fresh.journal_schema {
         1 => adoption::rollback(
             host,

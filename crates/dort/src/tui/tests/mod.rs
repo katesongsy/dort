@@ -460,6 +460,7 @@ fn navigation_and_metadata_escaping() {
         profile_declarations: None,
         files: vec![],
         history: vec![],
+        operation_history: None,
         environments: Default::default(),
         history_error: None,
         generated_recovery: None,
@@ -564,6 +565,7 @@ fn refresh_preserves_selected_identity_and_clamps_if_it_disappears() {
             .map(|id| (id.to_string(), String::new()))
             .collect(),
         history: vec![],
+        operation_history: None,
         environments: Default::default(),
         history_error: None,
         generated_recovery: None,
@@ -612,6 +614,7 @@ fn completion_keeps_noop_result_visible_through_refresh_and_read_failure() {
         file_declarations: Default::default(),
         files: vec![],
         history: vec![],
+        operation_history: None,
         environments: Default::default(),
         history_error: None,
         generated_recovery: None,

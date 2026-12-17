@@ -269,6 +269,7 @@ impl App {
                 self.loading_files = data.repository.is_some().then_some(Loading::List);
                 if let Some(old) = self.data.take() {
                     data.history = old.history;
+                    data.operation_history = old.operation_history;
                     data.environments = old.environments;
                     data.history_error = old.history_error;
                     data.generated_recovery = old.generated_recovery;
@@ -1032,6 +1033,10 @@ impl App {
             Tab::Recovery if self.history.page == super::recovery::Page::Backups => {
                 self.history.backups.as_ref().map_or(0, |c| c.rows.len())
             }
+            Tab::Recovery if self.history.page == super::recovery::Page::History => data
+                .operation_history
+                .as_ref()
+                .map_or(0, |history| history.entries.len()),
             Tab::Recovery => data.history.len(),
             _ => 0,
         })

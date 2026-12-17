@@ -600,22 +600,22 @@ impl App {
             }
             Action::Destination(Tab::Git) => return self.git_task(),
             Action::Destination(tab) => {
-                let entering_recovery = tab == Tab::Recovery && self.tab != Tab::Recovery;
+                let entering_recovery = tab == Tab::Recovery
+                    && (self.tab != Tab::Recovery
+                        || self.history.page != crate::tui::recovery::Page::Interruptions);
                 if tab == Tab::Files {
                     self.go_files_page(FilesPage::Managed);
                 } else {
                     self.go_tab(tab);
                 }
                 if entering_recovery {
-                    self.history.page = crate::tui::recovery::Page::Interruptions;
-                    self.history.search = Default::default();
-                    self.history.region = Region::Queue;
-                    self.clamp_history_selection();
+                    self.history.linked = None;
+                    self.open_history_page(crate::tui::recovery::Page::Interruptions);
                     if !self.loading_history
-                        && self.data.as_ref().is_some_and(|d| {
-                            d.history
+                        && self.data.as_ref().is_some_and(|data| {
+                            data.history
                                 .iter()
-                                .any(|r| r.problem.is_none() && r.summary.is_none())
+                                .any(|row| row.problem.is_none() && row.summary.is_none())
                         })
                     {
                         return Some(Task::History);
@@ -722,8 +722,7 @@ impl App {
             Action::ClearFilter if self.tab == Tab::Recovery => {
                 self.history.search.query.clear();
                 self.clamp_history_selection();
-                self.status =
-                    "Recovery display filter cleared; global blockers remain visible.".into();
+                self.status = "Filter cleared.".into();
             }
             Action::ClearFilter if self.tab == Tab::Git => self.git_view.clear_filter(),
             Action::ClearFilter => {
@@ -855,7 +854,9 @@ impl App {
                     };
                     if !eligible {
                         self.history.region = Region::Details;
-                        self.status = "Action unavailable for this diagnosis. Inspect details and request an eligible recovery preview. Refresh if history changed.".into();
+                        self.status =
+                            "This action is unavailable. Refresh and check the operation details."
+                                .into();
                         return None;
                     }
                     let (r, t) = (row.repository_id.clone(), row.transaction_id.clone());

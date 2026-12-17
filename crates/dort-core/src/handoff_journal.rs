@@ -637,6 +637,7 @@ pub(crate) fn execute(
     )
     .map_err(|e| io_error("publish handoff intent", &path, e))?;
     parent.sync()?;
+    crate::history::journal_created(host, &record.old.id, &tx);
     source
         .directory
         .sync_all()

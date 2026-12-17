@@ -24,6 +24,7 @@ libc = "0.2"
 rustix = { workspace = true, features = ["termios"] }
 shlex = "1.3"
 tempfile.workspace = true
+time = "0.3"
 unicode-segmentation = "1.13"
 unicode-width = "0.2"
 

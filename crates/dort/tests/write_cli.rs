@@ -70,10 +70,17 @@ impl Sandbox {
             .assert()
             .success();
     }
+    fn events(&self) -> Vec<serde_json::Value> {
+        let output = self.cmd().args(["--json", "history"]).assert().success();
+        let history: serde_json::Value =
+            serde_json::from_slice(&output.get_output().stdout).unwrap();
+        history["events"].as_array().unwrap().clone()
+    }
+
     fn history(&self) -> serde_json::Value {
         let o = self
             .cmd()
-            .args(["--json", "history"])
+            .args(["--json", "recovery", "list"])
             .assert()
             .success()
             .get_output()
@@ -338,6 +345,41 @@ fn secrets_import_previews_and_saves_only_the_encrypted_copy() {
     assert_eq!(after.ino(), original.ino());
     assert_eq!(after.mode(), original.mode());
     assert_eq!(after.modified().unwrap(), original.modified().unwrap());
+
+    fs::write(&target, "other private contents").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    s.repo()
+        .args(["--yes", "secrets", "deploy", "settings"])
+        .assert()
+        .success();
+    s.repo()
+        .args(["--yes", "secrets", "recipients", "add"])
+        .assert()
+        .success();
+    let events = s.events();
+    for action in [
+        "setup_key",
+        "add_recipient",
+        "add_secret",
+        "import_secret",
+        "deploy_secret",
+    ] {
+        assert_eq!(
+            events.iter().filter(|e| e["action"] == action).count(),
+            1,
+            "{action}"
+        );
+    }
+    let deploy = events
+        .iter()
+        .find(|e| e["action"] == "deploy_secret")
+        .unwrap();
+    let copies = deploy["saved_copies"].as_array().unwrap();
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0]["available"], true);
+    assert_eq!(copies[0]["reference"]["kind"], "encrypted_secret");
+    let log = serde_json::to_string(&events).unwrap();
+    assert!(!log.contains(marker) && !log.contains("other private contents"));
 }
 
 #[test]
@@ -465,6 +507,18 @@ fn remove_binds_selected_id_and_optional_guard_must_match_and_removes_unused_sou
         .success();
     assert!(!s.home.join(".a").exists());
     assert!(!s.repo.join("files/a").exists());
+    let events = s.events();
+    let event = events
+        .iter()
+        .find(|event| event["operation"] == "Stop managing (remove files)")
+        .unwrap();
+    let copies = event["saved_copies"].as_array().unwrap();
+    let source = copies
+        .iter()
+        .find(|copy| copy["reference"]["kind"] == "original_file" && copy["available"] == true)
+        .expect("the removed repository source is linked to the event");
+    let backup = source["reference"]["path"].as_str().unwrap();
+    assert_eq!(fs::read(backup).unwrap(), b"ordinary settings\n");
 }
 #[test]
 fn changed_destinations_need_an_explicit_named_choice() {
@@ -732,7 +786,7 @@ fn failed_bootstrap_blocks_writes_until_explicit_abandon_and_dry_runs_stay_reado
     assert!(!missing.exists());
     let h = s
         .cmd()
-        .args(["--json", "history"])
+        .args(["--json", "recovery", "list"])
         .assert()
         .code(4)
         .get_output()
@@ -787,7 +841,10 @@ fn failed_bootstrap_blocks_writes_until_explicit_abandon_and_dry_runs_stay_reado
         .args(["--json", "--dry-run", "recovery", "abandon", rid, tid])
         .assert()
         .success();
-    s.cmd().args(["--json", "history"]).assert().code(4);
+    s.cmd()
+        .args(["--json", "recovery", "list"])
+        .assert()
+        .code(4);
     s.cmd()
         .args(["--json", "recovery", "abandon", rid, tid])
         .assert()
@@ -796,7 +853,10 @@ fn failed_bootstrap_blocks_writes_until_explicit_abandon_and_dry_runs_stay_reado
         .args(["--json", "--yes", "recovery", "abandon", rid, tid])
         .assert()
         .success();
-    s.cmd().args(["--json", "history"]).assert().success();
+    s.cmd()
+        .args(["--json", "recovery", "list"])
+        .assert()
+        .success();
     assert!(!missing.exists());
     s.init();
 }
@@ -837,7 +897,10 @@ fn blocked_plans_and_lock_contention_do_not_execute() {
         .args(["--json", "--dry-run", "files", "apply"])
         .assert()
         .success();
-    s.cmd().args(["--json", "history"]).assert().success();
+    s.cmd()
+        .args(["--json", "recovery", "list"])
+        .assert()
+        .success();
 }
 
 #[test]
@@ -1205,6 +1268,24 @@ fn template_files_cli_reviews_exact_bytes_and_keeps_displaced_copies() {
     let result = write("edit", &["--json", "--yes"]).success();
     let result: serde_json::Value = serde_json::from_slice(&result.get_output().stdout).unwrap();
     assert_eq!(result["outcome"], "edited");
+    let events = s.events();
+    let edit = events
+        .iter()
+        .find(|e| e["action"] == "edit_template")
+        .unwrap();
+    assert_eq!(edit["saved_copies"][0]["available"], true);
+    assert_eq!(
+        edit["saved_copies"][0]["reference"]["path"],
+        result["retained"]["displaced"]
+    );
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e["action"] == "create_template")
+            .count(),
+        1
+    );
+    assert!(!serde_json::to_string(&events).unwrap().contains("key="));
     assert_eq!(fs::read(&destination).unwrap(), b"key=2\n");
     for name in ["reviewed", "displaced"] {
         assert_eq!(
@@ -1274,5 +1355,135 @@ fn template_files_cli_delete_reviews_moves_and_refuses_referenced_files() {
     assert_eq!(
         fs::read_to_string(s.repo.join("dort.toml")).unwrap(),
         "schema = 1\n[[files]]\nid = \"used\"\nmode = \"template\"\nsource = \"templates/used.jinja\"\ntarget = \"~/used\"\n"
+    );
+}
+
+#[test]
+fn action_history_links_exact_backups_without_replaying_or_disclosing_content() {
+    let s = Sandbox::new();
+    let history = |args: &[&str]| {
+        let output = s
+            .cmd()
+            .args(["--json", "history"])
+            .args(args)
+            .assert()
+            .success();
+        serde_json::from_slice::<serde_json::Value>(&output.get_output().stdout).unwrap()
+    };
+    assert!(history(&[])["events"].as_array().unwrap().is_empty());
+    s.assert_no_state();
+    s.init();
+    fs::write(s.home.join(".a"), "not-for-history-plaintext").unwrap();
+    for options in [&["--dry-run"][..], &[]] {
+        let mut command = s.repo();
+        command
+            .args(options)
+            .args(["files", "add", "~/.a", "--id", "a", "--source", "files/a"]);
+        if options.is_empty() {
+            command.assert().failure();
+        } else {
+            command.assert().success();
+        }
+    }
+    assert_eq!(history(&[])["events"].as_array().unwrap().len(), 1);
+    s.repo()
+        .args([
+            "--yes", "files", "add", "~/.a", "--id", "a", "--source", "files/a",
+        ])
+        .assert()
+        .success();
+    let report = history(&[]);
+    let events = report["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2, "setup and adoption each appear once");
+    let event = events
+        .iter()
+        .find(|event| event["action"] == "file_change")
+        .unwrap();
+    assert_eq!(event["outcome"], "succeeded");
+    assert_eq!(event["legacy"], false);
+    assert!(!event["items"].as_array().unwrap().is_empty());
+    let copies = event["saved_copies"].as_array().unwrap();
+    assert_eq!(copies.len(), 2);
+    let original = copies
+        .iter()
+        .find(|copy| copy["reference"]["kind"] == "original_file")
+        .unwrap();
+    assert_eq!(original["available"], true);
+    let id = original["reference"]["id"].as_str().unwrap();
+    let reverse = history(&["--backup", id]);
+    assert_eq!(
+        reverse["events"].as_array().unwrap(),
+        std::slice::from_ref(event)
+    );
+    let event_id = event["id"].as_str().unwrap();
+    fs::remove_file(original["reference"]["path"].as_str().unwrap()).unwrap();
+    let missing = history(&[event_id]);
+    let copy = missing["events"][0]["saved_copies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|copy| copy["reference"]["id"] == id)
+        .unwrap();
+    assert_eq!(copy["available"], false);
+    assert!(s.home.join(".a").is_symlink());
+    let folder = s.home.join(".local/state/dort/history-v1");
+    for entry in fs::read_dir(&folder).unwrap() {
+        let text = fs::read_to_string(entry.unwrap().path().join("event.json")).unwrap();
+        assert!(!text.contains("not-for-history-plaintext"));
+    }
+    let malformed = folder.join("a".repeat(64));
+    fs::create_dir(&malformed).unwrap();
+    fs::set_permissions(&malformed, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(malformed.join("event.json"), "invalid history content").unwrap();
+    let report = history(&[]);
+    assert_eq!(report["skipped"], 1);
+    assert_eq!(report["events"].as_array().unwrap().len(), 2);
+    assert!(!report.to_string().contains("invalid history content"));
+}
+
+#[test]
+fn action_history_never_persists_local_values_or_clone_errors() {
+    let s = Sandbox::new();
+    s.init();
+    fs::write(s.repo.join("dort.toml"), "schema = 1\n[[files]]\nid='settings'\nmode='template'\ntarget='~/settings'\nsyntax='jinja'\nlocal_inputs=['name']\ntemplate='{{ local.name }}'\n").unwrap();
+    for _ in 0..2 {
+        s.repo()
+            .args([
+                "--yes",
+                "files",
+                "set-local-input",
+                "settings",
+                "name",
+                "private-value-not-in-history",
+            ])
+            .assert()
+            .success();
+    }
+    s.cmd()
+        .args([
+            "--yes",
+            "clone",
+            "https://example.invalid/raw-clone-input",
+            "clone",
+        ])
+        .assert()
+        .failure();
+    let output = s.cmd().args(["--json", "history"]).assert().success();
+    let bytes = &output.get_output().stdout;
+    let text = std::str::from_utf8(bytes).unwrap();
+    assert!(!text.contains("private-value-not-in-history") && !text.contains("raw-clone-input"));
+    let report: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+    let entries = report["events"].as_array().unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|entry| entry["action"] == "settings_change")
+            .count(),
+        1
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|entry| entry["action"] == "repository_setup" && entry["outcome"] == "failed")
     );
 }

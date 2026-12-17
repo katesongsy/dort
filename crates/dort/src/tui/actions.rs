@@ -1,7 +1,9 @@
+use crate::services::history as action_history;
 use crate::services::{
     BootstrapApproval, BootstrapPreview, FileApproval, generated_update,
     recovery::Status as RecoveryStatus, sync,
 };
+use dort_core::history::{Action as HistoryAction, Item as HistoryItem};
 use dort_core::{
     Error, Result,
     adoption::Event,
@@ -83,6 +85,7 @@ pub struct Data {
     pub tools_source: Option<crate::services::declared_tools::Source>,
     pub files_error: Option<String>,
     pub history: Vec<journal::Diagnosis>,
+    pub operation_history: Option<action_history::Snapshot>,
     pub environments: std::collections::BTreeMap<PathBuf, String>,
     pub history_error: Option<String>,
     pub generated_recovery: GeneratedRecovery,
@@ -295,6 +298,7 @@ pub(super) fn declarations(
 impl Data {
     pub(super) fn install_history(&mut self, recovery: RecoveryStatus) {
         (self.history, self.history_error) = history_rows(recovery.transactions);
+        self.operation_history = recovery.operation_history;
         self.environments = recovery.environments;
         self.generated_recovery = recovery_notice(recovery.update);
         self.conversion_recovery = recovery_notice(recovery.conversion);
@@ -923,6 +927,121 @@ pub struct Completion {
     pub repository: Option<PathBuf>,
 }
 impl Approved {
+    fn history_action(
+        &self,
+        repository: Option<&Path>,
+    ) -> Option<(HistoryAction, Option<PathBuf>, Vec<HistoryItem>)> {
+        use HistoryAction as A;
+        let mut root = None;
+        let mut items = vec![];
+        let action = match self {
+            Self::FullCheck(_) | Self::Backup(_) => return None,
+            Self::Sync(_) | Self::Handoff(_) | Self::ApplyTakeover { .. } => A::Sync,
+            Self::SecretSetup(_, super::secrets::Setup::Key) => A::SetupKey,
+            Self::SecretSetup(path, _) => {
+                root = Some(path.clone());
+                A::AddRecipient
+            }
+            Self::AddSecret(path, id, _) => {
+                root = Some(path.clone());
+                items.push(HistoryItem::Id(id.clone()));
+                A::AddSecret
+            }
+            Self::DeleteSecret(path, _) => {
+                root = Some(path.clone());
+                A::DeleteSecret
+            }
+            Self::Secret(_) => A::SecretChange,
+            Self::Configuration(super::configuration::Approval::Compose(_)) => A::GeneratedChange,
+            Self::Configuration(_) | Self::Profile(_) | Self::Ignore(_) | Self::LocalInput(_) => {
+                A::SettingsChange
+            }
+            Self::ToolDeclaration(_) => A::ToolDeclaration,
+            Self::Environment(_) => A::EnvironmentRun,
+            Self::Clone(_, path) | Self::Init(_, path) => {
+                root = Some(path.clone());
+                A::RepositorySetup
+            }
+            Self::TemplateFile(_, path) => {
+                root = Some(path.clone());
+                A::TemplateChange
+            }
+            Self::GeneratedDeployment(_) | Self::GeneratedUpdate(_) | Self::Conversion(_) => {
+                A::GeneratedChange
+            }
+            Self::GeneratedDelete(_, removal) => {
+                items.push(HistoryItem::Id(removal.id.clone()));
+                A::GeneratedChange
+            }
+            Self::GeneratedRecovery(location) => {
+                items.push(HistoryItem::Path(location.destination.clone()));
+                A::Recovery
+            }
+            Self::ConversionRecovery(location) => {
+                items.push(HistoryItem::Path(location.destination.clone()));
+                A::Recovery
+            }
+            Self::EnvironmentAbandon(_) => A::Recovery,
+            Self::Rollback(_, id) | Self::Bootstrap(_, id) => {
+                items.push(HistoryItem::Id(id.clone()));
+                if matches!(self, Self::Rollback(..)) {
+                    A::Undo
+                } else {
+                    A::Recovery
+                }
+            }
+            Self::Files(_) | Self::Batch(_) => A::FileChange,
+        };
+        if matches!(
+            self,
+            Self::Files(_)
+                | Self::Batch(_)
+                | Self::Configuration(super::configuration::Approval::Compose(_))
+        ) {
+            root = root.or_else(|| repository.map(Path::to_owned));
+        }
+        Some((action, root, items))
+    }
+}
+
+fn record_output(output: &Output, action: HistoryAction) {
+    use dort_core::history::{Outcome, outcome, unchanged};
+    match output {
+        Output::EnvironmentRun(run) => action_history::environment(run),
+        Output::TemplateWritten(result, _) => action_history::template(result),
+        Output::SecretSaved(result) => action_history::secret(result),
+        Output::GeneratedUpdated(Some(result)) => {
+            action_history::updated(result, matches!(action, HistoryAction::Recovery))
+        }
+        Output::ConversionDone(Some(result)) => action_history::converted(result),
+        Output::GeneratedDeployed(Ok(result)) => action_history::deployed(result),
+        Output::GeneratedUpdated(None)
+        | Output::ConversionDone(None)
+        | Output::LocalInputSaved(false)
+        | Output::Completed(Completion {
+            update: Update::Files(None),
+            ..
+        }) => unchanged(),
+        Output::Completed(Completion {
+            update: Update::Tools(change),
+            ..
+        }) if change.applied.is_none() => unchanged(),
+        Output::GeneratedDeployed(Err(_)) => outcome(Outcome::Failed),
+        Output::ComposeFinished(result)
+            if matches!(
+                result.as_ref(),
+                dort_core::generated::compose::Outcome::MappingNotWritten { .. }
+            ) =>
+        {
+            outcome(Outcome::Partial)
+        }
+        Output::CloneNeedsRepair { .. } => outcome(Outcome::Partial),
+        Output::Cleanup(result) => action_history::cleanup(result),
+        _ => {}
+    }
+}
+
+impl Approved {
     pub fn execute(
         self,
         host: &HostContext,
@@ -967,6 +1086,7 @@ impl Approved {
                 let lock = WriterLock::acquire(host)?;
                 let transaction =
                     handoff::execute_with_observer(host, &lock, *handoff, &mut observer)?;
+                dort_core::history::effect();
                 let applied = apply
                     .map(|approval| {
                         dort_core::batch::execute_with_metadata(
@@ -1157,7 +1277,13 @@ impl Approved {
             }
             Self::Backup(approval) => {
                 work_observer("Creating private copy", None);
-                return dort_core::backups::copy(host, *approval).map(Output::BackupCopied);
+                let copy =
+                    action_history::record(host, HistoryAction::BackupCopy, None, vec![], || {
+                        dort_core::backups::copy(host, *approval)
+                    })?;
+                let journals = journal::diagnose(host);
+                let history = action_history::Snapshot::read(host, journals.as_deref().ok());
+                return Ok(Output::BackupCopied(copy, Box::new(history)));
             }
             Self::Rollback(approval, tid) => {
                 work_observer("Checking operation record for undo", None);
@@ -1364,8 +1490,9 @@ pub enum Output {
     DiscoverContent(super::discover_content::Report),
     DriftDiff(super::compare::Report),
     Backups(dort_core::backups::Catalog),
-    BackupCopied(PathBuf),
+    BackupCopied(PathBuf, Box<action_history::Snapshot>),
     History {
+        operation_history: Option<action_history::Snapshot>,
         rows: Vec<journal::Diagnosis>,
         environments: std::collections::BTreeMap<PathBuf, String>,
         error: Option<String>,
@@ -1597,11 +1724,23 @@ pub fn perform_scoped_with_install_progress(
         Task::ToolsInstallMissing(approval) => {
             work_observer("Checking tool state before install", None);
             let lock = dort_core::state::WriterLock::acquire(host)?;
-            Ok(Output::ToolsMissingInstalled(approval.execute(
+            let manifest = approval.scope().0.to_owned();
+            let items = approval
+                .tools()
+                .into_iter()
+                .map(|id| HistoryItem::Id(id.into()))
+                .collect();
+            action_history::record(
                 host,
-                &lock,
-                installation_observer,
-            )))
+                HistoryAction::ToolInstall,
+                manifest.parent(),
+                items,
+                || {
+                    let result = approval.execute(host, &lock, installation_observer);
+                    action_history::installed(&result);
+                    Ok(Output::ToolsMissingInstalled(result))
+                },
+            )
         }
 
         Task::ToolAttempts => {
@@ -1620,7 +1759,9 @@ pub fn perform_scoped_with_install_progress(
             Ok(Output::ToolClosed(
                 (|| {
                     let lock = dort_core::state::WriterLock::acquire(host)?;
-                    dort_core::tools::install::close(host, &lock, *approval)
+                    action_history::record(host, HistoryAction::ToolRecovery, None, vec![], || {
+                        dort_core::tools::install::close(host, &lock, *approval)
+                    })
                 })()
                 .map_err(|e| diagnostic(&e)),
             ))
@@ -1649,14 +1790,28 @@ pub fn perform_scoped_with_install_progress(
         } => {
             work_observer("Checking tool settings", None);
             use crate::services::inspection_defaults::SettingsSave;
-            Ok(
-                match editor.save(host, repository.as_deref(), preview_only)? {
-                    SettingsSave::Saved => Output::ToolsSettingsSaved { preview_only },
-                    SettingsSave::InvalidInput(error) => {
-                        Output::ToolSettingsRejected(diagnostic(&error))
-                    }
-                },
-            )
+            let save = || {
+                Ok(
+                    match editor.save(host, repository.as_deref(), preview_only)? {
+                        SettingsSave::Saved => Output::ToolsSettingsSaved { preview_only },
+                        SettingsSave::InvalidInput(error) => {
+                            dort_core::history::unchanged();
+                            Output::ToolSettingsRejected(diagnostic(&error))
+                        }
+                    },
+                )
+            };
+            if preview_only {
+                save()
+            } else {
+                action_history::record(
+                    host,
+                    HistoryAction::SettingsChange,
+                    repository.as_deref(),
+                    vec![],
+                    save,
+                )
+            }
         }
         Task::IgnoredPaths => {
             work_observer("Reading ignored paths", None);
@@ -1813,6 +1968,7 @@ pub fn perform_scoped_with_install_progress(
             });
             let (rows, error) = history_rows(status.transactions);
             Ok(Output::History {
+                operation_history: status.operation_history,
                 rows,
                 environments: status.environments,
                 error,
@@ -2134,12 +2290,26 @@ pub fn perform_scoped_with_install_progress(
             bootstrap::recovery_preview(host, &r, &t, action)
                 .map(|p| Output::Preview(Pending::Bootstrap(p)))
         }
-        Task::Execute(approval) => approval.execute(
-            host,
-            observer,
-            step_observer,
-            installation_observer,
-            work_observer,
-        ),
+        Task::Execute(approval) => {
+            let descriptor = approval.history_action(repository.as_deref());
+            let run = || {
+                approval.execute(
+                    host,
+                    observer,
+                    step_observer,
+                    installation_observer,
+                    work_observer,
+                )
+            };
+            if let Some((action, root, items)) = descriptor {
+                action_history::record(host, action, root.as_deref(), items, || {
+                    let output = run()?;
+                    record_output(&output, action);
+                    Ok(output)
+                })
+            } else {
+                run()
+            }
+        }
     }
 }

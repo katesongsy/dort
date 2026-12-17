@@ -194,11 +194,14 @@ pub fn init(host: &HostContext) -> Result<String> {
     let path = private_key_path(host);
     let slot = Slot::open(&path)?;
     if let Some(bytes) = slot.read(4096, true)? {
-        return Ok(Identity::parse(&bytes)?.recipient());
+        let recipient = Identity::parse(&bytes)?.recipient();
+        crate::history::unchanged();
+        return Ok(recipient);
     }
     let identity = Identity(x25519::Identity::generate());
     let key = identity.0.to_string();
     if !slot.publish(&path, key.expose_secret().as_bytes(), || Ok(()))? {
+        crate::history::effect();
         return Err(invalid(
             "The private key was created, but Dort could not sync its folder. Check it before continuing.",
         ));
@@ -366,6 +369,7 @@ pub fn add_recipient(
     let slot = Slot::open(&path)?;
     let mut recipients = Recipients::read(&slot)?;
     if !recipients.add(&added)? {
+        crate::history::unchanged();
         return Ok(added);
     }
     let mut text = recipients.public().join("\n");
@@ -376,6 +380,7 @@ pub fn add_recipient(
         }
         Ok(())
     })? {
+        crate::history::effect();
         return Err(invalid(
             "The public key was added, but Dort could not sync the secrets folder.",
         ));
@@ -637,6 +642,13 @@ impl Scope {
         mut progress: impl FnMut(&'static str),
     ) -> Result<SecretResult> {
         let operation = self.review.operation;
+        crate::history::action(match operation {
+            SecretOperation::Edit => crate::history::Action::EditSecret,
+            SecretOperation::Import => crate::history::Action::ImportSecret,
+            SecretOperation::Deploy => crate::history::Action::DeploySecret,
+        });
+        crate::history::repository(&self.repo);
+        crate::history::affected(crate::history::Item::Id(self.review.id.clone()));
         let (path, reviewed) = match operation {
             SecretOperation::Edit | SecretOperation::Import => {
                 (self.review.ciphertext.clone(), &self.binding.ciphertext)
@@ -755,6 +767,7 @@ fn save_backup(
             "Could not sync the encrypted backup. The secret was not replaced.",
         ));
     }
+    crate::backups::record_saved_copy(crate::backups::Kind::EncryptedSecret, &path);
     Ok(SavedBackup { path, record })
 }
 

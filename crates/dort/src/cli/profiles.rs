@@ -1,5 +1,7 @@
 use super::{Cli, ProfileChoice, ProfileCommand, approve, mutation_report, print_git_json};
+use crate::services::history::{self, record};
 use dort_core::context::HostContext;
+use dort_core::history::Action;
 use dort_core::local::LocalConfig;
 use std::process::ExitCode;
 
@@ -40,7 +42,13 @@ pub(super) fn run(
                 }
             } else {
                 approve(cli)?;
-                preview.approve().execute(host)?;
+                record(
+                    host,
+                    Action::SettingsChange,
+                    Some(&root),
+                    history::id(name),
+                    || preview.approve().execute(host),
+                )?;
                 mutation_report("profiles", None)?;
             }
         }
