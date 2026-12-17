@@ -120,6 +120,10 @@ impl PrivateDir {
     }
 
     pub(crate) fn read(&self, name: &str) -> Result<Option<String>> {
+        self.read_bounded(name, u64::MAX - 1)
+    }
+
+    pub(crate) fn read_bounded(&self, name: &str, limit: u64) -> Result<Option<String>> {
         let fd = match fs::openat(
             &self.file,
             name,
@@ -130,11 +134,15 @@ impl PrivateDir {
             Err(rustix::io::Errno::NOENT) => return Ok(None),
             Err(e) => return Err(io_error("open state file", self.path.join(name), e)),
         };
-        let mut file = File::from(fd);
+        let file = File::from(fd);
         self.check_file(&file, name)?;
         let mut text = String::new();
-        file.read_to_string(&mut text)
+        file.take(limit + 1)
+            .read_to_string(&mut text)
             .map_err(|e| io_error("read state file", self.path.join(name), e))?;
+        if text.len() as u64 > limit {
+            return Err(Error::Invalid("state file exceeds its size limit".into()));
+        }
         Ok(Some(text))
     }
 

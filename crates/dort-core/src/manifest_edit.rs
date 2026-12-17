@@ -909,6 +909,10 @@ impl Approval {
             ));
         }
         backup.create("before.toml", &p.original)?;
+        crate::backups::record_saved_copy(
+            crate::backups::Kind::Manifest,
+            &backup_path.join("before.toml"),
+        );
         backup.create("replacement.toml", p.replacement.as_bytes())?;
         let file = std::fs::File::from(
             fs::openat(

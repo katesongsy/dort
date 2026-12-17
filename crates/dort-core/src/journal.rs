@@ -275,6 +275,7 @@ pub(crate) fn allocate_transaction(
     )
     .map_err(|e| io_error("create transaction folder", &path, e))?;
     parent.sync()?;
+    crate::history::journal_created(host, repository_id, transaction_id);
     PrivateDir::open(&path, false)?
         .ok_or_else(|| Error::Invalid(format!("transaction folder is missing: {}", path.display())))
 }
@@ -738,6 +739,15 @@ pub(crate) fn diagnose_with_names(
         }
     }
     Ok(reports)
+}
+
+pub(crate) fn diagnose_transaction(
+    host: &HostContext,
+    repository_id: &str,
+    transaction_id: &str,
+) -> Result<Diagnosis> {
+    let path = transactions(host, repository_id)?;
+    Ok(diagnose_one(&path, repository_id, transaction_id.as_ref()))
 }
 
 fn diagnose_one(path: &Path, id: &str, name: &std::ffi::OsStr) -> Diagnosis {
