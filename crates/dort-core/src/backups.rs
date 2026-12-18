@@ -6,7 +6,7 @@ use crate::{
     journal, lifecycle_journal,
     local::{LocalConfig, repository_state_path},
     observation::{self, Fingerprint, Parent, ParentHandle},
-    state::PrivateDir,
+    state::{PrivateDir, WriterLock},
     tool_journal,
 };
 use rustix::{
@@ -22,9 +22,12 @@ use std::{
 use zeroize::Zeroizing;
 
 pub(crate) mod retention;
+mod store;
+
+use store::Store;
 
 const LIMIT: u64 = 16 * 1024 * 1024 + 64 * 1024;
-const LIST_LIMIT: usize = 4096;
+const LIST_LIMIT: usize = crate::state_db::IMPORT_ENTRY_LIMIT;
 const WARN_AT: usize = LIST_LIMIT * 9 / 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -35,12 +38,17 @@ pub enum Capacity {
     AtLimit,
 }
 
-fn limited_names(path: &Path, capacity: &mut Capacity) -> Result<Vec<std::ffi::OsString>> {
+fn limited_names(
+    path: &Path,
+    capacity: &mut Capacity,
+    truncated: &mut bool,
+) -> Result<Vec<std::ffi::OsString>> {
     let listed = observation::names(path, LIST_LIMIT);
     let usage = match &listed {
         Ok(names) if names.len() >= LIST_LIMIT => Capacity::AtLimit,
         Ok(names) if names.len() >= WARN_AT => Capacity::NearLimit,
         Err(Error::Invalid(reason)) if reason == observation::ENTRY_LIMIT_ERROR => {
+            *truncated = true;
             Capacity::AtLimit
         }
         _ => Capacity::Normal,
@@ -52,11 +60,11 @@ fn limited_names(path: &Path, capacity: &mut Capacity) -> Result<Vec<std::ffi::O
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    OriginalFile,
-    Manifest,
-    Template,
-    Generated,
-    EncryptedSecret,
+    OriginalFile = 0,
+    Manifest = 1,
+    Template = 2,
+    Generated = 3,
+    EncryptedSecret = 4,
 }
 
 impl Kind {
@@ -103,31 +111,36 @@ impl Reference {
     }
 }
 
-pub(crate) fn record_saved_copy(kind: Kind, path: &Path) {
-    if crate::history::has_active()
-        && let Ok(parent) = observation::checked_parent(path)
-        && !parent.missing
-        && let Ok(Some(fp)) = private_source(&parent, path)
-    {
-        let reference = Reference::new(kind, path, &fp);
-        if reference.valid() {
-            crate::history::backup(reference);
-        }
+pub(crate) fn record_saved_copy(host: &HostContext, kind: Kind, path: &Path, context: String) {
+    if let Some(row) = publish_copy(host, kind, path, context, None) {
+        crate::history::backup(row.reference);
     }
+}
+
+pub(crate) fn publish_copy(
+    host: &HostContext,
+    kind: Kind,
+    path: &Path,
+    context: String,
+    superseded: Option<&Path>,
+) -> Option<Backup> {
+    let row = Backup::observe(host, kind, path, context, None).ok()??;
+    let _ = Store::write(host)
+        .and_then(|mut store| store.publish(std::slice::from_ref(&row), superseded));
+    Some(row)
 }
 
 pub struct Catalog {
     pub rows: Vec<Backup>,
     pub skipped: usize,
     pub capacity: Capacity,
-    host_state: PathBuf,
+    truncated: bool,
 }
 
 #[derive(Clone, Debug)]
 pub struct Backup {
-    kind: Kind,
+    reference: Reference,
     host_state: PathBuf,
-    source: PathBuf,
     context: String,
     fingerprint: Fingerprint,
     parents: Vec<Parent>,
@@ -137,17 +150,16 @@ pub struct Backup {
 
 impl Backup {
     pub fn reference(&self) -> Reference {
-        Reference::new(self.kind, &self.source, &self.fingerprint)
+        self.reference.clone()
     }
     pub fn journal(&self) -> Option<&crate::history::JournalRef> {
         self.journal.as_ref()
     }
-
     pub fn kind(&self) -> Kind {
-        self.kind
+        self.reference.kind
     }
     pub fn source(&self) -> &Path {
-        &self.source
+        &self.reference.path
     }
     pub fn context(&self) -> &str {
         &self.context
@@ -155,35 +167,176 @@ impl Backup {
     pub fn modified_unix_seconds(&self) -> i64 {
         self.fingerprint.modified.0
     }
+
+    fn observe(
+        host: &HostContext,
+        kind: Kind,
+        path: &Path,
+        context: String,
+        expected: Option<String>,
+    ) -> Result<Option<Self>> {
+        let parent = observation::checked_parent(path)?;
+        if parent.missing {
+            return Ok(None);
+        }
+        let Some(fingerprint) = private_source(&parent, path)? else {
+            return Ok(None);
+        };
+        let reference = Reference::new(kind, path, &fingerprint);
+        if !reference.valid() {
+            return Err(invalid("The saved copy path is invalid."));
+        }
+        let mut parents = parent.parents;
+        observation::stabilize_parents(&mut parents);
+        Ok(Some(Self {
+            reference,
+            host_state: host.state_dir.clone(),
+            context,
+            fingerprint,
+            parents,
+            expected,
+            journal: None,
+        }))
+    }
 }
 
 impl Catalog {
-    fn note(&mut self, source: PathBuf, kind: Kind, context: String, expected: Option<String>) {
-        let result = (|| {
-            let parent = observation::checked_parent(&source)?;
-            if parent.missing {
-                return Ok(None);
-            }
-            let Some(fp) = private_source(&parent, &source)? else {
-                return Ok(None);
-            };
-            Ok::<_, Error>(Some(Backup {
-                kind,
-                host_state: self.host_state.clone(),
-                source,
-                context,
-                fingerprint: fp,
-                parents: parent.parents,
-                expected,
-                journal: None,
-            }))
-        })();
-        match result {
+    fn empty() -> Self {
+        Self {
+            rows: Vec::new(),
+            skipped: 0,
+            capacity: Capacity::Normal,
+            truncated: false,
+        }
+    }
+
+    fn note(
+        &mut self,
+        host: &HostContext,
+        source: PathBuf,
+        kind: Kind,
+        context: String,
+        expected: Option<String>,
+    ) {
+        match Backup::observe(host, kind, &source, context, expected) {
             Ok(Some(row)) => self.rows.push(row),
             Err(_) => self.skipped += 1,
             Ok(None) => {}
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Availability {
+    Available = 0,
+    Missing = 1,
+    Unreadable = 2,
+}
+
+pub struct Index<'a> {
+    host: &'a HostContext,
+    store: Option<Store>,
+}
+
+impl<'a> Index<'a> {
+    pub fn open(host: &'a HostContext) -> Result<Self> {
+        let store = Store::open(host, false)?;
+        if let Some(store) = store
+            && store.summary()?.is_some()
+        {
+            return Ok(Self {
+                host,
+                store: Some(store),
+            });
+        }
+        if crate::state_db::directory(host, false)?.is_none() {
+            return Ok(Self { host, store: None });
+        }
+        let _lock = WriterLock::acquire_for_generated_recovery(host)?;
+        let mut store = Store::write(host)?;
+        if store.summary()?.is_none() {
+            rebuild_store(host, &mut store)?;
+        }
+        Ok(Self {
+            host,
+            store: Some(store),
+        })
+    }
+
+    pub fn journal_references(&self, key: &crate::history::JournalRef) -> Result<Vec<Reference>> {
+        self.store
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), |store| store.references(key))
+    }
+
+    pub fn references_by_id(&self, id: &str) -> Result<Vec<Reference>> {
+        self.store
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), |store| store.references_by_id(id))
+    }
+
+    /// Probe the indexed file's identity. Export also verifies its contents.
+    pub fn status(&self, reference: &Reference) -> Result<Availability> {
+        self.checked(reference).map(|(status, _)| status)
+    }
+
+    pub fn lookup(&self, reference: &Reference) -> Result<Option<Backup>> {
+        let (_, row) = self.checked(reference)?;
+        if let Some(row) = &row
+            && verify_association(self.host, row).is_err()
+        {
+            mark(self.host, row, Availability::Unreadable);
+            return Ok(None);
+        }
+        Ok(row)
+    }
+
+    fn checked(&self, reference: &Reference) -> Result<(Availability, Option<Backup>)> {
+        let Some(store) = &self.store else {
+            return Ok((Availability::Missing, None));
+        };
+        let Some((row, status)) = store.lookup(self.host, reference)? else {
+            return Ok((Availability::Missing, None));
+        };
+        if status != Availability::Available {
+            return Ok((status, None));
+        }
+        let status = match current_source(&row) {
+            Ok(Some(_)) => return Ok((Availability::Available, Some(row))),
+            Ok(None) => Availability::Missing,
+            Err(_) => Availability::Unreadable,
+        };
+        mark(self.host, &row, status);
+        Ok((status, None))
+    }
+}
+
+pub fn catalog(host: &HostContext) -> Result<Catalog> {
+    Index::open(host)?
+        .store
+        .map_or_else(|| Ok(Catalog::empty()), |store| store.catalog(host))
+}
+
+pub fn rebuild(host: &HostContext) -> Result<Catalog> {
+    let _lock = WriterLock::acquire_for_generated_recovery(host)?;
+    let mut store = Store::write(host)?;
+    rebuild_store(host, &mut store)?;
+    store.catalog(host)
+}
+
+fn rebuild_store(host: &HostContext, store: &mut Store) -> Result<()> {
+    let scan = scan(host)?;
+    if scan.truncated {
+        return Err(invalid(
+            "A backup folder exceeds the listing limit. The backup catalog was not rebuilt.",
+        ));
+    }
+    store.replace(&scan)
+}
+
+fn mark(host: &HostContext, backup: &Backup, status: Availability) {
+    let _ = Store::open(host, true)
+        .and_then(|store| store.map_or(Ok(()), |store| store.mark(backup, status)));
 }
 
 fn private_source(parent: &ParentHandle, path: &Path) -> Result<Option<Fingerprint>> {
@@ -219,15 +372,15 @@ fn private_source(parent: &ParentHandle, path: &Path) -> Result<Option<Fingerpri
     Ok(Some(fp))
 }
 
-fn private_names(path: &Path, capacity: &mut Capacity) -> Result<Vec<std::ffi::OsString>> {
+fn private_names(path: &Path, catalog: &mut Catalog) -> Result<Vec<std::ffi::OsString>> {
     if PrivateDir::open(path, false)?.is_none() {
         return Ok(Vec::new());
     }
-    limited_names(path, capacity)
+    limited_names(path, &mut catalog.capacity, &mut catalog.truncated)
 }
 
 fn folders(catalog: &mut Catalog, root: &Path, mut add: impl FnMut(&mut Catalog, PathBuf)) {
-    match private_names(root, &mut catalog.capacity) {
+    match private_names(root, catalog) {
         Ok(names) => {
             for name in names {
                 if name.to_str().is_some_and(journal::valid_id) {
@@ -259,13 +412,47 @@ fn secret_slot_id(name: &std::ffi::OsStr) -> Option<&str> {
     (journal::valid_id(tx) && crate::manifest::valid_secret_id(id)).then_some(id)
 }
 
-pub fn catalog(host: &HostContext) -> Result<Catalog> {
-    let mut catalog = Catalog {
-        rows: Vec::new(),
-        skipped: 0,
-        capacity: Capacity::Normal,
-        host_state: host.state_dir.clone(),
+fn direct_location(host: &HostContext, reference: &Reference, context: &str) -> bool {
+    let path = &reference.path;
+    if reference.kind == Kind::Generated {
+        let destination = Path::new(context);
+        return observation::validate_output_path(destination).is_ok()
+            && crate::generated::retained_artifact(path, destination).is_some();
+    }
+    let Some(parts) = path.strip_prefix(&host.state_dir).ok().map(|relative| {
+        relative
+            .iter()
+            .map(|part| part.to_str().unwrap_or_default())
+            .collect::<Vec<_>>()
+    }) else {
+        return false;
     };
+    match (reference.kind, parts.as_slice()) {
+        (Kind::Manifest, ["manifest-repairs", slot, "before.toml"]) => journal::valid_id(slot),
+        (Kind::Manifest, ["repositories", repo, "manifest-edits", slot, "before.toml"])
+        | (
+            Kind::Template,
+            [
+                "repositories",
+                repo,
+                "template-edits",
+                slot,
+                "previous-entry" | "removed" | "reviewed-before",
+            ],
+        ) => journal::valid_id(repo) && journal::valid_id(slot),
+        (Kind::EncryptedSecret, ["secret-backups", slot, retention::CIPHERTEXT]) => {
+            secret_slot_id(slot.as_ref()).is_some()
+        }
+        (Kind::EncryptedSecret, ["secret-backups", file]) => file
+            .strip_suffix(".age")
+            .and_then(|name| secret_slot_id(name.as_ref()))
+            .is_some(),
+        _ => false,
+    }
+}
+
+fn scan(host: &HostContext) -> Result<Catalog> {
+    let mut catalog = Catalog::empty();
     let local = LocalConfig::load(host)?;
     for (id, repo) in &local.repositories {
         let root = repository_state_path(host, id)?;
@@ -274,6 +461,7 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
             &root.join("manifest-edits"),
             |catalog, slot| {
                 catalog.note(
+                    host,
                     slot.join("before.toml"),
                     Kind::Manifest,
                     repo.root.join("dort.toml").display().to_string(),
@@ -285,26 +473,54 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
             &mut catalog,
             &root.join("template-edits"),
             |catalog, slot| {
-                let context = template_origin(&slot).map_or_else(
+                let origin = template_origin(&slot);
+                let context = origin.as_ref().map_or_else(
                     || format!("Templates in {}", repo.root.display()),
                     |path| repo.root.join(path).display().to_string(),
                 );
-                for name in ["previous-entry", "removed", "reviewed-before"] {
-                    let count = catalog.rows.len();
-                    catalog.note(slot.join(name), Kind::Template, context.clone(), None);
-                    if catalog.rows.len() != count {
-                        break;
-                    }
+                let expected = origin
+                    .as_deref()
+                    .and_then(|path| retention::completed_template_edit(&slot, path));
+                let before = slot.join("reviewed-before");
+                let legacy = observation::inspect(&before, false)
+                    .is_ok_and(|entry| entry.kind == observation::Kind::Missing);
+                let count = catalog.rows.len();
+                if expected.is_some() || legacy {
+                    catalog.note(
+                        host,
+                        slot.join("previous-entry"),
+                        Kind::Template,
+                        context.clone(),
+                        expected,
+                    );
+                }
+                if catalog.rows.len() == count {
+                    catalog.note(
+                        host,
+                        slot.join("removed"),
+                        Kind::Template,
+                        context.clone(),
+                        None,
+                    );
+                }
+                if catalog.rows.len() == count {
+                    catalog.note(host, before, Kind::Template, context, None);
                 }
             },
         );
         match crate::generated::retained_copies(host, id, &repo.root, |path| {
-            limited_names(path, &mut catalog.capacity)
+            limited_names(path, &mut catalog.capacity, &mut catalog.truncated)
         }) {
             Ok((copies, skipped)) => {
                 catalog.skipped += skipped;
                 for (source, target) in copies {
-                    catalog.note(source, Kind::Generated, target.display().to_string(), None);
+                    catalog.note(
+                        host,
+                        source,
+                        Kind::Generated,
+                        target.display().to_string(),
+                        None,
+                    );
                 }
             }
             Err(_) => catalog.skipped += 1,
@@ -315,6 +531,7 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
         &host.state_dir.join("manifest-repairs"),
         |catalog, slot| {
             catalog.note(
+                host,
                 slot.join("before.toml"),
                 Kind::Manifest,
                 "Manifest repaired in Checks".into(),
@@ -323,7 +540,7 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
         },
     );
     let secrets = host.state_dir.join("secret-backups");
-    match private_names(&secrets, &mut catalog.capacity) {
+    match private_names(&secrets, &mut catalog) {
         Ok(names) => {
             for name in names {
                 let found = if let Some(id) = secret_slot_id(&name) {
@@ -335,47 +552,60 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
                         .map(|id| (id, secrets.join(&name)))
                 };
                 if let Some((id, source)) = found {
-                    catalog.note(source, Kind::EncryptedSecret, format!("Secret {id}"), None);
+                    catalog.note(
+                        host,
+                        source,
+                        Kind::EncryptedSecret,
+                        format!("Secret {id}"),
+                        None,
+                    );
                 }
             }
         }
         Err(_) => catalog.skipped += 1,
     }
-    match journal::diagnose_with_names(host, |path| limited_names(path, &mut catalog.capacity)) {
+    match journal::diagnose_with_names(host, |path| {
+        limited_names(path, &mut catalog.capacity, &mut catalog.truncated)
+    }) {
         Ok(rows) => {
             for row in rows {
-                if row.problem.is_some() || journal_copies(&mut catalog, host, &row).is_err() {
+                if row.problem.is_some()
+                    || journal_copies(
+                        &mut catalog,
+                        host,
+                        &row.repository_id,
+                        &row.transaction_id,
+                        row.journal_schema,
+                    )
+                    .is_err()
+                {
                     catalog.skipped += 1;
                 }
             }
         }
         Err(_) => catalog.skipped += 1,
     }
-    catalog.rows.sort_by(|a, b| {
-        b.fingerprint
-            .modified
-            .cmp(&a.fingerprint.modified)
-            .then_with(|| a.source.cmp(&b.source))
-    });
     Ok(catalog)
 }
 
 fn journal_copies(
     catalog: &mut Catalog,
     host: &HostContext,
-    row: &journal::Diagnosis,
+    id: &str,
+    tx: &str,
+    schema: Option<u32>,
 ) -> Result<()> {
-    let (id, tx) = (row.repository_id.as_str(), row.transaction_id.as_str());
     let before = catalog.rows.len();
     let mut add = |dir: &PrivateDir, name: &str, path: &Path, kind, hash| {
         catalog.note(
+            host,
             dir.path.join(name),
             kind,
             path.display().to_string(),
             Some(hash),
         );
     };
-    match row.journal_schema {
+    match schema {
         Some(1) => {
             let j = journal::Journal::open(host, id, tx)?;
             let h = j.record.header;
@@ -440,6 +670,7 @@ fn journal_copies(
                     Some(crate::tools::declaration::Change::Remove) => "removing",
                 };
                 catalog.note(
+                    host,
                     j.directory.path.join("manifest.backup"),
                     Kind::Manifest,
                     format!(
@@ -462,22 +693,57 @@ fn journal_copies(
     Ok(())
 }
 
+pub(crate) fn publish_transaction(host: &HostContext, id: &str, tx: &str, schema: u32) {
+    let mut catalog = Catalog::empty();
+    if journal_copies(&mut catalog, host, id, tx, Some(schema)).is_ok() && !catalog.rows.is_empty()
+    {
+        let _ = Store::write(host).and_then(|mut store| store.publish(&catalog.rows, None));
+    }
+}
+
 pub(crate) fn transaction_copies(
     host: &HostContext,
     key: &crate::history::JournalRef,
 ) -> Vec<Reference> {
-    let mut catalog = Catalog {
-        rows: Vec::new(),
-        skipped: 0,
-        capacity: Capacity::Normal,
-        host_state: host.state_dir.clone(),
-    };
-    if let Ok(row) = journal::diagnose_transaction(host, &key.repository_id, &key.transaction_id)
-        && row.problem.is_none()
+    if let Ok(Some(store)) = Store::open(host, false)
+        && let Ok(references) = store.references(key)
+        && !references.is_empty()
     {
-        let _ = journal_copies(&mut catalog, host, &row);
+        return references;
     }
-    catalog.rows.iter().map(Backup::reference).collect()
+    canonical_copies(host, key).map_or_else(
+        |_| Vec::new(),
+        |rows| rows.into_iter().map(|row| row.reference).collect(),
+    )
+}
+
+fn canonical_copies(host: &HostContext, key: &crate::history::JournalRef) -> Result<Vec<Backup>> {
+    let row = journal::diagnose_transaction(host, &key.repository_id, &key.transaction_id)?;
+    if row.problem.is_some() {
+        return Err(invalid(
+            "The saved copy's operation record could not be verified.",
+        ));
+    }
+    let mut catalog = Catalog::empty();
+    journal_copies(
+        &mut catalog,
+        host,
+        &key.repository_id,
+        &key.transaction_id,
+        row.journal_schema,
+    )?;
+    Ok(catalog.rows)
+}
+
+fn verify_association(host: &HostContext, backup: &Backup) -> Result<()> {
+    if let Some(key) = &backup.journal
+        && !canonical_copies(host, key)?
+            .into_iter()
+            .any(|row| row.reference == backup.reference && row.expected == backup.expected)
+    {
+        return Err(stale());
+    }
+    Ok(())
 }
 
 fn invalid(message: &str) -> Error {
@@ -487,41 +753,82 @@ fn stale() -> Error {
     invalid("The saved copy or destination folder changed. Refresh Backups and review again.")
 }
 
-fn source_parent(backup: &Backup) -> Result<ParentHandle> {
-    let parent = observation::checked_parent(&backup.source)?;
-    if parent.missing
-        || !observation::same_parent_identity_and_access(&parent.parents, &backup.parents)
-        || private_source(&parent, &backup.source)?.as_ref() != Some(&backup.fingerprint)
+fn current_source(backup: &Backup) -> Result<Option<ParentHandle>> {
+    let parent = observation::checked_parent(backup.source())?;
+    if parent.missing {
+        return Ok(None);
+    }
+    let Some(fingerprint) = private_source(&parent, backup.source())? else {
+        return Ok(None);
+    };
+    if !observation::same_parent_identity_and_access(&parent.parents, &backup.parents)
+        || fingerprint != backup.fingerprint
     {
         return Err(stale());
     }
-    Ok(parent)
-}
-
-fn contents(backup: &Backup) -> Result<Zeroizing<Vec<u8>>> {
-    let parent = source_parent(backup)?;
-    let bytes = Zeroizing::new(observation::read_at_checked(
+    let file = match fs::openat(
         &parent.directory,
         &parent.name,
-        &backup.source,
-        &backup.fingerprint,
-        LIMIT,
-    )?);
-    if backup
-        .expected
-        .as_ref()
-        .is_some_and(|hash| *hash != journal::digest(&bytes))
-    {
-        return Err(invalid(
-            "The saved copy no longer matches its record. Choose a different backup.",
-        ));
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(file) => file,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(io_error("open saved copy", backup.source(), error)),
+    };
+    let stat =
+        fs::fstat(&file).map_err(|error| io_error("inspect saved copy", backup.source(), error))?;
+    if Fingerprint::from_stat(&stat) != backup.fingerprint {
+        return Err(stale());
     }
-    if backup.kind == Kind::EncryptedSecret
-        && age::Decryptor::new_buffered(bytes.as_slice()).is_err()
-    {
-        return Err(invalid("This backup is not an encrypted age file."));
+    Ok(Some(parent))
+}
+
+fn source_parent(host: &HostContext, backup: &Backup) -> Result<ParentHandle> {
+    match current_source(backup) {
+        Ok(Some(parent)) => Ok(parent),
+        Ok(None) => {
+            mark(host, backup, Availability::Missing);
+            Err(stale())
+        }
+        Err(error) => {
+            mark(host, backup, Availability::Unreadable);
+            Err(error)
+        }
     }
-    Ok(bytes)
+}
+
+fn contents(host: &HostContext, backup: &Backup) -> Result<Zeroizing<Vec<u8>>> {
+    let parent = source_parent(host, backup)?;
+    let content = (|| {
+        verify_association(host, backup)?;
+        let bytes = Zeroizing::new(observation::read_at_checked(
+            &parent.directory,
+            &parent.name,
+            backup.source(),
+            &backup.fingerprint,
+            LIMIT,
+        )?);
+        if backup
+            .expected
+            .as_ref()
+            .is_some_and(|hash| *hash != journal::digest(&bytes))
+        {
+            return Err(invalid(
+                "The saved copy no longer matches its record. Choose a different backup.",
+            ));
+        }
+        if backup.kind() == Kind::EncryptedSecret
+            && age::Decryptor::new_buffered(bytes.as_slice()).is_err()
+        {
+            return Err(invalid("This backup is not an encrypted age file."));
+        }
+        Ok(bytes)
+    })();
+    if content.is_err() {
+        mark(host, backup, Availability::Unreadable);
+    }
+    content
 }
 
 pub struct Preview {
@@ -613,7 +920,7 @@ pub fn preview(host: &HostContext, backup: Backup, target: &Path) -> Result<Prev
         .strip_prefix("~")
         .map_or_else(|_| target.to_owned(), |suffix| host.home.join(suffix));
     let handle = target_parent(host, &target)?;
-    let hash = journal::digest(&contents(&backup)?);
+    let hash = journal::digest(&contents(host, &backup)?);
     Ok(Preview {
         backup,
         target,
@@ -635,7 +942,7 @@ pub fn copy(host: &HostContext, approval: Approval) -> Result<PathBuf> {
         return Err(stale());
     }
     let _lock = crate::state::WriterLock::acquire(host)?;
-    let bytes = contents(&backup)?;
+    let bytes = contents(host, &backup)?;
     if journal::digest(&bytes) != hash {
         return Err(stale());
     }
@@ -661,7 +968,7 @@ pub fn copy(host: &HostContext, approval: Approval) -> Result<PathBuf> {
         file.write_all(&bytes)
             .and_then(|_| file.sync_all())
             .map_err(|e| io_error("write private copy", &target, e))?;
-        source_parent(&backup)?;
+        source_parent(host, &backup)?;
         let fresh = target_parent(host, &target)?;
         if !observation::same_parent_identity_and_access(&fresh.parents, &parents) {
             return Err(stale());

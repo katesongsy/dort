@@ -110,10 +110,14 @@ pub fn deployed(result: &dort_core::generated::Published) {
 
 use dort_core::{
     backups::{Backup, Catalog, Reference},
-    history::JournalRef,
+    history::{JournalRef, PastJournal},
     journal::{Diagnosis, Phase},
 };
-use std::{collections::BTreeSet, path::PathBuf, time::UNIX_EPOCH};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    time::UNIX_EPOCH,
+};
 
 #[derive(serde::Serialize)]
 pub struct Entry {
@@ -139,7 +143,57 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn read(host: &HostContext, journals: Option<&[Diagnosis]>) -> Self {
-        Self::project(history::read(host), journals)
+        let journals = journals.map(Self::project_journals);
+        Self::project(history::read(host), journals.as_deref())
+    }
+
+    pub fn read_saved(host: &HostContext) -> Self {
+        let log = history::read(host);
+        let journals = if log.is_ok() {
+            history::archive(host)
+        } else {
+            dort_core::journal::diagnose(host).map(|rows| Self::project_journals(&rows))
+        };
+        Self::project(log, journals.as_deref().ok())
+    }
+
+    fn project_journals(rows: &[Diagnosis]) -> Vec<PastJournal> {
+        rows.iter()
+            .filter_map(PastJournal::from_diagnosis)
+            .collect()
+    }
+
+    pub fn read_id(host: &HostContext, id: &str) -> Result<Self> {
+        let event = history::read_event(host, id)?;
+        let journals = match &event {
+            Some(event) if event.operation.is_some() || event.journals.len() != 1 => {
+                Some(Vec::new())
+            }
+            Some(event) => {
+                let key = &event.journals[0];
+                dort_core::journal::diagnose_transaction(
+                    host,
+                    &key.repository_id,
+                    &key.transaction_id,
+                )
+                .ok()
+                .and_then(|row| PastJournal::from_diagnosis(&row))
+                .map(|row| vec![row])
+            }
+            None => match history::archived_id(host, id)? {
+                Some(archive) => Some(archive),
+                None => dort_core::journal::diagnose_id(host, id)
+                    .ok()
+                    .map(|rows| Self::project_journals(&rows)),
+            },
+        };
+        Ok(Self::project(
+            Ok(history::Log {
+                events: event.into_iter().collect(),
+                skipped: 0,
+            }),
+            journals.as_deref(),
+        ))
     }
 
     #[cfg(test)]
@@ -149,33 +203,47 @@ impl Snapshot {
                 events: vec![],
                 skipped: 0,
             }),
-            Some(rows),
+            Some(&Self::project_journals(rows)),
         )
     }
 
-    fn project(log: Result<history::Log>, journals: Option<&[Diagnosis]>) -> Self {
+    fn project(log: Result<history::Log>, journals: Option<&[PastJournal]>) -> Self {
         let events_unavailable = log.is_err();
         let legacy_unavailable = journals.is_none();
         let (events, skipped) = log.map_or_else(|_| (vec![], 0), |log| (log.events, log.skipped));
         let mut entries = Vec::with_capacity(events.len());
+        let by_key: BTreeMap<_, _> = journals
+            .unwrap_or_default()
+            .iter()
+            .map(|row| {
+                (
+                    (
+                        row.key.repository_id.as_str(),
+                        row.key.transaction_id.as_str(),
+                    ),
+                    row,
+                )
+            })
+            .collect();
         let mut claimed = BTreeSet::new();
         for event in events {
             for key in &event.journals {
                 claimed.insert((key.repository_id.clone(), key.transaction_id.clone()));
             }
-            let operation = if let [key] = event.journals.as_slice() {
-                journals
-                    .unwrap_or_default()
-                    .iter()
-                    .find(|row| {
-                        row.repository_id == key.repository_id
-                            && row.transaction_id == key.transaction_id
-                    })
-                    .and_then(|row| row.summary.as_ref())
-                    .map(|summary| summary.operation.label())
-            } else {
-                None
-            };
+            let operation = event
+                .operation
+                .as_ref()
+                .map(|operation| operation.label())
+                .or_else(|| {
+                    let [key] = event.journals.as_slice() else {
+                        return None;
+                    };
+                    by_key
+                        .get(&(key.repository_id.as_str(), key.transaction_id.as_str()))?
+                        .summary
+                        .as_ref()
+                        .map(|summary| summary.operation.label())
+                });
             entries.push(Entry {
                 id: event.id,
                 started_unix_millis: Some(event.started_unix_millis),
@@ -190,16 +258,17 @@ impl Snapshot {
             });
         }
         for row in journals.unwrap_or_default() {
-            if row.problem.is_some()
-                || claimed.contains(&(row.repository_id.clone(), row.transaction_id.clone()))
-            {
+            if claimed.contains(&(
+                row.key.repository_id.clone(),
+                row.key.transaction_id.clone(),
+            )) {
                 continue;
             }
             let summary = row.summary.as_ref();
             let operation =
-                summary.map_or_else(|| legacy_label(row.journal_schema), |s| s.operation.label());
+                summary.map_or_else(|| legacy_label(row.schema), |s| s.operation.label());
             entries.push(Entry {
-                id: row.transaction_id.clone(),
+                id: row.key.transaction_id.clone(),
                 started_unix_millis: summary.and_then(|s| {
                     s.updated?
                         .duration_since(UNIX_EPOCH)
@@ -218,10 +287,7 @@ impl Snapshot {
                 repository: summary.map(|s| s.repository.clone()),
                 items: summary.into_iter().flat_map(Item::from_summary).collect(),
                 backups: vec![],
-                journals: vec![JournalRef {
-                    repository_id: row.repository_id.clone(),
-                    transaction_id: row.transaction_id.clone(),
-                }],
+                journals: vec![row.key.clone()],
                 legacy: true,
             });
         }
@@ -293,6 +359,22 @@ impl Entry {
                 && backup
                     .journal()
                     .is_some_and(|key| self.journals.contains(key)))
+    }
+
+    pub fn indexed_copies(&self, index: Option<&dort_core::backups::Index<'_>>) -> Vec<Reference> {
+        let mut refs = self.backups.clone();
+        if (self.legacy || self.outcome == Outcome::Interrupted)
+            && let Some(index) = index
+        {
+            for key in &self.journals {
+                for reference in index.journal_references(key).unwrap_or_default() {
+                    if !refs.contains(&reference) {
+                        refs.push(reference);
+                    }
+                }
+            }
+        }
+        refs
     }
 
     pub fn saved_copies(&self, catalog: Option<&Catalog>) -> Vec<Reference> {

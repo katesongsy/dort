@@ -433,6 +433,12 @@ pub fn execute_with_metadata(
         .directory
         .create("destination.backup", &destination_bytes)?;
     journal.verify_backups()?;
+    crate::backups::publish_transaction(
+        host,
+        &journal.record.header.repository_id,
+        &journal.record.header.transaction_id,
+        journal.record.schema,
+    );
     let device = Fingerprint::from_stat(
         &fs::fstat(&journal.directory.file)
             .map_err(|e| io_error("inspect transaction filesystem", &journal.directory.path, e))?,

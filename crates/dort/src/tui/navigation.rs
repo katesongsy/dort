@@ -228,7 +228,7 @@ impl App {
                 self.go_tab(Tab::Recovery);
                 self.history.linked = None;
                 self.open_history_page(super::recovery::Page::History);
-                (!self.loading_history).then_some(super::actions::Task::History)
+                Some(super::actions::Task::OperationHistory)
             }
             Place::Destination(tab) => self.activate(Action::Destination(tab)),
             Place::Action(action) => self.activate(action),

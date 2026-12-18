@@ -712,6 +712,7 @@ fn successive_updates_keep_distinct_exportable_backups_and_exact_history_links()
     };
     let root = tempfile::tempdir().unwrap();
     let f = Fixture::new(&root.path().canonicalize().unwrap());
+    assert!(backups::catalog(&f.host).unwrap().rows.is_empty());
     for version in [NEXT, "third version"] {
         fs::write(f.repo.join("source"), version).unwrap();
         let attempt = Recorder::start(&f.host, Action::GeneratedChange, Some(&f.repo), vec![]);

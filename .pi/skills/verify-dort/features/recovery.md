@@ -23,6 +23,7 @@ CLI:
 dort history
 dort --json history --search editor
 dort --json history --backup COPY_ID
+dort --json history --rebuild-backups
 dort --json recovery list
 dort rollback REPOSITORY_ID OPERATION_ID --dry-run
 dort recovery resume REPOSITORY_ID OPERATION_ID --dry-run
@@ -56,14 +57,14 @@ Run the disposable CLI fixture and the fixed-clock retention tests:
 ```sh
 cargo test -p dort --test write_cli approved_template_write_retires_old_backups
 cargo test -p dort-core --lib backups::retention
-cargo test -p dort-core --test backups catalog_warns_before_a_backup_folder
+cargo test -p dort-core --test backups catalog_imports_a_backup_folder_past_the_old_listing_limit
 ```
 
 The CLI fixture shows that history and a template preview keep all old backups. An approved template write keeps the five newest verified manifest backups and leaves the unfinished copy and adoption history intact. A second write that day does not repeat cleanup.
 
 ## Observable end state
 
-- `history` lists operations with type, state and status. Two succeeded events are expected after `new` and an adoption.
+- `history` lists operations with type, state and status. Two succeeded events are expected after `new` and an adoption. Run `history EVENT_ID` to check one record. After an indexed backup is removed in the disposable home, that event still links to the backup and shows it as unavailable.
 - Recovery opens on Interruptions. Completed setup appears in History with no undo action.
 - A succeeded file change offers Undo when the live state still matches. Its recorded outcome stays the same when Undo is unavailable.
 - A guarded review shows `y` only after its effects reach the bottom of the pane. `Enter` opens a review and never approves.

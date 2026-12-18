@@ -79,25 +79,28 @@ enum Content {
     Secret(SecretOrigin),
 }
 
-fn complete(slot: &PrivateDir, content: Content, sha256: String) {
+fn complete(slot: &PrivateDir, content: Content, sha256: String) -> bool {
     let record = Completion {
         schema: 1,
         saved: now(),
         content,
         sha256,
     };
-    if let Ok(bytes) = serde_json::to_vec(&record) {
-        let _ = slot.create(RECORD, &bytes);
-    }
+    serde_json::to_vec(&record).is_ok_and(|bytes| slot.create(RECORD, &bytes).is_ok())
 }
 
-pub(crate) fn complete_template(slot: &PrivateDir, origin: &Path, deleted: bool, before: &[u8]) {
+pub(crate) fn complete_template(
+    slot: &PrivateDir,
+    origin: &Path,
+    deleted: bool,
+    before: &[u8],
+) -> bool {
     let content = if deleted {
         Content::TemplateDelete(origin.into())
     } else {
         Content::TemplateEdit(origin.into())
     };
-    complete(slot, content, journal::digest(before));
+    complete(slot, content, journal::digest(before))
 }
 
 pub(crate) fn complete_secret(slot: &PrivateDir, origin: SecretOrigin, sha256: String) {
@@ -165,6 +168,18 @@ fn read(
         limit,
     )
     .map(Zeroizing::new)
+}
+
+pub(super) fn completed_template_edit(slot: &Path, origin: &Path) -> Option<String> {
+    let slot = PrivateDir::open(slot, false).ok()??;
+    let stamp = file_stamp(&slot, RECORD, METADATA_LIMIT).ok()?;
+    let record: Completion =
+        serde_json::from_slice(&read(&slot, RECORD, &stamp, METADATA_LIMIT).ok()?).ok()?;
+    (record.schema == 1
+        && valid_timestamp(record.saved)
+        && journal::valid_id(&record.sha256)
+        && matches!(record.content, Content::TemplateEdit(path) if path == origin))
+    .then_some(record.sha256)
 }
 
 fn valid_timestamp((seconds, nanos): Timestamp) -> bool {
@@ -421,7 +436,13 @@ fn sweep(host: &HostContext, state: &PrivateDir, now: Timestamp) -> Result<()> {
                     if keep.iter().any(|v| checked_slot(&root, &v.unit).is_err()) {
                         break;
                     }
-                    let _ = retire(&root, state, &version.unit, || Ok(()));
+                    let _ = retire(&root, state, &version.unit, || {
+                        if let Ok(Some(mut store)) = super::Store::open(host, true) {
+                            let _ = store
+                                .retire(&version.unit.slot, version.unit.files.keys().copied());
+                        }
+                        Ok(())
+                    });
                 }
             }
         }

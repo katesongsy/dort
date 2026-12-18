@@ -191,11 +191,19 @@ fn secret_retention_requires_the_registered_repository_target_and_variant() {
         put(9, &id, &a, SecretVariant::Repository, false),
     ];
     let state = dir(&host.state_dir.join("retired-backups"));
+    drop(lock);
+    let before = crate::backups::catalog(&host).unwrap();
+    assert_eq!(before.rows.len(), 11);
+    let lock = WriterLock::acquire(&host).unwrap();
     sweep(&host, &state, (now().0 + 100 * DAY, 0)).unwrap();
+    drop(lock);
     assert_eq!(originals.iter().filter(|path| path.is_dir()).count(), 5);
     assert!(others.iter().all(|path| path.is_dir()));
     assert_eq!(stdfs::read(root.path.join(legacy)).unwrap(), bytes);
-    assert_eq!(crate::backups::catalog(&host).unwrap().rows.len(), 10);
+    let catalog = crate::backups::catalog(&host).unwrap();
+    assert_eq!(catalog.rows.len(), 10);
+    assert_eq!(catalog.skipped, 0);
+    assert!(catalog.rows.iter().all(|row| row.source().is_file()));
 }
 
 #[test]

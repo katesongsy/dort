@@ -611,6 +611,12 @@ pub fn execute_with_metadata(
     )?;
     j.directory.create("manifest.backup", &bytes)?;
     j.verify_backup()?;
+    crate::backups::publish_transaction(
+        host,
+        &j.record.header.repository_id,
+        &j.record.header.transaction_id,
+        j.record.schema,
+    );
     let fp = j
         .record
         .header

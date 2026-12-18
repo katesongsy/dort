@@ -163,6 +163,58 @@ fn startup_publishes_tools_and_file_names_before_status_and_history() {
 }
 
 #[test]
+fn startup_history_opens_immediately_and_survives_a_late_recovery_read() {
+    use super::startup::Update;
+    use crate::services::recovery::Status;
+    use dort_core::history::{Action, Item, Outcome, Recorder};
+
+    let f = Fixture::new(true);
+    let mut app = App::new(false);
+    app.begin_startup_read();
+    let mut stale = Status::read_for_tui(&f.host);
+    stale.transactions = Err(dort_core::Error::Invalid(
+        "Unreadable recovery records".into(),
+    ));
+    Recorder::start(
+        &f.host,
+        Action::FileChange,
+        Some(&f.root),
+        vec![Item::Id("saved-during-startup".into())],
+    )
+    .finish(Outcome::Succeeded);
+
+    let load = app
+        .key(
+            KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT),
+            100,
+            25,
+        )
+        .unwrap();
+    let mut worker = None;
+    let mut queued = None;
+    super::dispatch(load, &f.host, &mut app, &mut worker, &mut queued).unwrap();
+    let mut worker = worker.expect("H should start the History worker before startup updates");
+    let output = worker.join().unwrap();
+    super::apply_events(&mut app, worker.drain());
+    assert!(app.complete_task(output).is_none());
+    let screen = render(&app, 100, 25);
+    assert!(
+        screen.contains("OUTCOME")
+            && screen.contains("Succeeded")
+            && screen.contains("saved-during-startup"),
+        "{screen}"
+    );
+
+    let data = actions::declarations(&f.host, None, &[]);
+    app.accept_startup(Update::Declarations(Box::new(data)));
+    app.accept_startup(Update::History(Box::new(stale)));
+    let screen = render(&app, 100, 25);
+    assert!(screen.contains("saved-during-startup"), "{screen}");
+    assert!(screen.contains("Blocked writes: Unknown"), "{screen}");
+    assert!(!app.loading_history && app.startup_pending());
+}
+
+#[test]
 fn startup_preserves_an_exact_repository_draft_and_queued_selection() {
     use super::tests::{focus_form, key};
 

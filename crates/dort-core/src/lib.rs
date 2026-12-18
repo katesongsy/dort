@@ -35,6 +35,7 @@ pub mod recovery;
 pub mod repository_files;
 pub mod secrets;
 pub mod state;
+mod state_db;
 pub mod sync;
 pub mod template;
 pub mod template_files;

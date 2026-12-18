@@ -29,6 +29,7 @@ pub(super) struct Identity {
 
 #[derive(Debug)]
 pub(super) struct Slot {
+    host: HostContext,
     folder: PathBuf,
     name: String,
     pub(super) identity: Identity,
@@ -102,6 +103,7 @@ impl Slot {
             return Err(invalid());
         }
         Ok(Self {
+            host: host.clone(),
             folder: repository_state_path(host, repo_id)?.join("generated"),
             name: format!("{}.json", digest(&key)),
             identity,
@@ -146,9 +148,14 @@ impl Slot {
 
     /// Write a receipt for a mapping that has none yet.
     pub(super) fn save_record(&self, deployment: DeploymentRecord) -> Result<()> {
+        let retained = deployment.retained.clone();
         let text = self.encode(deployment)?;
         let dir = PrivateDir::open(&self.folder, true)?.expect("created deployment records folder");
-        dir.create(&self.name, text.as_bytes())
+        dir.create(&self.name, text.as_bytes())?;
+        if let Some(source) = retained {
+            self.note_retained(&source);
+        }
+        Ok(())
     }
 
     pub(super) fn replace(&self, deployment: DeploymentRecord) -> Result<()> {
@@ -184,7 +191,12 @@ impl Slot {
 
     pub(super) fn note_retained(&self, path: &Path) {
         if retained_artifact(path, Path::new(&self.identity.destination)).is_some() {
-            crate::backups::record_saved_copy(crate::backups::Kind::Generated, path);
+            crate::backups::record_saved_copy(
+                &self.host,
+                crate::backups::Kind::Generated,
+                path,
+                self.identity.destination.clone(),
+            );
         }
     }
 
@@ -281,7 +293,7 @@ pub(super) fn retained_copies(
     Ok((copies, skipped))
 }
 
-fn retained_artifact<'a>(source: &'a Path, target: &Path) -> Option<&'a str> {
+pub(crate) fn retained_artifact<'a>(source: &'a Path, target: &Path) -> Option<&'a str> {
     let stage = source.parent()?;
     let tx = stage
         .file_name()?

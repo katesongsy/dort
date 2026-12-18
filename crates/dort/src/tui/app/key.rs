@@ -947,7 +947,7 @@ impl App {
             self.open_history_page(page);
             return match page {
                 Page::Backups => Some(Task::Backups),
-                Page::History if !self.loading_history => Some(Task::History),
+                Page::History => Some(Task::OperationHistory),
                 _ => None,
             };
         }
