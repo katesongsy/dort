@@ -8,6 +8,7 @@ use super::{
     external_tools::{Launch, Programs, Tool},
     inventory::Page as FilesPage,
     shell::{Action, Form, Overlay, ProfilePicker, Shell},
+    templates::Screen as TemplateScreen,
 };
 use ratatui::crossterm::event::KeyCode;
 use std::path::{Path, PathBuf};
@@ -449,6 +450,14 @@ impl App {
 
     fn show_input_problem(&mut self, text: String) -> bool {
         if let Some(Overlay::Form(form)) = self.shell.overlay {
+            if form == Form::TemplateFile
+                && matches!(
+                    self.shell.template_file,
+                    Some(TemplateScreen::Source { .. })
+                )
+            {
+                return false;
+            }
             self.shell.form_details = false;
             if let Some(draft) = &mut self.shell.configuration {
                 draft.feedback = None;

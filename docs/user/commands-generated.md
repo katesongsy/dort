@@ -27,7 +27,9 @@ To stop managing the generated file, choose **Delete generated file** (`d`) on i
 
 Use **Edit generated file** (`e`) to edit a saved declaration. The template field takes `Enter` as a newline. Press `Esc` before continuing. Use **Open in editor** (`F5`) for an external editor. Set `VISUAL` or `EDITOR` to a command that waits for the file to close, such as `VISUAL='code --wait'`. The editor gets a temporary draft. Save and close it to return to Dort.
 
-Use **Template content** to keep a short template **In dort.toml**, choose an **Existing template file**, or create a **New template file** under `templates/`. For a new file, read both the template write and the mapping in the review. The new file has mode `0644`. If only the file is written, Dort names its path. Approving the same draft again saves the mapping alone.
+Use **Template content** to keep a short template **In dort.toml**, choose an **Existing template file**, or create a **New template file** under `templates/`. **Existing template file** lists files already used by generated mappings. To use a standalone `.jinja` file directly under `templates/`, choose **New template file** and enter the same name and text. Dort reviews only the mapping if the existing file matches and has mode `0644`.
+
+For a new file, read both the template write and the mapping in the review. The new file has mode `0644`. If only the file is written, Dort names its path. Approving the same draft again saves the mapping alone.
 
 Templates use Jinja. Use `{{ name }}` or `{{ inputs.name }}` for values shared in the manifest. **Host values** (`i`) lists the `host.*` values Dort reads on this computer without setup. See [Jinja templates](manifest.md#jinja-templates) for syntax, values, and size limits.
 
@@ -35,11 +37,11 @@ For `{{ local.name }}`, select the name on the input form with `Space` to declar
 
 ### Repository template files
 
-Press `5` in **Files** to open **Templates**. The list shows repository paths, mapping counts, and whether you can edit each path. Wide terminals read the selected source on the right; `Tab` moves focus, the arrow keys scroll, and `Esc` returns to the list. Press `Enter` to view the selected source full screen without rendering it. Narrow terminals show the source after `Enter`. Template text colors Jinja tags. **Read only** files can be viewed but not edited here.
+Press `5` in **Files** to open **Templates**. The list shows files used by generated mappings, how many mappings use each file, and whether you can edit it. Wide terminals read the selected source on the right; `Tab` moves focus, the arrow keys scroll, and `Esc` returns to the list. Press `Enter` to view the selected source full screen without rendering it. Narrow terminals show the source after `Enter`. Template text colors Jinja tags. **Read only** files can be viewed but not edited here.
 
-Press `s` for **New template file**, or press `Enter` in an editable source view. For a new file, enter a repository-relative path such as `templates/editor.jinja`. When `templates/` is missing, the review creates it first with mode `0755`. A subfolder you name must already exist. Dort edits only `.jinja` files under `templates/`.
+Press `s` for **New template file**, or press `Enter` in an editable source view to edit the selected file. A standalone file appears in **Templates** once a generated mapping uses it. For a new file, enter a repository-relative path such as `templates/editor.jinja`. When `templates/` is missing, the review creates it first with mode `0755`. A subfolder you name must already exist. Dort edits only `.jinja` files under `templates/`.
 
-Press `d` on an editable row for **Delete template file**. Dort deletes the file only when no mapping uses it, and names every mapping that does. The review shows the text and the private path that keeps the file. The file moves there instead of being unlinked. The source view offers **Edit template file** on `Enter` and **Delete template file** on `d` for editable files.
+**Delete template file** (`d`) refuses files that a mapping still uses and names those mappings. To delete an unused file, give its path to `dort files templates delete`.
 
 Use `Tab` to move between fields. In **Template**, `Enter` adds a line. Press `Esc` to leave the field, then `Enter` to review. Read the escaped source and scroll to the end before pressing `y`. Saving leaves mappings and Home files unchanged. An edit shows the private paths where Dort kept the reviewed and replaced copies. Keep secrets out of template files.
 
@@ -59,6 +61,8 @@ dort --yes files templates edit templates/editor.jinja --from ./draft.jinja
 dort --dry-run files templates delete templates/editor.jinja
 dort --yes files templates delete templates/editor.jinja
 ```
+
+`list` shows files used by generated mappings. To find unused files, run `dort manifest check`. Use the file's path with `show`, `edit`, or `delete`.
 
 Use a regular UTF-8 file for `--from`. Keep secrets out of the proposed text. When `templates/` is missing, `create` makes it with mode `0755` first. A named subfolder must already exist. `delete` refuses a file that any mapping uses and moves the file to private state instead of unlinking it. Review with `--dry-run`, or omit `--yes` in a terminal to review and confirm. `--json` gives the exact text for `show` and `--dry-run`. If a write needs attention, inspect the template and any retained copy before retrying.
 

@@ -1,11 +1,22 @@
 use super::*;
 
 impl Workshop {
-    /// A repository template file the generated draft can reference.
     fn template_file(&self, name: &str, text: &str) -> std::path::PathBuf {
         fs::create_dir_all(self.repo.join("templates")).unwrap();
         let path = self.repo.join("templates").join(name);
         fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn declared_template_file(&self, name: &str, text: &str) -> std::path::PathBuf {
+        let path = self.template_file(name, text);
+        fs::write(
+            self.repo.join("dort.toml"),
+            format!(
+                "schema = 1\n[[files]]\nid = 'existing'\nmode = 'template'\nsource = 'templates/{name}'\ntarget = '~/existing'\n"
+            ),
+        )
+        .unwrap();
         path
     }
 
@@ -40,9 +51,9 @@ impl Workshop {
 fn generated_draft_saves_a_mapping_that_references_a_template_file() {
     for (width, height) in [(48, 14), (100, 26)] {
         let mut w = Workshop::new(width, height);
-        let original = w.manifest();
         let text = "theme={{ theme }}\n";
-        let source = w.template_file("prefs.jinja", text);
+        let source = w.declared_template_file("prefs.jinja", text);
+        let original = w.manifest();
         w.press(KeyCode::Char('s'));
         w.paste("prefs");
         w.press(KeyCode::Tab);
@@ -72,8 +83,7 @@ fn generated_draft_saves_a_mapping_that_references_a_template_file() {
         w.approve();
         assert!(w.app.error.is_none(), "{:?}", w.app.error);
         let saved = dort_core::Manifest::parse(&w.manifest()).unwrap();
-        let mapping = &saved.files[0];
-        assert_eq!(mapping.id, "prefs");
+        let mapping = saved.files.iter().find(|file| file.id == "prefs").unwrap();
         assert_eq!(
             mapping.source.as_deref(),
             Some("templates/prefs.jinja".as_ref())
@@ -90,7 +100,8 @@ fn generated_draft_saves_a_mapping_that_references_a_template_file() {
 fn template_content_list_names_every_choice_and_replaces_the_hidden_cycle() {
     for (width, height) in [(48, 14), (100, 26)] {
         let mut w = Workshop::new(width, height);
-        w.template_file("prefs.jinja", "theme={{ theme }}\n");
+        w.declared_template_file("prefs.jinja", "theme={{ theme }}\n");
+        let original = w.manifest();
         w.press(KeyCode::Char('s'));
         w.paste("prefs");
         w.press(KeyCode::Tab);
@@ -162,14 +173,15 @@ fn template_content_list_names_every_choice_and_replaces_the_hidden_cycle() {
         let screen = w.screen();
         assert!(screen.contains("In dort.toml"), "{screen}");
         assert!(screen.contains("inline={{ theme }}"), "{screen}");
-        assert_eq!(w.manifest(), "schema = 1\n");
+        assert_eq!(w.manifest(), original);
     }
 }
 
 #[test]
 fn generated_draft_keeps_its_text_and_inputs_when_the_file_picker_cancels() {
     let mut w = Workshop::new(100, 26);
-    w.template_file("prefs.jinja", "theme={{ theme }}\n");
+    w.declared_template_file("prefs.jinja", "theme={{ theme }}\n");
+    let original = w.manifest();
     w.press(KeyCode::Char('s'));
     w.paste("prefs");
     w.press(KeyCode::Tab);
@@ -210,7 +222,7 @@ fn generated_draft_keeps_its_text_and_inputs_when_the_file_picker_cancels() {
     let screen = w.screen();
     assert!(screen.contains("In dort.toml"), "{screen}");
     assert!(screen.contains("kept={{ theme }}"), "{screen}");
-    assert_eq!(w.manifest(), "schema = 1\n");
+    assert_eq!(w.manifest(), original);
     w.continue_form();
     assert!(w.screen().contains("Input: theme"), "{}", w.screen());
     w.paste("dark");
@@ -221,6 +233,7 @@ fn generated_draft_keeps_its_text_and_inputs_when_the_file_picker_cancels() {
 #[test]
 fn template_file_picker_explains_an_empty_inventory_and_where_to_create_one() {
     let mut w = Workshop::new(100, 26);
+    w.template_file("standalone.jinja", "theme=dark\n");
     w.press(KeyCode::Char('s'));
     w.paste("prefs");
     w.press(KeyCode::Tab);
@@ -228,7 +241,8 @@ fn template_file_picker_explains_an_empty_inventory_and_where_to_create_one() {
     w.choose_existing();
     let screen = w.screen();
     assert!(screen.contains("Choose a template file"), "{screen}");
-    assert!(screen.contains("Files / Templates"), "{screen}");
+    assert!(screen.contains("New template file"), "{screen}");
+    assert!(!screen.contains("standalone.jinja"), "{screen}");
     w.press(KeyCode::Enter);
     assert!(
         w.screen().contains("Choose a template file"),
@@ -244,8 +258,8 @@ fn template_file_picker_explains_an_empty_inventory_and_where_to_create_one() {
 #[test]
 fn generated_review_blocks_a_template_file_that_changed_after_review() {
     let mut w = Workshop::new(100, 26);
+    let source = w.declared_template_file("prefs.jinja", "theme={{ theme }}\n");
     let original = w.manifest();
-    let source = w.template_file("prefs.jinja", "theme={{ theme }}\n");
     w.press(KeyCode::Char('s'));
     w.paste("prefs");
     w.press(KeyCode::Tab);

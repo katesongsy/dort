@@ -218,7 +218,6 @@ impl Sources {
             .iter()
             .map(|row| {
                 let mappings = match row.mappings {
-                    0 => "Unused".to_string(),
                     1 => "1 mapping".to_string(),
                     count => format!("{count} mappings"),
                 };
@@ -229,7 +228,7 @@ impl Sources {
 
     fn note(&self) -> Option<&'static str> {
         if self.rows.is_empty() {
-            Some("No template files yet. Create one in Files / Templates, then choose again.")
+            Some("No template files to choose. Go back and choose New template file.")
         } else {
             Some("Enter reads the file into this draft. Esc keeps the draft unchanged.")
         }
@@ -660,9 +659,7 @@ impl App {
                 if let Some(choice) = &mut self.choice
                     && matches!(&choice.choices, Choices::Sources(sources) if sources.rows.is_empty())
                 {
-                    choice.feedback = Some(
-                        "No template files to choose. Cancel and create one in Files / Templates.",
-                    );
+                    choice.feedback = Some("Press Esc, then choose New template file.");
                     return None;
                 }
                 let choice = self.choice.take()?;

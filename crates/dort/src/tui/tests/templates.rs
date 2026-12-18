@@ -188,8 +188,13 @@ fn template_files_create_checks_folder_and_guards_dirty_draft_and_exact_review()
             && f.screen().contains("Created template file.")
     );
     f.press(KeyCode::Esc);
+    assert!(f.screen().contains("No template files to show."));
+    assert!(!f.screen().contains("templates/new.jinja"));
+    let manifest = "schema=1\n[[files]]\nid='new'\nmode='template'\nsource='templates/new.jinja'\ntarget='~/.new'\n";
+    fs::write(f.repo.join("dort.toml"), manifest).unwrap();
+    f.press(KeyCode::Char('4'));
+    f.run_key(KeyCode::Char('5'));
     assert!(f.screen().contains("templates/new.jinja"));
-
     f.run_key(KeyCode::Enter);
     f.press(KeyCode::Enter);
     f.app.paste_generated("last", 80, 24);
@@ -206,7 +211,7 @@ fn template_files_create_checks_folder_and_guards_dirty_draft_and_exact_review()
     );
     assert_eq!(
         fs::read_to_string(f.repo.join("dort.toml")).unwrap(),
-        "schema=1\n"
+        manifest
     );
 }
 
@@ -228,15 +233,10 @@ fn template_files_quit_from_a_focused_field_keeps_or_discards_the_draft() {
 }
 
 #[test]
-fn template_files_delete_reviews_moves_the_file_and_leaves_read_only_rows_alone() {
+fn template_files_delete_refuses_referenced_files_and_leaves_read_only_rows_alone() {
     let manifest = "schema=1\n[[files]]\nid='legacy'\nmode='template'\nsource='legacy.txt'\ntarget='~/.legacy'\n\n[[files]]\nid='used'\nmode='template'\nsource='templates/used.jinja'\ntarget='~/.used'\n";
     let mut f = Fixture::new(manifest);
     fs::create_dir(f.repo.join("templates")).unwrap();
-    fs::write(
-        f.repo.join("templates/unused.jinja"),
-        "unused-marker\n".repeat(40),
-    )
-    .unwrap();
     fs::write(f.repo.join("templates/used.jinja"), "used-marker").unwrap();
     fs::write(f.repo.join("legacy.txt"), "legacy-marker").unwrap();
     f.run_key(KeyCode::Char('5'));
@@ -254,36 +254,6 @@ fn template_files_delete_reviews_moves_the_file_and_leaves_read_only_rows_alone(
     );
     f.press(KeyCode::Down);
     assert!(f.screen().contains("d Delete"));
-    f.run_key(KeyCode::Char('d'));
-    let screen = f.screen();
-    assert!(
-        screen.contains("Delete template file: templates/unused.jinja")
-            && screen.contains("Retained copy:")
-            && screen.contains("|unused-marker\\n|"),
-        "{screen}"
-    );
-    f.press(KeyCode::Esc);
-    assert!(f.repo.join("templates/unused.jinja").exists());
-    f.run_key(KeyCode::Char('d'));
-    assert!(f.screen().contains("Read remaining effects"));
-    f.press(KeyCode::Char('y'));
-    assert!(f.repo.join("templates/unused.jinja").exists());
-    f.press(KeyCode::End);
-    assert!(f.screen().contains("y Delete template file"));
-    f.run_key(KeyCode::Char('y'));
-    assert!(!f.repo.join("templates/unused.jinja").exists());
-    let screen = f.screen();
-    assert!(
-        screen.contains("Deleted template file.") && screen.contains("Retained copy"),
-        "{screen}"
-    );
-    f.press(KeyCode::Esc);
-    assert!(
-        !f.screen().contains("templates/unused.jinja"),
-        "{}",
-        f.screen()
-    );
-    f.press(KeyCode::Down);
     f.run_key(KeyCode::Char('d'));
     let screen = f.screen();
     assert!(
@@ -353,10 +323,10 @@ fn template_file_draft_edits_through_the_external_editor_and_keeps_the_repositor
 
 #[test]
 fn template_source_pane_offers_edit_and_delete_at_narrow_and_wide_widths() {
-    let manifest = "schema=1\n[[files]]\nid='legacy'\nmode='template'\nsource='legacy.txt'\ntarget='~/.legacy'\n";
+    let manifest = "schema=1\n[[files]]\nid='legacy'\nmode='template'\nsource='legacy.txt'\ntarget='~/.legacy'\n\n[[files]]\nid='used'\nmode='template'\nsource='templates/used.jinja'\ntarget='~/.used'\n";
     let mut f = Fixture::new(manifest);
     fs::create_dir(f.repo.join("templates")).unwrap();
-    fs::write(f.repo.join("templates/unused.jinja"), "unused-marker\n").unwrap();
+    fs::write(f.repo.join("templates/used.jinja"), "used-marker\n").unwrap();
     fs::write(f.repo.join("legacy.txt"), "legacy-marker\n").unwrap();
     f.run_key(KeyCode::Char('5'));
     // Read only rows keep view only.
@@ -376,7 +346,7 @@ fn template_source_pane_offers_edit_and_delete_at_narrow_and_wide_widths() {
     for (w, h) in [(48, 14), (80, 24), (140, 40)] {
         f.app.resize(w, h);
         let screen = render(&f.app, w, h);
-        assert!(screen.contains("|unused-marker\\n|"), "{w}: {screen}");
+        assert!(screen.contains("|used-marker\\n|"), "{w}: {screen}");
         assert!(
             crate::tui::tests::has_action(&f.app, "Edit template file")
                 && crate::tui::tests::has_action(&f.app, "Delete template file"),
@@ -391,7 +361,7 @@ fn template_source_pane_offers_edit_and_delete_at_narrow_and_wide_widths() {
         }
         // The keys the footer shows still work from the source pane.
         f.press(KeyCode::Enter);
-        assert!(f.screen().contains("templates/unused.jinja"), "{w}");
+        assert!(f.screen().contains("templates/used.jinja"), "{w}");
         f.press(KeyCode::Esc);
         f.press(KeyCode::Esc);
         f.run_key(KeyCode::Enter);
@@ -399,28 +369,32 @@ fn template_source_pane_offers_edit_and_delete_at_narrow_and_wide_widths() {
         f.run(task);
         let screen = render(&f.app, w, h);
         assert!(
-            screen.contains("Delete template file: templates/unused.jinja"),
+            screen
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("Mappings still use this template file: used (source)"),
             "{w}: {screen}"
         );
         f.press(KeyCode::Esc);
-        assert!(f.repo.join("templates/unused.jinja").exists());
+        assert!(f.repo.join("templates/used.jinja").exists());
     }
 }
 
 #[test]
 fn template_files_split_previews_the_selected_source_without_opening_it() {
-    let manifest = "schema=1\n[[files]]\nid='used'\nmode='template'\nsource='templates/used.jinja'\ntarget='~/.used'\n";
+    let manifest = "schema=1\n[[files]]\nid='used'\nmode='template'\nsource='templates/used.jinja'\ntarget='~/.used'\n\n[[files]]\nid='other'\nmode='template'\nsource='templates/other.jinja'\ntarget='~/.other'\n";
     let mut f = Fixture::new(manifest);
     fs::create_dir(f.repo.join("templates")).unwrap();
     fs::write(f.repo.join("templates/used.jinja"), "used-marker\n").unwrap();
-    fs::write(f.repo.join("templates/unused.jinja"), "unused-marker\n").unwrap();
+    fs::write(f.repo.join("templates/other.jinja"), "other-marker\n").unwrap();
     f.run_key(KeyCode::Char('5'));
     // Narrow terminals keep Enter-then-view.
     f.app.resize(48, 14);
     assert!(crate::tui::templates::next(&mut f.app).is_none());
     let screen = render(&f.app, 48, 14);
     assert!(
-        !screen.contains("unused-marker") && screen.contains("unused.j"),
+        !screen.contains("other-marker") && screen.contains("other.j"),
         "{screen}"
     );
     // Wide terminals read the selected template into the pane beside the list.
@@ -429,14 +403,14 @@ fn template_files_split_previews_the_selected_source_without_opening_it() {
     f.passive(task);
     let screen = render(&f.app, 120, 30);
     assert!(
-        screen.contains("Template source") && screen.contains("|unused-marker\\n|"),
+        screen.contains("Template source") && screen.contains("|other-marker\\n|"),
         "{screen}"
     );
     assert!(
         screen
             .lines()
-            .any(|line| line.contains("templates/unused.jinja")
-                && line.contains("0 mappings")
+            .any(|line| line.contains("templates/other.jinja")
+                && line.contains("1 mapping")
                 && line.contains("0644")),
         "{screen}"
     );
@@ -447,7 +421,7 @@ fn template_files_split_previews_the_selected_source_without_opening_it() {
     f.passive(task);
     let screen = render(&f.app, 120, 30);
     assert!(
-        screen.contains("|used-marker\\n|") && !screen.contains("|unused-marker\\n|"),
+        screen.contains("|used-marker\\n|") && !screen.contains("|other-marker\\n|"),
         "{screen}"
     );
     // Tab focuses the reading pane, which scrolls and hands focus back on Esc.
