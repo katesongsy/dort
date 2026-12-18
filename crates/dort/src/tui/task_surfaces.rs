@@ -198,7 +198,7 @@ impl Activity {
             Task::RefreshMappings(_) => "Update file mappings",
             Task::History => "Load recovery history",
             Task::OperationHistory => "Load history",
-            Task::Backups => "Load saved copies",
+            Task::Backups | Task::EventCopies(_) => "Load saved copies",
             Task::RebuildBackups => "Check saved copies",
             Task::ReviewBackup(..) => "Review private copy",
             Task::Diagnostics => "Check Dort setup",

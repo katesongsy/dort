@@ -334,8 +334,12 @@ fn retained_review_viewports_keep_action_rows_aligned_for_recovery_git_and_ignor
             row
         })
         .collect();
+    let mut log = crate::services::history::Snapshot::legacy(&rows);
+    for entry in &mut log.entries {
+        entry.legacy = false;
+    }
     app.complete(Ok(Output::History {
-        operation_history: Some(crate::services::history::Snapshot::legacy(&rows)),
+        operation_history: Some(log),
         environments: Default::default(),
         conversion_recovery: None,
         rows,

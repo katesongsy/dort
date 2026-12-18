@@ -1357,7 +1357,7 @@ fn host_values_page_opens_by_key_and_lists_every_value() {
     for (width, height) in [(48, 24), (100, 30)] {
         let mut w = Workshop::new(width, height);
         two_generated_rows(&mut w);
-        let task = w.app.key(key(KeyCode::Char('h')), width, height).unwrap();
+        let task = w.app.key(key(KeyCode::Char('i')), width, height).unwrap();
         assert!(matches!(task, Task::HostValues), "{width}");
         w.run(task);
         let screen = w.screen();
@@ -1465,7 +1465,7 @@ fn host_values_page_names_a_value_this_machine_cannot_read() {
         .home
         .join(OsStr::from_bytes(b"private-marker\xff"))
         .join("dort");
-    w.press(KeyCode::Char('h'));
+    w.press(KeyCode::Char('i'));
     let screen = w.screen();
     assert!(screen.contains("host.config_home: "), "{screen}");
     assert!(

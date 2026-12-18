@@ -56,7 +56,8 @@ def run(binary, count, history, out):
             session.press(b'r', b'Recovery /')
             screen = session.screen.text()
             if b'Interruptions' in screen:
-                session.press(b'2' if b'2 History' in screen else b'h', b'Change pinned')
+                key = b'1' if b'1 History' in screen else b'2' if b'2 History' in screen else b'h'
+                session.press(key, b'Change pinned')
                 session.wait(b'N/A')
             else:
                 session.wait(b'Pinn Completed')

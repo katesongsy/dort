@@ -21,7 +21,7 @@ Run `dort` or `dort tui`.
 - `F1`: Help.
 - `Ctrl-P`: Choose a repository. `Ctrl-T`: Open its profiles. You can also click the scope in the header. Leave a review before switching.
 - `F2`: More actions, including preview-only mode and About.
-- Sections: Overview `o`, Files `f`, Tools `t`, History `H`, Checks `c`, Git `g`.
+- Sections: Overview `o`, Files `f`, Tools `t`, History `h`, Checks `c`, Git `g`.
 - `r`: open Recovery to review interruptions.
 - `Enter`: open the selected item or invoke the primary action.
 - `Esc`: back.

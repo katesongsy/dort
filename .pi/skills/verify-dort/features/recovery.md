@@ -4,9 +4,9 @@ Inspect every local operation record and act on an interrupted one. Recovery is 
 
 ## Sub-features
 
-- **Interruptions** (`1`): unfinished work and damaged records across repositories.
-- **History** (`H` or `2`): earlier actions and their outcomes.
-- **Backups** (`3`): review a private copy at a new path. See the backup check in [Verify Dort](../SKILL.md).
+- **Interruptions** (`2`): unfinished work and damaged records across repositories.
+- **History** (`h` or `1`): earlier actions and their outcomes.
+- **Saved copies**: select a linked copy in the event details. **Find a saved copy** (`v`) in the History list finds older or unlinked copies.
 - **Details** (`Enter`): one record's effects and state. In a wide split, `Tab` moves focus between the list and details without changing the selected record.
 - **`R` retry**: after a failure, retries a read or asks for a fresh preview. It never replays an approval.
 - **Undo** (`b`): reverse an unchanged file or declaration operation. Refuses changed state.
@@ -15,7 +15,7 @@ Inspect every local operation record and act on an interrupted one. Recovery is 
 
 ## How to get to it (user POV)
 
-Press `H` to open History or `r` to open Interruptions. Press `1`, `2`, or `3` to switch views. Press `/` to edit the filter. Digits enter filter text until you press `Enter` or `Esc`. Press `Enter` outside the filter for details.
+Press `h` to open History or `r` to open Interruptions. Use `1` for History and `2` for Interruptions. Press `/` to edit the filter. Digits enter filter text until you press `Enter` or `Esc`. Press `Enter` outside the filter for details.
 
 CLI:
 
@@ -32,16 +32,22 @@ dort recovery abandon REPOSITORY_ID OPERATION_ID --dry-run
 
 ## Driving it with harness
 
-Use a fresh run with a completed setup and one adopted file (`.history-proof`):
+Run `python3 scripts/test-terminal.py --history-copies` for the compact and wide copy journey. To capture separate frames, use a fresh run with a completed setup and one adopted file (`.history-proof`):
+
 ```sh
 python3 .pi/skills/verify-dort/drive.py tui my-proof --label history \
-  "wait:loaded." "send:'H'" "wait:OUTCOME" "send:'/.history-proof\r'" \
-  "send:'\r'" "wait:View saved copies" "snap:event-details" \
-  "send:'v'" "wait:2 linked saved copies" "snap:linked-copies" \
-  "send:'/Original file\r'" "send:'\r'" "wait:View linked history" \
-  "send:'v'" "wait:1 linked event" "snap:linked-history"
+  "wait:loaded." "send:'f'" "wait:Managed" "send:'h'" "wait:OUTCOME" \
+  "send:'/.history-proof\r'" "send:'\r'" "wait:Event details" \
+  "wait:Saved copies" "wait:Original file" "wait:Previous manifest" "snap:event-copies" \
+  "click:Original file" "send:'y'" "wait:New file path" \
+  "send:'~/history-copy\r'" "wait:Copy original file" "snap:copy-review" \
+  "send:'\x1b[F'" "wait:Create private copy" "send:'y'" \
+  "wait:Private copy created" "snap:copy-result"
 python3 .pi/skills/verify-dort/drive.py cli my-proof --label history -- --json history
 ```
+
+Check that the new file contains the pre-adoption bytes, has mode `0600`, and leaves the adopted path as a symlink. Press Esc from event details, choose **Find a saved copy** (`v`), filter by a file or path with `/`, and press Esc outside the filter to return to History. **Rebuild saved-copy list** (`R`) is available in the finder.
+
 Rolling back the adoption from `files.md`:
 
 ```sh
@@ -65,7 +71,7 @@ The CLI fixture shows that history and a template preview keep all old backups. 
 ## Observable end state
 
 - `history` lists operations with type, state and status. Two succeeded events are expected after `new` and an adoption. Run `history EVENT_ID` to check one record. After an indexed backup is removed in the disposable home, that event still links to the backup and shows it as unavailable.
-- Recovery opens on Interruptions. Completed setup appears in History with no undo action.
+- `r` opens Interruptions. Completed setup appears in History with no undo action.
 - A succeeded file change offers Undo when the live state still matches. Its recorded outcome stays the same when Undo is unavailable.
 - A guarded review shows `y` only after its effects reach the bottom of the pane. `Enter` opens a review and never approves.
 - A rollback that succeeds removes the mapping and restores the destination; a rollback over changed state exits nonzero with a diagnosis and touches nothing.

@@ -34,7 +34,7 @@ fn every_view_has_its_own_help_and_preserves_navigation_state() {
         (
             Tab::Recovery,
             "History and recovery",
-            "Interruptions (r or 1)",
+            "Interruptions (r or 2)",
         ),
         (Tab::Checks, "Manifest checks", "Choose Check repository"),
         (Tab::Git, "Git status", "See which paths changed"),

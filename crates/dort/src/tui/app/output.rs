@@ -127,9 +127,26 @@ impl App {
                 self.accept_generated_delete(removal, backup, activity)
             }
             Ok(Output::Backups(catalog)) => {
-                self.history.backups = Some(catalog);
-                self.status = "".into();
-                self.clamp_history_selection();
+                if let Some(finder) = &mut self.history.finder {
+                    finder.catalog = Some(catalog);
+                    finder.clamp_selection();
+                    self.status = "".into();
+                }
+                None
+            }
+            Ok(Output::EventCopies(id, read)) => {
+                if self.tab == Tab::Recovery
+                    && self.history.region == crate::tui::workspace::Region::Details
+                    && self.event_selection().is_some_and(|entry| entry.id == id)
+                {
+                    self.history.copies = Some(crate::tui::recovery::EventCopies {
+                        id,
+                        read,
+                        selected: 0,
+                        viewport: Default::default(),
+                    });
+                    self.status = "".into();
+                }
                 None
             }
             Ok(Output::OperationHistory(history)) => {
@@ -148,9 +165,12 @@ impl App {
                 None
             }
             Ok(Output::BackupCopied(path, history)) => {
+                let selected = self.event_selection().map(|entry| entry.id.clone());
                 self.data
                     .get_or_insert_with(Default::default)
                     .operation_history = Some(*history);
+                self.restore_history_selection(selected.as_deref());
+                self.history.copy_draft = None;
                 self.shell.overlay = None;
                 self.shell.backup_path = Default::default();
                 self.form_focus = None;
@@ -426,8 +446,8 @@ impl App {
     }
 
     fn restore_history_selection(&mut self, id: Option<&str>) {
-        if self.history.page == crate::tui::recovery::Page::History {
-            self.selected = self
+        if self.tab == Tab::Recovery && self.history.page == crate::tui::recovery::Page::History {
+            let position = self
                 .data
                 .as_ref()
                 .and_then(|data| data.operation_history.as_ref())
@@ -437,6 +457,12 @@ impl App {
                         .iter()
                         .position(|entry| id == Some(entry.id.as_str()))
                 })
+                .filter(|index| self.visible_history_rows().contains(index));
+            if position.is_none() {
+                self.history.copies = None;
+                self.focus_history(crate::tui::workspace::Region::Queue);
+            }
+            self.selected = position
                 .or_else(|| self.visible_history_rows().first().copied())
                 .unwrap_or(0);
         }

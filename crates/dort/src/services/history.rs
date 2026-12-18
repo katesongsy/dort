@@ -109,7 +109,7 @@ pub fn deployed(result: &dort_core::generated::Published) {
 }
 
 use dort_core::{
-    backups::{Backup, Catalog, Reference},
+    backups::{Backup, Index, Reference},
     history::{JournalRef, PastJournal},
     journal::{Diagnosis, Phase},
 };
@@ -119,7 +119,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct Entry {
     pub id: String,
     pub started_unix_millis: Option<u64>,
@@ -353,15 +353,12 @@ impl Entry {
                 .any(|j| matches(&j.transaction_id) || matches(&j.repository_id))
     }
 
-    pub fn related(&self, backup: &Backup) -> bool {
-        self.backups.contains(&backup.reference())
-            || ((self.legacy || self.outcome == Outcome::Interrupted)
-                && backup
-                    .journal()
-                    .is_some_and(|key| self.journals.contains(key)))
+    pub fn may_have_copies(&self) -> bool {
+        !self.backups.is_empty()
+            || ((self.legacy || self.outcome == Outcome::Interrupted) && !self.journals.is_empty())
     }
 
-    pub fn indexed_copies(&self, index: Option<&dort_core::backups::Index<'_>>) -> Vec<Reference> {
+    pub fn indexed_copies(&self, index: Option<&Index<'_>>) -> Vec<Reference> {
         let mut refs = self.backups.clone();
         if (self.legacy || self.outcome == Outcome::Interrupted)
             && let Some(index) = index
@@ -377,20 +374,34 @@ impl Entry {
         refs
     }
 
-    pub fn saved_copies(&self, catalog: Option<&Catalog>) -> Vec<Reference> {
-        let mut refs = self.backups.clone();
-        if (self.legacy || self.outcome == Outcome::Interrupted)
-            && let Some(catalog) = catalog
-        {
-            for backup in &catalog.rows {
-                if self.related(backup) {
-                    let reference = backup.reference();
-                    if !refs.contains(&reference) {
-                        refs.push(reference);
+    pub fn read_copies(&self, host: &HostContext) -> SavedCopies {
+        let index = Index::open(host);
+        let mut incomplete = index.is_err();
+        let index = index.as_ref().ok();
+        let rows = self
+            .indexed_copies(index)
+            .into_iter()
+            .map(
+                |reference| match index.map(|index| index.lookup(&reference)) {
+                    Some(Ok(Some(backup))) => SavedCopy::Available(Box::new(backup)),
+                    Some(Err(_)) => {
+                        incomplete = true;
+                        SavedCopy::Unavailable(reference)
                     }
-                }
-            }
-        }
-        refs
+                    _ => SavedCopy::Unavailable(reference),
+                },
+            )
+            .collect();
+        SavedCopies { rows, incomplete }
     }
+}
+
+pub struct SavedCopies {
+    pub rows: Vec<SavedCopy>,
+    pub incomplete: bool,
+}
+
+pub enum SavedCopy {
+    Available(Box<Backup>),
+    Unavailable(Reference),
 }

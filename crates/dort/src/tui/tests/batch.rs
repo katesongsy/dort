@@ -281,7 +281,7 @@ fn tree_folds_marks_hidden_items_and_batch_editor_retains_real_fields_at_floor()
     select(&mut app, "only-b");
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(app.inventory.candidate_marks.len(), 2);
-    key(&mut app, KeyCode::Char('h'));
+    key(&mut app, KeyCode::Left);
     assert!(app.inventory.group.is_some());
     assert!(render(&app, 48, 14).contains("2 marked (2 hidden)"));
     key(&mut app, KeyCode::Char('l'));
@@ -490,7 +490,7 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
         assert_eq!(manifest.files.len(), 1);
         assert_eq!(manifest.files[0].id, "only-c");
         super::tests::destination(&mut app, super::app::Tab::Recovery, 80, 24);
-        key(&mut app, KeyCode::Char('2'));
+        key(&mut app, KeyCode::Char('1'));
         f.run(&mut app, Task::History);
         key(&mut app, KeyCode::Home);
         let list = super::tests::render(&app, 80, 24);
@@ -587,7 +587,7 @@ fn mouse_tree_controls_use_rendered_geometry_and_never_open_previews_or_approve(
     select(&mut app, "only-a");
     assert!(click(&mut app, "[ ]", 1).is_none());
     assert_eq!(app.inventory.candidate_marks.len(), 1);
-    key(&mut app, KeyCode::Char('h'));
+    key(&mut app, KeyCode::Left);
     assert!(render(&app, 48, 14).contains("[>]"));
     assert!(click(&mut app, "[>]", 1).is_none());
     select(&mut app, "only-b");
@@ -596,7 +596,7 @@ fn mouse_tree_controls_use_rendered_geometry_and_never_open_previews_or_approve(
     assert!(app.preview.is_none());
     assert!(journal::diagnose(&f.host).unwrap().is_empty());
     // Group toggling explicitly marks matching regular descendants, including folded rows.
-    key(&mut app, KeyCode::Char('h'));
+    key(&mut app, KeyCode::Left);
     key(&mut app, KeyCode::Char(' '));
     assert_eq!(app.inventory.candidate_marks.len(), 3);
     key(&mut app, KeyCode::Char(' '));

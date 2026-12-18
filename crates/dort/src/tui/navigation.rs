@@ -63,7 +63,7 @@ pub fn context_key(key: &'static str) -> &'static str {
 const SECTION_HINTS: [(&str, char); 6] = [
     ("Overview", 'o'),
     ("Files", 'f'),
-    ("History", 'H'),
+    ("History", 'h'),
     ("Checks", 'c'),
     ("Git", 'g'),
     ("Tools", 't'),
@@ -170,7 +170,6 @@ pub fn location(app: &App) -> &'static str {
         Tab::Recovery => match app.history.page {
             super::recovery::Page::Interruptions => "Recovery / Interruptions",
             super::recovery::Page::History => "History",
-            super::recovery::Page::Backups => "Recovery / Backups",
         },
         Tab::Checks if app.showing_diagnostics => "Checks / Diagnostics",
         Tab::Checks => "Checks / Manifest",
@@ -226,7 +225,6 @@ impl App {
             }
             Place::History => {
                 self.go_tab(Tab::Recovery);
-                self.history.linked = None;
                 self.open_history_page(super::recovery::Page::History);
                 Some(super::actions::Task::OperationHistory)
             }

@@ -185,7 +185,7 @@ fn startup_history_opens_immediately_and_survives_a_late_recovery_read() {
 
     let load = app
         .key(
-            KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT),
+            KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE),
             100,
             25,
         )
@@ -193,7 +193,7 @@ fn startup_history_opens_immediately_and_survives_a_late_recovery_read() {
     let mut worker = None;
     let mut queued = None;
     super::dispatch(load, &f.host, &mut app, &mut worker, &mut queued).unwrap();
-    let mut worker = worker.expect("H should start the History worker before startup updates");
+    let mut worker = worker.expect("h should start the History worker before startup updates");
     let output = worker.join().unwrap();
     super::apply_events(&mut app, worker.drain());
     assert!(app.complete_task(output).is_none());

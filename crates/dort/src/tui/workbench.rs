@@ -365,6 +365,8 @@ fn compact(label: &'static str) -> &'static str {
             | "Review recreation"
     ) {
         label
+    } else if label == "Copy to new path" {
+        "Copy to path"
     } else if label == "Review generated recovery" {
         "Generated recovery"
     } else if label == "Review resume" {

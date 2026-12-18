@@ -88,7 +88,7 @@ impl Topic {
             Self::GeneratedFiles => {
                 guide!("Generated files", "Press s for New generated file. Select a template to see its destination and source.";
                     "Preview" => "Press Enter or v for rendered output and current destination status.",
-                    "Host values" => "Press h for the six host values this computer supplies. Esc returns to Generated.",
+                    "Host values" => "Press i for the six host values this computer supplies. Esc returns to Generated.",
                     "Edit" => "Press e to edit the template in dort.toml or its inputs. Open Files / Templates to edit a template file.",
                     "Local inputs" => "Press l on a file with declared local inputs. Review a value change or clear it. Settings stay on this machine.",
                     "Delete" => "Press d on a saved generated file. The review names the Home file and the template file; both stay in place. Only the mapping leaves dort.toml.",
@@ -153,16 +153,16 @@ impl Topic {
                 )
             }
             Self::Recovery => {
-                guide!("History and recovery", "History (H or 2) shows write outcomes. Interruptions (r or 1) shows work that needs recovery. Press / to filter the list.";
+                guide!("History and recovery", "History (h or 1) shows write outcomes. Interruptions (r or 2) shows work that needs recovery. Press / to filter the list.";
                     "Review an operation" => "Press Enter for details. Review the effects before approving Undo, Resume, or Abandon.",
-                    "Find linked copies or events" => "In details, press v when View saved copies or View linked history appears.",
-                    "Copy a backup" => "Open Backups (3). Select a saved copy and choose Copy to new path (y). Enter a new path, then review and approve the copy. Existing files stay in place.",
+                    "Find an older copy" => "If you cannot find a copy in its event, return to History and choose Find a saved copy (v). Press / to filter by file or path. Press Esc to return to History.",
+                    "Copy a saved version" => "Choose Copy to new path (y). Enter a new path, then review and approve the copy. Existing files stay in place.",
                     "Review generated or environment work" => "Choose the recovery action beside the interrupted change. For an environment run, select its repository and choose Environment run (e).",
                 )
             }
             Self::RecoveryDetails => {
                 guide!("Operation details", "Check the action, target and effects. Dort rechecks files before changing them.";
-                    "If Undo is unavailable" => "Read the reason before taking another action. Use Backups to copy a saved version to a separate file.",
+                    "Saved copies" => "In History event details, press Up or Down to select a copy. Press Page Up or Page Down to read the event. Choose Copy to new path (y) if the copy is available.",
                 )
             }
             Self::Checks => {

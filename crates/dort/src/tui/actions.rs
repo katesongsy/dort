@@ -1374,6 +1374,7 @@ pub enum Task {
     DriftDiff(super::compare::Read),
     History,
     OperationHistory,
+    EventCopies(Box<action_history::Entry>),
     Backups,
     RebuildBackups,
     ReviewBackup(Box<dort_core::backups::Backup>, PathBuf),
@@ -1493,6 +1494,7 @@ pub enum Output {
     DriftDiff(super::compare::Report),
     Backups(dort_core::backups::Catalog),
     OperationHistory(Box<action_history::Snapshot>),
+    EventCopies(String, action_history::SavedCopies),
     BackupCopied(PathBuf, Box<action_history::Snapshot>),
     History {
         operation_history: Option<action_history::Snapshot>,
@@ -1963,6 +1965,11 @@ pub fn perform_scoped_with_install_progress(
         Task::RebuildBackups => {
             work_observer("Checking saved copies", None);
             dort_core::backups::rebuild(host).map(Output::Backups)
+        }
+        Task::EventCopies(entry) => {
+            work_observer("Reading saved copies for this event", None);
+            let copies = entry.read_copies(host);
+            Ok(Output::EventCopies(entry.id, copies))
         }
         Task::OperationHistory => {
             work_observer("Reading action history", None);
