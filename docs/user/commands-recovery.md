@@ -34,9 +34,11 @@ Secret copies stay encrypted. To decrypt one, use `age` with an identity that ca
 
 1. Select an original file's saved copy in **History** or **Backups**.
 2. Choose **View diff** (`d`). The review shows changes between the saved and current contents.
-3. To replace the original file, approve **Restore this version** (`y`). Dort saves the current contents as a new copy before restoring the selected version.
+3. To replace the file shown in the review, approve **Restore this version** (`y`). Dort saves the current contents as a new copy before restoring the selected version.
 
-Restore applies to one ordinary text file under your home folder. The file and Dort state must be on the same supported filesystem. Dort refuses managed paths, symlinks, and files that changed after review. Use **Copy to new path** for other backup types, including encrypted secrets.
+Restore compares an ordinary text file in your home folder or the repository file behind a verified Dort-managed live link. For a live link, the review names the Home link, the repository file to replace, and other Home paths mapped to that source. The restore changes the repository file only. Other live links to that source see the restored contents. The Home links, `dort.toml`, and Git index stay unchanged.
+
+The file and Dort state must be on the same supported filesystem. Dort refuses pinned links, generated files, links that do not match their mapping, and files that changed after review. Use **Copy to new path** for other backup types, including encrypted secrets.
 
 ## Automatic backup retention
 

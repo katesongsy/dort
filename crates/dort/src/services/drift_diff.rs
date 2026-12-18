@@ -1,5 +1,6 @@
 use super::presentation::safe;
 use dort_core::{
+    backups::{VersionDestination, VersionReview},
     context::HostContext,
     observation::Kind,
     planner::{FileSnapshot, Plan, Request, UnmanageMode},
@@ -92,11 +93,34 @@ impl Files {
     }
 }
 
-pub fn saved_version(review: &dort_core::backups::VersionReview) -> String {
-    let mut text = format!(
-        "Compare saved version\nFile: {}\n\n",
-        safe(&review.target().display().to_string())
-    );
+pub fn saved_version(review: &VersionReview) -> String {
+    let mut text = String::from("Compare saved version\n");
+    let path = |path: &Path| safe(&path.display().to_string());
+    match review.destination() {
+        VersionDestination::Ordinary { path: file } => {
+            let _ = writeln!(text, "File: {}", path(file));
+        }
+        VersionDestination::LinkedSource {
+            home_link,
+            path: source,
+            other_mapped_paths,
+        } => {
+            let _ = writeln!(
+                text,
+                "Home link: {}\nRepository file to replace: {}",
+                path(home_link),
+                path(source)
+            );
+            if !other_mapped_paths.is_empty() {
+                text.push_str("Other Home paths mapped to this source (may not be live):\n");
+                for other in other_mapped_paths {
+                    let _ = writeln!(text, "  {}", path(other));
+                }
+            }
+            text.push_str("The Home links and dort.toml stay unchanged. Other live links to this source see the new contents.\n");
+        }
+    }
+    text.push('\n');
     compare(
         &mut text,
         review.saved(),

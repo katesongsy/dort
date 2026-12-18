@@ -65,7 +65,7 @@ pub(super) fn backup_version(
         }
     } else if cli.json {
         print_ascii_json(
-            &serde_json::json!({"schema": 1, "read_only": true, "target": review.target(), "can_restore": review.can_restore(), "diff": report}),
+            &serde_json::json!({"schema": 1, "read_only": true, "target": review.target(), "destination": review.destination(), "can_restore": review.can_restore(), "diff": report}),
             "could not encode backup diff",
         )?;
     } else {

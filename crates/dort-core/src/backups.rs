@@ -27,7 +27,8 @@ mod review;
 mod store;
 
 pub use review::{
-    RestoreApproval, RestoredVersion, VersionReview, restore_version, review_version,
+    RestoreApproval, RestoredVersion, VersionDestination, VersionReview, restore_version,
+    review_version,
 };
 use store::Store;
 
@@ -158,7 +159,7 @@ pub struct Backup {
     parents: Vec<Parent>,
     expected: Option<String>,
     journal: Option<crate::history::JournalRef>,
-    original: Option<PathBuf>,
+    original: Option<review::Origin>,
 }
 
 impl Backup {
@@ -665,7 +666,7 @@ fn journal_copies(
                 .as_ref()
                 .is_some_and(|fp| fp.links == 1 && fp.mode & 0o7000 == 0)
         {
-            row.original = Some(entry.path.clone());
+            row.original = Some(review::Origin::RecordedHome(entry.path.clone()));
         }
     };
     match schema {

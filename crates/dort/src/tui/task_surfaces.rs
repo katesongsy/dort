@@ -709,7 +709,7 @@ impl Activity {
             ),
             Pending::BackupVersion(review) => (
                 "Compare saved version",
-                vec![("Original file", review.target().display().to_string())],
+                vec![("File to replace", review.target().display().to_string())],
             ),
             Pending::Rollback(preview) => (
                 "Undo operation",

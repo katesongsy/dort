@@ -33,7 +33,9 @@ dort recovery abandon REPOSITORY_ID OPERATION_ID --dry-run
 
 ## Driving it with harness
 
-Run `python3 scripts/test-terminal.py --history-copies` for the compact and wide copy journey. To capture separate frames, use a fresh run with a completed setup and one adopted file (`.history-proof`):
+Run `python3 scripts/test-terminal.py --history-copies` for the compact and wide copy journey and the live-link restore. The restore review names the Home link, the repository file, and the other mapped Home path. The test restores the file, restores the newly saved checkout bytes, and verifies that both links and `dort.toml` stay unchanged.
+
+To capture separate frames, use a fresh run with a completed setup and one adopted file (`.history-proof`):
 
 ```sh
 python3 .pi/skills/verify-dort/drive.py tui my-proof --label history \

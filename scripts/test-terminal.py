@@ -757,6 +757,48 @@ def history_copies(binary):
         event = next(event for event in events if event["operation"] == "Adopt files")
         saved = next(copy["reference"] for copy in event["saved_copies"]
                      if copy["reference"]["kind"] == "original_file")
+        source = repo / "files/history-proof"
+        alias = home / ".history-shared"
+        alias.symlink_to(source)
+        manifest = repo / "dort.toml"
+        with manifest.open("a") as file:
+            file.write("\n[[files]]\nid='history-shared'\nsource='files/history-proof'\n"
+                       "target='~/.history-shared'\nmode='link'\n")
+        manifest_bytes = manifest.read_bytes()
+        link_inodes = [path.lstat().st_ino for path in (original, alias)]
+        live_edit = b"edited checkout settings\r\nno final newline"
+        source.write_bytes(live_edit)
+        linked = json.loads(dort("--json", "backups", "diff", saved["id"]))
+        assert linked["can_restore"] and linked["target"] == str(source)
+        assert linked["destination"] == {"kind": "linked_source", "path": str(source),
+                                         "home_link": str(original), "other_mapped_paths": [str(alias)]}
+        with Session([binary, "tui"], env, (24, 180)) as session:
+            session.press(b"h", b"OUTCOME")
+            session.press(b"/" + event["id"].encode() + b"\r", b"1 event")
+            session.wait(b"Saved copies")
+            session.click_label("Original file")
+            session.click_action("View diff")
+            session.wait(b"Home link:")
+            session.wait(b"Repository file to replace:")
+            session.wait(b".history-shared")
+            session.wait(b"Saved | private history copy proof")
+            session.wait(b"Current | edited checkout settings")
+            session.ready_review(b"y Restore this version")
+            assert source.read_bytes() == live_edit
+            session.press(b"y", b"Restored")
+            assert source.read_bytes() == original.read_bytes() == alias.read_bytes() == body
+            session.send(b"q")
+            session.finish()
+        restores = json.loads(dort("--json", "history", "--search", "Backup restore"))["events"]
+        prior = restores[0]["saved_copies"][0]["reference"]
+        assert Path(prior["path"]).read_bytes() == live_edit
+        dort("--json", "--yes", "backups", "restore", prior["id"])
+        assert source.read_bytes() == original.read_bytes() == alias.read_bytes() == live_edit
+        assert [path.lstat().st_ino for path in (original, alias)] == link_inodes
+        assert os.readlink(original) == os.readlink(alias) == str(source)
+        assert manifest.read_bytes() == manifest_bytes
+        print("PASS Live link backup diff, approved source restore and prior version restore")
+
         dort("--yes", "--repo", str(repo), "files", "remove", "history-proof", "--mode", "keep")
         assert not original.is_symlink()
         edited = b"more recent settings\n"

@@ -7,15 +7,13 @@ use crate::{
     error::io_error,
     history::{self, Action, Item, Outcome, Recorder},
     journal,
-    local::LocalConfig,
     observation::{self, Fingerprint, Parent, ParentHandle},
-    pins,
     state::{PrivateDir, WriterLock},
 };
 use rustix::{
-    fs::{self, AtFlags, FileType, Mode, OFlags},
+    fs::{self, AtFlags, Mode, OFlags},
     io::Errno,
-    process::{self, Gid},
+    process::Gid,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -24,13 +22,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod destination;
+pub(super) use destination::Origin;
+pub use destination::VersionDestination;
+use destination::{Destination, LinkBinding};
+
 const TEXT_LIMIT: u64 = 256 * 1024;
 pub(super) const BEFORE: &str = "before.txt";
 const RECEIPT: &str = "restore.json";
 const DISPLACED: &str = "displaced";
 
 pub struct VersionReview {
-    target: PathBuf,
+    destination: VersionDestination,
     current: String,
     saved: String,
     approval: Option<RestoreApproval>,
@@ -38,7 +41,11 @@ pub struct VersionReview {
 
 impl VersionReview {
     pub fn target(&self) -> &Path {
-        &self.target
+        self.destination.path()
+    }
+
+    pub fn destination(&self) -> &VersionDestination {
+        &self.destination
     }
 
     pub fn current(&self) -> &str {
@@ -67,7 +74,8 @@ impl VersionReview {
 pub struct RestoreApproval {
     host: HostContext,
     backup: Backup,
-    target: PathBuf,
+    origin: Origin,
+    destination: Destination,
     parents: Vec<Parent>,
     current: Fingerprint,
     current_hash: String,
@@ -86,6 +94,8 @@ struct Receipt {
     target: PathBuf,
     sha256: String,
     mode: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    linked: Option<LinkBinding>,
 }
 
 pub(super) fn root(host: &HostContext) -> PathBuf {
@@ -98,13 +108,12 @@ pub(super) fn receipt_backup(host: &HostContext, slot: &Path) -> Result<Option<B
     };
     #[cfg(target_os = "macos")]
     observation::acl::require_private_stage(&dir.file, slot)?;
-    let Some(text) = dir.read_bounded(RECEIPT, 8192)? else {
+    let Some(text) = dir.read_bounded(RECEIPT, 32 * 1024)? else {
         return Ok(None);
     };
     let bad_receipt = || invalid("The saved copy's restore record could not be verified.");
     let receipt: Receipt = serde_json::from_str(&text).map_err(|_| bad_receipt())?;
-    if receipt.schema != 1
-        || receipt.mode & !0o777 != 0
+    if receipt.mode & !0o777 != 0
         || !journal::valid_id(&receipt.sha256)
         || !receipt
             .target
@@ -124,7 +133,11 @@ pub(super) fn receipt_backup(host: &HostContext, slot: &Path) -> Result<Option<B
     else {
         return Err(bad_receipt());
     };
-    row.original = Some(receipt.target);
+    row.original = Some(match (receipt.schema, receipt.linked) {
+        (1, None) => Origin::Ordinary(receipt.target),
+        (2, Some(binding)) if binding.valid() => Origin::Linked(receipt.target, Box::new(binding)),
+        _ => return Err(bad_receipt()),
+    });
     Ok(Some(row))
 }
 
@@ -148,7 +161,7 @@ fn ordinary_only() -> crate::Error {
     invalid("The original must be an owned regular file with one link and ordinary permissions.")
 }
 
-fn origin(host: &HostContext, backup: &Backup) -> Result<PathBuf> {
+fn origin(host: &HostContext, backup: &Backup) -> Result<Origin> {
     let row = match backup.journal() {
         Some(key) => canonical_copies(host, key)?
             .into_iter()
@@ -194,95 +207,6 @@ fn text(bytes: Vec<u8>) -> Result<String> {
         return Err(invalid("Text review requires ordinary UTF-8 text."));
     }
     Ok(text)
-}
-
-fn open_target(host: &HostContext, target: &Path) -> Result<(ParentHandle, Fingerprint)> {
-    if !target.starts_with(&host.home) || target == host.home {
-        return Err(invalid("Only original files inside Home can be restored."));
-    }
-    if observation::sensitive_path(target)
-        || target.components().any(|part| {
-            let name = part.as_os_str().to_string_lossy().to_ascii_lowercase();
-            name == ".git"
-                || name == "dort.toml"
-                || name.starts_with(".dort-")
-                || name.ends_with(".age")
-        })
-    {
-        return Err(invalid(
-            "This original is in a protected path. Use copy to export the saved file.",
-        ));
-    }
-    let handle = observation::checked_parent(target)?;
-    if handle.missing {
-        return Err(invalid(
-            "The original file's folder is missing. Use copy to export the saved file.",
-        ));
-    }
-    let fp = stat(&handle.directory, &handle.name, target)?;
-    if fp.size < 0 || fp.size as u64 > TEXT_LIMIT {
-        return Err(invalid("Text review supports files up to 256 KiB."));
-    }
-    let local = LocalConfig::load(host)?;
-    for path in [&host.config_dir, &host.state_dir]
-        .into_iter()
-        .chain(local.repositories.values().map(|r| &r.root))
-    {
-        if protected(target, path, &handle, &fp)? {
-            return Err(invalid(
-                "The original is inside Dort state, configuration, or a registered repository.",
-            ));
-        }
-    }
-    pins::guard_target(host, target)?;
-    for repo in local.repositories.values() {
-        let path = repo.root.join("dort.toml");
-        if observation::inspect(&path, false)?.kind == observation::Kind::Missing {
-            continue;
-        }
-        let (manifest, _) = observation::read_manifest(&path)?;
-        for path in manifest
-            .files
-            .iter()
-            .map(|f| &f.target)
-            .chain(manifest.secrets.iter().map(|s| &s.target))
-        {
-            if protected(
-                target,
-                &host.target_path(path, Some(&repo.root))?,
-                &handle,
-                &fp,
-            )? {
-                return Err(invalid(
-                    "Dort manages the original path. Use Files or Secrets to change it.",
-                ));
-            }
-        }
-    }
-    if FileType::from_raw_mode(fp.mode as _) != FileType::RegularFile
-        || fp.uid != process::geteuid().as_raw()
-        || fp.links != 1
-        || fp.mode & 0o7022 != 0
-        || !handle
-            .parents
-            .last()
-            .is_some_and(|p| p.fingerprint.uid == fp.uid)
-    {
-        return Err(ordinary_only());
-    }
-    Ok((handle, fp))
-}
-
-fn protected(target: &Path, path: &Path, handle: &ParentHandle, fp: &Fingerprint) -> Result<bool> {
-    Ok(pins::overlap(target, path)
-        || observation::inspect(path, false)?
-            .fingerprint
-            .is_some_and(|protected| {
-                let same_inode = |candidate: &Fingerprint| {
-                    candidate.device == protected.device && candidate.inode == protected.inode
-                };
-                same_inode(fp) || handle.parents.iter().any(|p| same_inode(&p.fingerprint))
-            }))
 }
 
 fn stat(directory: &File, name: &OsStr, path: &Path) -> Result<Fingerprint> {
@@ -391,9 +315,10 @@ pub fn review_version(host: &HostContext, backup: Backup) -> Result<VersionRevie
     if backup.fingerprint.size < 0 || backup.fingerprint.size as u64 > TEXT_LIMIT {
         return Err(invalid("Text review supports files up to 256 KiB."));
     }
-    let target = origin(host, &backup)?;
-    let (handle, fp) = open_target(host, &target)?;
-    let current = plain_bytes(&handle.directory, &handle.name, &target, &fp)?;
+    let origin = origin(host, &backup)?;
+    let (destination, handle, fp) = Destination::observe(host, &origin)?;
+    let current = plain_bytes(&handle.directory, &handle.name, destination.path(), &fp)?;
+    let view = destination.view();
     let current_hash = journal::digest(&current);
     let current = text(current)?;
     let (saved, saved_hash) = saved_bytes(&backup)?;
@@ -411,14 +336,15 @@ pub fn review_version(host: &HostContext, backup: Backup) -> Result<VersionRevie
     .then(|| RestoreApproval {
         host: host.clone(),
         backup,
-        target: target.clone(),
+        origin,
+        destination,
         parents: handle.parents,
         current: fp,
         current_hash,
         saved_hash,
     });
     Ok(VersionReview {
-        target,
+        destination: view,
         current,
         saved,
         approval,
@@ -443,15 +369,14 @@ fn restore_at(
     }
     let lock = WriterLock::acquire(host)?;
     journal::ensure_writable(host)?;
-    let recorder = Recorder::start(
-        host,
-        Action::BackupRestore,
-        None,
-        vec![
-            Item::Path(approval.target.clone()),
-            Item::Id(approval.backup.reference.id.clone()),
-        ],
-    );
+    let mut items = vec![
+        Item::Path(approval.destination.path().to_owned()),
+        Item::Id(approval.backup.reference.id.clone()),
+    ];
+    if approval.destination.linked().is_some() {
+        items.push(Item::Path(approval.origin.home().to_owned()));
+    }
+    let recorder = Recorder::start(host, Action::BackupRestore, None, items);
     let result = approval.execute(host, before_exchange);
     recorder.finish(if result.is_ok() {
         Outcome::Succeeded
@@ -464,13 +389,19 @@ fn restore_at(
 
 impl RestoreApproval {
     fn verify_target(&self, host: &HostContext) -> Result<(ParentHandle, Vec<u8>)> {
-        let (handle, fp) = open_target(host, &self.target)?;
-        if fp != self.current
+        let (destination, handle, fp) = Destination::observe(host, &self.origin)?;
+        if destination != self.destination
+            || fp != self.current
             || !observation::same_parent_identity_and_access(&handle.parents, &self.parents)
         {
             return Err(changed());
         }
-        let bytes = plain_bytes(&handle.directory, &handle.name, &self.target, &fp)?;
+        let bytes = plain_bytes(
+            &handle.directory,
+            &handle.name,
+            self.destination.path(),
+            &fp,
+        )?;
         if journal::digest(&bytes) != self.current_hash {
             return Err(changed());
         }
@@ -482,9 +413,9 @@ impl RestoreApproval {
         host: &HostContext,
         before_exchange: impl FnOnce(),
     ) -> Result<RestoredVersion> {
-        let target = &self.target;
+        let target = self.destination.path();
         let (saved, hash) = saved_bytes(&self.backup)?;
-        if origin(host, &self.backup)? != *target || hash != self.saved_hash {
+        if origin(host, &self.backup)? != self.origin || hash != self.saved_hash {
             return Err(changed());
         }
         let (_, current) = self.verify_target(host)?;
@@ -529,24 +460,33 @@ impl RestoreApproval {
         let staged = Fingerprint::from_stat(
             &fs::fstat(&stage).map_err(|e| io_error("inspect staged restore file", target, e))?,
         );
+        let home = self.origin.home();
+        let linked = self.destination.linked();
+        let prior_origin = match linked {
+            Some(binding) => Origin::Linked(home.to_owned(), Box::new(binding.clone())),
+            None => Origin::Ordinary(home.to_owned()),
+        };
         slot.create(
             RECEIPT,
             &serde_json::to_vec(&Receipt {
-                schema: 1,
-                target: target.clone(),
+                schema: if linked.is_some() { 2 } else { 1 },
+                target: home.to_owned(),
                 sha256: self.current_hash.clone(),
                 mode,
+                linked: linked.cloned(),
             })
             .map_err(|_| invalid("Could not encode the original file's restore record."))?,
         )?;
         let prior = receipt_backup(host, &slot.path)?.ok_or_else(changed)?;
-        if saved_bytes(&prior)?.1 != self.current_hash {
+        if prior.original.as_ref() != Some(&prior_origin)
+            || saved_bytes(&prior)?.1 != self.current_hash
+        {
             return Err(changed());
         }
         publish_index(host, std::slice::from_ref(&prior), None)?;
         history::backup(prior.reference());
 
-        if origin(host, &self.backup)? != *target
+        if origin(host, &self.backup)? != self.origin
             || saved_bytes(&self.backup)?.1 != self.saved_hash
             || stat(&slot.file, OsStr::new(DISPLACED), &slot.path)? != staged
         {
@@ -587,7 +527,10 @@ impl RestoreApproval {
         let still_named = observation::checked_parent(target).is_ok_and(|fresh| {
             observation::same_parent_identity_and_access(&fresh.parents, &handle.parents)
         });
-        if !installed || !retained || !still_named {
+        let same_scope = self.destination.linked().is_none()
+            || Destination::observe(host, &self.origin)
+                .is_ok_and(|(destination, _, _)| destination == self.destination);
+        if !installed || !retained || !still_named || !same_scope {
             return Err(crate::Error::Invalid(format!(
                 "A file or folder changed during restore. Check {} and the displaced entry at {}. The previous reviewed contents are also saved.",
                 target.display(),
@@ -595,7 +538,7 @@ impl RestoreApproval {
             )));
         }
         Ok(RestoredVersion {
-            target: self.target,
+            target: target.to_owned(),
             saved_current: prior.source().to_owned(),
         })
     }

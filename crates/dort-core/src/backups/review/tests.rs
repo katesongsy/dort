@@ -33,6 +33,7 @@ fn restore_keeps_an_entry_that_replaces_the_original_at_exchange() {
             target: target.clone(),
             sha256: journal::digest(saved),
             mode: 0o644,
+            linked: None,
         })
         .unwrap(),
     )
