@@ -210,12 +210,44 @@ fn independent_git_status_matches_backend_without_patch_content() {
     f.readonly();
 }
 #[test]
-fn lazygit_shortcut_uses_the_git_scope_and_respects_filter_and_dry_run() {
+fn missing_lazygit_is_hidden_and_ignored() {
+    use super::shell::Action;
+
     let fixture = Fixture::new();
     let mut app = fixture.app();
     fixture.choose(&mut app);
+    let status = render(&app, 140, 40);
+    assert!(status.contains("Git / Status"));
+    assert!(status.contains("Status is read-only."));
+    assert!(!status.contains("Open Lazygit"));
+
+    assert!(key(&mut app, KeyCode::Char('l')).is_none());
+    assert!(app.activate(Action::OpenLazygit).is_none());
+    assert!(app.open_lazygit.is_none());
+    assert_eq!(render(&app, 140, 40), status);
+
+    assert!(key(&mut app, KeyCode::F(2)).is_none());
+    let more = render(&app, 140, 40);
+    assert!(more.contains("More actions"));
+    assert!(!more.contains("Open Lazygit"));
+    assert!(key(&mut app, KeyCode::Esc).is_none());
+    assert!(key(&mut app, KeyCode::F(1)).is_none());
+    let help = render(&app, 140, 40);
+    assert!(help.contains("Git status"));
+    assert!(!help.contains("Lazygit"));
+}
+
+#[test]
+fn lazygit_shortcut_uses_the_git_scope_and_respects_filter_and_dry_run() {
+    let fixture = Fixture::new();
+    let mut app = fixture.app();
+    app.lazygit_program = Some(fixture.git.with_file_name("lazygit"));
+    fixture.choose(&mut app);
     app.repository = Some(fixture.root.join("other"));
-    assert!(render(&app, 140, 32).contains("l Open Lazygit"));
+    assert!(render(&app, 140, 40).contains("l Open Lazygit"));
+    assert!(key(&mut app, KeyCode::F(2)).is_none());
+    assert!(render(&app, 140, 40).contains("Open Lazygit"));
+    assert!(key(&mut app, KeyCode::Esc).is_none());
     key(&mut app, KeyCode::Char('/'));
     key(&mut app, KeyCode::Char('l'));
     assert_eq!(app.git_view.search.query, "l");

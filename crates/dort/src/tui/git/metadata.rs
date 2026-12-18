@@ -67,9 +67,7 @@ fn details(view: &View<'_>, fallback: Option<&str>) -> Text<'static> {
     if let Some(reason) = fallback {
         lines.push(Line::styled(ui::inline(reason), Tone::Attention.style()));
     }
-    lines.push(Line::raw(
-        "Status is read-only. Open Lazygit to stage, commit, or push.",
-    ));
+    lines.push(Line::raw("Status is read-only."));
     lines.push(Line::default());
     lines.push(section("Git scope | read-only"));
     lines.push(field(

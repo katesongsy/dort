@@ -1508,14 +1508,17 @@ def run():
         with Session([binary, "--repo", str(lazygit_root), "tui"], lazy_env, (30, 140)) as session:
             session.wait(b"loaded.")
             session.send(b"g")
-            session.wait(b"l Open Lazygit")
-            session.send(b"l")
-            session.wait(b"Lazygit not found")
-            assert not (lazygit_root / "relative-tool-ran").exists()
-            session.send(b"\x1b")
             session.wait(b"Git / Status")
+            session.wait(b"q?name")
+            status = session.stable()
+            assert b"Open Lazygit" not in status, "Missing Lazygit was advertised"
+            session.send(b"l")
+            session.settle()
+            assert session.screen.text() == status, "Missing Lazygit changed Git Status or showed an error"
             session.send(b"q")
             session.finish()
+        assert not (lazygit_root / "relative-tool-ran").exists(), "Relative Lazygit ran"
+        print("PASS Git Status hides missing Lazygit and ignores l without leaving the page")
         lazygit = bin_dir / "lazygit"
         lazygit.write_text(
             "#!/bin/sh\n"

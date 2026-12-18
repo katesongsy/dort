@@ -199,6 +199,7 @@ pub fn run(
     app.launch_directory = launch_directory;
     app.home = host.home.clone();
     app.git = git;
+    app.lazygit_program = crate::environment::resolve_executable("lazygit");
     std::thread::scope(|scope| {
         terminal_session(|terminal, worker| run_loop(terminal, &host, app, worker, scope))
     })
@@ -341,11 +342,9 @@ fn open_lazygit(
     terminal: &mut DefaultTerminal,
     paste_enabled: bool,
     root: &Path,
+    program: &Path,
 ) -> Result<Result<ExitStatus>> {
     let prepare = || {
-        let program = crate::environment::resolve_executable("lazygit").ok_or_else(|| {
-            Error::Invalid("Lazygit not found. Install Lazygit and add it to PATH.".into())
-        })?;
         let git = root.join(".git");
         if !root.is_absolute() || !(git.is_dir() || git.is_file()) {
             return Err(Error::Invalid(
@@ -590,9 +589,11 @@ fn run_loop<'s>(
                 edit_template(terminal, bracketed_paste, &mut app)?;
                 break;
             }
-            if let Some(root) = app.open_lazygit.take() {
+            if let Some(root) = app.open_lazygit.take()
+                && let Some(program) = app.lazygit_program.clone()
+            {
                 app.invalidate_discovery();
-                match open_lazygit(terminal, bracketed_paste, &root)? {
+                match open_lazygit(terminal, bracketed_paste, &root, &program)? {
                     Ok(status) if status.success() => {
                         if let Some(task) = app.git_task() {
                             dispatch(task, host, &mut app, worker, &mut queued)?;

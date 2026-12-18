@@ -1072,7 +1072,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
                             Action::GitIncoming,
                             Action::GitCleanup,
                         ] {
-                            if app.action_reason(action).is_none() {
+                            if app.offers_action(action) && app.action_reason(action).is_none() {
                                 app.presented(
                                     action.label(),
                                     shortcut(action),

@@ -5,7 +5,7 @@ Inspect changes in the checkout, or check incoming commits for pinned files. Sta
 ## Sub-features
 
 - **Status**: staged, unstaged, and untracked paths in one list.
-- **Open Lazygit** (`l`): hand over the terminal for the selected repository. On return, read Status again.
+- **Open Lazygit** (`l`): open Lazygit in the selected repository if Dort finds it at startup. Quit Lazygit to return to Status.
 - **Choose Git scope** (`P` / `g`): which repository the view covers.
 - **Patch preview**: highlight a tracked change to see its patch. CLI `git diff` lists paths unless you pass `--patch`.
 - **Filter** (`/`): narrow the list. Numbers are text inside a filter.
@@ -52,7 +52,7 @@ python3 .pi/skills/verify-dort/drive.py tui my-proof --label git-patch --size 30
 
 ### Prove the Lazygit handoff
 
-`python3 scripts/test-terminal.py` drives the handoff with a disposable Lazygit command. It checks the terminal and selected repository, then verifies that Dort reflects a change when the command exits. It also checks the missing-tool message.
+Run `python3 scripts/test-terminal.py`. With no Lazygit in an absolute PATH directory, Git Status shows no Lazygit shortcut. Pressing `l` leaves Status unchanged, shows no error, and does not run a relative PATH executable. Quitting restores the terminal. The script then puts a disposable Lazygit command on PATH and launches a new Dort session. It checks the terminal and selected repository, then verifies that Dort reflects a change when the command exits.
 
 With Lazygit installed, open a disposable run, press `g`, then `l`. Stage a disposable file in Lazygit, then quit. Check that Dort shows the file as staged and confirm with `git diff --cached --name-only` in the disposable checkout.
 

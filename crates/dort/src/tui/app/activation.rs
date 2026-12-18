@@ -370,6 +370,9 @@ impl App {
     }
 
     pub(in crate::tui) fn activate(&mut self, action: Action) -> Option<Task> {
+        if !self.offers_action(action) {
+            return None;
+        }
         if action == Action::Help {
             self.open_help();
             return None;

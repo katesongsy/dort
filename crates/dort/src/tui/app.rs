@@ -78,6 +78,7 @@ pub(super) const LOADING_REPOSITORY: &str = "Loading repository data...";
 pub struct App {
     pub(super) open_secret_editor: Option<(PathBuf, String)>,
     pub(super) open_lazygit: Option<PathBuf>,
+    pub(super) lazygit_program: Option<PathBuf>,
     pub appearance: super::appearance::Appearance,
     pub profiles: super::profiles::Page,
     pub more: Option<super::more::More>,
@@ -186,6 +187,9 @@ impl App {
             Action::CheckStandalone
         }
     }
+    pub(super) fn offers_action(&self, action: Action) -> bool {
+        action != Action::OpenLazygit || self.lazygit_program.is_some()
+    }
     pub fn new(dry_run: bool) -> Self {
         Self {
             appearance: Default::default(),
@@ -221,6 +225,7 @@ impl App {
             files_page: FilesPage::Managed,
             open_secret_editor: None,
             open_lazygit: None,
+            lazygit_program: None,
             templates: Default::default(),
             inventory: Default::default(),
             batch_editor: None,

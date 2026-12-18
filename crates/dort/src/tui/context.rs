@@ -33,7 +33,6 @@ pub(super) fn entry(action: Action, primary: Option<usize>) -> Entry {
     }
 }
 /// Only operations belonging to this view. Keys and the rail own navigation and session commands.
-/// Missing prerequisites stay visible and are explained by App's authoritative dispatch guard.
 pub fn entries(app: &App) -> Vec<Entry> {
     use Action::*;
     let (primary, other): (Vec<Action>, Vec<Action>) = match app.tab {
@@ -103,6 +102,7 @@ pub fn entries(app: &App) -> Vec<Entry> {
         .enumerate()
         .map(|(i, a)| entry(a, Some(i)))
         .chain(other.into_iter().map(|a| entry(a, None)))
+        .filter(|e| app.offers_action(e.action))
         .collect();
     // Diagnostics is a refresh operation only when already in that subview.
     // Section destinations and session commands stay on keys and the rail.
