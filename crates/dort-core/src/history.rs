@@ -34,6 +34,7 @@ pub enum Action {
     Sync,
     EnvironmentRun,
     BackupCopy,
+    BackupRestore,
     Undo,
     Recovery,
 }
@@ -63,6 +64,7 @@ impl Action {
             Self::Sync => "Sync",
             Self::EnvironmentRun => "Environment run",
             Self::BackupCopy => "Backup copy",
+            Self::BackupRestore => "Backup restore",
             Self::Undo => "Undo",
             Self::Recovery => "Recovery",
         }

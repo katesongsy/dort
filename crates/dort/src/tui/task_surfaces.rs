@@ -198,9 +198,9 @@ impl Activity {
             Task::RefreshMappings(_) => "Update file mappings",
             Task::History => "Load recovery history",
             Task::OperationHistory => "Load history",
-            Task::Backups => "Load saved copies",
-            Task::RebuildBackups => "Check saved copies",
+            Task::Backups | Task::EventCopies(_) => "Load saved copies",
             Task::ReviewBackup(..) => "Review private copy",
+            Task::ReviewBackupVersion(_) => "Compare saved version",
             Task::Diagnostics => "Check Dort setup",
             Task::HostValues => "Read host values",
             Task::Discover => "Discover files",
@@ -289,6 +289,7 @@ impl Activity {
                     Approved::Init(..) => "Create/attach",
                     Approved::Rollback(..) => "Undo operation",
                     Approved::Backup(..) => "Create private copy",
+                    Approved::BackupRestore(_) => "Restore this version",
                     Approved::Bootstrap(..) => "Repository setup recovery",
                 }
             }
@@ -705,6 +706,10 @@ impl Activity {
             Pending::Backup(preview) => (
                 "Copy backup",
                 vec![("New file", preview.target().display().to_string())],
+            ),
+            Pending::BackupVersion(review) => (
+                "Compare saved version",
+                vec![("File to replace", review.target().display().to_string())],
             ),
             Pending::Rollback(preview) => (
                 "Undo operation",

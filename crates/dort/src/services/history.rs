@@ -109,7 +109,7 @@ pub fn deployed(result: &dort_core::generated::Published) {
 }
 
 use dort_core::{
-    backups::{Backup, Catalog, Reference},
+    backups::{Backup, Index, Reference},
     history::{JournalRef, PastJournal},
     journal::{Diagnosis, Phase},
 };
@@ -119,7 +119,7 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 pub struct Entry {
     pub id: String,
     pub started_unix_millis: Option<u64>,
@@ -353,44 +353,67 @@ impl Entry {
                 .any(|j| matches(&j.transaction_id) || matches(&j.repository_id))
     }
 
-    pub fn related(&self, backup: &Backup) -> bool {
-        self.backups.contains(&backup.reference())
-            || ((self.legacy || self.outcome == Outcome::Interrupted)
-                && backup
-                    .journal()
-                    .is_some_and(|key| self.journals.contains(key)))
+    pub fn may_have_copies(&self) -> bool {
+        !self.backups.is_empty()
+            || ((self.legacy || self.outcome == Outcome::Interrupted) && !self.journals.is_empty())
     }
 
-    pub fn indexed_copies(&self, index: Option<&dort_core::backups::Index<'_>>) -> Vec<Reference> {
-        let mut refs = self.backups.clone();
-        if (self.legacy || self.outcome == Outcome::Interrupted)
-            && let Some(index) = index
-        {
-            for key in &self.journals {
-                for reference in index.journal_references(key).unwrap_or_default() {
-                    if !refs.contains(&reference) {
-                        refs.push(reference);
-                    }
-                }
-            }
-        }
-        refs
+    pub fn indexed_copies(&self, index: Option<&Index<'_>>) -> Vec<Reference> {
+        self.copy_references(index).0
     }
 
-    pub fn saved_copies(&self, catalog: Option<&Catalog>) -> Vec<Reference> {
+    fn copy_references(&self, index: Option<&Index<'_>>) -> (Vec<Reference>, bool) {
         let mut refs = self.backups.clone();
-        if (self.legacy || self.outcome == Outcome::Interrupted)
-            && let Some(catalog) = catalog
-        {
-            for backup in &catalog.rows {
-                if self.related(backup) {
-                    let reference = backup.reference();
-                    if !refs.contains(&reference) {
-                        refs.push(reference);
+        let mut incomplete = false;
+        if (self.legacy || self.outcome == Outcome::Interrupted) && !self.journals.is_empty() {
+            if let Some(index) = index {
+                for key in &self.journals {
+                    match index.journal_references(key) {
+                        Ok(rows) => {
+                            for reference in rows {
+                                if !refs.contains(&reference) {
+                                    refs.push(reference);
+                                }
+                            }
+                        }
+                        Err(_) => incomplete = true,
                     }
                 }
+            } else {
+                incomplete = true;
             }
         }
-        refs
+        (refs, incomplete)
     }
+
+    pub fn read_copies(&self, host: &HostContext) -> SavedCopies {
+        let opened = Index::open_existing(host);
+        let index = opened.as_ref().ok().and_then(Option::as_ref);
+        let (refs, mut incomplete) = self.copy_references(index);
+        incomplete |= opened.is_err();
+        let rows = refs
+            .into_iter()
+            .map(
+                |reference| match index.map(|index| index.indexed_backup(&reference)) {
+                    Some(Ok(Some(backup))) => SavedCopy::Indexed(Box::new(backup)),
+                    Some(Err(_)) => {
+                        incomplete = true;
+                        SavedCopy::Recorded(reference)
+                    }
+                    _ => SavedCopy::Recorded(reference),
+                },
+            )
+            .collect();
+        SavedCopies { rows, incomplete }
+    }
+}
+
+pub struct SavedCopies {
+    pub rows: Vec<SavedCopy>,
+    pub incomplete: bool,
+}
+
+pub enum SavedCopy {
+    Indexed(Box<Backup>),
+    Recorded(Reference),
 }

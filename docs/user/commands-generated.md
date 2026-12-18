@@ -29,7 +29,7 @@ Use **Edit generated file** (`e`) to edit a saved declaration. The template fiel
 
 Use **Template content** to keep a short template **In dort.toml**, choose an **Existing template file**, or create a **New template file** under `templates/`. For a new file, read both the template write and the mapping in the review. The new file has mode `0644`. If only the file is written, Dort names its path. Approving the same draft again saves the mapping alone.
 
-Templates use Jinja. Use `{{ name }}` or `{{ inputs.name }}` for values shared in the manifest. **Host values** (`h`) lists the `host.*` values Dort reads on this computer without setup. See [Jinja templates](manifest.md#jinja-templates) for syntax, values, and size limits.
+Templates use Jinja. Use `{{ name }}` or `{{ inputs.name }}` for values shared in the manifest. **Host values** (`i`) lists the `host.*` values Dort reads on this computer without setup. See [Jinja templates](manifest.md#jinja-templates) for syntax, values, and size limits.
 
 For `{{ local.name }}`, select the name on the input form with `Space` to declare it. **Save declaration only** lets you save if a local value is still missing. On the saved row, open **Local inputs** (`l`). Select a name and press `Enter` to set it. Blank sets an empty string. **Clear** (`F6`) unsets it. Review and approve the change, then preview the output again. Local inputs stay on this machine. Keep secrets out of them.
 

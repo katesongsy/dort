@@ -202,8 +202,7 @@ impl App {
             }
         }
         if section_shortcuts
-            && (key.modifiers == KeyModifiers::NONE
-                || key == KeyEvent::new(KeyCode::Char('H'), KeyModifiers::SHIFT))
+            && key.modifiers == KeyModifiers::NONE
             && !self.key_text_entry()
             && let KeyCode::Char(letter) = key.code
             && !(letter == 'c' && self.c_means_conversion_or_environment_check())
@@ -632,6 +631,9 @@ impl App {
             if let Some(intent) = self.shell.key(key, count, self.form_has_focus()) {
                 return self.intent(intent);
             }
+            if self.shell.overlay.is_none() {
+                self.history.copy_draft = None;
+            }
             return None;
         }
         if self.tab == Tab::Tools
@@ -697,6 +699,20 @@ impl App {
         self.workspace_key(key)
     }
     fn workspace_key(&mut self, key: KeyEvent) -> Option<Task> {
+        if self.tab == Tab::Recovery
+            && !self.text_entry()
+            && key.modifiers.is_empty()
+            && let KeyCode::Char(ch) = key.code
+            && let Some(page) = crate::tui::recovery::Page::from_shortcut(ch)
+        {
+            use crate::tui::recovery::Page;
+            self.open_history_page(page);
+            return match page {
+                Page::History => Some(Task::OperationHistory),
+                Page::Backups => Some(Task::Backups),
+                Page::Interruptions => None,
+            };
+        }
         if self.tab == Tab::Files && self.files_page == FilesPage::Templates {
             let root = self.template_repository()?;
             if self.inventory.details && !self.text_entry() {
@@ -742,23 +758,40 @@ impl App {
                 }
             }
         }
+        if self.tab == Tab::Recovery && self.history.page == crate::tui::recovery::Page::Backups {
+            if key.code == KeyCode::Char('d')
+                && key.modifiers.is_empty()
+                && !self.history.backups.search.editing
+            {
+                return self.review_backup_version();
+            }
+            self.backups_key(key);
+            return None;
+        }
         if self.tab == Tab::Recovery
             && self.history.region == Region::Details
             && !self.history.search.editing
         {
+            if key.modifiers.is_empty() {
+                match key.code {
+                    KeyCode::Char('d') if self.backup_to_compare().is_some() => {
+                        return self.review_backup_version();
+                    }
+                    KeyCode::Down if self.move_saved_copy(false) => return None,
+                    KeyCode::Up if self.move_saved_copy(true) => return None,
+                    KeyCode::Esc => {
+                        self.details_scroll = 0;
+                        self.focus_history(Region::Queue);
+                        return None;
+                    }
+                    KeyCode::Enter => return None,
+                    _ => (),
+                }
+            }
             if crate::tui::components::reader::ScrollKeys::DETAILS
                 .apply(&mut self.details_scroll, key.code)
             {
                 return None;
-            }
-            match key.code {
-                KeyCode::Esc => {
-                    self.history.region = Region::Queue;
-                    self.details_scroll = 0;
-                    return None;
-                }
-                KeyCode::Enter => return None,
-                _ => (),
             }
         }
         if key.modifiers == KeyModifiers::NONE && !self.text_entry() && self.template_selected() {
@@ -937,59 +970,28 @@ impl App {
                 return self.activate(action);
             }
         }
-        if self.tab == Tab::Recovery
-            && key.modifiers.is_empty()
-            && let KeyCode::Char(ch) = key.code
-            && let Some(page) = crate::tui::recovery::Page::from_shortcut(ch)
-        {
-            use crate::tui::recovery::Page;
-            self.history.linked = None;
-            self.open_history_page(page);
-            return match page {
-                Page::Backups => Some(Task::Backups),
-                Page::History => Some(Task::OperationHistory),
-                _ => None,
-            };
-        }
         match key.code {
             KeyCode::PageDown => self.details_scroll = self.details_scroll.saturating_add(2),
             KeyCode::PageUp => self.details_scroll = self.details_scroll.saturating_sub(2),
             KeyCode::Home => self.details_scroll = 0,
-            KeyCode::Char('h') | KeyCode::Left if self.tab == Tab::Files => {
-                crate::tui::tree::fold(self, true)
-            }
+            KeyCode::Left if self.tab == Tab::Files => crate::tui::tree::fold(self, true),
             KeyCode::Char('l') if self.tab == Tab::Files => crate::tui::tree::fold(self, false),
             KeyCode::Right if self.tab == Tab::Files => crate::tui::tree::expand(self),
             KeyCode::Esc => {
                 self.inventory.details = false;
-                self.history.region = Region::Queue;
-
                 self.result.message = None;
             }
             KeyCode::Char('/') if self.tab == Tab::Files => {
                 self.inventory.details = false;
                 self.inventory.search_mut(self.files_page).editing = true
             }
-            Approval::CODE if self.tab == Tab::Recovery && self.backup_selection().is_some() => {
-                self.shell.backup_path = Default::default();
-                self.shell.form_feedback = None;
-                self.shell.overlay = Some(Overlay::Form(Form::BackupCopy));
-                self.form_focus = Some("backup copy");
-            }
-            KeyCode::Char('/') if self.tab == Tab::Recovery => {
-                self.history.region = Region::Queue;
-                self.history.search.editing = true;
-            }
+            Approval::CODE if self.tab == Tab::Recovery => self.open_backup_copy(),
+            KeyCode::Char('/') if self.tab == Tab::Recovery => self.edit_history_filter(),
             KeyCode::Delete if self.tab == Tab::Recovery => {
                 self.history.search.query.clear();
                 self.clamp_history_selection();
             }
-            KeyCode::Enter if self.tab == Tab::Recovery => {
-                if self.visible_history_rows().contains(&self.selected) {
-                    self.history.region = Region::Details;
-                }
-                self.details_scroll = 0;
-            }
+            KeyCode::Enter if self.tab == Tab::Recovery => self.focus_history(Region::Details),
             KeyCode::Down if self.tab == Tab::Recovery => self.move_history_selection(false),
             KeyCode::Up if self.tab == Tab::Recovery => self.move_history_selection(true),
             KeyCode::Char('j') if self.tab == Tab::Checks => {
@@ -1000,7 +1002,7 @@ impl App {
             }
             KeyCode::Char('e')
                 if self.tab == Tab::Recovery
-                    && self.history.page != crate::tui::recovery::Page::Backups
+                    && self.history.page == crate::tui::recovery::Page::Interruptions
                     && self.history.region == Region::Queue =>
             {
                 return self.activate(Action::EnvironmentRecord);
@@ -1068,7 +1070,6 @@ impl App {
             {
                 return Some(Task::ReviewGeneratedRecovery);
             }
-            KeyCode::Char('v') if self.tab == Tab::Recovery => return self.follow_history_link(),
             KeyCode::Char('b') if self.tab == Tab::Recovery => {
                 return self.activate(Action::Rollback);
             }

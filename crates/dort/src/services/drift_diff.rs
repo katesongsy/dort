@@ -1,5 +1,6 @@
 use super::presentation::safe;
 use dort_core::{
+    backups::{VersionDestination, VersionReview},
     context::HostContext,
     observation::Kind,
     planner::{FileSnapshot, Plan, Request, UnmanageMode},
@@ -75,7 +76,13 @@ impl Files {
                 ),
             );
             match dort_core::discovery::drift_copies(host, &self.repository, file) {
-                Ok(copies) => compare(&mut text, copies.source(), copies.local()),
+                Ok(copies) => compare(
+                    &mut text,
+                    copies.source(),
+                    copies.local(),
+                    "Source",
+                    "Local",
+                ),
                 Err(reason) => {
                     let _ = writeln!(text, "No diff shown. {}.", safe(&reason));
                 }
@@ -86,9 +93,59 @@ impl Files {
     }
 }
 
-fn compare(text: &mut String, source: &str, local: &str) {
+pub fn saved_version(review: &VersionReview) -> String {
+    let mut text = String::from("Compare saved version\n");
+    let path = |path: &Path| safe(&path.display().to_string());
+    match review.destination() {
+        VersionDestination::Ordinary { path: file } => {
+            let _ = writeln!(text, "File: {}", path(file));
+        }
+        VersionDestination::LinkedSource {
+            home_link,
+            path: source,
+            other_mapped_paths,
+        } => {
+            let _ = writeln!(
+                text,
+                "Home link: {}\nRepository file to replace: {}",
+                path(home_link),
+                path(source)
+            );
+            if !other_mapped_paths.is_empty() {
+                text.push_str("Other Home paths mapped to this source (may not be live):\n");
+                for other in other_mapped_paths {
+                    let _ = writeln!(text, "  {}", path(other));
+                }
+            }
+            text.push_str("The Home links and dort.toml stay unchanged. Other live links to this source see the new contents.\n");
+        }
+    }
+    text.push('\n');
+    compare(
+        &mut text,
+        review.saved(),
+        review.current(),
+        "Saved",
+        "Current",
+    );
+    if review.can_restore() {
+        text.push_str("\nRestore replaces this file with the saved version. Dort keeps the current contents as a saved copy.\n");
+    } else if review.current() != review.saved() {
+        text.push_str(
+            "\nRestore requires the file and Dort state to be on the same supported filesystem.\n",
+        );
+    }
+    text
+}
+
+fn compare(text: &mut String, source: &str, local: &str, source_label: &str, local_label: &str) {
     if source == local {
-        text.push_str("The local copy matches the source copy.\n");
+        let _ = writeln!(
+            text,
+            "The {} copy matches the {} copy.",
+            local_label.to_lowercase(),
+            source_label.to_lowercase()
+        );
         return;
     }
     let (source_lines, source_newline) = text_lines(source);
@@ -108,8 +165,8 @@ fn compare(text: &mut String, source: &str, local: &str) {
             "Same",
             &source[prefix.saturating_sub(CONTEXT)..prefix],
         );
-        lines(text, "Source", &source[prefix..source.len() - suffix]);
-        lines(text, "Local", &local[prefix..local.len() - suffix]);
+        lines(text, source_label, &source[prefix..source.len() - suffix]);
+        lines(text, local_label, &local[prefix..local.len() - suffix]);
         let after = source.len() - suffix;
         lines(
             text,
@@ -119,9 +176,9 @@ fn compare(text: &mut String, source: &str, local: &str) {
     }
     if source_newline != local_newline {
         let (with, without) = if source_newline {
-            ("source", "local")
+            (source_label.to_lowercase(), local_label.to_lowercase())
         } else {
-            ("local", "source")
+            (local_label.to_lowercase(), source_label.to_lowercase())
         };
         let _ = writeln!(
             text,
@@ -151,7 +208,7 @@ mod tests {
 
     fn diff(source: &str, local: &str) -> String {
         let mut text = String::new();
-        compare(&mut text, source, local);
+        compare(&mut text, source, local, "Source", "Local");
         text
     }
 

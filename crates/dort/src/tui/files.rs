@@ -353,7 +353,7 @@ pub(super) fn controls(app: &App) -> impl Iterator<Item = ui::ActionButton> {
             Action::DeleteGenerated,
             app.action_reason(Action::DeleteGenerated).is_none(),
         ),
-        (Action::HostValues.label(), "h", Action::HostValues, true),
+        (Action::HostValues.label(), "i", Action::HostValues, true),
     ];
     match app.files_page {
         Page::Managed => &managed[..],

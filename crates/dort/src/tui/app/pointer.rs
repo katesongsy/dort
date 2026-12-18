@@ -62,8 +62,8 @@ impl App {
                 && workspace.is_split()
             {
                 match workspace.region_at(event.column, event.row) {
-                    Some(region) if !self.text_entry() => {
-                        self.focus_workspace(workspace.scope, region)
+                    Some(region) if !self.text_entry() && !self.is_busy() => {
+                        self.focus_workspace(workspace.scope, region);
                     }
                     None if matches!(wheel, Wheel::Details | Wheel::Tools) => return None,
                     _ => (),
@@ -92,6 +92,20 @@ impl App {
                 } else {
                     crate::tui::components::reader::ScrollKeys::DETAILS
                         .apply(&mut self.details_scroll, code);
+                }
+                return None;
+            }
+            if matches!(wheel, Wheel::SavedCopies) && !self.is_busy() {
+                self.hits.clear();
+                if self.history.page == crate::tui::recovery::Page::Backups {
+                    let step = if code == KeyCode::PageUp {
+                        KeyCode::Up
+                    } else {
+                        KeyCode::Down
+                    };
+                    self.backups_key(KeyEvent::new(step, KeyModifiers::NONE));
+                } else {
+                    self.move_saved_copy(code == KeyCode::PageUp);
                 }
                 return None;
             }
@@ -127,6 +141,7 @@ impl App {
         if let Some(workspace) = self.hits.workspace((width, height))
             && workspace.is_split()
             && !self.text_entry()
+            && !self.is_busy()
             && let Some(region) = workspace.region_at(event.column, event.row)
         {
             self.focus_workspace(workspace.scope, region);
@@ -342,6 +357,12 @@ impl App {
                 width,
                 height,
             ),
+            Target::SavedCopy(index) => {
+                if self.tab == Tab::Recovery {
+                    self.select_saved_copy(index);
+                }
+                None
+            }
             Target::Row(index) => {
                 if self.tab == Tab::Overview && self.profiles.open {
                     self.profiles.selected = index;
@@ -355,8 +376,11 @@ impl App {
                     self.inventory.details = false;
                 } else if self.tab == Tab::Recovery && self.visible_history_rows().contains(&index)
                 {
-                    self.selected = index;
-                    self.history.region = Region::Queue;
+                    self.focus_history(Region::Queue);
+                    if self.selected != index {
+                        self.history.copy_read = Default::default();
+                        self.selected = index;
+                    }
                 } else if self.tab == Tab::Git {
                     self.git_view.select_metadata(index);
                 }
@@ -369,8 +393,7 @@ impl App {
                     self.inventory.search_mut(self.files_page).editing = true;
                 }
                 if self.tab == Tab::Recovery {
-                    self.history.region = Region::Queue;
-                    self.history.search.editing = true;
+                    self.edit_history_filter();
                 }
                 if self.tab == Tab::Git {
                     self.git_view.edit_filter();

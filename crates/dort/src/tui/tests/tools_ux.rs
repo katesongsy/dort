@@ -207,7 +207,7 @@ fn tools_collections_share_numbered_tabs_clicks_and_guarded_keyboard_navigation(
         assert_eq!(app.tools_view.declaration.fields[0], "2");
         key(&mut app, KeyCode::Esc);
         key(&mut app, KeyCode::Esc);
-        for letter in ['v', 'h'] {
+        for letter in ['v', 'H'] {
             assert!(key(&mut app, KeyCode::Char(letter)).is_none());
             assert!(app.tab == Tab::Tools && app.tools_view.at_root());
         }

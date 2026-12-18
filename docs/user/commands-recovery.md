@@ -4,19 +4,17 @@
 
 ## Browse History
 
-Press `H` or select **History** in the sidebar. History shows changes Dort made on this machine across all repositories, newest first. It also shows failed and unfinished attempts. Previews and checks stay out of the list.
+Press `h` or select **History** in the sidebar. History shows changes Dort made on this machine across all repositories, newest first. It also shows failed and unfinished attempts. Previews and checks stay out of the list.
 
-Press `/` to filter by action, outcome, repository, path, tool name, or event ID. Press Enter for details.
+Press `/` to filter by action, outcome, repository, path, tool name, or event ID. Select an event to see its details on the right. On a narrow screen, press Enter to open the details.
 
 Outcomes say what happened when Dort ran the action. **Partial** means some effects may remain. **Unfinished** means Dort has no final result. History includes earlier recovery records without listing the same action twice. It shows paths and names, not file contents, secret values, or command output.
 
-Choose **View saved copies** (`v`) in the event details to open linked backups. In a backup's details, **View linked history** (`v`) opens the event that created it. Press `2` or `3` to return to the full list.
-
-History keeps the event after a backup expires. You can still copy older backups without a history link.
+An event's **Saved copies** list shows the copies Dort recorded. Press `2` for **Backups** to find copies by file or path. Dort keeps the list up to date and checks each file when you review it.
 
 ## Recover or undo an operation
 
-Press `r` to open **Interruptions** or select it from History (`1`). For an interrupted generated change or conversion, choose its review action above the list. For an unfinished environment run, select its repository and choose **Environment run** (`e`). Package installs have detailed records under **Tools > History**.
+Press `r` to open **Interruptions** or select it from History (`3`). For an interrupted generated change or conversion, choose its review action above the list. For an unfinished environment run, select its repository and choose **Environment run** (`e`). Package installs have detailed records under **Tools > History**.
 
 When an event offers **Undo** (`b`), review the effects before approving. An action can succeed and still be unavailable to undo later. To inspect an older file without changing the live path, copy a backup instead.
 
@@ -24,7 +22,7 @@ If `dort.toml` changed after adding a tool, undo cannot restore the previous man
 
 ## Copy a backup
 
-1. Open **Backups** (`3`) from History or Recovery. Select a saved copy and press Enter for its details.
+1. In **History**, select the event and press Enter to focus the details. Use Up or Down to select a row in **Saved copies**. If you do not know the event, open **Backups** (`2`) and press `/` to filter by file or path.
 2. Choose **Copy to new path** (`y`). Enter an absolute path or a path starting with `~/`. Use a new filename in an existing folder outside Git folders, Dort's state, configuration, and registered repositories. Avoid managed paths, even when the file is missing.
 3. Review the backup and the destination. Approve **Create private copy** to write a file that only you can read or write. Dort refuses existing destinations and paths through symlinks.
 
@@ -32,13 +30,23 @@ Backups can include original files, earlier manifests and templates, previous ge
 
 Secret copies stay encrypted. To decrypt one, use `age` with an identity that can read the backup. Dort's local identity is `age-identity.txt` in its configuration folder. Set `umask 077` and decrypt to a new filename in a private directory. Keep the identity and the decrypted file private.
 
+## Compare or restore a backup
+
+1. Select an original file's saved copy in **History** or **Backups**.
+2. Choose **View diff** (`d`). The review shows changes between the saved and current contents.
+3. To replace the file shown in the review, approve **Restore this version** (`y`). Dort saves the current contents as a new copy before restoring the selected version.
+
+Restore compares an ordinary text file in your home folder or the repository file behind a verified Dort-managed live link. For a live link, the review names the Home link, the repository file to replace, and other Home paths mapped to that source. The restore changes the repository file only. Other live links to that source see the restored contents. The Home links, `dort.toml`, and Git index stay unchanged.
+
+The file and Dort state must be on the same supported filesystem. Dort refuses pinned links, generated files, links that do not match their mapping, and files that changed after review. Use **Copy to new path** for other backup types, including encrypted secrets.
+
 ## Automatic backup retention
 
 Dort keeps the five newest verified backups of each original, plus every backup saved in the last 90 days. It can remove older copies after you approve a manifest edit, template change, or secret write. It checks at most once a day. Opening Recovery, exporting a backup, and previewing a change leave backups in place.
 
 Cleanup covers verified previous manifests in registered repositories and template and encrypted secret backups that record the original and confirm the change finished. Dort keeps older template and encrypted secret backups without those records. It also keeps backups for operation history and Undo, generated file records, Git pins, and manifest repairs.
 
-Use **Copy to new path** to keep a version outside automatic cleanup. **Backups** warns when a folder nears the 4,096-entry listing limit. If the folder fills, some copies may no longer appear. Dort does not remove protected copies to make room.
+Use **Copy to new path** to keep a version outside automatic cleanup.
 
 ## Command reference
 
@@ -47,10 +55,13 @@ dort history
 dort history --search editor
 dort history EVENT_ID
 dort --json history --backup COPY_ID
+dort backups diff COPY_ID
+dort backups restore COPY_ID --dry-run
+dort backups restore COPY_ID
 dort --json recovery list
 ```
 
-`history` lists local events and their outcomes. Add an event ID for its saved copy IDs and locations. `--backup` lists events for a saved copy ID, even when the copy is unavailable. `--json` includes event IDs, outcomes, and saved copy availability. `recovery list` shows recovery records and whether writes are blocked. Both commands are read-only.
+`history` lists local events and their outcomes. Add an event ID for its saved copy IDs and locations. `--backup` lists events for a saved copy ID, even when the copy is unavailable. `--json` includes event IDs, outcomes, and saved copy availability. `backups diff` shows the differences without changing files. `backups restore` requires approval. `recovery list` shows recovery records and whether writes are blocked.
 
 ```sh
 dort rollback REPOSITORY_ID OPERATION_ID --dry-run

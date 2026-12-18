@@ -26,6 +26,7 @@ pub enum Target {
     Destination(super::app::Tab),
     LocalDestination(usize, usize),
     Row(usize),
+    SavedCopy(usize),
     Filter,
     FormControl(usize, bool),
     FormAction(super::forms::Command),
@@ -45,6 +46,7 @@ pub enum Target {
 pub enum Wheel {
     Content,
     Rows,
+    SavedCopies,
     Choices,
     Details,
     Overlay,

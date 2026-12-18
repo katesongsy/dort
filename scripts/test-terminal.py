@@ -662,6 +662,186 @@ def unmanage_journey(binary, record=lambda name, screen: None):
         print('PASS Unmanage and Delete file: drift choices, shared sources and rollback', flush=True)
 
 
+def history_copies(binary):
+    with tempfile.TemporaryDirectory(prefix="dort-event-copies-") as temporary:
+        base = Path(temporary).resolve()
+        home, repo = base / "home", base / "repo"
+        home.mkdir(mode=0o700)
+        (repo / ".git").mkdir(parents=True)
+        (repo / "dort.toml").write_text("schema = 1\n")
+        config = home / ".config/dort"
+        config.mkdir(parents=True, mode=0o700)
+        identity = hashlib.sha256(os.fsencode(repo)).hexdigest()
+        local = config / "local.toml"
+        local.write_text(f'active_repository="{identity}"\nschema=1\n'
+                         f'[repositories."{identity}"]\nroot={json.dumps(str(repo))}\n')
+        local.chmod(0o600)
+        env = {"HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+               "XDG_STATE_HOME": str(home / ".local/state"), "TERM": "xterm-256color",
+               "PATH": "/no-external-programs", "LANG": "C.UTF-8"}
+        original = home / ".history-proof"
+        body = b"private history copy proof\n"
+        original.write_bytes(body)
+        subprocess.run([binary, "--yes", "--repo", str(repo), "files", "add", "--id",
+                        "history-proof", "--source", "files/history-proof", str(original)],
+                       env=env, cwd=home, check=True, capture_output=True)
+        other = home / ".other-proof"
+        other.write_bytes(b"separate event\n")
+        subprocess.run([binary, "--yes", "--repo", str(repo), "files", "add", "--id",
+                        "other-proof", "--source", "files/other-proof", str(other)],
+                       env=env, cwd=home, check=True, capture_output=True)
+        repairs = Path(env["XDG_STATE_HOME"]) / "dort/manifest-repairs"
+        repairs.mkdir(mode=0o700)
+        older = repairs / ("1" * 64)
+        older.mkdir(mode=0o700)
+        unlinked = older / "before.toml"
+        unlinked.write_text("schema = 1\n")
+        unlinked.chmod(0o600)
+        exported = home / "history-copy"
+        with Session([binary, "tui"], env, (14, 48)) as session:
+            session.wait(b"loaded.")
+            session.press(b"f", b"Files / Managed")
+            session.send(b"H")
+            assert b"Files / Managed" in session.stable()
+            session.press(b"h", b"OUTCOME")
+            session.wait(b"1 History")
+            session.wait(b"2 Backups")
+            session.wait(b"3 Interruptions")
+            assert b"Saved copies" not in session.screen.text()
+            session.resize((24, 110))
+            session.wait(b"Saved copies")
+            session.press(b"\x1b[B", b"Original file     home/.history-proof")
+            screen = session.stable()
+            right = b"\n".join(line[56:] for line in screen.splitlines())
+            assert b".history-proof" in right and b".other-proof" not in right, screen
+            assert b"History [Active]" in screen and b"Event details [Active]" not in screen
+            assert b"Starting" not in screen and body.strip() not in screen
+            assert b"Find a saved copy" not in screen
+            session.press(b"\r", b"Event details [Active]")
+            session.resize((14, 48))
+            session.wait(b"Previous manifest")
+            session.wait(b"Original file")
+            session.resize((24, 110))
+            session.wait(b"Event details [Active]")
+            session.click_label("Previous manifest")
+            session.click_label("Original file")
+            session.click_action("Copy to new path")
+            session.press(b"~/history-copy\r", b"Copy original file")
+            assert not exported.exists()
+            session.ready_review(b"y Create private copy")
+            session.press(b"y", b"Private copy created")
+            assert exported.read_bytes() == body and exported.stat().st_mode & 0o777 == 0o600
+            assert original.is_symlink()
+            session.done()
+            session.press(b"\x1b", b"History [Active]")
+            session.press(b"2", b"5 saved copies shown")
+            assert b"b Undo" not in session.screen.text()
+            session.press(b"/.history-proof\r", b"1 saved copy shown")
+            session.send(b"R")
+            screen = session.stable()
+            assert b"History / Backups" in screen and b"1 saved copy shown" in screen
+            assert b"Rebuild" not in screen and b" R " not in screen
+            session.send(b"\x1b[3~")
+            session.press(b"/manifest-repairs\r", b"1 saved copy shown")
+            session.wait(b"Manifest repaired in Checks")
+            session.press(b"3", b"Recovery / Interruptions")
+            session.click_label("1 History")
+            session.wait(b"Filter history")
+            assert b"manifest-repairs" not in session.screen.text()
+            session.send(b"q")
+            session.finish()
+        def dort(*args):
+            return subprocess.run([binary, *args], env=env, cwd=home, check=True, capture_output=True).stdout
+
+        events = json.loads(dort("--json", "history", "--search", ".history-proof"))["events"]
+        event = next(event for event in events if event["operation"] == "Adopt files")
+        saved = next(copy["reference"] for copy in event["saved_copies"]
+                     if copy["reference"]["kind"] == "original_file")
+        source = repo / "files/history-proof"
+        alias = home / ".history-shared"
+        alias.symlink_to(source)
+        manifest = repo / "dort.toml"
+        with manifest.open("a") as file:
+            file.write("\n[[files]]\nid='history-shared'\nsource='files/history-proof'\n"
+                       "target='~/.history-shared'\nmode='link'\n")
+        manifest_bytes = manifest.read_bytes()
+        link_inodes = [path.lstat().st_ino for path in (original, alias)]
+        live_edit = b"edited checkout settings\r\nno final newline"
+        source.write_bytes(live_edit)
+        linked = json.loads(dort("--json", "backups", "diff", saved["id"]))
+        assert linked["can_restore"] and linked["target"] == str(source)
+        assert linked["destination"] == {"kind": "linked_source", "path": str(source),
+                                         "home_link": str(original), "other_mapped_paths": [str(alias)]}
+        with Session([binary, "tui"], env, (24, 180)) as session:
+            session.press(b"h", b"OUTCOME")
+            session.press(b"/" + event["id"].encode() + b"\r", b"1 event")
+            session.wait(b"Saved copies")
+            session.click_label("Original file")
+            session.click_action("View diff")
+            session.wait(b"Home link:")
+            session.wait(b"Repository file to replace:")
+            session.wait(b".history-shared")
+            session.wait(b"Saved | private history copy proof")
+            session.wait(b"Current | edited checkout settings")
+            session.ready_review(b"y Restore this version")
+            assert source.read_bytes() == live_edit
+            session.press(b"y", b"Restored")
+            assert source.read_bytes() == original.read_bytes() == alias.read_bytes() == body
+            session.send(b"q")
+            session.finish()
+        restores = json.loads(dort("--json", "history", "--search", "Backup restore"))["events"]
+        prior = restores[0]["saved_copies"][0]["reference"]
+        assert Path(prior["path"]).read_bytes() == live_edit
+        dort("--json", "--yes", "backups", "restore", prior["id"])
+        assert source.read_bytes() == original.read_bytes() == alias.read_bytes() == live_edit
+        assert [path.lstat().st_ino for path in (original, alias)] == link_inodes
+        assert os.readlink(original) == os.readlink(alias) == str(source)
+        assert manifest.read_bytes() == manifest_bytes
+        print("PASS Live link backup diff, approved source restore and prior version restore")
+
+        dort("--yes", "--repo", str(repo), "files", "remove", "history-proof", "--mode", "keep")
+        assert not original.is_symlink()
+        edited = b"more recent settings\n"
+        original.write_bytes(edited)
+        original.chmod(0o640)
+        comparison = json.loads(dort("--json", "backups", "diff", saved["id"]))
+        assert comparison["read_only"] and comparison["can_restore"]
+        assert "Saved | private history copy proof" in comparison["diff"]
+        assert "Current | more recent settings" in comparison["diff"]
+        dort("--dry-run", "backups", "restore", saved["id"])
+        assert original.read_bytes() == edited
+
+        with Session([binary, "tui"], env, (25, 110)) as session:
+            session.press(b"h", b"OUTCOME")
+            session.press(b"/" + event["id"].encode() + b"\r", b"1 event")
+            session.wait(b"Saved copies")
+            session.click_label("Original file")
+            session.click_action("View diff")
+            session.wait(b"Saved | private history copy proof")
+            session.wait(b"Current | more recent settings")
+            assert original.read_bytes() == edited
+            session.press(b"\x1b", b"Event details")
+            session.press(b"2", b"History / Backups")
+            transaction = Path(saved["path"]).parent.name.encode()
+            session.press(b"/" + transaction + b"\r", b"2 saved copies shown")
+            session.click_label("Original file")
+            session.click_action("View diff")
+            session.wait(b"Current | more recent settings")
+            session.ready_review(b"y Restore this version")
+            assert original.read_bytes() == edited
+            session.press(b"y", b"Restored")
+            assert original.read_bytes() == body and original.stat().st_mode & 0o777 == 0o640
+            session.send(b"q")
+            session.finish()
+
+        restores = json.loads(dort("--json", "history", "--search", "Backup restore"))["events"]
+        prior = restores[0]["saved_copies"][0]["reference"]
+        assert Path(prior["path"]).read_bytes() == edited
+        dort("--json", "--yes", "backups", "restore", prior["id"])
+        assert original.read_bytes() == edited
+    print("PASS History copies before Enter, Backups without rescan, private export, diff and approved restore")
+
+
 def run():
     screen = Screen((2, 20))
     screen.feed(b"Git executes\x1b[")
@@ -672,6 +852,7 @@ def run():
     probe = artifact(["test", "-p", "dort", "--bin", "dort", "--no-run"], "test")
     guarded_effects(binary)
     unmanage_journey(binary)
+    history_copies(binary)
     with tempfile.TemporaryDirectory(prefix="dort-terminal-") as temporary:
         base = Path(temporary).resolve()
         home = base / "home"
@@ -1559,7 +1740,7 @@ def run():
         with Session([binary, "tui"], env) as session:
             session.wait(b"loaded.")
             session.destination("Recovery")
-            session.send(b"2")
+            session.send(b"1")
             session.wait(b"OUTCOME")
             session.send(b"/q?/\x1b")
             session.wait(b"No matches")
@@ -1604,7 +1785,7 @@ def run():
         with Session([binary, "--dry-run", "tui"], env, (14, 48)) as session:
             session.wait(b"loaded.")
             session.destination("Recovery")
-            session.send(b"2")
+            session.send(b"1")
             session.wait(b"OUTCOME")
             session.send(b"/Apply files\r")
             session.wait(b"2 events")
@@ -1634,23 +1815,21 @@ def run():
         with Session([binary, "--dry-run", "tui"], env, (24, 110)) as session:
             session.wait(b"loaded.")
             session.navigate("Recovery", "Interruptions")
-            for label in (b"1 Interruptions", b"2 History", b"3 Backups"):
+            for label in (b"1 History", b"2 Backups", b"3 Interruptions"):
                 session.wait(label)
-            session.press(b"3", b"Recovery / Backups")
-            session.wait(b"saved copies shown")
-            session.click_label("2 History")
+            session.click_label("1 History")
             session.wait(b"Dort / History")
             session.send(b"/123")
             session.wait(b"Filter history [123")
-            session.click_label("3 Backups")
+            session.click_label("3 Interruptions")
             session.settle()
             screen = session.screen.text()
             assert b"Dort / History" in screen and b"Filter history [123" in screen
             session.send(b"\r")
-            session.press(b"1", b"Recovery / Interruptions")
+            session.press(b"3", b"Recovery / Interruptions")
             session.press(b"R", b"Recovery refreshed")
             assert b"Recovery / Interruptions" in session.screen.text()
-            session.click_label("2 History")
+            session.click_label("1 History")
             session.wait(b"Dort / History")
             session.send(b"/Apply files\r")
             session.wait(b"2 events")
@@ -1789,7 +1968,7 @@ def run():
             session.click_label('[ ] only-a')
             session.click_label('[ ] only-b')
             session.wait(b'2 marked')
-            session.send(b'h')  # Folding does not remove either mark.
+            session.send(b'\x1b[D')  # Folding does not remove either mark.
             session.wait(b'2 hidden')
             session.send(b'lA')
             session.wait(b'All editable defaults')
@@ -1823,7 +2002,7 @@ def run():
             for name in ('only-a', 'only-b'):
                 assert (targets / name).resolve() == batch_repo / 'files/.config/bundle' / name
             batch_heads(batch_home, 1)
-            session.send(b"H")
+            session.send(b"h")
             session.wait(b"OUTCOME")
             session.send(b'b')
             session.wait(b'Undo: Adopt files')
@@ -1948,5 +2127,7 @@ if __name__ == "__main__":
         guarded_effects(artifact(["build", "-p", "dort"], "binary"))
     elif sys.argv[1:] == ["--unmanage"]:
         unmanage_journey(artifact(["build", "-p", "dort"], "binary"))
+    elif sys.argv[1:] == ["--history-copies"]:
+        history_copies(artifact(["build", "-p", "dort"], "binary"))
     else:
         run()

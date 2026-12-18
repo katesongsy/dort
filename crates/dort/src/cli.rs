@@ -77,9 +77,11 @@ enum Command {
         /// Show events linked to a saved copy ID.
         #[arg(long)]
         backup: Option<String>,
-        /// Check saved copies and rebuild the backup list.
-        #[arg(long, conflicts_with_all = ["id", "search", "backup"])]
-        rebuild_backups: bool,
+    },
+    /// Compare or restore a saved version.
+    Backups {
+        #[command(subcommand)]
+        command: BackupsCommand,
     },
     /// Preview or approve rollback of a file, pin or declaration operation.
     Rollback {
@@ -212,6 +214,14 @@ enum GitCommand {
         #[arg(long)]
         patch: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum BackupsCommand {
+    /// Compare a saved copy with the current original.
+    Diff { id: String },
+    /// Preview or approve restoring a saved copy.
+    Restore { id: String },
 }
 
 #[derive(Subcommand)]
@@ -604,16 +614,8 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
             repository_id,
             transaction_id,
         } => recovery::rollback(cli, &host, repository_id, transaction_id),
-        Command::History {
-            rebuild_backups: true,
-            ..
-        } => history::rebuild_backups(cli, &host),
-        Command::History {
-            id,
-            search,
-            backup,
-            rebuild_backups: false,
-        } => history::list(
+        Command::Backups { command } => history::backup_version(cli, &host, command),
+        Command::History { id, search, backup } => history::list(
             cli,
             &host,
             id.as_deref(),

@@ -102,7 +102,7 @@ impl App {
                     Form::Check => "Checks / Standalone manifest",
                     Form::KeepId => "Files / Unmanage",
                     Form::RemoveId => "Files / Delete file",
-                    Form::BackupCopy => "Recovery / Copy backup",
+                    Form::BackupCopy => "History / Copy saved copy",
                 });
             }
             Some(Overlay::Ignored { .. }) => return Some("Files / Manage ignored paths"),
@@ -119,11 +119,13 @@ impl App {
             });
         }
         if self.tab == Tab::Recovery && self.history.region == super::workspace::Region::Details {
-            return Some(match self.history.page {
-                super::recovery::Page::Backups => "Recovery / Backup details",
-                super::recovery::Page::History => "History / Event details",
-                super::recovery::Page::Interruptions => "Recovery / Operation details",
-            });
+            match self.history.page {
+                super::recovery::Page::History => return Some("History / Event details"),
+                super::recovery::Page::Interruptions => {
+                    return Some("Recovery / Operation details");
+                }
+                super::recovery::Page::Backups => (),
+            }
         }
         if self.tab == Tab::Git && self.git_view.browsing_details() && !self.git_view.editing_root {
             return Some("Git / Details");
@@ -195,6 +197,7 @@ impl App {
         self.status = "".into();
         self.clear_template_form();
         self.shell.overlay = None;
+        self.history.copy_draft = None;
         self.shell.return_to_adopt = false;
         self.profiles.open = false;
         self.tools_view.leave();

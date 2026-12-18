@@ -40,7 +40,7 @@ impl App {
                 requested: self.shell.check_profiles.clone(),
             }),
             Intent::Submit(Form::BackupCopy) => {
-                let backup = self.backup_selection()?.clone();
+                let backup = self.history.copy_draft.clone()?;
                 if self.shell.backup_path.is_empty() {
                     self.shell.form_feedback =
                         Some((Form::BackupCopy, "Enter a new file path.".into()));
@@ -609,7 +609,6 @@ impl App {
                     self.go_tab(tab);
                 }
                 if entering_recovery {
-                    self.history.linked = None;
                     self.open_history_page(crate::tui::recovery::Page::Interruptions);
                     if !self.loading_history
                         && self.data.as_ref().is_some_and(|data| {
@@ -737,8 +736,7 @@ impl App {
             }
             Action::Inspect if self.tab == Tab::Git => self.git_view.inspect_metadata(),
             Action::Inspect if self.tab == Tab::Recovery => {
-                self.history.region = Region::Details;
-                self.details_scroll = 0;
+                self.focus_history(Region::Details);
             }
             Action::Inspect if self.tab == Tab::Files => {
                 self.inventory.details = true;
@@ -764,7 +762,7 @@ impl App {
             }
             Action::Refresh if self.tab == Tab::Git => return self.git_task(),
             Action::Refresh => {
-                let task = self.refresh_task();
+                let task = self.refresh_task()?;
                 if matches!(task, Task::Refresh) {
                     self.invalidate_discovery();
                 }

@@ -425,6 +425,10 @@ impl App {
             self.content.accept(report);
             return None;
         }
+        if let Ok(Output::EventCopies(id, read)) = result {
+            self.accept_event_copies(id, read);
+            return None;
+        }
         if let Ok(Output::DriftDiff(report)) = result {
             super::compare::accept(self, report);
             return None;
@@ -491,7 +495,7 @@ impl App {
     fn focus_workspace(&mut self, scope: Scope, region: Region) {
         if self.workspace_region(scope).is_some() {
             match scope {
-                Scope::Recovery => self.history.region = region,
+                Scope::Recovery => self.focus_history(region),
                 Scope::Ignored | Scope::Repositories | Scope::Profiles | Scope::Versions => {
                     self.shell.picker_details = region == Region::Details
                 }
@@ -582,7 +586,13 @@ impl App {
             .unwrap_or(self.inventory.generated_selected);
         let old_id = self.data.as_ref().and_then(|old| match self.tab {
             Tab::Files => old.files.get(self.selected).map(|row| row.0.clone()),
-            Tab::Recovery => old
+            Tab::Recovery if self.history.page == super::recovery::Page::History => old
+                .operation_history
+                .as_ref()?
+                .entries
+                .get(self.selected)
+                .map(|entry| entry.id.clone()),
+            Tab::Recovery if self.history.page == super::recovery::Page::Interruptions => old
                 .history
                 .get(self.selected)
                 .map(|row| format!("{}:{}", row.repository_id, row.transaction_id)),
@@ -591,13 +601,23 @@ impl App {
         let had_selection = old_id.is_some();
         let position = old_id.and_then(|id| match self.tab {
             Tab::Files => data.files.iter().position(|row| row.0 == id),
-            Tab::Recovery => data
+            Tab::Recovery if self.history.page == super::recovery::Page::History => data
+                .operation_history
+                .as_ref()?
+                .entries
+                .iter()
+                .position(|entry| entry.id == id),
+            Tab::Recovery if self.history.page == super::recovery::Page::Interruptions => data
                 .history
                 .iter()
                 .position(|row| format!("{}:{}", row.repository_id, row.transaction_id) == id),
             _ => None,
         });
         if had_selection && position.is_none() {
+            if self.tab == Tab::Recovery && self.history.page == super::recovery::Page::History {
+                self.history.copy_read = Default::default();
+                self.focus_history(Region::Queue);
+            }
             self.status = "Selected item disappeared; showing the nearest remaining row.".into();
         }
         // Only a successful full inventory establishes that a marked ID is gone.
@@ -805,7 +825,12 @@ impl App {
                 || self.shell.text_entry()
                 || (self.tab == Tab::Git && self.git_view.text_entry())
                 || (self.tab == Tab::Tools && self.tools_view.text_entry())
-                || (self.tab == Tab::Recovery && self.history.search.editing)
+                || (self.tab == Tab::Recovery
+                    && if self.history.page == super::recovery::Page::Backups {
+                        self.history.backups.search.editing
+                    } else {
+                        self.history.search.editing
+                    })
                 || (self.shell.overlay.is_none()
                     && self.tab == Tab::Files
                     && self.inventory.search(self.files_page).editing))
@@ -977,13 +1002,13 @@ impl App {
             }
         }
     }
-    fn refresh_task(&self) -> Task {
-        if self.tab == Tab::Files && self.discovering() {
+    fn refresh_task(&self) -> Option<Task> {
+        Some(if self.tab == Tab::Files && self.discovering() {
             Task::Discover
         } else if self.tab == Tab::Recovery {
             match self.history.page {
-                super::recovery::Page::Backups => Task::RebuildBackups,
                 super::recovery::Page::History => Task::OperationHistory,
+                super::recovery::Page::Backups => return None,
                 super::recovery::Page::Interruptions => Task::History,
             }
         } else if self.tab == Tab::Checks && self.showing_diagnostics {
@@ -1003,7 +1028,7 @@ impl App {
             }
         } else {
             Task::Refresh
-        }
+        })
     }
     fn adopt_candidate(&mut self) {
         if !super::discovery_tree::contains(self, self.candidate_selected) {
@@ -1031,9 +1056,6 @@ impl App {
     fn row_count(&self) -> usize {
         self.data.as_ref().map_or(0, |data| match self.tab {
             Tab::Files => data.files.len(),
-            Tab::Recovery if self.history.page == super::recovery::Page::Backups => {
-                self.history.backups.as_ref().map_or(0, |c| c.rows.len())
-            }
             Tab::Recovery if self.history.page == super::recovery::Page::History => data
                 .operation_history
                 .as_ref()

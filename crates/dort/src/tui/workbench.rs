@@ -365,6 +365,8 @@ fn compact(label: &'static str) -> &'static str {
             | "Review recreation"
     ) {
         label
+    } else if label == "Copy to new path" {
+        "Copy to path"
     } else if label == "Review generated recovery" {
         "Generated recovery"
     } else if label == "Review resume" {
@@ -677,6 +679,7 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
         Pending::Files(plan) => super::review::file_action(&plan.inputs.request),
         Pending::Handoff(preview) => preview.action().label(),
         Pending::ApplyTakeover(_) => "Review force take over and apply",
+        Pending::BackupVersion(_) => "Compare saved version",
         _ => "Proposed changes",
     };
     ui::reader::Reader::new(&app.hits)

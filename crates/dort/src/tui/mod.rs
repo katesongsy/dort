@@ -504,6 +504,12 @@ fn run_loop<'s>(
                 .map_err(terminal_error)?;
             dirty = false;
         }
+        if worker.is_none()
+            && queued.is_none()
+            && let Some(task) = app.next_event_copies()
+        {
+            launch(task, host, &mut app, worker)?;
+        }
         if startup.is_none() {
             startup =
                 Some(startup::start(scope, host, app.repository.clone()).map_err(terminal_error)?);
@@ -680,6 +686,7 @@ fn launch(
         task,
         Task::DiscoverContent(_)
             | Task::DriftDiff(_)
+            | Task::EventCopies(_)
             | Task::DiscoveryTree(_)
             | Task::GitPreview(_)
             | Task::PreviewTemplate(..)
