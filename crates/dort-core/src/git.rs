@@ -3,7 +3,8 @@ use crate::{Error, Result};
 use serde::Serialize;
 use std::{
     collections::{BTreeSet, HashSet},
-    io::{ErrorKind, Read},
+    ffi::OsStr,
+    io::{ErrorKind, Read, Write},
     os::unix::{ffi::OsStrExt, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -97,6 +98,57 @@ impl Git {
             return Err(failure("Git executable must be an absolute trusted path"));
         }
         Ok(Self { executable })
+    }
+
+    pub(crate) fn ignored_paths(
+        &self,
+        root: &Path,
+        sorted_candidates: &[PathBuf],
+    ) -> Result<BTreeSet<PathBuf>> {
+        let mut input = Vec::new();
+        for path in sorted_candidates {
+            // A leading colon otherwise introduces Git pathspec magic.
+            input.extend_from_slice(b"./");
+            input.extend_from_slice(path.as_os_str().as_bytes());
+            input.push(0);
+        }
+        if input.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let mut command = self.base_command(root);
+        for name in ["HOME", "XDG_CONFIG_HOME"] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        command.args([
+            "--git-dir=.git",
+            "--work-tree=.",
+            "check-ignore",
+            "--stdin",
+            "-z",
+        ]);
+        let output = run_bounded_with_input(command, &input, LIMIT, TIMEOUT)?;
+        match output.code {
+            Some(1) if output.stdout.is_empty() && !output.had_stderr => return Ok(BTreeSet::new()),
+            Some(0) if !output.stdout.is_empty() && !output.had_stderr => {}
+            _ => return Err(failure("Git ignore check failed")),
+        }
+        let mut ignored = BTreeSet::new();
+        for record in records(&output.stdout)? {
+            let invalid = || failure("malformed Git ignore path");
+            let path = Path::new(OsStr::from_bytes(
+                record.strip_prefix(b"./").ok_or_else(invalid)?,
+            ));
+            let index = sorted_candidates
+                .binary_search_by(|candidate| candidate.as_path().cmp(path))
+                .map_err(|_| invalid())?;
+            let candidate = &sorted_candidates[index];
+            if candidate.as_os_str() != path.as_os_str() || !ignored.insert(candidate.clone()) {
+                return Err(invalid());
+            }
+        }
+        Ok(ignored)
     }
 
     pub fn status(&self, repository: &Path) -> Result<Status> {
@@ -472,16 +524,23 @@ impl Git {
     }
 
     fn command(&self, root: &Path) -> Command {
+        let mut command = self.base_command(root);
+        command
+            .env("HOME", "/no-external-programs")
+            .env("XDG_CONFIG_HOME", "/no-external-programs")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args(["-c", "core.excludesFile=/dev/null"]);
+        command
+    }
+
+    fn base_command(&self, root: &Path) -> Command {
         let mut command = crate::platform::command(&self.executable);
         command
             .env_clear()
-            .env("HOME", "/no-external-programs")
-            .env("XDG_CONFIG_HOME", "/no-external-programs")
             .env("PATH", "/no-external-programs")
             .env("GIT_EXEC_PATH", "/no-external-programs")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_ATTR_NOSYSTEM", "1")
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_TERMINAL_PROMPT", "0")
@@ -496,7 +555,6 @@ impl Git {
             "core.untrackedCache=false",
             "core.hooksPath=/dev/null",
             "core.attributesFile=/dev/null",
-            "core.excludesFile=/dev/null",
             "diff.external=",
             "diff.autoRefreshIndex=false",
             "diff.ignoreSubmodules=all",
@@ -690,12 +748,23 @@ struct Output {
     had_stderr: bool,
 }
 
-// Nonblocking concurrent drains: neither pipe can deadlock the child. No reader
-// thread can outlive a deadline if a descendant retains a pipe. Kill/reap the
-// isolated process group on every unsuccessful completion (including limits).
-fn run_bounded(mut command: Command, limit: usize, timeout: Duration) -> Result<Output> {
+fn run_bounded(command: Command, limit: usize, timeout: Duration) -> Result<Output> {
+    run_bounded_with_input(command, &[], limit, timeout)
+}
+
+// Nonblocking pipe I/O shares one deadline, even if a descendant retains a pipe.
+fn run_bounded_with_input(
+    mut command: Command,
+    mut input: &[u8],
+    limit: usize,
+    timeout: Duration,
+) -> Result<Output> {
     command
-        .stdin(Stdio::null())
+        .stdin(if input.is_empty() {
+            Stdio::null()
+        } else {
+            Stdio::piped()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
@@ -711,11 +780,17 @@ fn run_bounded(mut command: Command, limit: usize, timeout: Duration) -> Result<
             .stderr
             .take()
             .ok_or_else(|| failure("Git stderr unavailable"))?;
+        let mut stdin = child.stdin.take();
         use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-        for pipe in [&stdout as &dyn std::os::fd::AsFd, &stderr] {
+        let nonblocking = |pipe: &dyn std::os::fd::AsFd| {
             let flags = fcntl_getfl(pipe).map_err(|_| failure("Git pipe setup failed"))?;
             fcntl_setfl(pipe, flags | OFlags::NONBLOCK)
-                .map_err(|_| failure("Git pipe setup failed"))?;
+                .map_err(|_| failure("Git pipe setup failed"))
+        };
+        nonblocking(&stdout)?;
+        nonblocking(&stderr)?;
+        if let Some(pipe) = &stdin {
+            nonblocking(pipe)?;
         }
         let start = Instant::now();
         let mut bytes = Vec::new();
@@ -728,7 +803,26 @@ fn run_bounded(mut command: Command, limit: usize, timeout: Duration) -> Result<
                 return Err(failure("Git read exceeded time limit"));
             }
             let previous = total;
-            // One chunk from each per iteration prevents starvation by either stream.
+            let mut wrote = false;
+            if let Some(pipe) = &mut stdin {
+                match pipe.write(&input[..input.len().min(8192)]) {
+                    Ok(0) => return Err(failure("Git pipe write failed")),
+                    Ok(count) => {
+                        input = &input[count..];
+                        wrote = true;
+                        if input.is_empty() {
+                            stdin = None;
+                        }
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            ErrorKind::WouldBlock | ErrorKind::Interrupted
+                        ) => {}
+                    Err(_) => return Err(failure("Git pipe write failed")),
+                }
+            }
+            // One chunk per pipe per iteration prevents starvation.
             for (pipe, done, keep) in [
                 (&mut stdout as &mut dyn Read, &mut out_done, true),
                 (&mut stderr as &mut dyn Read, &mut err_done, false),
@@ -762,13 +856,16 @@ fn run_bounded(mut command: Command, limit: usize, timeout: Duration) -> Result<
                 && out_done
                 && err_done
             {
+                if !input.is_empty() {
+                    return Err(failure("Git did not receive all input"));
+                }
                 return Ok(Output {
                     code: status.code(),
                     stdout: bytes,
                     had_stderr,
                 });
             }
-            if previous == total {
+            if previous == total && !wrote {
                 thread::sleep(Duration::from_millis(1));
             }
         }
@@ -961,6 +1058,24 @@ mod tests {
             escape_patch(b"a\x1b\r\t\xff\\\n"),
             "a\\x1b\\x0d\\x09\\xff\\\\\n"
         );
+    }
+
+    #[test]
+    fn runner_bounds_stdin_with_the_same_deadline() {
+        let input = vec![b'x'; 1024 * 1024];
+        let output =
+            run_bounded_with_input(Command::new("/bin/cat"), &input, LIMIT, TIMEOUT).unwrap();
+        assert_eq!(output.code, Some(0));
+        assert_eq!(output.stdout, input);
+
+        let mut child = Command::new("/bin/sh");
+        child.args(["-c", "while :; do :; done"]);
+        let start = Instant::now();
+        let error = run_bounded_with_input(child, &input, LIMIT, Duration::from_millis(30))
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("time limit"));
+        assert!(start.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

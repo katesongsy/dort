@@ -2,7 +2,11 @@
 mod generated;
 
 use assert_cmd::Command;
-use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
 use tempfile::TempDir;
 
 struct Sandbox {
@@ -562,7 +566,7 @@ fn malformed_local_configuration_does_not_leak_variable_values() {
     assert!(!sandbox.home.join(".local").exists());
 }
 
-fn tree(path: &std::path::Path, entries: &mut Vec<(PathBuf, u64, std::time::SystemTime)>) {
+fn tree(path: &Path, entries: &mut Vec<(PathBuf, u64, std::time::SystemTime)>) {
     for entry in fs::read_dir(path).unwrap() {
         let path = entry.unwrap().path();
         let metadata = fs::symlink_metadata(&path).unwrap();
@@ -666,6 +670,128 @@ fn manifest_check_lists_unreferenced_source_files_without_writes() {
     tree(repository, &mut after);
     assert_eq!(before, after);
     sandbox.assert_readonly();
+}
+
+#[test]
+fn manifest_check_respects_git_ignore_rules() {
+    let Some(git) = [
+        "/usr/bin/git",
+        "/usr/local/bin/git",
+        "/opt/homebrew/bin/git",
+    ]
+    .into_iter()
+    .map(Path::new)
+    .find(|path| path.is_file()) else {
+        eprintln!("skipping manifest ignore rules test: Git not installed");
+        return;
+    };
+    let sandbox = Sandbox::new();
+    let path = sandbox.manifest(
+        "schema=1\n[[files]]\nid='extra'\nsource=':(glob)extras/managed'\ntarget='~/.extra'\nmode='link'\n",
+    );
+    let repository = path.parent().unwrap();
+    let git_at = |root: &Path, args: &[&str]| {
+        Command::new(git)
+            .env_clear()
+            .env("HOME", &sandbox.home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(root)
+            .args(args)
+            .assert()
+            .success();
+    };
+    let report = |git_dir: Option<&Path>| {
+        let mut command = sandbox.command();
+        if let Some(git_dir) = git_dir {
+            command.env("PATH", git_dir);
+        }
+        let output = command
+            .env("GIT_DIR", sandbox.root.join(".git"))
+            .env("GIT_INDEX_FILE", sandbox.root.join("wrong-index"))
+            .args(["--json", "manifest", "check", "--manifest"])
+            .arg(&path)
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(
+            json["repository_files"]["incomplete"],
+            serde_json::json!([])
+        );
+        json["repository_files"]["unreferenced"].clone()
+    };
+
+    for folder in [":(glob)extras", "files/.config/app", "files/logs"] {
+        fs::create_dir_all(repository.join(folder)).unwrap();
+    }
+    let candidates = [
+        ":(glob)extras/item.lock",
+        "files/.config/app/.gitignore",
+        "files/.config/app/kept.lock",
+        "files/.config/app/settings.json.lock",
+        "files/.config/app/tracked.lock",
+        "files/global.txt",
+        "files/local.txt",
+        "files/logs/run.txt",
+        "files/odd\t\nname.lock",
+        "files/odd\t\nname.txt",
+    ];
+    for name in candidates.into_iter().chain([":(glob)extras/managed"]) {
+        fs::write(repository.join(name), "").unwrap();
+    }
+    fs::write(repository.join(".gitignore"), "*.lock\nlogs/\n").unwrap();
+    fs::write(
+        repository.join("files/.config/app/.gitignore"),
+        ".gitignore\n!kept.lock\n",
+    )
+    .unwrap();
+    git_at(&sandbox.root, &["init"]);
+    assert_eq!(report(git.parent()), serde_json::json!(candidates));
+
+    git_at(repository, &["init"]);
+    git_at(
+        repository,
+        &["add", "-f", "--", "files/.config/app/tracked.lock"],
+    );
+    fs::write(repository.join(".git/info/exclude"), "local.txt\n").unwrap();
+    let global = sandbox.home.join(".config/git");
+    fs::create_dir_all(&global).unwrap();
+    fs::write(global.join("ignore"), "global.txt\n").unwrap();
+    let monitor = sandbox.root.join("fsmonitor");
+    fs::write(&monitor, "#!/bin/sh\nprintf invoked > fsmonitor-ran\n").unwrap();
+    fs::set_permissions(&monitor, fs::Permissions::from_mode(0o700)).unwrap();
+    git_at(
+        repository,
+        &["config", "core.fsmonitor", monitor.to_str().unwrap()],
+    );
+
+    let mut before = vec![];
+    tree(repository, &mut before);
+    assert_eq!(report(None), serde_json::json!(candidates));
+    assert_eq!(
+        report(git.parent()),
+        serde_json::json!([
+            "files/.config/app/kept.lock",
+            "files/.config/app/tracked.lock",
+            "files/odd\t\nname.txt",
+        ])
+    );
+    let fake_bin = sandbox.root.join("bin");
+    fs::create_dir(&fake_bin).unwrap();
+    let fake_git = fake_bin.join("git");
+    fs::write(
+        &fake_git,
+        "#!/bin/sh\n/bin/cat >/dev/null\nprintf './files/.config/app/settings.json.lock\\000truncated'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&fake_git, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(report(Some(&fake_bin)), serde_json::json!(candidates));
+
+    let mut after = vec![];
+    tree(repository, &mut after);
+    assert_eq!(before, after);
 }
 
 #[test]

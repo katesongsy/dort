@@ -25,7 +25,9 @@ pub mod tools;
 use dort_core::{
     Manifest, Result, adoption, bootstrap,
     context::HostContext,
-    discovery, lifecycle,
+    discovery,
+    git::Git,
+    lifecycle,
     local::LocalConfig,
     model::{FileMode, ManagedFile},
     planner::{self, Plan, Request, Snapshot, UnmanageMode},
@@ -258,7 +260,10 @@ fn manifest_report(
         active_profiles: active,
         unsupported_capabilities: unsupported,
         filesystem_and_tools_inspected: false,
-        repository_files: validate_selection.then(|| repository_files::check(&root, &manifest)),
+        repository_files: validate_selection.then(|| {
+            let git = crate::environment::resolve_git().and_then(Git::new).ok();
+            repository_files::check_with_git(&root, &manifest, git.as_ref())
+        }),
         choices,
     })
 }

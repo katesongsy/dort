@@ -2,6 +2,7 @@
 use crate::{
     Error, Manifest,
     discovery::{MAX_DEPTH, MAX_ENTRIES},
+    git::Git,
     observation::{self, DiscoveryDirectory, ENTRY_LIMIT_ERROR, Kind},
 };
 use serde::Serialize;
@@ -24,6 +25,11 @@ pub struct RepositoryFileCheck {
 
 /// Lists names only. Never reads contents, follows symbolic links or writes.
 pub fn check(root: &Path, manifest: &Manifest) -> RepositoryFileCheck {
+    check_with_git(root, manifest, None)
+}
+
+/// Uses Git ignore rules when Git is available. Ignore check failures keep the full listing.
+pub fn check_with_git(root: &Path, manifest: &Manifest, git: Option<&Git>) -> RepositoryFileCheck {
     let sources: BTreeSet<&Path> = manifest
         .files
         .iter()
@@ -61,6 +67,11 @@ pub fn check(root: &Path, manifest: &Manifest) -> RepositoryFileCheck {
     let mut report = scan.report;
     report.unreferenced.sort();
     report.unreferenced.dedup();
+    if let Some(git) = git
+        && let Ok(ignored) = git.ignored_paths(root, &report.unreferenced)
+    {
+        report.unreferenced.retain(|path| !ignored.contains(path));
+    }
     report.incomplete.sort();
     report.incomplete.dedup();
     report
