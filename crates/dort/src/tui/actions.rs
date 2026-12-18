@@ -17,6 +17,7 @@ use dort_core::{
     handoff, journal,
     local::LocalConfig,
     model::FileMode,
+    observation::{self, Entry, Fingerprint},
     planner::{self, Plan, Request, UnmanageMode},
     recovery,
     state::WriterLock,
@@ -70,6 +71,37 @@ pub struct FileCounts {
 pub type GeneratedRecovery = Option<std::result::Result<UpdateLocation, String>>;
 pub type ConversionRecovery = Option<std::result::Result<ConversionLocation, String>>;
 
+#[derive(Clone, PartialEq, Eq)]
+struct DeclarationStamp(Option<Fingerprint>, Option<String>);
+
+impl From<&Entry> for DeclarationStamp {
+    fn from(entry: &Entry) -> Self {
+        Self(entry.fingerprint.clone(), entry.sha256.clone())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct DeclarationSources {
+    repository: Option<PathBuf>,
+    config: Option<DeclarationStamp>,
+    manifest: Option<DeclarationStamp>,
+}
+
+impl DeclarationSources {
+    fn local_config(host: &HostContext) -> Option<Entry> {
+        observation::inspect(&host.local_config_path(), false).ok()
+    }
+
+    fn manifest(root: &Path) -> Option<DeclarationStamp> {
+        let path = root.join("dort.toml");
+        observation::inspect_manifest(&path)
+            .or_else(|_| observation::inspect(&path, false))
+            .ok()
+            .as_ref()
+            .map(DeclarationStamp::from)
+    }
+}
+
 #[derive(Default)]
 pub struct Data {
     pub overview: Option<Overview>,
@@ -83,6 +115,7 @@ pub struct Data {
     pub file_declarations: std::sync::Arc<[dort_core::model::ManagedFile]>,
     pub tools: Option<std::result::Result<Vec<dort_core::model::Tool>, String>>,
     pub tools_source: Option<crate::services::declared_tools::Source>,
+    pub(super) declaration_sources: Option<DeclarationSources>,
     pub files_error: Option<String>,
     pub history: Vec<journal::Diagnosis>,
     pub operation_history: Option<action_history::Snapshot>,
@@ -115,13 +148,19 @@ impl Data {
         }
         if let Some(applied) = outcome.applied {
             self.tools = Some(Ok(applied.tools));
-            self.tools_source = Some(Source::from_entries(
-                &applied.manifest,
-                &outcome.local_config,
-            ));
+            self.record_manifest_write(&applied.manifest, &outcome.local_config);
         }
         self.install_write_history(outcome.history);
         true
+    }
+
+    fn record_manifest_write(&mut self, manifest: &Entry, config: &Entry) {
+        self.tools_source = Some(crate::services::declared_tools::Source::from_entries(
+            manifest, config,
+        ));
+        if let Some(sources) = &mut self.declaration_sources {
+            sources.manifest = Some(manifest.into());
+        }
     }
 
     pub fn is_template(&self, index: usize) -> bool {
@@ -214,6 +253,8 @@ pub(super) fn declarations(
     repository: Option<&Path>,
     requested: &[String],
 ) -> Data {
+    let config_source = DeclarationSources::local_config(host);
+    let mut manifest_source = None;
     let mut overview = Overview {
         host: host.clone(),
         registered: None,
@@ -254,12 +295,16 @@ pub(super) fn declarations(
                     let registered = known_roots.contains(&root);
                     overview.registered = Some(registered);
                     selected = Some(root.clone());
+                    manifest_source = DeclarationSources::manifest(&root);
                     tools = Some(
-                        dort_core::observation::read_manifest(&root.join("dort.toml"))
+                        observation::read_manifest(&root.join("dort.toml"))
                             .map(|(manifest, entry)| {
-                                tools_source =
-                                    crate::services::declared_tools::Source::capture(host, &entry)
-                                        .ok();
+                                manifest_source = Some((&entry).into());
+                                tools_source = config_source.as_ref().map(|config| {
+                                    crate::services::declared_tools::Source::from_entries(
+                                        &entry, config,
+                                    )
+                                });
                                 profile_rows = local
                                     .profile_rows(
                                         &manifest.profiles,
@@ -280,6 +325,11 @@ pub(super) fn declarations(
     }
     Data {
         overview: Some(overview),
+        declaration_sources: Some(DeclarationSources {
+            repository: selected.clone(),
+            config: config_source.as_ref().map(DeclarationStamp::from),
+            manifest: manifest_source,
+        }),
         repository: selected,
         known_roots,
         profiles: dort_core::profiles::active(&profile_rows)
@@ -1419,6 +1469,7 @@ pub enum Task {
         preview_only: bool,
     },
     Refresh,
+    PollDeclarations(Box<DeclarationSources>),
     RefreshMappings(Box<updates::PreviousMappings>),
     Discover,
     Check {
@@ -1537,6 +1588,8 @@ pub enum Output {
     },
     ToolSettingsRejected(String),
     Data(Data),
+    DeclarationsUnchanged,
+    DeclarationsReloaded(Box<DeclarationSources>, Box<Data>),
     Mappings(Data, std::collections::BTreeSet<String>),
     Discovery(crate::services::Discovery),
     Checked {
@@ -2102,6 +2155,22 @@ pub fn perform_scoped_with_install_progress(
             })
             .map(Output::Data)
         }
+        Task::PollDeclarations(previous) => {
+            if previous.config
+                == DeclarationSources::local_config(host)
+                    .as_ref()
+                    .map(DeclarationStamp::from)
+                && previous.manifest
+                    == previous
+                        .repository
+                        .as_deref()
+                        .and_then(DeclarationSources::manifest)
+            {
+                return Ok(Output::DeclarationsUnchanged);
+            }
+            let data = load_scoped_with_progress(host, repository.as_deref(), requested, |_| {})?;
+            Ok(Output::DeclarationsReloaded(previous, Box::new(data)))
+        }
         Task::RefreshMappings(previous) => {
             previous.refresh_with_progress(host, repository.as_deref(), requested, |label| {
                 work_observer(label, None)
@@ -2162,6 +2231,9 @@ pub fn perform_scoped_with_install_progress(
             crate::services::discover(host, &local, repository.as_deref()).map(Output::Discovery)
         }
         Task::Select(explicit) => {
+            let registered_config = explicit
+                .is_none()
+                .then(|| DeclarationSources::local_config(host));
             let local = LocalConfig::load(host)?;
             let root = local.select_repository(explicit.as_deref())?;
             dort_core::observation::validate_output_path(&root)?;
@@ -2170,9 +2242,14 @@ pub fn perform_scoped_with_install_progress(
                     "repository selection must be an existing directory".into(),
                 ));
             }
-            let data = load_scoped_with_progress(host, Some(&root), &[], |label| {
+            let mut data = load_scoped_with_progress(host, Some(&root), &[], |label| {
                 work_observer(label, None)
             })?;
+            if let Some(config) = registered_config
+                && let Some(sources) = &mut data.declaration_sources
+            {
+                sources.config = config.as_ref().map(DeclarationStamp::from);
+            }
             Ok(Output::Selected(explicit.map(|_| root), data))
         }
         Task::Configuration(request) => {

@@ -931,6 +931,91 @@ def yazi_workflow(binary):
         print("PASS Dort gave Yazi all three TTY streams and restored the terminal on exit")
 
 
+def manifest_reload(binary):
+    with tempfile.TemporaryDirectory(prefix="dort-reload-") as temporary:
+        base = Path(temporary).resolve()
+        home, first, second = base / "home", base / "first", base / "second"
+        home.mkdir(mode=0o700)
+        ids = {repo: hashlib.sha256(os.fsencode(repo)).hexdigest() for repo in (first, second)}
+        config = home / ".config/dort"
+        config.mkdir(parents=True, mode=0o700)
+        local = config / "local.toml"
+        local.write_text(f'schema=1\nactive_repository="{ids[first]}"\n' + "".join(
+            f'[repositories."{identity}"]\nroot={json.dumps(str(repo))}\n'
+            for repo, identity in ids.items()
+        ))
+        local.chmod(0o600)
+        env = {
+            "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_STATE_HOME": str(home / ".local/state"), "PATH": "/no-external-programs",
+            "TERM": "xterm-256color", "LANG": "C.UTF-8",
+        }
+
+        def declare(repo, name, preserve_mtime=False):
+            manifest = repo / "dort.toml"
+            before = manifest.stat() if preserve_mtime else None
+            manifest.write_text(f"schema=1\n[[files]]\nid='{name}'\nsource='source'\n"
+                                f"target='~/.{name}'\nmode='link'\n")
+            if before is not None:
+                assert manifest.stat().st_size == before.st_size
+                os.utime(manifest, ns=(before.st_atime_ns, before.st_mtime_ns))
+                assert manifest.stat().st_mtime_ns == before.st_mtime_ns
+
+        for repo, name in ((first, "alpha"), (second, "delta")):
+            (repo / ".git").mkdir(parents=True)
+            (repo / "source").write_text("disposable settings\n")
+            declare(repo, name)
+
+        def stays_on(session, marker):
+            deadline = time.monotonic() + 4.5
+            while time.monotonic() < deadline:
+                session.pump()
+                screen = session.screen.text()
+                assert marker in screen, screen
+
+        with Session([binary, "tui"], env, (26, 120)) as session:
+            session.wait(b"loaded.")
+            session.press(b"f", b".alpha")
+            declare(first, "bravo", preserve_mtime=True)
+            session.wait(b".bravo")
+            session.wait(b"Reloaded after a change on disk.")
+            assert b".alpha" not in session.screen.text()
+            print("PASS Managed shows an external same-size, same-mtime manifest edit without input")
+
+            unchanged = session.stable()
+            linked = home / ".bravo"
+            linked.symlink_to(first / "source")
+            stays_on(session, unchanged)
+            linked.unlink()
+            print("PASS Unchanged declarations do not reload the managed link status")
+
+            session.press(b"a", b"Review effects before confirming")
+            session.ready_review()
+            declare(first, "cedar")
+            stays_on(session, b"y Confirm")
+            assert b".cedar" not in session.screen.text()
+            session.send(b"y")
+            session.wait(b"observe and approve again")
+            for target in (home / ".bravo", home / ".cedar"):
+                assert not target.exists() and not target.is_symlink()
+            transactions = home / ".local/state/dort/repositories"
+            assert not list(transactions.glob("*/transactions/*"))
+            print("PASS An open review survives the edit; stale approval writes nothing")
+            session.send(b"\x1b")
+
+            session.press(b"\x10", b"Choose repository")
+            choice = 2 + sorted(ids.values()).index(ids[second])
+            session.send(b"\x1b[H" + b"\x1b[B" * choice + b"\r")
+            session.wait(b".delta")
+            declare(second, "elm")
+            session.wait(b".elm")
+            assert b".delta" not in session.screen.text()
+            print("PASS Managed tracks edits in the newly selected repository")
+            session.send(b"q")
+            session.finish()
+            print("PASS Terminal restored after automatic reloads")
+
+
 def run():
     screen = Screen((2, 20))
     screen.feed(b"Git executes\x1b[")
@@ -941,6 +1026,7 @@ def run():
     probe = artifact(["test", "-p", "dort", "--bin", "dort", "--no-run"], "test")
     guarded_effects(binary)
     yazi_workflow(binary)
+    manifest_reload(binary)
     unmanage_journey(binary)
     history_copies(binary)
     with tempfile.TemporaryDirectory(prefix="dort-terminal-") as temporary:
@@ -2224,5 +2310,7 @@ if __name__ == "__main__":
         history_copies(artifact(["build", "-p", "dort"], "binary"))
     elif sys.argv[1:] == ["--yazi"]:
         yazi_workflow(artifact(["build", "-p", "dort"], "binary"))
+    elif sys.argv[1:] == ["--manifest-reload"]:
+        manifest_reload(artifact(["build", "-p", "dort"], "binary"))
     else:
         run()
