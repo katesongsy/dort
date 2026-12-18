@@ -601,6 +601,7 @@ pub enum Pending {
     Batch(Box<dort_core::batch::Plan>),
     Init(Box<BootstrapPreview>),
     Backup(Box<dort_core::backups::Preview>),
+    BackupVersion(Box<dort_core::backups::VersionReview>),
     Rollback(recovery::Preview),
     Bootstrap(bootstrap::RecoveryPreview),
 }
@@ -669,6 +670,7 @@ impl Pending {
                     ""
                 }
             ),
+            Self::BackupVersion(review) => crate::services::drift_diff::saved_version(review),
             Self::Rollback(preview) => {
                 let mut text = preview.title().to_owned();
                 if preview.changes().is_empty() {
@@ -726,6 +728,7 @@ impl Pending {
             Self::GeneratedUpdate(p) => generated_update::confirmation_label(p.action()),
             Self::GeneratedRecovery(location) => generated_update::recovery_label(location.action),
             Self::Backup(_) => "Create private copy",
+            Self::BackupVersion(_) => "Restore this version",
             Self::Rollback(_) => "Undo operation",
             Self::Conversion(_) => crate::services::generated_convert::CONFIRMATION_LABEL,
             Self::GeneratedDelete(_) => crate::services::generated_delete::CONFIRMATION_LABEL,
@@ -784,6 +787,7 @@ impl Pending {
             Self::Files(plan) => plan.has_blockers(),
             Self::Batch(plan) => plan.has_blockers(),
             Self::Environment(p) => p.blocked(),
+            Self::BackupVersion(review) => !review.can_restore(),
             Self::Secret(prepared) => {
                 prepared.review().action == dort_core::secrets::SecretAction::Unchanged
             }
@@ -869,6 +873,9 @@ impl Pending {
                 Ok(Approved::Init(Box::new((*preview).approve()?), root))
             }
             Self::Backup(p) => Ok(Approved::Backup(Box::new(p.approve()))),
+            Self::BackupVersion(review) => review
+                .approve()
+                .map(|approval| Approved::BackupRestore(Box::new(approval))),
             Self::Rollback(p) => {
                 let tid = p.transaction_id.clone();
                 recovery::Approval::from_preview(p)
@@ -917,6 +924,7 @@ pub enum Approved {
     Batch(Box<dort_core::batch::Approval>),
     Init(Box<BootstrapApproval>, PathBuf),
     Backup(Box<dort_core::backups::Approval>),
+    BackupRestore(Box<dort_core::backups::RestoreApproval>),
     Rollback(recovery::Approval, String),
     Bootstrap(bootstrap::RecoveryApproval, String),
 }
@@ -935,7 +943,7 @@ impl Approved {
         let mut root = None;
         let mut items = vec![];
         let action = match self {
-            Self::FullCheck(_) | Self::Backup(_) => return None,
+            Self::FullCheck(_) | Self::Backup(_) | Self::BackupRestore(_) => return None,
             Self::Sync(_) | Self::Handoff(_) | Self::ApplyTakeover { .. } => A::Sync,
             Self::SecretSetup(_, super::secrets::Setup::Key) => A::SetupKey,
             Self::SecretSetup(path, _) => {
@@ -1285,6 +1293,13 @@ impl Approved {
                 let history = action_history::Snapshot::read(host, journals.as_deref().ok());
                 return Ok(Output::BackupCopied(copy, Box::new(history)));
             }
+            Self::BackupRestore(approval) => {
+                work_observer("Restoring saved version", None);
+                let restored = dort_core::backups::restore_version(host, *approval)?;
+                let history = action_history::Snapshot::read_saved(host);
+                let catalog = dort_core::backups::catalog(host).ok();
+                return Ok(Output::BackupRestored(restored, Box::new(history), catalog));
+            }
             Self::Rollback(approval, tid) => {
                 work_observer("Checking operation record for undo", None);
                 let lock = WriterLock::acquire(host)?;
@@ -1377,6 +1392,7 @@ pub enum Task {
     EventCopies(Box<action_history::Entry>),
     Backups,
     ReviewBackup(Box<dort_core::backups::Backup>, PathBuf),
+    ReviewBackupVersion(Box<dort_core::backups::Backup>),
     Diagnostics,
     HostValues,
     Git(super::git::Read),
@@ -1495,6 +1511,11 @@ pub enum Output {
     OperationHistory(Box<action_history::Snapshot>),
     EventCopies(String, action_history::SavedCopies),
     BackupCopied(PathBuf, Box<action_history::Snapshot>),
+    BackupRestored(
+        dort_core::backups::RestoredVersion,
+        Box<action_history::Snapshot>,
+        Option<dort_core::backups::Catalog>,
+    ),
     History {
         operation_history: Option<action_history::Snapshot>,
         rows: Vec<journal::Diagnosis>,
@@ -1970,6 +1991,11 @@ pub fn perform_scoped_with_install_progress(
             Ok(Output::OperationHistory(Box::new(
                 action_history::Snapshot::read_saved(host),
             )))
+        }
+        Task::ReviewBackupVersion(backup) => {
+            work_observer("Comparing saved and current files", None);
+            dort_core::backups::review_version(host, *backup)
+                .map(|review| Output::Preview(Pending::BackupVersion(Box::new(review))))
         }
         Task::ReviewBackup(backup, path) => {
             work_observer("Reviewing saved copy", None);

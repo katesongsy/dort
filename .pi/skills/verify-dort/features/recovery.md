@@ -23,7 +23,8 @@ CLI:
 dort history
 dort --json history --search editor
 dort --json history --backup COPY_ID
-dort --json history --rebuild-backups
+dort backups diff COPY_ID
+dort backups restore COPY_ID --dry-run
 dort --json recovery list
 dort rollback REPOSITORY_ID OPERATION_ID --dry-run
 dort recovery resume REPOSITORY_ID OPERATION_ID --dry-run

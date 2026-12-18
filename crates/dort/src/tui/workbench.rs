@@ -679,6 +679,7 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
         Pending::Files(plan) => super::review::file_action(&plan.inputs.request),
         Pending::Handoff(preview) => preview.action().label(),
         Pending::ApplyTakeover(_) => "Review force take over and apply",
+        Pending::BackupVersion(_) => "Compare saved version",
         _ => "Proposed changes",
     };
     ui::reader::Reader::new(&app.hits)

@@ -750,7 +750,54 @@ def history_copies(binary):
             assert b"manifest-repairs" not in session.screen.text()
             session.send(b"q")
             session.finish()
-    print("PASS History copies before Enter, Backups filters without rescan, and private export")
+        def dort(*args):
+            return subprocess.run([binary, *args], env=env, cwd=home, check=True, capture_output=True).stdout
+
+        events = json.loads(dort("--json", "history", "--search", ".history-proof"))["events"]
+        event = next(event for event in events if event["operation"] == "Adopt files")
+        saved = next(copy["reference"] for copy in event["saved_copies"]
+                     if copy["reference"]["kind"] == "original_file")
+        dort("--yes", "--repo", str(repo), "files", "remove", "history-proof", "--mode", "keep")
+        assert not original.is_symlink()
+        edited = b"more recent settings\n"
+        original.write_bytes(edited)
+        original.chmod(0o640)
+        comparison = json.loads(dort("--json", "backups", "diff", saved["id"]))
+        assert comparison["read_only"] and comparison["can_restore"]
+        assert "Saved | private history copy proof" in comparison["diff"]
+        assert "Current | more recent settings" in comparison["diff"]
+        dort("--dry-run", "backups", "restore", saved["id"])
+        assert original.read_bytes() == edited
+
+        with Session([binary, "tui"], env, (25, 110)) as session:
+            session.press(b"h", b"OUTCOME")
+            session.press(b"/" + event["id"].encode() + b"\r", b"1 event")
+            session.wait(b"Saved copies")
+            session.click_label("Original file")
+            session.click_action("View diff")
+            session.wait(b"Saved | private history copy proof")
+            session.wait(b"Current | more recent settings")
+            assert original.read_bytes() == edited
+            session.press(b"\x1b", b"Event details")
+            session.press(b"2", b"History / Backups")
+            transaction = Path(saved["path"]).parent.name.encode()
+            session.press(b"/" + transaction + b"\r", b"2 saved copies shown")
+            session.click_label("Original file")
+            session.click_action("View diff")
+            session.wait(b"Current | more recent settings")
+            session.ready_review(b"y Restore this version")
+            assert original.read_bytes() == edited
+            session.press(b"y", b"Restored")
+            assert original.read_bytes() == body and original.stat().st_mode & 0o777 == 0o640
+            session.send(b"q")
+            session.finish()
+
+        restores = json.loads(dort("--json", "history", "--search", "Backup restore"))["events"]
+        prior = restores[0]["saved_copies"][0]["reference"]
+        assert Path(prior["path"]).read_bytes() == edited
+        dort("--json", "--yes", "backups", "restore", prior["id"])
+        assert original.read_bytes() == edited
+    print("PASS History copies before Enter, Backups without rescan, private export, diff and approved restore")
 
 
 def run():

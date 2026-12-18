@@ -759,6 +759,12 @@ impl App {
             }
         }
         if self.tab == Tab::Recovery && self.history.page == crate::tui::recovery::Page::Backups {
+            if key.code == KeyCode::Char('d')
+                && key.modifiers.is_empty()
+                && !self.history.backups.search.editing
+            {
+                return self.review_backup_version();
+            }
             self.backups_key(key);
             return None;
         }
@@ -768,6 +774,9 @@ impl App {
         {
             if key.modifiers.is_empty() {
                 match key.code {
+                    KeyCode::Char('d') if self.backup_to_compare().is_some() => {
+                        return self.review_backup_version();
+                    }
                     KeyCode::Down if self.move_saved_copy(false) => return None,
                     KeyCode::Up if self.move_saved_copy(true) => return None,
                     KeyCode::Esc => {

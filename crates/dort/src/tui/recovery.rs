@@ -750,7 +750,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     );
 }
 
-fn copy_action(app: &App) {
+fn backup_actions(app: &App) {
     if app.backup_selection().is_some() {
         app.presented(
             "Copy to new path",
@@ -758,11 +758,14 @@ fn copy_action(app: &App) {
             Target::Key(Approval::event()),
         );
     }
+    if app.backup_to_compare().is_some() {
+        app.presented("View diff", "d", key('d'));
+    }
 }
 
 fn draw_event_details(frame: &mut Frame, area: Rect, app: &App, focused: bool) {
     let reader = ui::reader::Reader::new(&app.hits);
-    copy_action(app);
+    backup_actions(app);
     let mut report = event_details(app);
     let copies = app.event_copies();
     if let Some(entry) = app.event_selection() {
@@ -908,7 +911,7 @@ fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
             Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
         );
     } else {
-        copy_action(app);
+        backup_actions(app);
     }
     let collection = Collection::new(
         [

@@ -31,6 +31,25 @@ impl App {
         self.details_scroll = 0;
     }
 
+    fn backup_result(
+        &mut self,
+        history: crate::services::history::Snapshot,
+        message: String,
+        activity: Option<Activity>,
+    ) {
+        let selected = self.event_selection().map(|entry| entry.id.clone());
+        self.data
+            .get_or_insert_with(Default::default)
+            .operation_history = Some(history);
+        self.restore_history_selection(selected.as_deref());
+        self.status = message.clone().into();
+        self.result.receipt = None;
+        self.result.message = Some(message);
+        self.result.activity = activity;
+        self.result.activity_failed = false;
+        self.result.visible = true;
+    }
+
     pub(super) fn complete_foreground(&mut self, result: Result<Output, String>) -> Option<Task> {
         let (result, recovery) = match result {
             Ok(Output::RecoveryRequired(blocker)) => (Err(blocker.to_string()), Some(blocker)),
@@ -149,22 +168,43 @@ impl App {
                 None
             }
             Ok(Output::BackupCopied(path, history)) => {
-                let selected = self.event_selection().map(|entry| entry.id.clone());
-                self.data
-                    .get_or_insert_with(Default::default)
-                    .operation_history = Some(*history);
-                self.restore_history_selection(selected.as_deref());
                 self.history.copy_draft = None;
                 self.shell.overlay = None;
                 self.shell.backup_path = Default::default();
                 self.form_focus = None;
-                let message = format!("Private copy created at {}", path.display());
-                self.status = message.clone().into();
-                self.result.receipt = None;
-                self.result.message = Some(message);
-                self.result.activity = activity;
-                self.result.activity_failed = false;
-                self.result.visible = true;
+                self.backup_result(
+                    *history,
+                    format!("Private copy created at {}", path.display()),
+                    activity,
+                );
+                None
+            }
+            Ok(Output::BackupRestored(restored, history, catalog)) => {
+                if let Some(catalog) = catalog {
+                    let selected = self
+                        .backup_selection()
+                        .map(dort_core::backups::Backup::reference);
+                    let backups = &mut self.history.backups;
+                    if let Some(index) = selected.and_then(|reference| {
+                        catalog
+                            .rows
+                            .iter()
+                            .position(|row| row.reference() == reference)
+                    }) {
+                        backups.selected = index;
+                    }
+                    backups.catalog = Some(catalog);
+                    backups.clamp_selection();
+                }
+                self.backup_result(
+                    *history,
+                    format!(
+                        "Restored {}. Previous contents saved at {}",
+                        restored.target.display(),
+                        restored.saved_current.display()
+                    ),
+                    activity,
+                );
                 None
             }
             Ok(Output::History {

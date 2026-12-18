@@ -292,6 +292,17 @@ impl App {
         }
     }
 
+    pub(in crate::tui) fn backup_to_compare(&self) -> Option<&dort_core::backups::Backup> {
+        self.backup_selection()
+            .filter(|backup| backup.kind() == dort_core::backups::Kind::OriginalFile)
+    }
+
+    pub(super) fn review_backup_version(&self) -> Option<Task> {
+        Some(Task::ReviewBackupVersion(Box::new(
+            self.backup_to_compare()?.clone(),
+        )))
+    }
+
     pub(super) fn open_backup_copy(&mut self) {
         if let Some(backup) = self.backup_selection().cloned() {
             self.history.copy_draft = Some(backup);

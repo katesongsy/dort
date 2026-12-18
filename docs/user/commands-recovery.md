@@ -10,7 +10,7 @@ Press `/` to filter by action, outcome, repository, path, tool name, or event ID
 
 Outcomes say what happened when Dort ran the action. **Partial** means some effects may remain. **Unfinished** means Dort has no final result. History includes earlier recovery records without listing the same action twice. It shows paths and names, not file contents, secret values, or command output.
 
-An event's **Saved copies** list shows the copies Dort recorded. Dort checks the file when you review a copy.
+An event's **Saved copies** list shows the copies Dort recorded. Press `2` for **Backups** to find copies by file or path. Dort keeps the list up to date and checks each file when you review it.
 
 ## Recover or undo an operation
 
@@ -26,10 +26,17 @@ If `dort.toml` changed after adding a tool, undo cannot restore the previous man
 2. Choose **Copy to new path** (`y`). Enter an absolute path or a path starting with `~/`. Use a new filename in an existing folder outside Git folders, Dort's state, configuration, and registered repositories. Avoid managed paths, even when the file is missing.
 3. Review the backup and the destination. Approve **Create private copy** to write a file that only you can read or write. Dort refuses existing destinations and paths through symlinks.
 
-
 Backups can include original files, earlier manifests and templates, previous generated files recorded by Dort, and encrypted secrets. Older copies without verifiable records may be absent. The list shows paths and modification dates, never file contents. A copy does not alter the live file or close an interruption.
 
 Secret copies stay encrypted. To decrypt one, use `age` with an identity that can read the backup. Dort's local identity is `age-identity.txt` in its configuration folder. Set `umask 077` and decrypt to a new filename in a private directory. Keep the identity and the decrypted file private.
+
+## Compare or restore a backup
+
+1. Select an original file's saved copy in **History** or **Backups**.
+2. Choose **View diff** (`d`). The review shows changes between the saved and current contents.
+3. To replace the original file, approve **Restore this version** (`y`). Dort saves the current contents as a new copy before restoring the selected version.
+
+Restore applies to one ordinary text file under your home folder. The file and Dort state must be on the same supported filesystem. Dort refuses managed paths, symlinks, and files that changed after review. Use **Copy to new path** for other backup types, including encrypted secrets.
 
 ## Automatic backup retention
 
@@ -46,10 +53,13 @@ dort history
 dort history --search editor
 dort history EVENT_ID
 dort --json history --backup COPY_ID
+dort backups diff COPY_ID
+dort backups restore COPY_ID --dry-run
+dort backups restore COPY_ID
 dort --json recovery list
 ```
 
-`history` lists local events and their outcomes. Add an event ID for its saved copy IDs and locations. `--backup` lists events for a saved copy ID, even when the copy is unavailable. `--json` includes event IDs, outcomes, and saved copy availability. `recovery list` shows recovery records and whether writes are blocked. Both commands are read-only.
+`history` lists local events and their outcomes. Add an event ID for its saved copy IDs and locations. `--backup` lists events for a saved copy ID, even when the copy is unavailable. `--json` includes event IDs, outcomes, and saved copy availability. `backups diff` shows the differences without changing files. `backups restore` requires approval. `recovery list` shows recovery records and whether writes are blocked.
 
 ```sh
 dort rollback REPOSITORY_ID OPERATION_ID --dry-run

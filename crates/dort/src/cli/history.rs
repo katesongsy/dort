@@ -1,4 +1,4 @@
-use super::{Cli, print_ascii_json};
+use super::{BackupsCommand, Cli, approve, print_ascii_json};
 use crate::services::{
     history::{Snapshot, item_label},
     presentation::inline,
@@ -15,25 +15,61 @@ fn require_host_scope(cli: &Cli) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn rebuild_backups(cli: &Cli, host: &HostContext) -> Result<ExitCode> {
+pub(super) fn backup_version(
+    cli: &Cli,
+    host: &HostContext,
+    command: &BackupsCommand,
+) -> Result<ExitCode> {
     require_host_scope(cli)?;
-    if cli.dry_run {
-        return Err(Error::Invalid(
-            "Omit --dry-run to rebuild the backup list.".into(),
-        ));
-    }
-    let catalog = backups::rebuild(host)?;
-    let count = catalog.rows.len();
-    if cli.json {
+    let (id, restore) = match command {
+        BackupsCommand::Diff { id } => (id, false),
+        BackupsCommand::Restore { id } => (id, !cli.dry_run),
+    };
+    let index = backups::Index::open(host)?;
+    let references = index.references_by_id(id)?;
+    let reference = match references.as_slice() {
+        [reference] => reference,
+        [] => {
+            return Err(Error::Invalid(
+                "Saved copy not found. Use an ID from `dort history`.".into(),
+            ));
+        }
+        _ => {
+            return Err(Error::Invalid(
+                "More than one saved copy has this ID. Choose the copy in Backups.".into(),
+            ));
+        }
+    };
+    let backup = index
+        .lookup(reference)?
+        .ok_or_else(|| Error::Invalid("The saved copy is unavailable.".into()))?;
+    let review = backups::review_version(host, backup)?;
+    let report = crate::services::drift_diff::saved_version(&review);
+    if restore {
+        if !cli.json {
+            print!("{report}");
+        }
+        approve(cli)?;
+        let restored = backups::restore_version(host, review.approve()?)?;
+        if cli.json {
+            print_ascii_json(
+                &serde_json::json!({"schema": 1, "target": restored.target, "saved_current": restored.saved_current}),
+                "could not encode restored version",
+            )?;
+        } else {
+            println!(
+                "Restored {}. Previous contents saved at {}",
+                inline(&restored.target.display().to_string()),
+                inline(&restored.saved_current.display().to_string())
+            );
+        }
+    } else if cli.json {
         print_ascii_json(
-            &serde_json::json!({"schema": 1, "backups": count, "skipped": catalog.skipped}),
-            "could not encode backup list summary",
+            &serde_json::json!({"schema": 1, "read_only": true, "target": review.target(), "can_restore": review.can_restore(), "diff": report}),
+            "could not encode backup diff",
         )?;
     } else {
-        println!("Backup list rebuilt. Found {count} saved copies.");
-        if catalog.skipped != 0 {
-            eprintln!("Some saved copies could not be read.");
-        }
+        print!("{report}");
     }
     Ok(ExitCode::SUCCESS)
 }
