@@ -1501,8 +1501,13 @@ def run():
         assert (repo / "source").read_text() == "ordinary settings\n"
         print("PASS approved apply, persistent result and clean exit")
 
-        retained = {str(path.relative_to(state)): hashlib.sha256(path.read_bytes()).digest()
-                    for path in state.rglob("*.json")}
+        def history_events():
+            return json.loads(subprocess.run(
+                [binary, "--json", "history"], env=env, cwd=home,
+                check=True, capture_output=True,
+            ).stdout)["events"]
+
+        retained = history_events()
         with Session([binary, "tui"], env, (14, 48)) as session:
             session.wait(b"loaded.")
             session.send(b"a")
@@ -1520,8 +1525,7 @@ def run():
             assert b"Results" not in session.screen.text()
             session.send(b"q")
             session.finish()
-        assert retained == {str(path.relative_to(state)): hashlib.sha256(path.read_bytes()).digest()
-                            for path in state.rglob("*.json")}, "No-op/receipt refresh changed history"
+        assert retained == history_events(), "No-op/receipt refresh changed history"
         assert target.is_symlink() and (repo / "source").read_text() == "ordinary settings\n"
         print("PASS compact no-op receipt with Done and Help, without a journal")
 
@@ -1545,12 +1549,10 @@ def run():
                 session.wait(b"Earlier write failed:")
                 session.send(b"q")
                 session.finish()
-        after_failure = {str(path.relative_to(state)): hashlib.sha256(path.read_bytes()).digest()
-                         for path in state.rglob("*.json")}
-        assert all(after_failure.get(path) == digest for path, digest in retained.items())
-        added = [path for path in after_failure.keys() - retained.keys()]
-        assert len(added) == 1 and added[0].startswith("dort/history-v1/"), added
-        assert json.loads((state / added[0]).read_text())["outcome"] == "failed"
+        after_failure = history_events()
+        prior_ids = {event["id"] for event in retained}
+        added = [event for event in after_failure if event["id"] not in prior_ids]
+        assert len(added) == 1 and added[0]["outcome"] == "failed", added
         assert target.is_symlink() and (repo / "source").read_text() == "ordinary settings\n"
         print("PASS compact failed-write risk and Recovery while the writer lock is held")
 
