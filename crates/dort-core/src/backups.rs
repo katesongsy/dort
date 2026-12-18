@@ -239,6 +239,13 @@ pub struct Index<'a> {
 }
 
 impl<'a> Index<'a> {
+    pub fn open_existing(host: &'a HostContext) -> Result<Option<Self>> {
+        Ok(Store::open(host, false)?.map(|store| Self {
+            host,
+            store: Some(store),
+        }))
+    }
+
     pub fn open(host: &'a HostContext) -> Result<Self> {
         let store = Store::open(host, false)?;
         if let Some(store) = store
@@ -278,6 +285,15 @@ impl<'a> Index<'a> {
     /// Probe the indexed file's identity. Export also verifies its contents.
     pub fn status(&self, reference: &Reference) -> Result<Availability> {
         self.checked(reference).map(|(status, _)| status)
+    }
+
+    pub fn indexed_backup(&self, reference: &Reference) -> Result<Option<Backup>> {
+        let Some(store) = &self.store else {
+            return Ok(None);
+        };
+        Ok(store
+            .lookup(self.host, reference)?
+            .and_then(|(backup, status)| (status == Availability::Available).then_some(backup)))
     }
 
     pub fn lookup(&self, reference: &Reference) -> Result<Option<Backup>> {
