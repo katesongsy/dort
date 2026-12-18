@@ -172,7 +172,8 @@ impl Activity {
             | Task::DriftDiff(_)
             | Task::DiscoveryTree(_)
             | Task::GitPreview(_)
-            | Task::PreviewTemplate(..) => {
+            | Task::PreviewTemplate(..)
+            | Task::PollDeclarations(_) => {
                 unreachable!("private passive reads have no activity surface")
             }
             Task::InspectLocalInputs(_) => "Read local inputs",

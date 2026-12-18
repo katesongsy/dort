@@ -64,6 +64,185 @@ impl Fixture {
         actions::perform(task, &self.host, Some(self.root.clone()), |_| Ok(())).unwrap();
     }
 }
+fn poll_declarations(app: &mut App, host: &HostContext) -> Output {
+    let task = app.poll_declarations().unwrap();
+    let mut worker = None;
+    let status = app.status.clone();
+    super::launch(task, host, app, &mut worker).unwrap();
+    assert!(!app.is_busy());
+    assert_eq!(app.status, status);
+    let mut worker = worker.unwrap();
+    let output = worker.join().unwrap().unwrap();
+    assert!(worker.drain().is_empty());
+    output
+}
+
+fn accept_declaration_poll(app: &mut App, output: Output) -> bool {
+    let Output::DeclarationsReloaded(previous, data) = output else {
+        panic!("expected a declaration reload");
+    };
+    app.accept_declaration_reload(&previous, *data)
+}
+
+fn replace_preserving_mtime(path: &std::path::Path, bytes: &str) {
+    use std::io::Write as _;
+    let time = fs::metadata(path).unwrap().modified().unwrap();
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(path)
+        .unwrap();
+    file.write_all(bytes.as_bytes()).unwrap();
+    file.set_times(fs::FileTimes::new().set_modified(time))
+        .unwrap();
+    assert_eq!(fs::metadata(path).unwrap().modified().unwrap(), time);
+}
+
+#[test]
+fn declaration_poll_updates_startup_inventory_and_quiets_for_invalid_and_missing_files() {
+    let f = Fixture::new(true);
+    let mut app = App::new(false);
+    app.begin_startup_read();
+    assert!(app.poll_declarations().is_none());
+    std::thread::scope(|scope| {
+        for update in super::startup::start(scope, &f.host, None).unwrap() {
+            app.accept_startup(update);
+        }
+    });
+    assert!(matches!(
+        poll_declarations(&mut app, &f.host),
+        Output::DeclarationsUnchanged
+    ));
+
+    let path = f.root.join("dort.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    replace_preserving_mtime(&path, &original.replace("editor", "viewer"));
+    assert_eq!(app.data.as_ref().unwrap().files[0].0, "editor");
+    let output = poll_declarations(&mut app, &f.host);
+    assert!(accept_declaration_poll(&mut app, output));
+    assert_eq!(app.data.as_ref().unwrap().files[0].0, "viewer");
+    assert_eq!(app.status, "Reloaded after a change on disk.");
+    assert!(matches!(
+        poll_declarations(&mut app, &f.host),
+        Output::DeclarationsUnchanged
+    ));
+
+    fs::write(&path, "schema = [").unwrap();
+    let output = poll_declarations(&mut app, &f.host);
+    assert!(accept_declaration_poll(&mut app, output));
+    assert!(
+        app.data
+            .as_ref()
+            .unwrap()
+            .files_error
+            .as_ref()
+            .unwrap()
+            .contains("Invalid TOML")
+    );
+    assert!(matches!(
+        poll_declarations(&mut app, &f.host),
+        Output::DeclarationsUnchanged
+    ));
+
+    fs::remove_file(&path).unwrap();
+    let output = poll_declarations(&mut app, &f.host);
+    assert!(accept_declaration_poll(&mut app, output));
+    assert!(app.data.as_ref().unwrap().files.is_empty());
+    assert!(matches!(
+        poll_declarations(&mut app, &f.host),
+        Output::DeclarationsUnchanged
+    ));
+    fs::write(&path, original).unwrap();
+    let output = poll_declarations(&mut app, &f.host);
+    assert!(accept_declaration_poll(&mut app, output));
+    assert_eq!(app.data.as_ref().unwrap().files[0].0, "editor");
+}
+
+#[test]
+fn declaration_poll_tracks_session_selection_and_leaves_an_open_draft_alone() {
+    use super::tests::{focus_form, key};
+
+    let f = Fixture::new(true);
+    let other = Fixture::new(false);
+    let mut app = App::new(false);
+    app.complete_task(actions::perform(Task::Refresh, &f.host, None, |_| Ok(())));
+    fs::write(f.root.join("dort.toml"), "schema=1\n").unwrap();
+    let old_reload = poll_declarations(&mut app, &f.host);
+    let select = Task::Select(Some(other.root.clone()));
+    app.complete_task(actions::perform(select, &f.host, None, |_| Ok(())));
+    assert!(!accept_declaration_poll(&mut app, old_reload));
+    assert_eq!(
+        app.data.as_ref().unwrap().repository.as_ref(),
+        Some(&other.root)
+    );
+    fs::write(f.root.join("dort.toml"), "# old root\nschema=1\n").unwrap();
+    assert!(matches!(
+        poll_declarations(&mut app, &f.host),
+        Output::DeclarationsUnchanged
+    ));
+
+    let path = other.root.join("dort.toml");
+    fs::write(&path, "schema=1\n").unwrap();
+    let output = poll_declarations(&mut app, &f.host);
+    for input in [KeyCode::Char('p'), KeyCode::Enter] {
+        assert!(app.key(key(input), 100, 25).is_none());
+    }
+    focus_form(&mut app);
+    assert!(app.key(key(KeyCode::Char('x')), 100, 25).is_none());
+    assert!(app.poll_declarations().is_none());
+    assert!(!accept_declaration_poll(&mut app, output));
+    assert_eq!(app.shell.choose_draft, "x");
+    assert_eq!(app.data.as_ref().unwrap().files[0].0, "editor");
+    for _ in 0..2 {
+        assert!(app.key(key(KeyCode::Esc), 100, 25).is_none());
+    }
+    let output = poll_declarations(&mut app, &f.host);
+    assert!(accept_declaration_poll(&mut app, output));
+    assert!(app.data.as_ref().unwrap().files.is_empty());
+}
+
+#[test]
+fn declaration_poll_follows_external_active_repository_changes() {
+    let f = Fixture::new(true);
+    let other = Fixture::new(false);
+    let (first, second) = {
+        let lock = WriterLock::acquire(&f.host).unwrap();
+        (
+            RepositoryRegistry::register(&f.host, &lock, &f.root).unwrap(),
+            RepositoryRegistry::register(&f.host, &lock, &other.root).unwrap(),
+        )
+    };
+    let path = f.host.local_config_path();
+    let config = fs::read_to_string(&path).unwrap();
+    let mut app = App::new(false);
+    app.complete_task(actions::perform(Task::Select(None), &f.host, None, |_| {
+        Ok(())
+    }));
+    assert_eq!(
+        app.data.as_ref().unwrap().repository.as_ref(),
+        Some(&other.root)
+    );
+    assert!(matches!(
+        poll_declarations(&mut app, &f.host),
+        Output::DeclarationsUnchanged
+    ));
+
+    let active = |id: &str| format!("active_repository = \"{id}\"");
+    assert!(config.contains(&active(&second)));
+    replace_preserving_mtime(&path, &config.replace(&active(&second), &active(&first)));
+    let output = poll_declarations(&mut app, &f.host);
+    assert!(accept_declaration_poll(&mut app, output));
+    assert!(app.repository.is_none());
+    assert_eq!(
+        app.data.as_ref().unwrap().repository.as_ref(),
+        Some(&f.root)
+    );
+    assert!(matches!(
+        poll_declarations(&mut app, &f.host),
+        Output::DeclarationsUnchanged
+    ));
+}
+
 #[test]
 fn startup_keeps_navigation_and_help_available_until_files_load() {
     use super::tests::key;
@@ -1528,6 +1707,10 @@ fn mapping_refresh_observes_new_files_and_keeps_unrelated_status_until_explicit_
     let data = app.data.as_ref().unwrap();
     assert_eq!(data.managed.len(), 2);
     assert!(data.managed.iter().all(|row| row.state == "Needs apply"));
+    assert!(matches!(
+        poll_declarations(&mut app, &f.host),
+        Output::DeclarationsUnchanged
+    ));
     run_task(&mut app, &f, Task::Refresh);
     let data = app.data.as_ref().unwrap();
     assert!(

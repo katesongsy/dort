@@ -357,6 +357,29 @@ impl App {
         }
     }
 
+    pub(super) fn can_reload_declarations(&self) -> bool {
+        matches!(self.work, WorkState::Idle)
+            && !self.startup_pending()
+            && self.navigation_block().is_none()
+            && self.shell.overlay.is_none()
+            && self.preview.is_none()
+            && self.batch_editor.as_ref().is_none_or(|editor| !editor.open)
+            && (self.tab != Tab::Tools || self.tools_view.workspace_visible())
+            && (self.tab != Tab::Git || !self.git_view.editing_root)
+            && !self.text_entry()
+            && self.external_launch.is_none()
+            && self.open_secret_editor.is_none()
+            && !self.shell.open_template_editor
+    }
+
+    pub(super) fn poll_declarations(&self) -> Option<Task> {
+        if !self.can_reload_declarations() {
+            return None;
+        }
+        let sources = self.data.as_ref()?.declaration_sources.clone()?;
+        Some(Task::PollDeclarations(Box::new(sources)))
+    }
+
     pub(super) fn is_busy(&self) -> bool {
         matches!(self.work, WorkState::Running { .. })
     }

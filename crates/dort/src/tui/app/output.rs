@@ -92,6 +92,8 @@ impl App {
                 | Output::DiscoveryTree(_)
                 | Output::GitPreview(_)
                 | Output::TemplatePreview(..)
+                | Output::DeclarationsUnchanged
+                | Output::DeclarationsReloaded(..)
                 | Output::RecoveryRequired(_),
             ) => unreachable!(),
             Ok(Output::Secrets(page)) => self.accept_secrets(page),
@@ -656,7 +658,38 @@ impl App {
         self.status = "Git summary read.".into();
         None
     }
-    pub(super) fn accept_data(&mut self, data: Data) -> Option<Task> {
+    pub(in crate::tui) fn accept_declaration_reload(
+        &mut self,
+        previous: &crate::tui::actions::DeclarationSources,
+        data: Data,
+    ) -> bool {
+        if !self.can_reload_declarations()
+            || !self
+                .data
+                .as_ref()
+                .is_some_and(|current| current.declaration_sources.as_ref() == Some(previous))
+        {
+            return false;
+        }
+        if self
+            .data
+            .as_ref()
+            .and_then(|current| current.repository.as_ref())
+            != data.repository.as_ref()
+        {
+            self.reset_repository_scope();
+            self.data = None;
+            self.selected = 0;
+            self.candidate_selected = 0;
+        }
+        self.install_data(data);
+        self.hits.clear();
+        self.last_click = None;
+        self.status = "Reloaded after a change on disk.".into();
+        true
+    }
+
+    fn install_data(&mut self, data: Data) {
         if self
             .tools_view
             .declared
@@ -680,6 +713,10 @@ impl App {
             self.invalidate_discovery();
         }
         self.replace_data(data);
+    }
+
+    pub(super) fn accept_data(&mut self, data: Data) -> Option<Task> {
+        self.install_data(data);
         // Adoption must refresh managed/history observations as well as
         // Discover, so immediately opening Recovery sees the new receipt.
         if self.rediscovering_after_adoption && !self.should_quit() {

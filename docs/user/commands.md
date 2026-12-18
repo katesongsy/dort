@@ -35,7 +35,7 @@ Press `Tab` to enter a form. In a text field, use Left and Right to move the cur
 
 Press `Tab` on a partial path to complete it. If several names match, choose one with the arrow keys and Enter. Use Down or `Shift-Tab` to leave a focused path field without completing it. Press `F7` to browse. Enter opens a folder or picks a file, Space uses the current folder, and Left goes up one folder. Esc cancels without changing the field. A chosen path fills the field for you to review.
 
-Reviews show exact effects. Confirm once. Help keeps drafts; choosing another destination drops approval. A window below 48×14 clears approval.
+Reviews show exact effects. Confirm once. Help keeps drafts; choosing another destination drops approval. A window below 48×14 clears approval. If `dort.toml` changes during an Apply review, open a fresh review before approving.
 
 After a failure, `R` retries a read or asks for a fresh preview. It never replays an approval. After a failed write, `R` only refreshes. Press `r` to open Recovery. A blocked earlier operation names its repository and action; open Recovery.
 
@@ -44,7 +44,7 @@ After a failure, `R` retries a read or asks for a fresh preview. It never replay
 If Yazi is on your PATH when Dort starts, press `y` or choose **Open Yazi** in **F2 More**. Yazi opens the repository folder. Quit Yazi to return to Overview. Preview-only mode blocks the action.
 
 ### Files
-Press `f` to open **1 Managed**. Use `2` for **Discover**, `3` for **Ignored paths**, `4` for **Generated**, and `5` for **Templates**. `g` opens Git.
+Press `f` to open **1 Managed**. Use `2` for **Discover**, `3` for **Ignored paths**, `4` for **Generated**, and `5` for **Templates**. `g` opens Git. Dort refreshes the managed list after an external edit to `dort.toml` once you close any open draft or review.
 - **Managed:** `u` Unmanage restores a local copy and removes the mapping and unused repository source. `U` Unmanage marked does the same for marked files. `m` Manual adopt opens an adoption draft. `a` Apply reviews all active files; `A` Apply marked reviews marked files only.
 - **Discover:** `a` Adopt opens a draft for the selected file; `A` Adopt marked opens a batch draft. `i` Ignore reviews excluding the selected path from discovery. Press `R` to rescan after changes outside Dort.
 - **Ignored paths:** `Enter` opens the details for the selected path. `u` Unignore reviews removing it. The path stays where it is.

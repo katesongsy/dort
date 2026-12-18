@@ -78,6 +78,11 @@ fn selected_declaration_edit_remove_use_one_exact_approval_and_refresh_list() {
         let text = std::fs::read_to_string(f.repo.join("dort.toml")).unwrap();
         assert!(!text.contains("id='a'") && text.contains("id='b'"));
         assert!(app.tools_view.landing());
+        let poll = app.poll_declarations().unwrap();
+        assert!(matches!(
+            actions::perform(poll, &f.host, Some(f.repo.clone()), |_| Ok(())),
+            Ok(Output::DeclarationsUnchanged)
+        ));
         assert!(f.host.home.join("a").exists() && f.calls().is_empty());
         assert!(
             dort_core::journal::diagnose(&f.host)

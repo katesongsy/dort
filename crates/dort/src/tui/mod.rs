@@ -148,7 +148,7 @@ mod workbench;
 mod workflow_tests;
 mod workspace;
 
-use actions::Task;
+use actions::{Output, Task};
 use app::App;
 use dort_core::{Error, Result, context::HostContext};
 use events::Worker;
@@ -355,6 +355,9 @@ fn run_loop<'s>(
     let mut deferred_event = None;
     let mut dirty = true;
     let animation_clock = Instant::now();
+    let declaration_interval = Duration::from_secs(2);
+    let mut next_declaration_poll = animation_clock + declaration_interval;
+    let mut accept_declaration_poll = false;
     let mut last_size = None;
     let mut bracketed_paste = false;
     loop {
@@ -392,7 +395,6 @@ fn run_loop<'s>(
                 apply_events(&mut app, events);
             }
             if active.finished() {
-                dirty = true;
                 let joined = active.join();
                 let remaining = active.drain();
                 if !remaining.is_empty() {
@@ -404,12 +406,21 @@ fn run_loop<'s>(
                     )
                 })?;
                 *worker = None;
-                let output = match output {
+                let accept_poll = std::mem::take(&mut accept_declaration_poll);
+                match output {
+                    Ok(Output::DeclarationsUnchanged) => {}
+                    Ok(Output::DeclarationsReloaded(previous, data)) => {
+                        if accept_poll && queued.is_none() && deferred_event.is_none() {
+                            dirty |= app.accept_declaration_reload(&previous, *data);
+                        }
+                    }
                     Err(error) if app.exit_requested() => return Err(actions::exit_error(error)),
-                    other => other,
-                };
-                if let Some(task) = app.complete_task(output) {
-                    queued = Some(task);
+                    other => {
+                        dirty = true;
+                        if let Some(task) = app.complete_task(other) {
+                            queued = Some(task);
+                        }
+                    }
                 }
             }
         }
@@ -463,6 +474,16 @@ fn run_loop<'s>(
             && let Some(task) = app.next_event_copies()
         {
             launch(task, host, &mut app, worker)?;
+        }
+        if worker.is_none()
+            && queued.is_none()
+            && deferred_event.is_none()
+            && Instant::now() >= next_declaration_poll
+            && let Some(task) = app.poll_declarations()
+        {
+            launch(task, host, &mut app, worker)?;
+            next_declaration_poll = Instant::now() + declaration_interval;
+            accept_declaration_poll = true;
         }
         if startup.is_none() {
             startup =
@@ -536,6 +557,7 @@ fn run_loop<'s>(
                 Event::Resize(width, height) => app.resize(width, height),
                 _ => (),
             }
+            accept_declaration_poll &= app.can_reload_declarations();
             if let Some((root, id)) = app.open_secret_editor.take() {
                 edit_secret(terminal, bracketed_paste, host, root, id, &mut app)?;
                 break;
@@ -652,6 +674,7 @@ fn launch(
             | Task::DiscoveryTree(_)
             | Task::GitPreview(_)
             | Task::PreviewTemplate(..)
+            | Task::PollDeclarations(_)
     ) {
         debug_assert!(worker.is_none());
         *worker = Some(

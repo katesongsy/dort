@@ -506,6 +506,10 @@ pub(crate) fn read_manifest_in(
     Ok((crate::Manifest::parse(text)?, entry))
 }
 
+pub fn inspect_manifest(path: &Path) -> Result<Entry> {
+    read_manifest_bytes(path).map(|(_, entry)| entry)
+}
+
 pub(crate) fn read_manifest_bytes(path: &Path) -> Result<(Vec<u8>, Entry)> {
     read_manifest_bytes_in(path, None)
 }

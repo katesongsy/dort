@@ -449,6 +449,7 @@ fn navigation_and_metadata_escaping() {
     app.complete(Ok(Output::Data(Data {
         tools: None,
         tools_source: None,
+        declaration_sources: None,
         overview: None,
         managed: vec![],
         file_declarations: Default::default(),
@@ -551,6 +552,7 @@ fn refresh_preserves_selected_identity_and_clamps_if_it_disappears() {
     let data = |ids: &[&str]| Data {
         tools: None,
         tools_source: None,
+        declaration_sources: None,
         overview: None,
         managed: vec![],
         files_error: None,
@@ -603,6 +605,7 @@ fn completion_keeps_noop_result_visible_through_refresh_and_read_failure() {
     app.complete(Ok(Output::Data(Data {
         tools: None,
         tools_source: None,
+        declaration_sources: None,
         overview: None,
         managed: vec![],
         files_error: None,

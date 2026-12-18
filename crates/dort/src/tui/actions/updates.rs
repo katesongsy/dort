@@ -211,11 +211,10 @@ impl Data {
         let host = &self.overview.as_ref().expect("verified inventory").host;
         let active = profiles::active(&self.profile_rows);
         let mut declarations = self.file_declarations.clone();
-        if write.action != Action::Apply {
+        let updated_manifest = if write.action != Action::Apply {
             let Some(manifest) = write.updated_manifest else {
                 return false;
             };
-            self.tools_source = Some(Source::from_entries(&manifest, &write.local_config));
             let mut changed = declarations.to_vec();
             if write.action == Action::Adopt {
                 changed.extend_from_slice(&write.mappings);
@@ -223,7 +222,10 @@ impl Data {
                 changed.retain(|file| !write.mappings.iter().any(|removed| removed.id == file.id));
             }
             declarations = Arc::from(changed);
-        }
+            Some(manifest)
+        } else {
+            None
+        };
         for mapping in write.mappings {
             let position = self.managed.iter().position(|row| row.id == mapping.id);
             if matches!(write.action, Action::Keep | Action::Remove) {
@@ -250,6 +252,9 @@ impl Data {
                 self.managed.push(row);
                 self.files.push((mapping.id, detail));
             }
+        }
+        if let Some(manifest) = updated_manifest {
+            self.record_manifest_write(&manifest, &write.local_config);
         }
         self.file_declarations = declarations;
         self.finish_files(write.history);
