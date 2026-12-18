@@ -4,7 +4,7 @@ use crate::{
     context::{HostContext, validate_absolute},
     error::io_error,
 };
-use rustix::fs::{self, Mode, OFlags};
+use rustix::fs::{self, AtFlags, Mode, OFlags};
 use std::{
     fs::{File, TryLockError},
     io::{Read, Write},
@@ -231,15 +231,49 @@ impl PrivateDir {
     }
 }
 
+const BACKUP_WRITE: &str = "backup-index-pending";
+
+pub(crate) fn backup_index_pending(host: &HostContext) -> Result<bool> {
+    PrivateDir::open(&host.state_dir, false)?.map_or(Ok(false), |dir| {
+        Ok(dir.read_bounded(BACKUP_WRITE, 16)?.is_some())
+    })
+}
+
+pub(crate) fn flag_backup_index(host: &HostContext) {
+    if let Ok(Some(dir)) = PrivateDir::open(&host.state_dir, false) {
+        let _ = dir.replace(BACKUP_WRITE, "repair");
+    }
+}
+
+fn clear_backup_index_pending(dir: &PrivateDir) -> Result<()> {
+    match fs::unlinkat(&dir.file, BACKUP_WRITE, AtFlags::empty()) {
+        Err(rustix::io::Errno::NOENT) => Ok(()),
+        Ok(()) => dir.sync(),
+        Err(error) => Err(io_error(
+            "finish updating the backup list",
+            dir.path.join(BACKUP_WRITE),
+            error,
+        )),
+    }
+}
+
 /// Advisory process lock. The lock inode is never removed.
 pub struct WriterLock {
     file: File,
     config_dir: PathBuf,
     state_dir: PathBuf,
+    pending_backup_index: Option<PrivateDir>,
 }
 
 impl Drop for WriterLock {
     fn drop(&mut self) {
+        if let Some(dir) = &self.pending_backup_index
+            && dir
+                .read_bounded(BACKUP_WRITE, 16)
+                .is_ok_and(|value| value.as_deref() == Some("writing"))
+        {
+            let _ = clear_backup_index_pending(dir);
+        }
         // A child can inherit the descriptor until exec closes it.
         let _ = self.file.unlock();
     }
@@ -254,6 +288,28 @@ impl WriterLock {
 
     pub(crate) fn acquire_for_generated_recovery(host: &HostContext) -> Result<Self> {
         let directory = PrivateDir::open(&host.state_dir, true)?.expect("created state directory");
+        let mut lock = Self::acquire_in(host, &directory)?;
+        if directory.read_bounded(BACKUP_WRITE, 16)?.is_none() {
+            directory.create(BACKUP_WRITE, b"writing")?;
+            lock.pending_backup_index = Some(directory);
+        }
+        Ok(lock)
+    }
+
+    pub(crate) fn for_backup_index(host: &HostContext) -> Result<Self> {
+        let directory = PrivateDir::open(&host.state_dir, true)?.expect("created state directory");
+        Self::acquire_in(host, &directory)
+    }
+
+    pub(crate) fn backup_index_repaired(&self, host: &HostContext) -> Result<()> {
+        self.check_context(host)?;
+        let directory = PrivateDir::open(&host.state_dir, false)?.ok_or_else(|| {
+            Error::Invalid("Dort state moved while updating the backup list.".into())
+        })?;
+        clear_backup_index_pending(&directory)
+    }
+
+    fn acquire_in(host: &HostContext, directory: &PrivateDir) -> Result<Self> {
         let file = fs::openat(
             &directory.file,
             "lock",
@@ -268,6 +324,7 @@ impl WriterLock {
                 file,
                 config_dir: host.config_dir.clone(),
                 state_dir: host.state_dir.clone(),
+                pending_backup_index: None,
             }),
             Err(TryLockError::WouldBlock) => Err(Error::Locked),
             Err(TryLockError::Error(e)) => Err(io_error(

@@ -437,9 +437,13 @@ fn sweep(host: &HostContext, state: &PrivateDir, now: Timestamp) -> Result<()> {
                         break;
                     }
                     let _ = retire(&root, state, &version.unit, || {
-                        if let Ok(Some(mut store)) = super::Store::open(host, true) {
-                            let _ = store
-                                .retire(&version.unit.slot, version.unit.files.keys().copied());
+                        let updated = super::Store::open(host, true).and_then(|store| {
+                            store.map_or(Ok(()), |mut store| {
+                                store.retire(&version.unit.slot, version.unit.files.keys().copied())
+                            })
+                        });
+                        if updated.is_err() {
+                            crate::state::flag_backup_index(host);
                         }
                         Ok(())
                     });

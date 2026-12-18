@@ -1,4 +1,6 @@
-use super::{Backup, Kind, Store, canonical_copies, current_source, direct_location, invalid};
+use super::{
+    Backup, Kind, canonical_copies, current_source, direct_location, invalid, publish_index,
+};
 use crate::{
     Result, adoption,
     context::HostContext,
@@ -541,7 +543,7 @@ impl RestoreApproval {
         if saved_bytes(&prior)?.1 != self.current_hash {
             return Err(changed());
         }
-        Store::write(host)?.publish(std::slice::from_ref(&prior), None)?;
+        publish_index(host, std::slice::from_ref(&prior), None)?;
         history::backup(prior.reference());
 
         if origin(host, &self.backup)? != *target

@@ -200,6 +200,31 @@ fn catalog_imports_a_backup_folder_past_the_old_listing_limit() {
 }
 
 #[test]
+fn catalog_repairs_an_interrupted_write_on_open() {
+    let f = support::TestHome::new();
+    drop(WriterLock::acquire(&f.host).unwrap());
+    assert!(backups::catalog(&f.host).unwrap().rows.is_empty());
+    let root = f.host.state_dir.join("manifest-repairs");
+    fs::create_dir(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let slot = root.join("b".repeat(64));
+    fs::create_dir(&slot).unwrap();
+    fs::set_permissions(&slot, fs::Permissions::from_mode(0o700)).unwrap();
+    let saved = slot.join("before.toml");
+    fs::write(&saved, b"schema = 1\n").unwrap();
+    fs::set_permissions(&saved, fs::Permissions::from_mode(0o600)).unwrap();
+    let marker = f.host.state_dir.join("backup-index-pending");
+    fs::write(&marker, b"writing").unwrap();
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let catalog = backups::catalog(&f.host).unwrap();
+    assert_eq!(catalog.rows.len(), 1);
+    assert_eq!(catalog.rows[0].source(), saved);
+    assert!(!marker.exists());
+    assert_eq!(fs::read(&saved).unwrap(), b"schema = 1\n");
+}
+
+#[test]
 fn copy_refuses_changed_paths_and_keeps_racing_files() {
     let f = support::TestHome::new();
     let lock = WriterLock::acquire(&f.host).unwrap();

@@ -130,9 +130,16 @@ pub(crate) fn publish_copy(
     superseded: Option<&Path>,
 ) -> Option<Backup> {
     let row = Backup::observe(host, kind, path, context, None).ok()??;
-    let _ = Store::write(host)
-        .and_then(|mut store| store.publish(std::slice::from_ref(&row), superseded));
+    let _ = publish_index(host, std::slice::from_ref(&row), superseded);
     Some(row)
+}
+
+fn publish_index(host: &HostContext, rows: &[Backup], superseded: Option<&Path>) -> Result<()> {
+    let result = Store::write(host).and_then(|mut store| store.publish(rows, superseded));
+    if result.is_err() {
+        crate::state::flag_backup_index(host);
+    }
+    result
 }
 
 pub struct Catalog {
@@ -254,22 +261,27 @@ impl<'a> Index<'a> {
     }
 
     pub fn open(host: &'a HostContext) -> Result<Self> {
-        let store = Store::open(host, false)?;
-        if let Some(store) = store
+        let mut ready = None;
+        if let Some(store) = Store::open(host, false)?
             && store.summary()?.is_some()
         {
-            return Ok(Self {
-                host,
-                store: Some(store),
-            });
+            ready = Some(store);
+        }
+        if ready.is_some() && !crate::state::backup_index_pending(host)? {
+            return Ok(Self { host, store: ready });
         }
         if crate::state_db::directory(host, false)?.is_none() {
             return Ok(Self { host, store: None });
         }
-        let _lock = WriterLock::acquire_for_generated_recovery(host)?;
+        let lock = match WriterLock::for_backup_index(host) {
+            Ok(lock) => lock,
+            Err(Error::Locked) if ready.is_some() => return Ok(Self { host, store: ready }),
+            Err(error) => return Err(error),
+        };
         let mut store = Store::write(host)?;
-        if store.summary()?.is_none() {
+        if store.summary()?.is_none() || crate::state::backup_index_pending(host)? {
             rebuild_store(host, &mut store)?;
+            lock.backup_index_repaired(host)?;
         }
         Ok(Self {
             host,
@@ -341,9 +353,10 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
 }
 
 pub fn rebuild(host: &HostContext) -> Result<Catalog> {
-    let _lock = WriterLock::acquire_for_generated_recovery(host)?;
+    let lock = WriterLock::for_backup_index(host)?;
     let mut store = Store::write(host)?;
     rebuild_store(host, &mut store)?;
+    lock.backup_index_repaired(host)?;
     store.catalog(host)
 }
 
@@ -763,7 +776,7 @@ pub(crate) fn publish_transaction(host: &HostContext, id: &str, tx: &str, schema
     let mut catalog = Catalog::empty();
     if journal_copies(&mut catalog, host, id, tx, Some(schema)).is_ok() && !catalog.rows.is_empty()
     {
-        let _ = Store::write(host).and_then(|mut store| store.publish(&catalog.rows, None));
+        let _ = publish_index(host, &catalog.rows, None);
     }
 }
 
