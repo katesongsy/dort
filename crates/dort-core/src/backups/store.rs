@@ -315,6 +315,7 @@ impl Store {
                 parents,
                 expected,
                 journal: key,
+                original: None,
             },
             availability,
         ))

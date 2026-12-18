@@ -1,10 +1,11 @@
-//! Inventory and export of retained copies. Export never runs a recovery action.
+//! Inventory, export, and review of retained copies.
 use crate::{
     Error, Result, adoption, batch_journal,
     context::HostContext,
     error::io_error,
     journal, lifecycle_journal,
     local::{LocalConfig, repository_state_path},
+    model::FileMode,
     observation::{self, Fingerprint, Parent, ParentHandle},
     state::{PrivateDir, WriterLock},
     tool_journal,
@@ -22,8 +23,12 @@ use std::{
 use zeroize::Zeroizing;
 
 pub(crate) mod retention;
+mod review;
 mod store;
 
+pub use review::{
+    RestoreApproval, RestoredVersion, VersionReview, restore_version, review_version,
+};
 use store::Store;
 
 const LIMIT: u64 = 16 * 1024 * 1024 + 64 * 1024;
@@ -146,6 +151,7 @@ pub struct Backup {
     parents: Vec<Parent>,
     expected: Option<String>,
     journal: Option<crate::history::JournalRef>,
+    original: Option<PathBuf>,
 }
 
 impl Backup {
@@ -196,6 +202,7 @@ impl Backup {
             parents,
             expected,
             journal: None,
+            original: None,
         }))
     }
 }
@@ -444,7 +451,8 @@ fn direct_location(host: &HostContext, reference: &Reference, context: &str) -> 
         return false;
     };
     match (reference.kind, parts.as_slice()) {
-        (Kind::Manifest, ["manifest-repairs", slot, "before.toml"]) => journal::valid_id(slot),
+        (Kind::OriginalFile, ["backup-restores", slot, review::BEFORE])
+        | (Kind::Manifest, ["manifest-repairs", slot, "before.toml"]) => journal::valid_id(slot),
         (Kind::Manifest, ["repositories", repo, "manifest-edits", slot, "before.toml"])
         | (
             Kind::Template,
@@ -555,6 +563,15 @@ fn scan(host: &HostContext) -> Result<Catalog> {
             );
         },
     );
+    folders(
+        &mut catalog,
+        &review::root(host),
+        |catalog, slot| match review::receipt_backup(host, &slot) {
+            Ok(Some(row)) => catalog.rows.push(row),
+            Ok(None) => {}
+            Err(_) => catalog.skipped += 1,
+        },
+    );
     let secrets = host.state_dir.join("secret-backups");
     match private_names(&secrets, &mut catalog) {
         Ok(names) => {
@@ -612,7 +629,13 @@ fn journal_copies(
     schema: Option<u32>,
 ) -> Result<()> {
     let before = catalog.rows.len();
-    let mut add = |dir: &PrivateDir, name: &str, path: &Path, kind, hash| {
+    let mut add = |dir: &PrivateDir,
+                   name: &str,
+                   path: &Path,
+                   kind,
+                   hash,
+                   original: Option<&observation::Entry>| {
+        let count = catalog.rows.len();
         catalog.note(
             host,
             dir.path.join(name),
@@ -620,6 +643,17 @@ fn journal_copies(
             path.display().to_string(),
             Some(hash),
         );
+        if let Some(row) = catalog.rows.get_mut(count)
+            && let Some(entry) = original
+            && entry.kind == observation::Kind::Regular
+            && !entry.sensitive
+            && entry
+                .fingerprint
+                .as_ref()
+                .is_some_and(|fp| fp.links == 1 && fp.mode & 0o7000 == 0)
+        {
+            row.original = Some(entry.path.clone());
+        }
     };
     match schema {
         Some(1) => {
@@ -631,6 +665,7 @@ fn journal_copies(
                 &h.manifest.path,
                 Kind::Manifest,
                 h.manifest_backup_sha256,
+                None,
             );
             add(
                 &j.directory,
@@ -638,42 +673,57 @@ fn journal_copies(
                 &h.destination.path,
                 Kind::OriginalFile,
                 h.destination_backup_sha256,
+                (h.mapping.mode == FileMode::Link).then_some(&h.destination),
             );
         }
         Some(2) => {
             let j = lifecycle_journal::Journal::open(host, id, tx)?;
             for b in j.record.header.backups {
-                let kind = if b.path == j.record.header.manifest.path {
-                    Kind::Manifest
+                let (kind, original) = if b.path == j.record.header.manifest.path {
+                    (Kind::Manifest, None)
                 } else {
-                    if !j.record.header.watches.iter().any(|w| {
+                    let Some(watch) = j.record.header.watches.iter().find(|w| {
                         w.destination.path == b.path
                             && w.destination.kind == observation::Kind::Regular
-                    }) {
+                    }) else {
                         continue;
-                    }
-                    Kind::OriginalFile
+                    };
+                    (
+                        Kind::OriginalFile,
+                        (watch.mapping.mode == FileMode::Link).then_some(&watch.destination),
+                    )
                 };
-                add(&j.directory, &b.name, &b.path, kind, b.sha256);
+                add(&j.directory, &b.name, &b.path, kind, b.sha256, original);
             }
         }
         Some(4) => {
             let j = batch_journal::Journal::open(host, id, tx)?;
-            for b in j.record.header.backups {
-                let kind = if b.path == j.record.header.manifest.path {
-                    Kind::Manifest
+            for b in &j.record.header.backups {
+                let (kind, original) = if b.path == j.record.header.manifest.path {
+                    (Kind::Manifest, None)
                 } else {
-                    if !j.record.header.removed_sources.contains(&b.path)
-                        && !j.record.header.watches.iter().any(|w| {
-                            w.destination.path == b.path
-                                && w.destination.kind == observation::Kind::Regular
-                        })
-                    {
+                    let watch = j.record.header.watches.iter().find(|w| {
+                        w.destination.path == b.path
+                            && w.destination.kind == observation::Kind::Regular
+                    });
+                    if watch.is_none() && !j.record.header.removed_sources.contains(&b.path) {
                         continue;
                     }
-                    Kind::OriginalFile
+                    (
+                        Kind::OriginalFile,
+                        watch
+                            .filter(|w| w.mapping.mode == FileMode::Link)
+                            .map(|w| &w.destination),
+                    )
                 };
-                add(&j.directory, &b.name, &b.path, kind, b.sha256);
+                add(
+                    &j.directory,
+                    &b.name,
+                    &b.path,
+                    kind,
+                    b.sha256.clone(),
+                    original,
+                );
             }
         }
         Some(5 | 6) => {
@@ -752,12 +802,15 @@ fn canonical_copies(host: &HostContext, key: &crate::history::JournalRef) -> Res
 }
 
 fn verify_association(host: &HostContext, backup: &Backup) -> Result<()> {
-    if let Some(key) = &backup.journal
-        && !canonical_copies(host, key)?
+    if let Some(key) = &backup.journal {
+        if !canonical_copies(host, key)?
             .into_iter()
             .any(|row| row.reference == backup.reference && row.expected == backup.expected)
-    {
-        return Err(stale());
+        {
+            return Err(stale());
+        }
+    } else if backup.kind() == Kind::OriginalFile {
+        review::verified_receipt_backup(host, backup)?;
     }
     Ok(())
 }

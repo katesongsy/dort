@@ -153,11 +153,18 @@ fn catalog_finds_retained_adoption_template_and_secret_copies() {
             .any(|b| b.kind() == Kind::Template && b.context().ends_with("templates/sample.jinja"))
     );
     assert!(original.is_symlink());
+    let secret = catalog
+        .rows
+        .iter()
+        .find(|row| row.kind() == Kind::EncryptedSecret)
+        .unwrap();
+    assert!(backups::review_version(&f.host, secret.clone()).is_err());
     let row = catalog
         .rows
         .iter()
         .find(|b| b.kind() == Kind::OriginalFile)
         .unwrap();
+    assert!(backups::review_version(&f.host, row.clone()).is_err());
     let managed = f.host.home.join("not-yet-deployed");
     let reviewed = backups::preview(&f.host, row.clone(), &managed).unwrap();
     fs::write(&manifest, "schema=1\n[[files]]\nid='other'\nsource='files/other'\ntarget='~/not-yet-deployed'\nmode='link'\n").unwrap();
@@ -347,4 +354,235 @@ fn bad_catalog_does_not_stop_adoption_or_recovery() {
         fs::read_to_string(target).unwrap(),
         "settings retained during catalog failure"
     );
+}
+
+fn original_file() -> (
+    support::TestHome,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    backups::Backup,
+) {
+    let f = support::TestHome::new();
+    let repo = f.repository("repository");
+    let target = f.host.home.join("settings.txt");
+    fs::write(&target, b"old\r\nsettings\n").unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    RepositoryRegistry::register(&f.host, &lock, &repo).unwrap();
+    let mapping = Manifest::parse("schema=1\n[[files]]\nid='settings'\nsource='files/settings'\ntarget='~/settings.txt'\nmode='link'\n").unwrap().files.remove(0);
+    let plan =
+        planner::plan(planner::observe(&f.host, &repo, &[], Request::Adopt { mapping }).unwrap());
+    adoption::execute(
+        &f.host,
+        &lock,
+        adoption::Approval::from_plan(plan).unwrap(),
+        |_| Ok(()),
+    )
+    .unwrap();
+    drop(lock);
+    let backup = backups::catalog(&f.host)
+        .unwrap()
+        .rows
+        .into_iter()
+        .find(|b| b.kind() == Kind::OriginalFile)
+        .unwrap();
+    assert!(backups::review_version(&f.host, backup.clone()).is_err());
+    fs::remove_file(&target).unwrap();
+    fs::write(&target, b"local settings\nwithout trailing newline").unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(backups::review_version(&f.host, backup.clone()).is_err());
+    fs::write(repo.join("dort.toml"), b"schema=1\n").unwrap();
+    (f, target, repo, backup)
+}
+
+#[test]
+fn review_is_read_only_and_restore_retains_the_exact_previous_version() {
+    let (f, target, _, backup) = original_file();
+    let original = fs::read(&target).unwrap();
+    let saved = fs::read(backup.source()).unwrap();
+    let catalog_path = f.host.state_dir.join("backup-catalog.sqlite3");
+    let db = rusqlite::Connection::open(&catalog_path).unwrap();
+    let decoy = f.host.home.join("decoy.txt");
+    fs::write(&decoy, b"decoy").unwrap();
+    db.execute(
+        "UPDATE backups SET context = ?1 WHERE path = ?2",
+        [decoy.to_str().unwrap(), backup.source().to_str().unwrap()],
+    )
+    .unwrap();
+    drop(db);
+    let backup = Index::open_existing(&f.host)
+        .unwrap()
+        .unwrap()
+        .indexed_backup(&backup.reference())
+        .unwrap()
+        .unwrap();
+    assert_eq!(backup.context(), decoy.to_str().unwrap());
+    let catalog_bytes = fs::read(&catalog_path).unwrap();
+    let review = backups::review_version(&f.host, backup.clone()).unwrap();
+    assert_eq!(review.target(), target);
+    assert_eq!(review.saved().as_bytes(), b"old\r\nsettings\n");
+    assert_eq!(
+        review.current().as_bytes(),
+        b"local settings\nwithout trailing newline"
+    );
+    assert_eq!(fs::read(&target).unwrap(), original);
+    assert_eq!(fs::read(backup.source()).unwrap(), saved);
+    assert_eq!(fs::read(catalog_path).unwrap(), catalog_bytes);
+    assert!(!f.host.state_dir.join("backup-restores").exists());
+
+    let restored = backups::restore_version(&f.host, review.approve().unwrap()).unwrap();
+    assert_eq!(restored.target, target);
+    assert_eq!(fs::read(&target).unwrap(), saved);
+    assert_eq!(fs::read(&decoy).unwrap(), b"decoy");
+    assert_eq!(
+        fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert_eq!(fs::read(backup.source()).unwrap(), saved);
+    assert_eq!(fs::read(&restored.saved_current).unwrap(), original);
+    assert_eq!(
+        fs::metadata(&restored.saved_current)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    let identical = backups::review_version(&f.host, backup).unwrap();
+    assert!(!identical.can_restore());
+    assert!(identical.approve().is_err());
+
+    let index = Index::open_existing(&f.host).unwrap().unwrap();
+    let event = dort_core::history::read(&f.host)
+        .unwrap()
+        .events
+        .into_iter()
+        .find(|event| matches!(event.action, dort_core::history::Action::BackupRestore))
+        .unwrap();
+    assert_eq!(event.outcome, dort_core::history::Outcome::Succeeded);
+    assert_eq!(event.backups.len(), 1);
+    let prior = index.indexed_backup(&event.backups[0]).unwrap().unwrap();
+    assert_eq!(prior.source(), restored.saved_current);
+    let rebuilt = backups::rebuild(&f.host).unwrap();
+    assert!(
+        rebuilt
+            .rows
+            .iter()
+            .any(|row| row.reference() == prior.reference())
+    );
+    let review = backups::review_version(&f.host, prior).unwrap();
+    assert_eq!(review.target(), target);
+    assert_eq!(review.saved().as_bytes(), original);
+    assert_eq!(review.current().as_bytes(), saved);
+}
+
+#[test]
+fn restore_refuses_changed_content_permissions_and_scope() {
+    let (f, target, repo, backup) = original_file();
+    let approve = || {
+        backups::review_version(&f.host, backup.clone())
+            .unwrap()
+            .approve()
+            .unwrap()
+    };
+    let token = approve();
+    fs::write(&target, b"new content after review").unwrap();
+    assert!(backups::restore_version(&f.host, token).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"new content after review");
+    let token = approve();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(backups::restore_version(&f.host, token).is_err());
+    let token = approve();
+    let link = f.host.home.join("another-name.txt");
+    fs::hard_link(&target, &link).unwrap();
+    assert!(backups::restore_version(&f.host, token).is_err());
+    assert!(backups::review_version(&f.host, backup.clone()).is_err());
+    assert_eq!(fs::read(&link).unwrap(), b"new content after review");
+    fs::remove_file(&link).unwrap();
+    let token = approve();
+    fs::write(repo.join("dort.toml"), "schema=1\n[[files]]\nid='settings'\nsource='files/settings'\ntarget='~/settings.txt'\nmode='link'\n").unwrap();
+    assert!(backups::restore_version(&f.host, token).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"new content after review");
+    assert!(!f.host.state_dir.join("backup-restores").exists());
+}
+
+#[test]
+fn text_review_refuses_other_file_types_and_restore_rechecks_the_saved_bytes() {
+    let (f, target, _, backup) = original_file();
+    for contents in [b"token = example\n".as_slice(), b"binary\0data", &[0xff]] {
+        fs::write(&target, contents).unwrap();
+        assert!(backups::review_version(&f.host, backup.clone()).is_err());
+        assert_eq!(fs::read(&target).unwrap(), contents);
+    }
+    fs::write(&target, vec![b'a'; 256 * 1024 + 1]).unwrap();
+    assert!(backups::review_version(&f.host, backup.clone()).is_err());
+    fs::write(&target, b"ordinary contents").unwrap();
+    let approval = backups::review_version(&f.host, backup.clone())
+        .unwrap()
+        .approve()
+        .unwrap();
+    fs::write(backup.source(), b"replaced saved contents").unwrap();
+    assert!(backups::restore_version(&f.host, approval).is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"ordinary contents");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn restore_refuses_added_extended_attributes() {
+    let (f, target, _, backup) = original_file();
+    let approval = backups::review_version(&f.host, backup.clone())
+        .unwrap()
+        .approve()
+        .unwrap();
+    let file = fs::File::open(&target).unwrap();
+    rustix::fs::fsetxattr(
+        &file,
+        "user.dort-test",
+        b"keep this attribute",
+        rustix::fs::XattrFlags::empty(),
+    )
+    .unwrap();
+    assert!(backups::review_version(&f.host, backup).is_err());
+    assert!(backups::restore_version(&f.host, approval).is_err());
+    let mut bytes = [0; 30];
+    let len = rustix::fs::fgetxattr(&file, "user.dort-test", bytes.as_mut_slice()).unwrap();
+    assert_eq!(&bytes[..len], b"keep this attribute");
+}
+
+#[test]
+fn restore_obeys_the_writer_lock_and_recovery_guards() {
+    let (f, target, repo, backup) = original_file();
+    let initial = fs::read(&target).unwrap();
+    let approval = backups::review_version(&f.host, backup.clone())
+        .unwrap()
+        .approve()
+        .unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    assert!(matches!(
+        backups::restore_version(&f.host, approval),
+        Err(dort_core::Error::Locked)
+    ));
+    fs::write(f.host.home.join("interrupted.txt"), b"another original").unwrap();
+    let mapping = Manifest::parse("schema=1\n[[files]]\nid='interrupted'\nsource='files/interrupted'\ntarget='~/interrupted.txt'\nmode='link'\n").unwrap().files.remove(0);
+    let plan =
+        planner::plan(planner::observe(&f.host, &repo, &[], Request::Adopt { mapping }).unwrap());
+    assert!(
+        adoption::execute(
+            &f.host,
+            &lock,
+            adoption::Approval::from_plan(plan).unwrap(),
+            |_| Err(dort_core::Error::Invalid("interrupted".into()))
+        )
+        .is_err()
+    );
+    drop(lock);
+    let approval = backups::review_version(&f.host, backup)
+        .unwrap()
+        .approve()
+        .unwrap();
+    assert!(matches!(
+        backups::restore_version(&f.host, approval),
+        Err(dort_core::Error::RecoveryRequired(_))
+    ));
+    assert_eq!(fs::read(target).unwrap(), initial);
+    assert!(!f.host.state_dir.join("backup-restores").exists());
 }
