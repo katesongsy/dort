@@ -1,5 +1,6 @@
 use super::{
     app::{App, Tab},
+    external_tools::Tool,
     inventory::Page,
     shell::Action,
 };
@@ -85,7 +86,12 @@ pub fn entries(app: &App) -> Vec<Entry> {
         ),
         Tab::Git => (
             vec![GitRefresh],
-            vec![OpenLazygit, GitVersions, GitCleanup, ClearFilter],
+            vec![
+                OpenExternal(Tool::Lazygit),
+                GitVersions,
+                GitCleanup,
+                ClearFilter,
+            ],
         ),
         Tab::Tools => (
             vec![ToolsCheck, ToolsInstallMissing],

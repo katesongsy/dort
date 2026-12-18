@@ -1,5 +1,5 @@
 //! Read-only dashboards built from typed data.
-use super::{app::App, components as ui, input::Target, shell::Action};
+use super::{app::App, components as ui, external_tools::Tool, input::Target, shell::Action};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use ratatui::{
@@ -65,6 +65,7 @@ fn count(value: Option<usize>) -> String {
 }
 
 pub(super) fn overview_controls(app: &App) -> impl Iterator<Item = ui::ActionButton> {
+    let yazi = Action::OpenExternal(Tool::Yazi);
     [
         ui::ActionButton {
             label: "Create or attach",
@@ -79,6 +80,11 @@ pub(super) fn overview_controls(app: &App) -> impl Iterator<Item = ui::ActionBut
     ]
     .into_iter()
     .filter(|_| !app.registered_repository())
+    .chain(app.offers_action(yazi).then_some(ui::ActionButton {
+        label: yazi.label(),
+        key: super::workbench::shortcut(yazi),
+        target: Target::Action(yazi),
+    }))
 }
 
 pub fn overview(frame: &mut Frame, area: Rect, app: &App) {

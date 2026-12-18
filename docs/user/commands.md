@@ -39,6 +39,10 @@ Reviews show exact effects. Confirm once. Help keeps drafts; choosing another de
 
 After a failure, `R` retries a read or asks for a fresh preview. It never replays an approval. After a failed write, `R` only refreshes. Press `r` to open Recovery. A blocked earlier operation names its repository and action; open Recovery.
 
+### Overview
+
+If Yazi is on your PATH when Dort starts, press `y` or choose **Open Yazi** in **F2 More**. Yazi opens the repository folder. Quit Yazi to return to Overview. Preview-only mode blocks the action.
+
 ### Files
 Press `f` to open **1 Managed**. Use `2` for **Discover**, `3` for **Ignored paths**, `4` for **Generated**, and `5` for **Templates**. `g` opens Git.
 - **Managed:** `u` Unmanage restores a local copy and removes the mapping and unused repository source. `U` Unmanage marked does the same for marked files. `m` Manual adopt opens an adoption draft. `a` Apply reviews all active files; `A` Apply marked reviews marked files only.

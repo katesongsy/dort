@@ -889,7 +889,7 @@ impl App {
             }
             let action = match key.code {
                 KeyCode::Char('g') => Some(Action::GitRoot),
-                KeyCode::Char('l') => Some(Action::OpenLazygit),
+                KeyCode::Char('l') => Some(Action::OpenExternal(super::Tool::Lazygit)),
                 KeyCode::Char('i') => Some(Action::GitIncoming),
                 KeyCode::Char('v') => Some(Action::GitVersions),
                 KeyCode::Char('x') => Some(Action::GitCleanup),

@@ -8,11 +8,14 @@
 - **Attach**: existing Git tree with `dort.toml` → validate, register, select.
 - **Register and select**: writes `$XDG_CONFIG_HOME/dort/local.toml`.
 - **Overview** (`o`): repository path, active profiles, file counts, and history blockers.
+- **Open Yazi** (`y`): browse the open repository in Yazi.
 - **Profiles** (`2`) and **Environment** (`3`): local pages in Overview.
 
 ## How to get to it (user POV)
 
 A fresh terminal launch with no registered repository opens **Overview** with **Create or attach** (`n`) and **Clone repository** (`l`). In **Create or attach**, press `Tab` to edit **Path**. Review and approve **Confirm changes**, then choose **Done**. After setup, `o` shows Overview and **F2 More** still offers **Create or attach**.
+
+With a repository open in Overview and Yazi on `PATH` when Dort starts, press `y` or choose **Open Yazi** in **F2 More**. Exit Yazi to return to Overview. Preview-only mode blocks the launch.
 
 CLI:
 
@@ -34,6 +37,8 @@ python3 .pi/skills/verify-dort/drive.py tui my-proof --label overview \
 ```
 
 Check the Overview footer for no Summary toggle or links to Profiles and Environment. Profiles and Environment have no Back button. Use `1`, `2`, and `3` to switch between the pages.
+
+Run `python3 scripts/test-terminal.py --yazi` for the standalone PTY check. It uses a disposable `HOME`, an active repository outside the launch directory, and a Yazi stand-in. It checks the missing action in the footer and More, the `y` shortcut, the child working directory and terminal streams, the Overview refresh, and terminal restoration.
 
 Check path editing and folder selection in a disposable run:
 

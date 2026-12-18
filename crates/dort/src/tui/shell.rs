@@ -1,5 +1,5 @@
 //! Session shell and saved path drafts.
-use super::{app::Tab, components::reader::ScrollKeys, line_edit::LineEdit};
+use super::{app::Tab, components::reader::ScrollKeys, external_tools::Tool, line_edit::LineEdit};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -135,7 +135,7 @@ pub enum Action {
     Destination(Tab),
     GitRoot,
     GitDefault,
-    OpenLazygit,
+    OpenExternal(Tool),
     GitIncoming,
     GitVersions,
     GitCleanup,
@@ -228,7 +228,7 @@ impl Action {
             Self::ToolAttempts => "Tools: install records and close an unresolved record",
             Self::GitRoot => "Git: choose a root for this session",
             Self::GitDefault => "Git: use current file repository root",
-            Self::OpenLazygit => "Open Lazygit",
+            Self::OpenExternal(tool) => tool.label(),
             Self::GitIncoming => "Check incoming",
             Self::GitVersions => "Versions",
             Self::GitCleanup => crate::services::sync::CLEANUP_LABEL,

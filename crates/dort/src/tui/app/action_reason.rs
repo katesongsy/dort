@@ -1,12 +1,14 @@
-use super::{App, Tab};
+use super::{App, Tab, Tool};
 use crate::tui::inventory::Page as FilesPage;
 use crate::tui::shell::Action;
 
 impl App {
     pub fn action_reason(&self, action: Action) -> Option<&'static str> {
         match action {
-            Action::OpenLazygit if self.dry_run => Some("Exit dry run to open Lazygit."),
-            Action::OpenLazygit if self.tab != Tab::Git || self.git_view.root.is_none() => {
+            Action::OpenExternal(tool) if self.dry_run => Some(tool.dry_run_reason()),
+            Action::OpenExternal(Tool::Lazygit)
+                if self.external_tool_root(Tool::Lazygit).is_none() =>
+            {
                 Some("Choose a Git repository first.")
             }
             Action::GitIncoming | Action::GitVersions | Action::GitCleanup

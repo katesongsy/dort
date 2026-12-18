@@ -842,6 +842,95 @@ def history_copies(binary):
     print("PASS History copies before Enter, Backups without rescan, private export, diff and approved restore")
 
 
+def yazi_workflow(binary):
+    with tempfile.TemporaryDirectory(prefix="dort-yazi-") as temporary:
+        base = Path(temporary).resolve()
+        home, repo, bin_dir = base / "home", base / "loaded repository", base / "bin"
+        assert ROOT not in repo.parents and ROOT != repo
+        home.mkdir(mode=0o700)
+        (repo / ".git").mkdir(parents=True)
+        manifest = repo / "dort.toml"
+        manifest.write_text("schema=1\n")
+        bin_dir.mkdir()
+        identity = hashlib.sha256(os.fsencode(repo)).hexdigest()
+        config = home / ".config/dort"
+        config.mkdir(parents=True, mode=0o700)
+        local = config / "local.toml"
+        local.write_text(f'schema=1\nactive_repository="{identity}"\n'
+                         f'[repositories."{identity}"]\nroot={json.dumps(str(repo))}\n')
+        local.chmod(0o600)
+        report = base / "yazi-cwd"
+        env = {
+            "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+            "XDG_STATE_HOME": str(home / ".local/state"), "PATH": f".:{bin_dir}",
+            "TERM": "xterm-256color", "LANG": "C.UTF-8", "YAZI_FIXTURE_REPORT": str(report),
+        }
+        args = [binary, "tui"]
+        with Session(args, env, (32, 140)) as session:
+            session.wait(b"loaded.")
+            session.wait(os.fsencode(repo))
+            overview = session.stable()
+            assert b"Open Yazi" not in overview, overview
+            session.send(b"y")
+            session.settle()
+            assert session.screen.text() == overview, "Missing Yazi changed Overview or showed an error"
+            session.send(b"\x1bOQ")
+            session.wait(b"More actions")
+            assert b"Open Yazi" not in session.screen.text(), session.screen.text()
+            session.send(b"\x1b")
+            session.wait(os.fsencode(repo))
+            session.send(b"q")
+            session.finish()
+        print("PASS Overview hides missing Yazi in the footer and More and ignores y")
+
+        yazi = bin_dir / "yazi"
+        yazi.write_text(
+            "#!/bin/sh\n"
+            "[ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 91\n"
+            "[ \"$#\" -eq 0 ] || exit 92\n"
+            "printf '\\033[H\\033[2JYazi fixture ready\\n'\n"
+            "read -r answer && [ \"$answer\" = done ] || exit 93\n"
+            "printf '%s\\n' \"$(pwd -P)\" > \"$YAZI_FIXTURE_REPORT\"\n"
+            'exit "$YAZI_FIXTURE_EXIT"\n'
+        )
+        yazi.chmod(0o700)
+        for exit_code in (0, 7):
+            manifest.write_text("schema=1\n")
+            report.unlink(missing_ok=True)
+            with Session(args, dict(env, YAZI_FIXTURE_EXIT=str(exit_code)), (32, 140)) as session:
+                session.wait(b"loaded.")
+                session.wait(os.fsencode(repo))
+                session.wait(b"y Open Yazi")
+                assert b"y Open Yazi" in session.screen.text().splitlines()[-1]
+                assert re.search(rb"Needs apply: +0", session.screen.text()), session.screen.text()
+                session.send(b"\x1bOQ")
+                session.wait(b"More actions")
+                session.wait(b"Open Yazi")
+                session.send(b"\x1b")
+                session.wait(b"y Open Yazi")
+                session.send(b"y")
+                session.wait(b"Yazi fixture ready")
+                assert termios.tcgetattr(session.slave)[3] & termios.ICANON, "Yazi did not get a cooked TTY"
+                (repo / "source").write_text("disposable settings\n")
+                manifest.write_text("schema=1\n[[files]]\nid='proof'\nsource='source'\n"
+                                    "target='~/.proof'\nmode='link'\n")
+                session.send(b"done\n")
+                if exit_code:
+                    session.wait(b"Yazi stopped")
+                    session.send(b"\x1b")
+                session.wait(b"y Open Yazi")
+                session.wait(os.fsencode(repo))
+                session.wait(b"Needs apply:      1")
+                assert not termios.tcgetattr(session.slave)[3] & termios.ICANON, "Dort did not resume raw mode"
+                session.send(b"q")
+                session.finish()
+                assert session.data.rfind(b"\x1b[?1049l") > session.data.rfind(b"\x1b[?1049h")
+            assert report.read_text().strip() == str(repo)
+            assert not (home / ".proof").exists()
+            print(f"PASS Yazi ran at the loaded repository and Overview refreshed after exit {exit_code}")
+        print("PASS Dort gave Yazi all three TTY streams and restored the terminal on exit")
+
+
 def run():
     screen = Screen((2, 20))
     screen.feed(b"Git executes\x1b[")
@@ -851,6 +940,7 @@ def run():
     binary = artifact(["build", "-p", "dort"], "binary")
     probe = artifact(["test", "-p", "dort", "--bin", "dort", "--no-run"], "test")
     guarded_effects(binary)
+    yazi_workflow(binary)
     unmanage_journey(binary)
     history_copies(binary)
     with tempfile.TemporaryDirectory(prefix="dort-terminal-") as temporary:
@@ -2132,5 +2222,7 @@ if __name__ == "__main__":
         unmanage_journey(artifact(["build", "-p", "dort"], "binary"))
     elif sys.argv[1:] == ["--history-copies"]:
         history_copies(artifact(["build", "-p", "dort"], "binary"))
+    elif sys.argv[1:] == ["--yazi"]:
+        yazi_workflow(artifact(["build", "-p", "dort"], "binary"))
     else:
         run()

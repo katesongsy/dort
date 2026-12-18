@@ -2419,6 +2419,82 @@ fn apply_marked_forces_takeover_for_selected_blocked_rows_only() {
 }
 
 #[test]
+fn yazi_requires_a_loaded_repository_and_an_installed_program() {
+    let fixture = Fixture::new(true);
+    let mut app = App::new(false);
+    app.repository = Some(fixture.root.clone());
+    let program = fixture.root.join("yazi");
+    app.external_programs.yazi = Some(program);
+    assert!(!render(&app, 140, 32).contains("Open Yazi"));
+    assert!(key(&mut app, KeyCode::Char('y')).is_none());
+    assert!(app.external_launch.is_none());
+
+    let mut app = onboarding_app(&fixture, false);
+    let overview = render(&app, 140, 32);
+    assert!(!overview.contains("Open Yazi"));
+    assert!(key(&mut app, KeyCode::Char('y')).is_none());
+    assert!(app.external_launch.is_none());
+    assert_eq!(render(&app, 140, 32), overview);
+    assert!(key(&mut app, KeyCode::F(2)).is_none());
+    let more = render(&app, 140, 32);
+    assert!(more.contains("More actions"));
+    assert!(!more.contains("Open Yazi"));
+}
+
+#[test]
+fn yazi_is_an_overview_repository_action_and_respects_dry_run_and_review() {
+    use super::external_tools::Tool;
+
+    let fixture = Fixture::new(true);
+    let mut app = onboarding_app(&fixture, false);
+    let program = fixture.root.join("yazi");
+    app.external_programs.yazi = Some(program.clone());
+    for (shortcut, title) in [
+        ('2', "Profile definitions"),
+        ('3', "Environment plan"),
+        ('g', "Git / Status"),
+    ] {
+        if let Some(task) = key(&mut app, KeyCode::Char(shortcut)) {
+            run_task(&mut app, &fixture, task);
+        }
+        let screen = render(&app, 140, 32);
+        assert!(screen.contains(title), "{screen}");
+        assert!(!screen.contains("Open Yazi"));
+        assert!(key(&mut app, KeyCode::Char('y')).is_none());
+        assert!(app.external_launch.is_none());
+        render(&app, 140, 32);
+        assert!(key(&mut app, KeyCode::F(2)).is_none());
+        assert!(!render(&app, 140, 32).contains("Open Yazi"));
+        assert!(key(&mut app, KeyCode::Esc).is_none());
+    }
+    let _ = key(&mut app, KeyCode::Char('o'));
+    app.git_view.root = Some(fixture.root.with_file_name("independent Git scope"));
+    assert!(render(&app, 140, 32).contains("y Open Yazi"));
+    assert!(key(&mut app, KeyCode::F(2)).is_none());
+    assert!(render(&app, 140, 32).contains("Open Yazi"));
+    assert!(key(&mut app, KeyCode::Esc).is_none());
+    assert!(key(&mut app, KeyCode::Char('y')).is_none());
+    let launch = app.external_launch.take().expect("Yazi launch");
+    assert_eq!(launch.tool, Tool::Yazi);
+    assert_eq!(launch.program, program);
+    assert_eq!(launch.root, fixture.root);
+
+    app.dry_run = true;
+    assert!(key(&mut app, KeyCode::Char('y')).is_none());
+    assert!(app.external_launch.is_none());
+    let dry_run = render(&app, 140, 32);
+    assert!(!dry_run.contains("y Open Yazi"));
+    assert!(dry_run.contains("Exit dry run to open Yazi."));
+
+    app.dry_run = false;
+    let task = key(&mut app, KeyCode::Char('a')).expect("review Apply");
+    run_task(&mut app, &fixture, task);
+    assert!(app.preview.is_some());
+    assert!(matches!(approve(&mut app), Task::Execute(_)));
+    assert!(app.external_launch.is_none());
+}
+
+#[test]
 fn overview_more_unmanage_repository_reviews_skips_and_copies_inactive_link() {
     let f = Fixture::new(true);
     fs::write(f.root.join("inactive"), "inactive settings\n").unwrap();

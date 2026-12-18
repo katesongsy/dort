@@ -2,6 +2,7 @@
 use super::{
     app::{App, Tab},
     components as ui,
+    external_tools::Tool,
     input::{Target, Wheel},
     shell::{Action, Overlay},
     views,
@@ -50,7 +51,7 @@ pub fn shortcut(action: Action) -> &'static str {
         Action::CheckStandalone => "v",
         Action::Configure(super::configuration::Kind::Repair) => "e",
         Action::Diagnostics => "r",
-        Action::OpenLazygit => "l",
+        Action::OpenExternal(tool) => tool.shortcut(),
         Action::GitIncoming => "i",
         Action::GitVersions => "v",
         Action::GitCleanup => "x",
@@ -1067,7 +1068,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 Tab::Git => {
                     if !app.git_view.text_entry() {
                         for action in [
-                            Action::OpenLazygit,
+                            Action::OpenExternal(Tool::Lazygit),
                             Action::GitVersions,
                             Action::GitIncoming,
                             Action::GitCleanup,

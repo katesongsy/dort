@@ -5,11 +5,12 @@ use super::{
         approval::Approval,
         reader::{ReviewScroll, ReviewStage},
     },
+    external_tools::{Launch, Programs, Tool},
     inventory::Page as FilesPage,
     shell::{Action, Form, Overlay, ProfilePicker, Shell},
 };
 use ratatui::crossterm::event::KeyCode;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod action_reason;
 mod activation;
@@ -77,8 +78,8 @@ pub(super) const LOADING_REPOSITORY: &str = "Loading repository data...";
 
 pub struct App {
     pub(super) open_secret_editor: Option<(PathBuf, String)>,
-    pub(super) open_lazygit: Option<PathBuf>,
-    pub(super) lazygit_program: Option<PathBuf>,
+    pub(super) external_launch: Option<Launch>,
+    pub(super) external_programs: Programs,
     pub appearance: super::appearance::Appearance,
     pub profiles: super::profiles::Page,
     pub more: Option<super::more::More>,
@@ -187,8 +188,30 @@ impl App {
             Action::CheckStandalone
         }
     }
+    fn external_tool_root(&self, tool: Tool) -> Option<&Path> {
+        match tool {
+            Tool::Lazygit if self.tab == Tab::Git => self.git_view.root.as_deref(),
+            Tool::Yazi
+                if self.tab == Tab::Overview
+                    && !self.profiles.open
+                    && self.shell.overlay.is_none()
+                    && self.preview.is_none()
+                    && !self.loading_repository() =>
+            {
+                self.data.as_ref()?.repository.as_deref()
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn offers_action(&self, action: Action) -> bool {
-        action != Action::OpenLazygit || self.lazygit_program.is_some()
+        match action {
+            Action::OpenExternal(tool) => {
+                self.external_programs.get(tool).is_some()
+                    && (tool == Tool::Lazygit || self.external_tool_root(tool).is_some())
+            }
+            _ => true,
+        }
     }
     pub fn new(dry_run: bool) -> Self {
         Self {
@@ -224,8 +247,8 @@ impl App {
             rediscovering_after_adoption: false,
             files_page: FilesPage::Managed,
             open_secret_editor: None,
-            open_lazygit: None,
-            lazygit_program: None,
+            external_launch: None,
+            external_programs: Programs::default(),
             templates: Default::default(),
             inventory: Default::default(),
             batch_editor: None,

@@ -47,6 +47,7 @@ mod discover_content;
 mod discover_tests;
 mod discovery_tree;
 mod events;
+mod external_tools;
 mod files;
 mod forms;
 mod full_check;
@@ -151,13 +152,13 @@ use actions::Task;
 use app::App;
 use dort_core::{Error, Result, context::HostContext};
 use events::Worker;
+use external_tools::{Programs, Tool};
 use ratatui::{
     DefaultTerminal,
     crossterm::event::{self, Event, KeyEventKind},
 };
 use std::{
-    path::{Path, PathBuf},
-    process::{ExitStatus, Stdio},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -199,7 +200,10 @@ pub fn run(
     app.launch_directory = launch_directory;
     app.home = host.home.clone();
     app.git = git;
-    app.lazygit_program = crate::environment::resolve_executable("lazygit");
+    app.external_programs = Programs {
+        lazygit: crate::environment::resolve_executable(Tool::Lazygit.command()),
+        yazi: crate::environment::resolve_executable(Tool::Yazi.command()),
+    };
     std::thread::scope(|scope| {
         terminal_session(|terminal, worker| run_loop(terminal, &host, app, worker, scope))
     })
@@ -336,55 +340,6 @@ fn edit_secret(
     };
     app.finish_secret_edit(result);
     Ok(())
-}
-
-fn open_lazygit(
-    terminal: &mut DefaultTerminal,
-    paste_enabled: bool,
-    root: &Path,
-    program: &Path,
-) -> Result<Result<ExitStatus>> {
-    let prepare = || {
-        let git = root.join(".git");
-        if !root.is_absolute() || !(git.is_dir() || git.is_file()) {
-            return Err(Error::Invalid(
-                "Choose a Git repository to open in Lazygit.".into(),
-            ));
-        }
-        let path = std::env::join_paths(crate::environment::absolute_search_path())
-            .map_err(|_| Error::Invalid("Lazygit could not read PATH.".into()))?;
-        let tty = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open("/dev/tty")
-            .map_err(terminal_error)?;
-        let mut command = dort_core::platform::command(program);
-        command.current_dir(root).env("PATH", path);
-        for variable in [
-            "GIT_DIR",
-            "GIT_WORK_TREE",
-            "GIT_INDEX_FILE",
-            "GIT_COMMON_DIR",
-            "LAZYGIT_NEW_DIR_FILE",
-        ] {
-            command.env_remove(variable);
-        }
-        command
-            .stdin(Stdio::from(tty.try_clone().map_err(terminal_error)?))
-            .stdout(Stdio::from(tty.try_clone().map_err(terminal_error)?))
-            .stderr(Stdio::from(tty.try_clone().map_err(terminal_error)?));
-        Ok((tty, command))
-    };
-    match prepare() {
-        Err(error) => Ok(Err(error)),
-        Ok((tty, mut command)) => suspend_for_foreground(terminal, paste_enabled, &tty, || {
-            command.status().map_err(|source| Error::Io {
-                operation: "open Lazygit",
-                path: root.to_owned(),
-                source,
-            })
-        }),
-    }
 }
 
 fn run_loop<'s>(
@@ -589,23 +544,29 @@ fn run_loop<'s>(
                 edit_template(terminal, bracketed_paste, &mut app)?;
                 break;
             }
-            if let Some(root) = app.open_lazygit.take()
-                && let Some(program) = app.lazygit_program.clone()
-            {
+            if let Some(launch) = app.external_launch.take() {
                 app.invalidate_discovery();
-                match open_lazygit(terminal, bracketed_paste, &root, &program)? {
-                    Ok(status) if status.success() => {
-                        if let Some(task) = app.git_task() {
-                            dispatch(task, host, &mut app, worker, &mut queued)?;
+                let task = match launch.run(terminal, bracketed_paste)? {
+                    Ok(status) => {
+                        if !status.success() {
+                            app.error = Some(launch.tool.stopped(status));
+                        }
+                        match launch.tool {
+                            Tool::Lazygit if status.success() => app.git_task(),
+                            Tool::Lazygit => {
+                                app.git_view.scope_changed();
+                                None
+                            }
+                            Tool::Yazi => Some(Task::Refresh),
                         }
                     }
-                    Ok(status) => {
-                        app.git_view.scope_changed();
-                        app.error = Some(format!(
-                            "Lazygit stopped ({status}). Press Esc, then R to refresh Git status."
-                        ));
+                    Err(error) => {
+                        app.error = Some(error.to_string());
+                        None
                     }
-                    Err(error) => app.error = Some(error.to_string()),
+                };
+                if let Some(task) = task {
+                    dispatch(task, host, &mut app, worker, &mut queued)?;
                 }
                 break;
             }

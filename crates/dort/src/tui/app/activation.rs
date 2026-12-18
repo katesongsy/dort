@@ -577,9 +577,17 @@ impl App {
                 self.git_view.follows_files = true;
                 return self.git_task();
             }
-            Action::OpenLazygit => {
-                self.git_view.discard_preview();
-                self.open_lazygit = self.git_view.root.clone();
+            Action::OpenExternal(tool) => {
+                let program = self.external_programs.get(tool)?.to_owned();
+                let root = self.external_tool_root(tool)?.to_owned();
+                if tool == super::Tool::Lazygit {
+                    self.git_view.discard_preview();
+                }
+                self.external_launch = Some(super::Launch {
+                    tool,
+                    program,
+                    root,
+                });
             }
             Action::GitRefresh => return self.git_task(),
             Action::GitVersions => return self.git_view.root.clone().map(Task::Versions),

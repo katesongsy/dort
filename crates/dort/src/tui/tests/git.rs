@@ -211,7 +211,7 @@ fn independent_git_status_matches_backend_without_patch_content() {
 }
 #[test]
 fn missing_lazygit_is_hidden_and_ignored() {
-    use super::shell::Action;
+    use super::{external_tools::Tool, shell::Action};
 
     let fixture = Fixture::new();
     let mut app = fixture.app();
@@ -222,8 +222,8 @@ fn missing_lazygit_is_hidden_and_ignored() {
     assert!(!status.contains("Open Lazygit"));
 
     assert!(key(&mut app, KeyCode::Char('l')).is_none());
-    assert!(app.activate(Action::OpenLazygit).is_none());
-    assert!(app.open_lazygit.is_none());
+    assert!(app.activate(Action::OpenExternal(Tool::Lazygit)).is_none());
+    assert!(app.external_launch.is_none());
     assert_eq!(render(&app, 140, 40), status);
 
     assert!(key(&mut app, KeyCode::F(2)).is_none());
@@ -239,9 +239,12 @@ fn missing_lazygit_is_hidden_and_ignored() {
 
 #[test]
 fn lazygit_shortcut_uses_the_git_scope_and_respects_filter_and_dry_run() {
+    use super::external_tools::Tool;
+
     let fixture = Fixture::new();
     let mut app = fixture.app();
-    app.lazygit_program = Some(fixture.git.with_file_name("lazygit"));
+    let program = fixture.git.with_file_name("lazygit");
+    app.external_programs.lazygit = Some(program.clone());
     fixture.choose(&mut app);
     app.repository = Some(fixture.root.join("other"));
     assert!(render(&app, 140, 40).contains("l Open Lazygit"));
@@ -251,14 +254,17 @@ fn lazygit_shortcut_uses_the_git_scope_and_respects_filter_and_dry_run() {
     key(&mut app, KeyCode::Char('/'));
     key(&mut app, KeyCode::Char('l'));
     assert_eq!(app.git_view.search.query, "l");
-    assert!(app.open_lazygit.is_none());
+    assert!(app.external_launch.is_none());
     key(&mut app, KeyCode::Esc);
     assert!(key(&mut app, KeyCode::Char('l')).is_none());
-    assert_eq!(app.open_lazygit.take().as_ref(), Some(&fixture.root));
+    let launch = app.external_launch.take().expect("Lazygit launch");
+    assert_eq!(launch.tool, Tool::Lazygit);
+    assert_eq!(launch.program, program);
+    assert_eq!(launch.root, fixture.root);
 
     app.dry_run = true;
     assert!(key(&mut app, KeyCode::Char('l')).is_none());
-    assert!(app.open_lazygit.is_none());
+    assert!(app.external_launch.is_none());
     assert!(render(&app, 140, 32).contains("Exit dry run to open Lazygit."));
 }
 
