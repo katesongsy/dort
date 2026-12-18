@@ -170,6 +170,7 @@ pub fn location(app: &App) -> &'static str {
         Tab::Recovery => match app.history.page {
             super::recovery::Page::Interruptions => "Recovery / Interruptions",
             super::recovery::Page::History => "History",
+            super::recovery::Page::Backups => "History / Backups",
         },
         Tab::Checks if app.showing_diagnostics => "Checks / Diagnostics",
         Tab::Checks => "Checks / Manifest",
@@ -183,6 +184,9 @@ impl App {
             self.form_focus = None;
             self.profiles.open = false;
             self.tools_view.leave_section();
+            if self.tab == Tab::Recovery {
+                self.history.copy_read = Default::default();
+            }
             self.navigation.selected[index(self.tab)] = self.selected;
             self.navigation.scroll[index(self.tab)] = self.details_scroll;
             self.selected = self.navigation.selected[index(tab)];

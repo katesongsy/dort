@@ -736,7 +736,7 @@ impl App {
             }
             Action::Inspect if self.tab == Tab::Git => self.git_view.inspect_metadata(),
             Action::Inspect if self.tab == Tab::Recovery => {
-                return self.focus_history(Region::Details);
+                self.focus_history(Region::Details);
             }
             Action::Inspect if self.tab == Tab::Files => {
                 self.inventory.details = true;
@@ -762,7 +762,7 @@ impl App {
             }
             Action::Refresh if self.tab == Tab::Git => return self.git_task(),
             Action::Refresh => {
-                let task = self.refresh_task();
+                let task = self.refresh_task()?;
                 if matches!(task, Task::Refresh) {
                     self.invalidate_discovery();
                 }

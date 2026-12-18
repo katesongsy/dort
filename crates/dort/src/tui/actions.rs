@@ -1376,7 +1376,6 @@ pub enum Task {
     OperationHistory,
     EventCopies(Box<action_history::Entry>),
     Backups,
-    RebuildBackups,
     ReviewBackup(Box<dort_core::backups::Backup>, PathBuf),
     Diagnostics,
     HostValues,
@@ -1962,12 +1961,7 @@ pub fn perform_scoped_with_install_progress(
             work_observer("Reading saved copies", None);
             dort_core::backups::catalog(host).map(Output::Backups)
         }
-        Task::RebuildBackups => {
-            work_observer("Checking saved copies", None);
-            dort_core::backups::rebuild(host).map(Output::Backups)
-        }
         Task::EventCopies(entry) => {
-            work_observer("Reading saved copies for this event", None);
             let copies = entry.read_copies(host);
             Ok(Output::EventCopies(entry.id, copies))
         }

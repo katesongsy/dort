@@ -118,14 +118,14 @@ impl App {
                 _ => "Files / File details",
             });
         }
-        if self.tab == Tab::Recovery && self.history.finder.is_some() {
-            return Some("History / Find a saved copy");
-        }
         if self.tab == Tab::Recovery && self.history.region == super::workspace::Region::Details {
-            return Some(match self.history.page {
-                super::recovery::Page::History => "History / Event details",
-                super::recovery::Page::Interruptions => "Recovery / Operation details",
-            });
+            match self.history.page {
+                super::recovery::Page::History => return Some("History / Event details"),
+                super::recovery::Page::Interruptions => {
+                    return Some("Recovery / Operation details");
+                }
+                super::recovery::Page::Backups => (),
+            }
         }
         if self.tab == Tab::Git && self.git_view.browsing_details() && !self.git_view.editing_root {
             return Some("Git / Details");
@@ -197,8 +197,6 @@ impl App {
         self.status = "".into();
         self.clear_template_form();
         self.shell.overlay = None;
-        self.history.finder = None;
-        self.history.copies = None;
         self.history.copy_draft = None;
         self.shell.return_to_adopt = false;
         self.profiles.open = false;

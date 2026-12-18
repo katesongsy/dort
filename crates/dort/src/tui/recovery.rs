@@ -24,11 +24,13 @@ pub(super) enum Page {
     #[default]
     Interruptions,
     History,
+    Backups,
 }
 impl Page {
-    const TABS: [(Self, &str, char); 2] = [
+    const TABS: [(Self, &str, char); 3] = [
         (Self::History, "1 History", '1'),
-        (Self::Interruptions, "2 Interruptions", '2'),
+        (Self::Backups, "2 Backups", '2'),
+        (Self::Interruptions, "3 Interruptions", '3'),
     ];
 
     pub(super) fn from_shortcut(key: char) -> Option<Self> {
@@ -43,9 +45,17 @@ pub(super) struct State {
     pub(super) search: super::inventory::Search,
     pub(super) region: Region,
     pub(super) viewport: super::navigation::ListViewport,
-    pub(super) copies: Option<EventCopies>,
-    pub(super) finder: Option<Finder>,
+    pub(super) copy_read: CopyRead,
+    pub(super) backups: BackupsPage,
     pub(super) copy_draft: Option<backups::Backup>,
+}
+
+#[derive(Default)]
+pub(super) enum CopyRead {
+    #[default]
+    Idle,
+    Reading(String),
+    Loaded(EventCopies),
 }
 
 pub(super) struct EventCopies {
@@ -56,14 +66,14 @@ pub(super) struct EventCopies {
 }
 
 #[derive(Default)]
-pub(super) struct Finder {
+pub(super) struct BackupsPage {
     pub(super) catalog: Option<backups::Catalog>,
     pub(super) search: super::inventory::Search,
     pub(super) selected: usize,
     pub(super) viewport: super::navigation::ListViewport,
 }
 
-impl Finder {
+impl BackupsPage {
     pub(super) fn visible_rows(&self) -> Vec<usize> {
         self.catalog
             .iter()
@@ -89,8 +99,8 @@ impl Default for State {
             search: Default::default(),
             region: Region::Queue,
             viewport: Default::default(),
-            copies: None,
-            finder: None,
+            copy_read: CopyRead::Idle,
+            backups: BackupsPage::default(),
             copy_draft: None,
         }
     }
@@ -411,7 +421,7 @@ fn navigation(frame: &mut Frame, area: Rect, app: &App) {
     for (page, label, shortcut) in Page::TABS {
         let active = page == app.history.page;
         let width = label.len() as u16;
-        if !app.history.search.editing {
+        if !app.text_entry() {
             app.hits.click(
                 Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1),
                 key(shortcut),
@@ -425,8 +435,8 @@ fn navigation(frame: &mut Frame, area: Rect, app: &App) {
 }
 
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
-    if let Some(finder) = &app.history.finder {
-        draw_finder(frame, area, app, finder);
+    if app.history.page == Page::Backups {
+        draw_backups(frame, area, app);
         return;
     }
     let data = app.data.as_ref();
@@ -469,23 +479,22 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             + usize::from(data.conversion_recovery.is_some()))
         .to_string()
     };
-    let topline = match page {
-        Page::Interruptions => format!("{} shown | Blocked writes: {writes}", visible.len()),
-        Page::History => {
-            let mut status = format!("{} {}", visible.len(), event_noun(visible.len()));
-            if let Some(history) = data.and_then(|d| d.operation_history.as_ref()) {
-                if history.skipped != 0 {
-                    status.push_str(&format!(" | {} unreadable", history.skipped));
-                }
-                if history.events_unavailable || history.legacy_unavailable {
-                    status.push_str(" | Some history unavailable");
-                }
+    let topline = if page == Page::History {
+        let mut status = format!("{} {}", visible.len(), event_noun(visible.len()));
+        if let Some(history) = data.and_then(|d| d.operation_history.as_ref()) {
+            if history.skipped != 0 {
+                status.push_str(&format!(" | {} unreadable", history.skipped));
             }
-            if writes != "0" {
-                status.push_str(&format!(" | Blocked writes: {writes}"));
+            if history.events_unavailable || history.legacy_unavailable {
+                status.push_str(" | Some history unavailable");
             }
-            status
         }
+        if writes != "0" {
+            status.push_str(&format!(" | Blocked writes: {writes}"));
+        }
+        status
+    } else {
+        format!("{} shown | Blocked writes: {writes}", visible.len())
     };
     frame.render_widget(
         Paragraph::new(Line::styled(topline, ui::heading())),
@@ -600,13 +609,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         );
     } else if app.history.region == Region::Details {
         app.presented("Back", "Esc", Target::Back);
-    } else {
-        if !visible.is_empty() {
-            app.presented("Details", "Enter", Target::Action(Action::Inspect));
-        }
-        if page == Page::History {
-            app.presented("Find a saved copy", "v", key('v'));
-        }
+    } else if !visible.is_empty() {
+        app.presented("Details", "Enter", Target::Action(Action::Inspect));
     }
     if page == Page::Interruptions
         && let Some(error) = data.and_then(|d| d.history_error.as_ref())
@@ -632,24 +636,26 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let workspace = Workspace::new(Scope::Recovery, rows[6], active, !visible.is_empty());
     workspace.bind(&app.hits);
     if let Some(pane) = workspace.details {
-        match page {
-            Page::History => draw_event_details(frame, pane, app, active == Region::Details),
-            Page::Interruptions => ui::reader::Reader::new(&app.hits).report(
+        if page == Page::History {
+            draw_event_details(frame, pane, app, active == Region::Details);
+        } else {
+            ui::reader::Reader::new(&app.hits).report(
                 frame,
                 pane,
                 "Operation details",
                 details(app),
                 app.details_scroll,
                 active == Region::Details,
-            ),
+            );
         }
     }
     let Some(list) = workspace.queue else {
         return;
     };
-    let title = match page {
-        Page::History => "History",
-        Page::Interruptions => "Operations",
+    let title = if page == Page::History {
+        "History"
+    } else {
+        "Operations"
     };
     let focused = active == Region::Queue;
     if visible.is_empty() {
@@ -658,10 +664,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         frame.render_widget(block, list);
         let empty = match page {
             _ if !app.history.search.query.is_empty() => "No matches. Clear the filter.",
-            Page::Interruptions => {
-                "No interrupted file or setup operations. Open History for earlier changes."
-            }
             Page::History => "No saved events.",
+            _ => "No interrupted file or setup operations. Open History for earlier changes.",
         };
         ui::text_view(frame, inner, Text::raw(empty), 0);
         return;
@@ -761,13 +765,14 @@ fn draw_event_details(frame: &mut Frame, area: Rect, app: &App, focused: bool) {
     copy_action(app);
     let mut report = event_details(app);
     let copies = app.event_copies();
-    if focused && app.event_selection().is_some() {
+    if let Some(entry) = app.event_selection() {
         let notice = match copies {
             Some(copies) if copies.read.incomplete => {
-                Some(("Some copies could not be checked", Tone::Attention))
+                Some(("Some records could not be read", Tone::Attention))
             }
             Some(copies) if !copies.read.rows.is_empty() => None,
-            _ => Some(("None found", Tone::Neutral)),
+            None if entry.may_have_copies() => Some(("Loading…", Tone::Neutral)),
+            _ => Some(("None recorded", Tone::Neutral)),
         };
         if let Some((message, tone)) = notice {
             report.lines.insert(1, field("Saved copies", message, tone));
@@ -800,7 +805,7 @@ fn draw_event_details(frame: &mut Frame, area: Rect, app: &App, focused: bool) {
             .lines
             .extend([Line::default(), section("Selected copy")]);
         match row {
-            SavedCopy::Available(row) => report.lines.extend([
+            SavedCopy::Indexed(row) => report.lines.extend([
                 field("Saved from", row.context(), Tone::Neutral),
                 field(
                     "Saved at",
@@ -809,23 +814,19 @@ fn draw_event_details(frame: &mut Frame, area: Rect, app: &App, focused: bool) {
                 ),
                 field("Modified", &age(row.modified_unix_seconds()), Tone::Neutral),
             ]),
-            SavedCopy::Unavailable(reference) => report.lines.push(field(
-                "Saved at",
-                &reference.path.display().to_string(),
-                Tone::Neutral,
-            )),
+            SavedCopy::Recorded(reference) => report.lines.extend([
+                field("Status", "Recorded", Tone::Neutral),
+                field(
+                    "Saved at",
+                    &reference.path.display().to_string(),
+                    Tone::Neutral,
+                ),
+            ]),
         }
     }
     reader.wrapped(frame, report_area, report, app.details_scroll);
-    let collection = Collection::new(
-        [
-            Constraint::Length(11),
-            Constraint::Length(17),
-            Constraint::Min(6),
-        ],
-        Header::None,
-    )
-    .titled("Saved copies", false);
+    let collection = Collection::new([Constraint::Length(17), Constraint::Min(8)], Header::None)
+        .titled("Saved copies", false);
     let window = collection.window(
         list,
         &copies.viewport,
@@ -833,21 +834,15 @@ fn draw_event_details(frame: &mut Frame, area: Rect, app: &App, focused: bool) {
         Some(copies.selected),
     );
     let rows = window.range.map(|i| {
-        let (status, tone, kind, path) = match &copies.read.rows[i] {
-            SavedCopy::Available(row) => {
-                ("Available", Tone::Success, row.kind(), row.context().into())
+        let (kind, path) = match &copies.read.rows[i] {
+            SavedCopy::Indexed(row) => (row.kind(), row.context().into()),
+            SavedCopy::Recorded(reference) => {
+                (reference.kind, reference.path.display().to_string())
             }
-            SavedCopy::Unavailable(reference) => (
-                "Unavailable",
-                Tone::Attention,
-                reference.kind,
-                reference.path.display().to_string(),
-            ),
         };
         (
             i,
             Row::new([
-                ratatui::widgets::Cell::from(status).style(tone.style()),
                 ratatui::widgets::Cell::from(kind.label()),
                 ratatui::widgets::Cell::from(ui::inline(&queue_path(&path))),
             ]),
@@ -866,15 +861,18 @@ fn draw_event_details(frame: &mut Frame, area: Rect, app: &App, focused: bool) {
     );
 }
 
-fn draw_finder(frame: &mut Frame, area: Rect, app: &App, finder: &Finder) {
-    let [status, filter, list] = Layout::vertical([
+fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
+    let backups = &app.history.backups;
+    let [tabs, status, filter, list] = Layout::vertical([
+        Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(3),
     ])
     .areas(area);
-    let visible = finder.visible_rows();
-    let summary = finder.catalog.as_ref().map_or_else(
+    navigation(frame, tabs, app);
+    let visible = backups.visible_rows();
+    let summary = backups.catalog.as_ref().map_or_else(
         || "Saved copies not loaded.".into(),
         |catalog| {
             use backups::Capacity;
@@ -898,21 +896,19 @@ fn draw_finder(frame: &mut Frame, area: Rect, app: &App, finder: &Finder) {
         frame,
         filter,
         "Filter saved copies",
-        &finder.search.query,
-        (finder.search.editing && app.hits.input_focus_allowed() && !app.is_busy())
-            .then(|| finder.search.query.cursor()),
+        &backups.search.query,
+        (backups.search.editing && app.hits.input_focus_allowed() && !app.is_busy())
+            .then(|| backups.search.query.cursor()),
     );
     app.hits.click(filter, Target::Filter);
-    if finder.search.editing {
+    if backups.search.editing {
         app.presented(
             "Done",
             "Enter",
             Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
         );
     } else {
-        app.presented("Back", "Esc", Target::Back);
         copy_action(app);
-        app.presented("Rebuild saved-copy list", "r", key('r'));
     }
     let collection = Collection::new(
         [
@@ -923,10 +919,10 @@ fn draw_finder(frame: &mut Frame, area: Rect, app: &App, finder: &Finder) {
         Header::Heading(["KIND", "SAVED FROM", "MODIFIED"]),
     )
     .titled("Saved copies", true);
-    let selected = visible.iter().position(|&i| i == finder.selected);
-    let window = collection.window(list, &finder.viewport, visible.len(), selected);
+    let selected = visible.iter().position(|&i| i == backups.selected);
+    let window = collection.window(list, &backups.viewport, visible.len(), selected);
     let rows = visible[window.range].iter().filter_map(|&i| {
-        let row = finder.catalog.as_ref()?.rows.get(i)?;
+        let row = backups.catalog.as_ref()?.rows.get(i)?;
         Some((
             i,
             Row::new([
@@ -947,8 +943,8 @@ fn draw_finder(frame: &mut Frame, area: Rect, app: &App, finder: &Finder) {
             target: Target::SavedCopy,
         },
     );
-    if visible.is_empty() && finder.catalog.is_some() {
-        let message = if finder.search.query.is_empty() {
+    if visible.is_empty() && backups.catalog.is_some() {
+        let message = if backups.search.query.is_empty() {
             "No saved copies found."
         } else {
             "No matches. Clear the filter."

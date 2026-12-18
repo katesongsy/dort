@@ -63,9 +63,7 @@ impl App {
             {
                 match workspace.region_at(event.column, event.row) {
                     Some(region) if !self.text_entry() && !self.is_busy() => {
-                        if let Some(task) = self.focus_workspace(workspace.scope, region) {
-                            return Some(task);
-                        }
+                        self.focus_workspace(workspace.scope, region);
                     }
                     None if matches!(wheel, Wheel::Details | Wheel::Tools) => return None,
                     _ => (),
@@ -99,15 +97,16 @@ impl App {
             }
             if matches!(wheel, Wheel::SavedCopies) && !self.is_busy() {
                 self.hits.clear();
-                if self.history.finder.is_some() {
+                if self.history.page == crate::tui::recovery::Page::Backups {
                     let step = if code == KeyCode::PageUp {
                         KeyCode::Up
                     } else {
                         KeyCode::Down
                     };
-                    return self.saved_copy_finder_key(KeyEvent::new(step, KeyModifiers::NONE));
+                    self.backups_key(KeyEvent::new(step, KeyModifiers::NONE));
+                } else {
+                    self.move_saved_copy(code == KeyCode::PageUp);
                 }
-                self.move_saved_copy(code == KeyCode::PageUp);
                 return None;
             }
             if matches!(wheel, Wheel::Rows) && !self.is_busy() {
@@ -144,10 +143,8 @@ impl App {
             && !self.text_entry()
             && !self.is_busy()
             && let Some(region) = workspace.region_at(event.column, event.row)
-            && let Some(task) = self.focus_workspace(workspace.scope, region)
         {
-            self.hits.clear();
-            return Some(task);
+            self.focus_workspace(workspace.scope, region);
         }
         if matches!(target, Target::More) {
             let (_, hidden) = crate::tui::workbench::strip_actions(self, width);
@@ -338,7 +335,7 @@ impl App {
             }
             Target::Workspace(scope, region) => {
                 if !self.text_entry() {
-                    return self.focus_workspace(scope, region);
+                    self.focus_workspace(scope, region);
                 }
                 None
             }
@@ -381,7 +378,7 @@ impl App {
                 {
                     self.focus_history(Region::Queue);
                     if self.selected != index {
-                        self.history.copies = None;
+                        self.history.copy_read = Default::default();
                         self.selected = index;
                     }
                 } else if self.tab == Tab::Git {
@@ -396,13 +393,7 @@ impl App {
                     self.inventory.search_mut(self.files_page).editing = true;
                 }
                 if self.tab == Tab::Recovery {
-                    if let Some(finder) = &mut self.history.finder {
-                        finder.search.editing = true;
-                    } else {
-                        self.focus_history(Region::Queue);
-                        self.history.copies = None;
-                        self.history.search.editing = true;
-                    }
+                    self.edit_history_filter();
                 }
                 if self.tab == Tab::Git {
                     self.git_view.edit_filter();

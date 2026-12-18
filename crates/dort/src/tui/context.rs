@@ -73,7 +73,7 @@ pub fn entries(app: &App) -> Vec<Entry> {
                 Refresh,
             ],
         ),
-        Tab::Recovery if app.history.finder.is_some() => (vec![], vec![]),
+        Tab::Recovery if app.history.page == super::recovery::Page::Backups => (vec![], vec![]),
         Tab::Recovery => (vec![Rollback, Resume, Abandon], vec![ClearFilter, Refresh]),
         Tab::Checks if app.showing_diagnostics => (vec![Diagnostics], vec![]),
         Tab::Checks => (

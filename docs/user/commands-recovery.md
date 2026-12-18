@@ -6,15 +6,15 @@
 
 Press `h` or select **History** in the sidebar. History shows changes Dort made on this machine across all repositories, newest first. It also shows failed and unfinished attempts. Previews and checks stay out of the list.
 
-Press `/` to filter by action, outcome, repository, path, tool name, or event ID. Press Enter for details.
+Press `/` to filter by action, outcome, repository, path, tool name, or event ID. Select an event to see its details on the right. On a narrow screen, press Enter to open the details.
 
 Outcomes say what happened when Dort ran the action. **Partial** means some effects may remain. **Unfinished** means Dort has no final result. History includes earlier recovery records without listing the same action twice. It shows paths and names, not file contents, secret values, or command output.
 
-An event's **Saved copies** list shows which copies are available. History keeps the event and lists its saved copy as unavailable if that copy expires.
+An event's **Saved copies** list shows the copies Dort recorded. Dort checks the file when you review a copy.
 
 ## Recover or undo an operation
 
-Press `r` to open **Interruptions** or select it from History (`2`). For an interrupted generated change or conversion, choose its review action above the list. For an unfinished environment run, select its repository and choose **Environment run** (`e`). Package installs have detailed records under **Tools > History**.
+Press `r` to open **Interruptions** or select it from History (`3`). For an interrupted generated change or conversion, choose its review action above the list. For an unfinished environment run, select its repository and choose **Environment run** (`e`). Package installs have detailed records under **Tools > History**.
 
 When an event offers **Undo** (`b`), review the effects before approving. An action can succeed and still be unavailable to undo later. To inspect an older file without changing the live path, copy a backup instead.
 
@@ -22,11 +22,10 @@ If `dort.toml` changed after adding a tool, undo cannot restore the previous man
 
 ## Copy a backup
 
-1. In **History**, select the event and press Enter. Use Up or Down to select an available row in **Saved copies**.
+1. In **History**, select the event and press Enter to focus the details. Use Up or Down to select a row in **Saved copies**. If you do not know the event, open **Backups** (`2`) and press `/` to filter by file or path.
 2. Choose **Copy to new path** (`y`). Enter an absolute path or a path starting with `~/`. Use a new filename in an existing folder outside Git folders, Dort's state, configuration, and registered repositories. Avoid managed paths, even when the file is missing.
 3. Review the backup and the destination. Approve **Create private copy** to write a file that only you can read or write. Dort refuses existing destinations and paths through symlinks.
 
-If you do not know the event or the copy has no event, choose **Find a saved copy** (`v`) in the History list. Press `/` to filter by file or path. Press Esc to return to History. Choose **Rebuild saved-copy list** (`R`) if you need to check the backup folders again.
 
 Backups can include original files, earlier manifests and templates, previous generated files recorded by Dort, and encrypted secrets. Older copies without verifiable records may be absent. The list shows paths and modification dates, never file contents. A copy does not alter the live file or close an interruption.
 
@@ -38,7 +37,7 @@ Dort keeps the five newest verified backups of each original, plus every backup 
 
 Cleanup covers verified previous manifests in registered repositories and template and encrypted secret backups that record the original and confirm the change finished. Dort keeps older template and encrypted secret backups without those records. It also keeps backups for operation history and Undo, generated file records, Git pins, and manifest repairs.
 
-Use **Copy to new path** to keep a version outside automatic cleanup. If a backup folder is too large to scan, Dort reports it when you rebuild the list.
+Use **Copy to new path** to keep a version outside automatic cleanup.
 
 ## Command reference
 

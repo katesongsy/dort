@@ -685,6 +685,11 @@ def history_copies(binary):
         subprocess.run([binary, "--yes", "--repo", str(repo), "files", "add", "--id",
                         "history-proof", "--source", "files/history-proof", str(original)],
                        env=env, cwd=home, check=True, capture_output=True)
+        other = home / ".other-proof"
+        other.write_bytes(b"separate event\n")
+        subprocess.run([binary, "--yes", "--repo", str(repo), "files", "add", "--id",
+                        "other-proof", "--source", "files/other-proof", str(other)],
+                       env=env, cwd=home, check=True, capture_output=True)
         repairs = Path(env["XDG_STATE_HOME"]) / "dort/manifest-repairs"
         repairs.mkdir(mode=0o700)
         older = repairs / ("1" * 64)
@@ -700,12 +705,22 @@ def history_copies(binary):
             assert b"Files / Managed" in session.stable()
             session.press(b"h", b"OUTCOME")
             session.wait(b"1 History")
-            session.wait(b"2 Interruptions")
-            session.press(b"/.history-proof\r", b"Filter history [.history-proof")
-            session.press(b"\r", b"Saved copies")
+            session.wait(b"2 Backups")
+            session.wait(b"3 Interruptions")
+            assert b"Saved copies" not in session.screen.text()
+            session.resize((24, 110))
+            session.wait(b"Saved copies")
+            session.press(b"\x1b[B", b"Original file     home/.history-proof")
+            screen = session.stable()
+            right = b"\n".join(line[56:] for line in screen.splitlines())
+            assert b".history-proof" in right and b".other-proof" not in right, screen
+            assert b"History [Active]" in screen and b"Event details [Active]" not in screen
+            assert b"Starting" not in screen and body.strip() not in screen
+            assert b"Find a saved copy" not in screen
+            session.press(b"\r", b"Event details [Active]")
+            session.resize((14, 48))
             session.wait(b"Previous manifest")
             session.wait(b"Original file")
-            assert body.strip() not in session.screen.text()
             session.resize((24, 110))
             session.wait(b"Event details [Active]")
             session.click_label("Previous manifest")
@@ -719,23 +734,23 @@ def history_copies(binary):
             assert original.is_symlink()
             session.done()
             session.press(b"\x1b", b"History [Active]")
-            session.click_action("Find a saved copy")
-            session.wait(b"3 saved copies shown")
+            session.press(b"2", b"5 saved copies shown")
             assert b"b Undo" not in session.screen.text()
             session.press(b"/.history-proof\r", b"1 saved copy shown")
             session.send(b"R")
-            session.settle()
-            session.wait(b"1 saved copy shown")
+            screen = session.stable()
+            assert b"History / Backups" in screen and b"1 saved copy shown" in screen
+            assert b"Rebuild" not in screen and b" R " not in screen
             session.send(b"\x1b[3~")
             session.press(b"/manifest-repairs\r", b"1 saved copy shown")
             session.wait(b"Manifest repaired in Checks")
-            session.press(b"\x1b", b"Filter history [.history-proof")
-            session.click_label("Event details")
-            session.wait(b"Event details [Active]")
-            session.wait(b"Saved copies")
+            session.press(b"3", b"Recovery / Interruptions")
+            session.click_label("1 History")
+            session.wait(b"Filter history")
+            assert b"manifest-repairs" not in session.screen.text()
             session.send(b"q")
             session.finish()
-    print("PASS History copy selection, review, private export, finder and compact/wide navigation")
+    print("PASS History copies before Enter, Backups filters without rescan, and private export")
 
 
 def run():
@@ -1711,19 +1726,18 @@ def run():
         with Session([binary, "--dry-run", "tui"], env, (24, 110)) as session:
             session.wait(b"loaded.")
             session.navigate("Recovery", "Interruptions")
-            for label in (b"1 History", b"2 Interruptions"):
+            for label in (b"1 History", b"2 Backups", b"3 Interruptions"):
                 session.wait(label)
-            assert b"3 Backups" not in session.screen.text()
             session.click_label("1 History")
             session.wait(b"Dort / History")
             session.send(b"/123")
             session.wait(b"Filter history [123")
-            session.click_label("2 Interruptions")
+            session.click_label("3 Interruptions")
             session.settle()
             screen = session.screen.text()
             assert b"Dort / History" in screen and b"Filter history [123" in screen
             session.send(b"\r")
-            session.press(b"2", b"Recovery / Interruptions")
+            session.press(b"3", b"Recovery / Interruptions")
             session.press(b"R", b"Recovery refreshed")
             assert b"Recovery / Interruptions" in session.screen.text()
             session.click_label("1 History")

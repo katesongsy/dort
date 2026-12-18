@@ -4,9 +4,9 @@ Inspect every local operation record and act on an interrupted one. Recovery is 
 
 ## Sub-features
 
-- **Interruptions** (`2`): unfinished work and damaged records across repositories.
-- **History** (`h` or `1`): earlier actions and their outcomes.
-- **Saved copies**: select a linked copy in the event details. **Find a saved copy** (`v`) in the History list finds older or unlinked copies.
+- **History** (`h` or `1`): earlier actions, their outcomes, and their recorded saved copies.
+- **Backups** (`2`): search saved copies across events and find unlinked copies.
+- **Interruptions** (`3`): unfinished work and damaged records across repositories.
 - **Details** (`Enter`): one record's effects and state. In a wide split, `Tab` moves focus between the list and details without changing the selected record.
 - **`R` retry**: after a failure, retries a read or asks for a fresh preview. It never replays an approval.
 - **Undo** (`b`): reverse an unchanged file or declaration operation. Refuses changed state.
@@ -15,7 +15,7 @@ Inspect every local operation record and act on an interrupted one. Recovery is 
 
 ## How to get to it (user POV)
 
-Press `h` to open History or `r` to open Interruptions. Use `1` for History and `2` for Interruptions. Press `/` to edit the filter. Digits enter filter text until you press `Enter` or `Esc`. Press `Enter` outside the filter for details.
+Press `h` to open History or `r` to open Interruptions. Use `1` for History, `2` for Backups, and `3` for Interruptions. Press `/` to edit the filter. Digits enter filter text until you press `Enter` or `Esc`.
 
 CLI:
 
@@ -37,16 +37,16 @@ Run `python3 scripts/test-terminal.py --history-copies` for the compact and wide
 ```sh
 python3 .pi/skills/verify-dort/drive.py tui my-proof --label history \
   "wait:loaded." "send:'f'" "wait:Managed" "send:'h'" "wait:OUTCOME" \
-  "send:'/.history-proof\r'" "send:'\r'" "wait:Event details" \
+  "resize:24x110" "send:'/.history-proof\r'" "wait:Event details" \
   "wait:Saved copies" "wait:Original file" "wait:Previous manifest" "snap:event-copies" \
-  "click:Original file" "send:'y'" "wait:New file path" \
+  "send:'\r'" "wait:Event details [Active]" "click:Original file" "send:'y'" "wait:New file path" \
   "send:'~/history-copy\r'" "wait:Copy original file" "snap:copy-review" \
   "send:'\x1b[F'" "wait:Create private copy" "send:'y'" \
   "wait:Private copy created" "snap:copy-result"
 python3 .pi/skills/verify-dort/drive.py cli my-proof --label history -- --json history
 ```
 
-Check that the new file contains the pre-adoption bytes, has mode `0600`, and leaves the adopted path as a symlink. Press Esc from event details, choose **Find a saved copy** (`v`), filter by a file or path with `/`, and press Esc outside the filter to return to History. **Rebuild saved-copy list** (`R`) is available in the finder.
+Check that the new file contains the pre-adoption bytes, has mode `0600`, and leaves the adopted path as a symlink. Dismiss the result. Press `2` for **Backups** and filter by file or path with `/`. Press `3` for **Interruptions** and `1` for **History**.
 
 Rolling back the adoption from `files.md`:
 

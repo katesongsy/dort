@@ -153,16 +153,16 @@ impl Topic {
                 )
             }
             Self::Recovery => {
-                guide!("History and recovery", "History (h or 1) shows write outcomes. Interruptions (r or 2) shows work that needs recovery. Press / to filter the list.";
-                    "Review an operation" => "Press Enter for details. Review the effects before approving Undo, Resume, or Abandon.",
-                    "Find an older copy" => "If you cannot find a copy in its event, return to History and choose Find a saved copy (v). Press / to filter by file or path. Press Esc to return to History.",
+                guide!("History and recovery", "Press h to open History. Use 1 for History, 2 for Backups, or 3 for Interruptions. Press / to filter the list.";
+                    "Review an operation" => "Press Enter to focus the details. Review the effects before approving Undo, Resume, or Abandon.",
+                    "Find an older copy" => "Select an event to see its saved copies on the right. On a narrow screen, press Enter. Open Backups (2) to search all saved copies by file or path.",
                     "Copy a saved version" => "Choose Copy to new path (y). Enter a new path, then review and approve the copy. Existing files stay in place.",
                     "Review generated or environment work" => "Choose the recovery action beside the interrupted change. For an environment run, select its repository and choose Environment run (e).",
                 )
             }
             Self::RecoveryDetails => {
                 guide!("Operation details", "Check the action, target and effects. Dort rechecks files before changing them.";
-                    "Saved copies" => "In History event details, press Up or Down to select a copy. Press Page Up or Page Down to read the event. Choose Copy to new path (y) if the copy is available.",
+                    "Saved copies" => "Focus the event details and press Up or Down to select a copy. Press Page Up or Page Down to read the event. Dort checks the file when you review Copy to new path (y).",
                 )
             }
             Self::Checks => {

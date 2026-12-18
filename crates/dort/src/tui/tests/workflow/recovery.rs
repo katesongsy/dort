@@ -40,10 +40,9 @@ fn backups_copy_review_never_replaces_the_live_file_or_an_existing_copy() {
     let mut app = App::new(false);
     let load = key(&mut app, KeyCode::Char('h')).unwrap();
     run_task(&mut app, &f, load);
-    let load = key(&mut app, KeyCode::Char('v')).expect("Find a saved copy opens its own list");
+    let load = key(&mut app, KeyCode::Char('2')).expect("Backups opens its own list");
     run_task(&mut app, &f, load);
-    let refresh = key(&mut app, KeyCode::Char('R')).expect("Rebuild checks for saved copies");
-    run_task(&mut app, &f, refresh);
+    assert!(key(&mut app, KeyCode::Char('R')).is_none());
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, "templates/older.jinja");
     key(&mut app, KeyCode::Enter);
@@ -502,8 +501,32 @@ fn history_details_select_and_review_exact_copies_without_changing_event() {
     type_text(&mut app, ".history-proof");
     key(&mut app, KeyCode::Enter);
     let id = app.event_selection().unwrap().id.clone();
-    let load = key(&mut app, KeyCode::Enter).expect("Enter loads only the selected event's copies");
-    run_task(&mut app, &f, load);
+    for (width, height) in [(80, 24), (110, 14)] {
+        app.resize(width, height);
+        render(&app, width, height);
+        assert!(
+            app.next_event_copies().is_none(),
+            "No right pane at {width}x{height}"
+        );
+    }
+    let run_copy_read = |app: &mut App, read| {
+        let output = actions::perform(read, &f.host, app.repository.clone(), |_| Ok(())).unwrap();
+        app.complete_task(Ok(output));
+    };
+    app.resize(110, 24);
+    render(&app, 110, 24);
+    let read = app
+        .next_event_copies()
+        .expect("Wide History reads copies before Enter");
+    run_copy_read(&mut app, read);
+    let screen = render(&app, 110, 24);
+    assert!(screen.contains("History [Active]"), "{screen}");
+    assert!(
+        screen.contains("Saved copies") && screen.contains("Original file"),
+        "{screen}"
+    );
+    assert!(!screen.contains("Starting"), "{screen}");
+    key(&mut app, KeyCode::Enter);
     let screen = render(&app, 48, 14);
     for marker in [
         "Event details",
@@ -524,6 +547,7 @@ fn history_details_select_and_review_exact_copies_without_changing_event() {
         key(&mut app, KeyCode::Up);
     }
     assert_eq!(app.event_selection().unwrap().id, id);
+    let source = app.backup_selection().unwrap().source().to_path_buf();
     key(&mut app, KeyCode::Char('y'));
     type_text(&mut app, "~/history-copy");
     let review = key(&mut app, KeyCode::Enter).unwrap();
@@ -542,39 +566,50 @@ fn history_details_select_and_review_exact_copies_without_changing_event() {
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.event_selection().unwrap().id, id);
 
-    key(&mut app, KeyCode::Esc);
-    let stale_read = key(&mut app, KeyCode::Enter).unwrap();
+    let load = key(&mut app, KeyCode::Char('h')).unwrap();
+    run_task(&mut app, &f, load);
+    key(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, ".history-proof");
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Enter);
+    render(&app, 80, 24);
+    let stale_read = app.next_event_copies().unwrap();
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Delete);
     key(&mut app, KeyCode::Home);
     key(&mut app, KeyCode::Enter);
     assert_ne!(app.event_selection().unwrap().id, id);
-    run_task(&mut app, &f, stale_read);
-    assert!(!super::super::tests::has_action(&app, "Copy to new path"));
+    render(&app, 80, 24);
+    run_copy_read(&mut app, stale_read);
+    assert!(!render(&app, 80, 24).contains("Original file"));
+    assert!(app.backup_selection().is_none());
+    fs::remove_file(source).unwrap();
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, ".history-proof");
     key(&mut app, KeyCode::Enter);
-    let read = key(&mut app, KeyCode::Enter).unwrap();
-    run_task(&mut app, &f, read);
+    key(&mut app, KeyCode::Enter);
+    render(&app, 80, 24);
+    let read = app.next_event_copies().unwrap();
+    run_copy_read(&mut app, read);
     if app.backup_selection().unwrap().kind() != Kind::OriginalFile {
         key(&mut app, KeyCode::Down);
     }
-
-    let source = app.backup_selection().unwrap().source().to_path_buf();
-    fs::remove_file(source).unwrap();
-    key(&mut app, KeyCode::Esc);
-    let read = key(&mut app, KeyCode::Enter).unwrap();
-    run_task(&mut app, &f, read);
     let screen = render(&app, 80, 24);
     assert!(
-        screen.contains("Unavailable") && screen.contains("Original file"),
+        screen.contains("Saved copies") && screen.contains("Original file"),
         "{screen}"
     );
-    if app.backup_selection().is_some() {
-        key(&mut app, KeyCode::Down);
-    }
-    assert!(!super::super::tests::has_action(&app, "Copy to new path"));
-    assert!(key(&mut app, KeyCode::Char('y')).is_none());
-    assert!(app.shell.overlay.is_none());
+    key(&mut app, KeyCode::Char('y'));
+    type_text(&mut app, "~/refused-copy");
+    let review = key(&mut app, KeyCode::Enter).unwrap();
+    run_task(&mut app, &f, review);
+    assert!(app.preview.is_none());
+    let screen = render(&app, 110, 24);
+    assert!(
+        screen.contains("saved copy or destination folder changed"),
+        "{screen}"
+    );
+    assert!(!f.host.home.join("refused-copy").exists());
+    assert!(live.is_symlink());
 }

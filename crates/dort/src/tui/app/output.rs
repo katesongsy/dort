@@ -69,6 +69,7 @@ impl App {
             Ok(
                 Output::DiscoverContent(_)
                 | Output::DriftDiff(_)
+                | Output::EventCopies(..)
                 | Output::DiscoveryTree(_)
                 | Output::GitPreview(_)
                 | Output::TemplatePreview(..)
@@ -127,26 +128,9 @@ impl App {
                 self.accept_generated_delete(removal, backup, activity)
             }
             Ok(Output::Backups(catalog)) => {
-                if let Some(finder) = &mut self.history.finder {
-                    finder.catalog = Some(catalog);
-                    finder.clamp_selection();
-                    self.status = "".into();
-                }
-                None
-            }
-            Ok(Output::EventCopies(id, read)) => {
-                if self.tab == Tab::Recovery
-                    && self.history.region == crate::tui::workspace::Region::Details
-                    && self.event_selection().is_some_and(|entry| entry.id == id)
-                {
-                    self.history.copies = Some(crate::tui::recovery::EventCopies {
-                        id,
-                        read,
-                        selected: 0,
-                        viewport: Default::default(),
-                    });
-                    self.status = "".into();
-                }
+                self.history.backups.catalog = Some(catalog);
+                self.history.backups.clamp_selection();
+                self.status = "".into();
                 None
             }
             Ok(Output::OperationHistory(history)) => {
@@ -459,7 +443,7 @@ impl App {
                 })
                 .filter(|index| self.visible_history_rows().contains(index));
             if position.is_none() {
-                self.history.copies = None;
+                self.history.copy_read = Default::default();
                 self.focus_history(crate::tui::workspace::Region::Queue);
             }
             self.selected = position

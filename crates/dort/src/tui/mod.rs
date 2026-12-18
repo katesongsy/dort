@@ -504,6 +504,12 @@ fn run_loop<'s>(
                 .map_err(terminal_error)?;
             dirty = false;
         }
+        if worker.is_none()
+            && queued.is_none()
+            && let Some(task) = app.next_event_copies()
+        {
+            launch(task, host, &mut app, worker)?;
+        }
         if startup.is_none() {
             startup =
                 Some(startup::start(scope, host, app.repository.clone()).map_err(terminal_error)?);
@@ -629,7 +635,7 @@ fn apply_events(app: &mut App, events: Vec<task_surfaces::LogEntry>) {
     }
 }
 fn waits_for_startup(app: &App, task: &Task) -> bool {
-    if matches!(task, Task::OperationHistory | Task::EventCopies(_)) {
+    if matches!(task, Task::OperationHistory) {
         return false;
     }
     app.loading_repository()
@@ -680,6 +686,7 @@ fn launch(
         task,
         Task::DiscoverContent(_)
             | Task::DriftDiff(_)
+            | Task::EventCopies(_)
             | Task::DiscoveryTree(_)
             | Task::GitPreview(_)
             | Task::PreviewTemplate(..)

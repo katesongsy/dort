@@ -127,10 +127,9 @@ fn recovery_digits_switch_views_only_outside_the_filter() {
         ..Default::default()
     })));
     let screen = render(&app, 48, 14);
-    for label in ["1 History", "2 Interruptions"] {
+    for label in ["1 History", "2 Backups", "3 Interruptions"] {
         assert!(screen.contains(label), "{screen}");
     }
-    assert!(!screen.contains("3 Backups"), "{screen}");
 
     key(&mut app, KeyCode::Char('1'));
     let screen = render(&app, 48, 14);
@@ -150,10 +149,10 @@ fn recovery_digits_switch_views_only_outside_the_filter() {
     assert!(screen.contains("No matches"), "{screen}");
 
     key(&mut app, KeyCode::Enter);
-    assert!(key(&mut app, KeyCode::Char('3')).is_none());
+    assert!(key(&mut app, KeyCode::Char('v')).is_none());
     assert!(render(&app, 48, 14).contains("Filter history [123"));
     assert!(matches!(
-        key(&mut app, KeyCode::Char('v')),
+        key(&mut app, KeyCode::Char('2')),
         Some(Task::Backups)
     ));
     key(&mut app, KeyCode::Char('/'));
@@ -162,14 +161,18 @@ fn recovery_digits_switch_views_only_outside_the_filter() {
     }
     assert!(render(&app, 48, 14).contains("Filter saved copies [12"));
     key(&mut app, KeyCode::Enter);
-    key(&mut app, KeyCode::Esc);
-    assert!(render(&app, 48, 14).contains("Filter history [123"));
-    key(&mut app, KeyCode::Char('2'));
+    assert!(key(&mut app, KeyCode::Char('R')).is_none());
+    key(&mut app, KeyCode::Char('3'));
     let screen = render(&app, 48, 14);
     assert!(
         screen.contains("Recovery / Interruptions") && screen.contains("0 shown"),
         "{screen}"
     );
+    assert!(matches!(
+        key(&mut app, KeyCode::Char('2')),
+        Some(Task::Backups)
+    ));
+    assert!(render(&app, 48, 14).contains("Filter saved copies [12"));
 }
 #[test]
 fn recovery_search_preserves_raw_identity_and_never_hides_global_blockers() {
