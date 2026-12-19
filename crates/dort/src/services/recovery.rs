@@ -35,6 +35,23 @@ impl Status {
         mut progress: impl FnMut(&'static str),
     ) -> Self {
         progress("Checking operation history");
+        let mut status = Self {
+            operation_history: None,
+            environments: BTreeMap::new(),
+            transactions: journal::diagnose_gate(host),
+            update: pending_update(host),
+            conversion: pending_conversion(host),
+        };
+        progress("Reading action history");
+        status.operation_history = Some(super::history::Snapshot::read_saved(host));
+        Self::read_environments(host, status, &mut progress)
+    }
+
+    pub fn read_for_recovery_with_progress(
+        host: &HostContext,
+        mut progress: impl FnMut(&'static str),
+    ) -> Self {
+        progress("Checking operation history");
         let mut status = Self::read(host);
         if let Ok(rows) = &mut status.transactions {
             progress("Checking recovery actions");
@@ -45,6 +62,14 @@ impl Status {
             host,
             status.transactions.as_deref().ok(),
         ));
+        Self::read_environments(host, status, &mut progress)
+    }
+
+    fn read_environments(
+        host: &HostContext,
+        mut status: Self,
+        progress: &mut impl FnMut(&'static str),
+    ) -> Self {
         if let Ok(local) = dort_core::local::LocalConfig::load(host)
             && !local.repositories.is_empty()
         {

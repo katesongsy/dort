@@ -32,6 +32,7 @@ pub mod planner;
 pub mod platform;
 pub mod profiles;
 pub mod recovery;
+mod recovery_index;
 pub mod repository_files;
 pub mod secrets;
 pub mod state;

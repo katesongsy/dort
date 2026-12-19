@@ -6,12 +6,19 @@ use crate::{
     local::{LocalConfig, repository_state_path},
     model::ManagedFile,
     observation::{self, Entry, Parent},
+    recovery_index,
     state::PrivateDir,
 };
-use rustix::fs::{self, Mode};
+use rustix::fs::{self, AtFlags, FileType, Mode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs::File, io::Read, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::Read,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 pub(crate) const LIMIT: u64 = 16 * 1024 * 1024;
 
@@ -685,6 +692,153 @@ pub fn diagnose(host: &HostContext) -> Result<Vec<Diagnosis>> {
     diagnose_with_names(host, |path| observation::names(path, 4096))
 }
 
+struct GateEntry {
+    name: std::ffi::OsString,
+    modified: Option<(i64, i64)>,
+    directory: bool,
+}
+
+struct GateRepository {
+    id: String,
+    path: std::path::PathBuf,
+    entries: Vec<GateEntry>,
+}
+
+pub fn diagnose_gate(host: &HostContext) -> Result<Vec<Diagnosis>> {
+    let root = host.state_dir.join("repositories");
+    if PrivateDir::open(&host.state_dir, false)?.is_none() {
+        return Ok(vec![]);
+    }
+    if observation::inspect(&root, false)?.kind == observation::Kind::Missing {
+        return Ok(vec![]);
+    }
+    let mut repositories = Vec::new();
+    let mut any_transaction_directory = false;
+    for repository in observation::names(&root, 4096)? {
+        let id = repository
+            .to_str()
+            .filter(|id| valid_id(id))
+            .ok_or_else(|| Error::Invalid("invalid repository state directory".into()))?;
+        let path = transactions(host, id)?;
+        if observation::inspect(&path, false)?.kind == observation::Kind::Missing {
+            continue;
+        }
+        let directory = PrivateDir::open(&path, false)?
+            .ok_or_else(|| Error::Invalid("missing transactions directory".into()))?;
+        let mut entries = Vec::new();
+        for name in observation::directory_names(&directory.file, &path, 4096)? {
+            let stat = fs::statat(&directory.file, &name, AtFlags::SYMLINK_NOFOLLOW).ok();
+            let directory = stat
+                .as_ref()
+                .is_some_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Directory);
+            let modified = stat
+                .as_ref()
+                .map(|stat| observation::Fingerprint::from_stat(stat).modified);
+            if directory && name.to_str().is_some_and(valid_id) {
+                any_transaction_directory = true;
+            }
+            entries.push(GateEntry {
+                name,
+                modified,
+                directory,
+            });
+        }
+        repositories.push(GateRepository {
+            id: id.to_owned(),
+            path,
+            entries,
+        });
+    }
+    let mut store = if any_transaction_directory {
+        recovery_index::Store::open(host, true).ok().flatten()
+    } else {
+        None
+    };
+    let now = now_millis();
+    let mut reports = Vec::new();
+    let mut upserts = Vec::new();
+    let mut removals = Vec::new();
+    for repository in repositories {
+        let indexed = match store
+            .as_ref()
+            .map(|store| store.read_repository(&repository.id))
+        {
+            Some(Ok(rows)) => rows,
+            Some(Err(_)) => {
+                store = None;
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        let mut indexed: BTreeMap<String, recovery_index::Row> = indexed
+            .into_iter()
+            .map(|row| (row.transaction_id.clone(), row))
+            .collect();
+        for entry in &repository.entries {
+            let txid = entry.name.to_str().filter(|id| valid_id(id));
+            let cached = txid.and_then(|id| indexed.remove(id));
+            if let Some(row) = cached {
+                if entry.directory && entry.modified == Some(row.modified) {
+                    reports.push(Diagnosis {
+                        repository_id: repository.id.clone(),
+                        transaction_id: row.transaction_id,
+                        phase: Some(row.phase),
+                        journal_schema: Some(row.schema),
+                        valid_checkpoints: row.valid_checkpoints,
+                        problem: None,
+                        summary: None,
+                        actions: Default::default(),
+                    });
+                    continue;
+                }
+                removals.push(recovery_index::Key {
+                    repository_id: repository.id.clone(),
+                    transaction_id: row.transaction_id,
+                });
+            }
+            let diagnosis = diagnose_one(&repository.path, &repository.id, &entry.name);
+            if diagnosis.problem.is_none()
+                && let Some(phase) = diagnosis.phase
+                && phase.terminal()
+                && let Some(schema) = diagnosis.journal_schema
+                && diagnosis.valid_checkpoints > 0
+                && entry.directory
+                && let Some(txid) = txid
+                && let Some(modified) = entry.modified
+            {
+                upserts.push(recovery_index::Row {
+                    repository_id: repository.id.clone(),
+                    transaction_id: txid.to_owned(),
+                    modified,
+                    verified_at_ms: now,
+                    schema,
+                    phase,
+                    valid_checkpoints: diagnosis.valid_checkpoints,
+                });
+            }
+            reports.push(diagnosis);
+        }
+        for row in indexed.into_values() {
+            removals.push(recovery_index::Key {
+                repository_id: row.repository_id,
+                transaction_id: row.transaction_id,
+            });
+        }
+    }
+    if let Some(store) = &mut store {
+        let _ = store.write_changes(&upserts, &removals);
+    }
+    Ok(reports)
+}
+
+fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+        .unwrap_or(0)
+}
+
 pub(crate) fn diagnose_with_names(
     host: &HostContext,
     mut list: impl FnMut(&Path) -> Result<Vec<std::ffi::OsString>>,
@@ -890,7 +1044,7 @@ pub(crate) fn ensure_writable(host: &HostContext) -> Result<()> {
 
 pub(crate) fn writable_history(host: &HostContext) -> Result<Vec<Diagnosis>> {
     crate::generated::ensure_writable(host)?;
-    let mut history = diagnose(host)?;
+    let mut history = diagnose_gate(host)?;
     if let Some(index) = history.iter().position(Diagnosis::blocks_writes) {
         let transaction = history.swap_remove(index);
         let repository_root = crate::local::LocalConfig::load(host)
