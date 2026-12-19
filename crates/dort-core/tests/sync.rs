@@ -1304,6 +1304,42 @@ fn mixed_apply_and_marked_apply_leave_the_pin_alone_and_remain_recoverable() {
 }
 
 #[test]
+fn apply_checks_active_pins_with_or_without_the_index() {
+    let Some(f) = Fixture::new() else { return };
+    f.pin().approve().execute().unwrap();
+    let host = &f.home.host;
+    let apply = || planner::observe(host, &f.repo, &[], Request::Apply).map(planner::plan);
+    let index = host.state_dir.join("pin-index.sqlite3");
+    assert!(!apply().unwrap().has_blockers());
+    assert!(index.is_file());
+    assert!(!apply().unwrap().has_blockers());
+    fs::remove_file(&index).unwrap();
+    assert!(!apply().unwrap().has_blockers());
+
+    let path = f.pin_record();
+    let mut bytes = fs::read(&path).unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    bytes[0] = b'!';
+    fs::write(&path, bytes).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let Err(error) = apply() else {
+        panic!("Apply accepted a damaged pin record")
+    };
+    assert!(error.to_string().contains("Unreadable local pin record"));
+    fs::remove_file(path).unwrap();
+    let Err(error) = apply() else {
+        panic!("Apply ignored a missing pin record")
+    };
+    assert!(error.to_string().contains("active pin record is missing"));
+    assert_eq!(fs::read(f.target("pin")).unwrap(), b"first\n");
+}
+
+#[test]
 fn deleted_local_pin_state_does_not_fall_back_to_live() {
     let Some(f) = Fixture::new() else { return };
     f.pin().approve().execute().unwrap();

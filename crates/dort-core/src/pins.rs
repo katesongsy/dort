@@ -6,6 +6,7 @@ use crate::{
     manifest::{identifier, paths_overlap, valid_source},
     model::{FileMode, ManagedFile},
     observation::{self, Entry, Kind},
+    pin_index::{Index, Record},
     secrets::protection::ProtectedPaths,
     state::PrivateDir,
 };
@@ -199,6 +200,20 @@ pub(crate) fn active(host: &HostContext, id: &str) -> Result<(Option<PinGroup>, 
 }
 
 pub(crate) fn pin_record(host: &HostContext, id: &str) -> Result<(Option<PinGroup>, Entry)> {
+    load_record(host, id, None)
+}
+
+#[derive(Serialize, Deserialize)]
+struct ActiveRecord {
+    group: PinGroup,
+    checksum: String,
+}
+
+fn load_record(
+    host: &HostContext,
+    id: &str,
+    index: Option<&mut Index<'_>>,
+) -> Result<(Option<PinGroup>, Entry)> {
     let path = active_path(host, id)?;
     let before = observation::inspect(&path, false)?.stable_parents();
     if before.kind == Kind::Missing {
@@ -211,6 +226,23 @@ pub(crate) fn pin_record(host: &HostContext, id: &str) -> Result<(Option<PinGrou
     }
     let directory = PrivateDir::open(path.parent().unwrap(), false)?
         .ok_or_else(|| invalid("Missing local pin directory"))?;
+    let record = Record::Active(id);
+    let fingerprint = [before.fingerprint.clone()];
+    if before.kind == Kind::Regular
+        && let Some(cached) = index
+            .as_ref()
+            .and_then(|index| index.get::<ActiveRecord>(record, &fingerprint))
+        && cached.group.validate(host).is_ok()
+        && journal::valid_id(&cached.checksum)
+    {
+        return Ok((
+            Some(cached.group),
+            Entry {
+                sha256: Some(cached.checksum),
+                ..before
+            },
+        ));
+    }
     let bytes = journal::read_bytes(&directory, ACTIVE)?;
     let mut after = observation::inspect(&path, false)?.stable_parents();
     if before != after {
@@ -222,8 +254,13 @@ pub(crate) fn pin_record(host: &HostContext, id: &str) -> Result<(Option<PinGrou
     if journal::encode(&group)?.as_bytes() != bytes {
         return Err(invalid("Invalid local pin record format"));
     }
-    after.sha256 = Some(journal::digest(&bytes));
-    Ok((Some(group), after))
+    let checksum = journal::digest(&bytes);
+    let verified = ActiveRecord { group, checksum };
+    if let Some(index) = index {
+        index.remember(record, &directory, &[ACTIVE], &fingerprint, &verified);
+    }
+    after.sha256 = Some(verified.checksum);
+    Ok((Some(verified.group), after))
 }
 
 #[derive(Default)]
@@ -236,18 +273,22 @@ impl Inventory {
             return Ok(Self::default());
         }
         let mut inventory = Self::default();
+        let mut index = Index::open(host);
         for id in observation::names(&root, 4096)? {
             let id = id
                 .to_str()
                 .filter(|id| journal::valid_id(id))
                 .ok_or_else(|| invalid("Invalid repository state folder"))?;
-            if let (Some(group), _) = active(host, id)? {
+            if let (Some(group), _) = load_record(host, id, Some(&mut index))?
+                && !group.pins.is_empty()
+            {
                 for pin in group.pins.values() {
                     inventory.guard_target(&pin.target)?;
                 }
                 inventory.0.insert(id.into(), group);
             }
         }
+        index.flush();
         Ok(inventory)
     }
 

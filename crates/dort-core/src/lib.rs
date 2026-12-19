@@ -26,6 +26,7 @@ pub mod manifest;
 pub mod manifest_edit;
 pub mod model;
 pub mod observation;
+mod pin_index;
 mod pin_journal;
 pub mod pins;
 pub mod planner;
