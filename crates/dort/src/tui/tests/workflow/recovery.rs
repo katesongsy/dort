@@ -432,6 +432,48 @@ fn selected_schema_one_rollback_withdraws_source_into_private_storage() {
 }
 
 #[test]
+fn automatic_recovery_refresh_skips_action_checks_while_history_loads_them() {
+    let fixture = Fixture::new(true);
+    let mut app = App::new(false);
+    app.repository = Some(fixture.root.clone());
+    run_task(&mut app, &fixture, Task::Files(Request::Apply));
+    let task = approve(&mut app);
+    run_task(&mut app, &fixture, task);
+    if let Some(next) = key(&mut app, KeyCode::Enter) {
+        run_task(&mut app, &fixture, next);
+    }
+
+    let data = actions::load(&fixture.host, Some(&fixture.root)).unwrap();
+    assert_eq!(data.history.len(), 1);
+    let automatic = &data.history[0];
+    assert!(automatic.problem.is_none());
+    assert!(matches!(
+        automatic.actions.undo,
+        dort_core::recovery::Eligibility::NotChecked
+    ));
+    let saved = data.operation_history.as_ref().unwrap();
+    assert!(!saved.events_unavailable);
+    assert!(saved.entries.iter().any(|entry| {
+        entry.journals.iter().any(|key| {
+            key.repository_id == automatic.repository_id
+                && key.transaction_id == automatic.transaction_id
+        })
+    }));
+
+    let Output::History { rows, .. } = actions::perform(
+        Task::History,
+        &fixture.host,
+        Some(fixture.root.clone()),
+        |_| Ok(()),
+    )
+    .unwrap() else {
+        panic!("expected recovery history output");
+    };
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].actions.undo.available());
+}
+
+#[test]
 fn malformed_journal_tail_is_a_global_blocker_not_a_recovery_permission() {
     let fixture = Fixture::new(true);
     let mut app = App::new(false);

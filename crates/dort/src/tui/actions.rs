@@ -2056,7 +2056,7 @@ pub fn perform_scoped_with_install_progress(
                 .map(|p| Output::Preview(Pending::Backup(Box::new(p))))
         }
         Task::History => {
-            let status = RecoveryStatus::read_for_tui_with_progress(host, |label| {
+            let status = RecoveryStatus::read_for_recovery_with_progress(host, |label| {
                 work_observer(label, None)
             });
             let (rows, error) = history_rows(status.transactions);
