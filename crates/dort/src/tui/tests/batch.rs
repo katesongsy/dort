@@ -274,7 +274,7 @@ fn item_form_mouse_done_never_reviews_an_individual_item() {
 fn tree_folds_marks_hidden_items_and_batch_editor_retains_real_fields_at_floor() {
     let f = Fixture::new(false);
     let mut app = f.app(false);
-    let task = key(&mut app, KeyCode::Char('F')).unwrap();
+    let task = key(&mut app, KeyCode::Char('2')).unwrap();
     f.run(&mut app, task);
     select(&mut app, "only-a");
     assert!(key(&mut app, KeyCode::Char(' ')).is_none());
@@ -290,7 +290,7 @@ fn tree_folds_marks_hidden_items_and_batch_editor_retains_real_fields_at_floor()
     text(&mut app, "only-a");
     key(&mut app, KeyCode::Enter);
     assert!(render(&app, 48, 14).contains("2 marked (1 hidden)"));
-    assert!(key(&mut app, KeyCode::Char('A')).is_none());
+    assert!(key(&mut app, KeyCode::Char('a')).is_none());
     let screen = render(&app, 48, 14);
     assert!(
         screen.contains("TARGET")
@@ -326,7 +326,7 @@ fn tree_folds_marks_hidden_items_and_batch_editor_retains_real_fields_at_floor()
     key(&mut app, KeyCode::Tab); // Next list row.
     assert_eq!(app.batch_editor.as_ref().unwrap().item, 1);
     key(&mut app, KeyCode::Esc);
-    key(&mut app, KeyCode::Char('A'));
+    key(&mut app, KeyCode::Char('a'));
     assert_eq!(app.batch_editor.as_ref().unwrap().drafts[0].id, "custom-a");
     let task = click(&mut app, "Review all", 0).expect("explicit real combined review button");
     f.run(&mut app, task);
@@ -387,14 +387,14 @@ fn same_named_files_adopt_into_preserved_subtrees_without_moving_existing_mappin
         fs::write(path.join("init.lua"), "ordinary nested settings\n").unwrap();
     }
     let mut app = f.app(false);
-    let task = key(&mut app, KeyCode::Char('F')).unwrap();
+    let task = key(&mut app, KeyCode::Char('2')).unwrap();
     f.run(&mut app, task);
     key(&mut app, KeyCode::Char('/'));
     text(&mut app, "init.lua");
     key(&mut app, KeyCode::Enter);
     key(&mut app, KeyCode::Char(' ')); // Closed .config group marks both matches.
     assert_eq!(app.inventory.candidate_marks.len(), 2);
-    key(&mut app, KeyCode::Char('A'));
+    key(&mut app, KeyCode::Char('a'));
     let task = key(&mut app, KeyCode::Enter).unwrap();
     f.run(&mut app, task);
     assert!(!app.preview.as_ref().unwrap().pending.blocked());
@@ -427,7 +427,7 @@ fn same_named_files_adopt_into_preserved_subtrees_without_moving_existing_mappin
 
 #[test]
 fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
-    for operation in ['U', 'D'] {
+    for operation in ['u', 'd'] {
         let f = Fixture::new(true);
         let mut app = f.app(false);
         select(&mut app, "only-a");
@@ -437,7 +437,7 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
         key(&mut app, KeyCode::Char('/'));
         text(&mut app, "only-a");
         key(&mut app, KeyCode::Enter);
-        let task = key(&mut app, KeyCode::Char('A')).unwrap();
+        let task = key(&mut app, KeyCode::Char('a')).unwrap();
         f.run(&mut app, task);
         assert_eq!(app.preview.as_ref().unwrap().pending.review_len(), Some(2));
         let task = approve(&mut app);
@@ -449,7 +449,7 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
         let report = app.preview.as_ref().unwrap().pending.report().unwrap();
         assert!(report.contains("Remove repository file:"), "{report}");
         assert!(
-            report.contains(if operation == 'U' {
+            report.contains(if operation == 'u' {
                 "Restore local copy:"
             } else {
                 "Delete local destination:"
@@ -457,7 +457,7 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
             "{report}"
         );
         assert!(!report.contains("RemoveSource {"), "{report}");
-        if operation == 'D' {
+        if operation == 'd' {
             let screen = render(&app, 140, 40);
             assert!(screen.contains("only-a") && screen.contains("only-b"));
             key(&mut app, KeyCode::F(1));
@@ -473,7 +473,7 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
         assert!(app.inventory.managed_marks.is_empty());
         for id in ["only-a", "only-b"] {
             let path = f.host.home.join(".config/editor").join(id);
-            if operation == 'U' {
+            if operation == 'u' {
                 assert!(!path.is_symlink());
                 assert!(path.is_file());
             } else {
@@ -504,58 +504,128 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
     }
 }
 #[test]
-fn sequential_keep_removes_completed_marks_and_preserves_other_hidden_marks() {
-    for first in ['u', 'U'] {
-        let f = Fixture::new(true);
-        let mut app = f.app(false);
-        let task = key(&mut app, KeyCode::Char('a')).unwrap();
-        f.run(&mut app, task);
-        let task = approve(&mut app);
-        assert!(f.run(&mut app, task).is_none());
-        key(&mut app, KeyCode::Esc);
-        select(&mut app, "only-a");
-        key(&mut app, KeyCode::Char(' '));
-        if first == 'u' {
-            select(&mut app, "only-c");
-            key(&mut app, KeyCode::Char(' '));
-            select(&mut app, "only-a");
-        }
-        key(&mut app, KeyCode::Char('/'));
-        text(&mut app, "only-a");
-        key(&mut app, KeyCode::Enter);
-        let task = key(&mut app, KeyCode::Char(first)).unwrap();
-        f.run(&mut app, task);
-        assert!(app.error.is_none());
-        let task = approve(&mut app);
-        assert!(f.run(&mut app, task).is_none());
-        assert!(!app.inventory.managed_marks.contains("only-a"));
-        assert_eq!(app.inventory.managed_marks.len(), usize::from(first == 'u'));
-        if first == 'u' {
-            assert!(app.inventory.managed_marks.contains("only-c"));
-        }
-        key(&mut app, KeyCode::Esc);
-        key(&mut app, KeyCode::Delete);
-        select(&mut app, "only-b");
-        key(&mut app, KeyCode::Char(' '));
-        let task = key(&mut app, KeyCode::Char('U')).unwrap();
-        assert!(
-            matches!(&task, Task::Batch(dort_core::batch::Request::Keep(ids, _)) if ids.contains(&"only-b".to_owned()) && !ids.contains(&"only-a".to_owned()) && ids.len() == if first == 'u' { 2 } else { 1 })
+fn managed_apply_without_marks_reviews_only_the_selected_mapping() {
+    let f = Fixture::new(true);
+    let mut app = f.app(false);
+    app.tab = Tab::Overview;
+    let task = key(&mut app, KeyCode::Char('a')).unwrap();
+    assert!(matches!(
+        task,
+        Task::Files(dort_core::planner::Request::Apply)
+    ));
+    app.tab = Tab::Files;
+    select(&mut app, "only-b");
+    assert!(app.inventory.managed_marks.is_empty());
+    let task = key(&mut app, KeyCode::Char('a')).unwrap();
+    assert!(matches!(
+        &task,
+        Task::Batch(dort_core::batch::Request::Apply(ids))
+            if ids == &["only-b".to_owned()]
+    ));
+    f.run(&mut app, task);
+    let preview = app.preview.as_ref().unwrap();
+    assert_eq!(preview.pending.review_len(), Some(1));
+    assert!(preview.text.contains("only-b"), "{}", preview.text);
+    assert!(!preview.text.contains("only-a"), "{}", preview.text);
+    let task = approve(&mut app);
+    assert!(f.run(&mut app, task).is_none());
+    let home = f.host.home.join(".config/editor");
+    assert!(home.join("only-b").is_symlink());
+    assert!(home.join("only-a").is_file() && !home.join("only-a").is_symlink());
+    assert!(home.join("only-c").is_file() && !home.join("only-c").is_symlink());
+}
+#[test]
+fn shared_keep_uses_hidden_marks_when_present_and_selected_when_empty() {
+    let f = Fixture::new(true);
+    let mut app = f.app(false);
+    app.tab = Tab::Overview;
+    let task = key(&mut app, KeyCode::Char('a')).unwrap();
+    assert!(matches!(
+        task,
+        Task::Files(dort_core::planner::Request::Apply)
+    ));
+    app.tab = Tab::Files;
+    f.run(&mut app, task);
+    let task = approve(&mut app);
+    assert!(f.run(&mut app, task).is_none());
+    key(&mut app, KeyCode::Esc);
+    select(&mut app, "only-a");
+    key(&mut app, KeyCode::Char(' '));
+    select(&mut app, "only-c");
+    key(&mut app, KeyCode::Char(' '));
+    select(&mut app, "only-a");
+    key(&mut app, KeyCode::Char('/'));
+    text(&mut app, "only-a");
+    key(&mut app, KeyCode::Enter);
+    let task = key(&mut app, KeyCode::Char('u')).unwrap();
+    assert!(matches!(
+        &task,
+        Task::Batch(dort_core::batch::Request::Keep(ids, _))
+            if ids.len() == 2
+                && ids.contains(&"only-a".to_owned())
+                && ids.contains(&"only-c".to_owned())
+                && !ids.contains(&"only-b".to_owned())
+    ));
+    f.run(&mut app, task);
+    assert!(app.error.is_none());
+    let task = approve(&mut app);
+    assert!(f.run(&mut app, task).is_none());
+    assert!(app.inventory.managed_marks.is_empty());
+    key(&mut app, KeyCode::Esc);
+    for id in ["only-a", "only-c"] {
+        let target = f.host.home.join(".config/editor").join(id);
+        assert!(target.is_file() && !target.is_symlink());
+        assert_eq!(
+            fs::read_to_string(target).unwrap(),
+            "ordinary source settings\n"
         );
-        f.run(&mut app, task);
-        assert!(app.error.is_none());
-        let task = approve(&mut app);
-        assert!(f.run(&mut app, task).is_none());
-        assert!(app.error.is_none() && app.inventory.managed_marks.is_empty());
-        for id in ["only-a", "only-b"] {
-            let target = f.host.home.join(".config/editor").join(id);
-            assert!(target.is_file() && !target.is_symlink());
-            assert_eq!(
-                fs::read_to_string(target).unwrap(),
-                "ordinary source settings\n"
-            );
-            assert!(!f.repo.join(id).exists());
-        }
+        assert!(!f.repo.join(id).exists());
     }
+    assert!(f.host.home.join(".config/editor/only-b").is_symlink());
+    assert!(f.repo.join("only-b").is_file());
+
+    select(&mut app, "only-b");
+    key(&mut app, KeyCode::Delete);
+    key(&mut app, KeyCode::Char(' '));
+    let task = key(&mut app, KeyCode::Char('u')).unwrap();
+    assert!(matches!(
+        &task,
+        Task::Batch(dort_core::batch::Request::Keep(ids, _))
+            if ids == &["only-b".to_owned()]
+    ));
+    f.run(&mut app, task);
+    let task = approve(&mut app);
+    assert!(f.run(&mut app, task).is_none());
+    assert!(app.inventory.managed_marks.is_empty());
+
+    let f = Fixture::new(true);
+    let mut app = f.app(false);
+    app.tab = Tab::Overview;
+    let task = key(&mut app, KeyCode::Char('a')).unwrap();
+    f.run(&mut app, task);
+    let task = approve(&mut app);
+    assert!(f.run(&mut app, task).is_none());
+    app.tab = Tab::Files;
+    key(&mut app, KeyCode::Esc);
+    select(&mut app, "only-a");
+    assert!(app.inventory.managed_marks.is_empty());
+    let task = key(&mut app, KeyCode::Char('u')).unwrap();
+    assert!(matches!(
+        &task,
+        Task::Files(dort_core::planner::Request::Unmanage {
+            id,
+            mode: dort_core::planner::UnmanageMode::Keep,
+            drift: dort_core::planner::DriftPolicy::Refuse,
+        }) if id == "only-a"
+    ));
+    f.run(&mut app, task);
+    let task = approve(&mut app);
+    assert!(f.run(&mut app, task).is_none());
+    let target = f.host.home.join(".config/editor/only-a");
+    assert!(target.is_file() && !target.is_symlink());
+    assert!(!f.repo.join("only-a").exists());
+    assert!(f.host.home.join(".config/editor/only-b").is_symlink());
+    assert!(f.repo.join("only-b").is_file());
 }
 #[test]
 fn unavailable_inventory_preserves_marks_until_a_healthy_full_refresh() {
@@ -582,7 +652,7 @@ fn unavailable_inventory_preserves_marks_until_a_healthy_full_refresh() {
 fn mouse_tree_controls_use_rendered_geometry_and_never_open_previews_or_approve() {
     let f = Fixture::new(false);
     let mut app = f.app(false);
-    let task = key(&mut app, KeyCode::Char('F')).unwrap();
+    let task = key(&mut app, KeyCode::Char('2')).unwrap();
     f.run(&mut app, task);
     select(&mut app, "only-a");
     assert!(click(&mut app, "[ ]", 1).is_none());
@@ -612,7 +682,7 @@ fn blocked_item_never_silently_skips_and_dry_run_cannot_approve_batch() {
     key(&mut app, KeyCode::Char(' '));
     fs::remove_file(f.host.home.join(".config/editor/only-b")).unwrap();
     std::os::unix::fs::symlink("/foreign", f.host.home.join(".config/editor/only-b")).unwrap();
-    let task = key(&mut app, KeyCode::Char('A')).unwrap();
+    let task = key(&mut app, KeyCode::Char('a')).unwrap();
     f.run(&mut app, task);
     assert!(app.preview.as_ref().unwrap().pending.blocked());
     assert_eq!(app.preview.as_ref().unwrap().pending.review_len(), Some(2));
@@ -625,7 +695,7 @@ fn blocked_item_never_silently_skips_and_dry_run_cannot_approve_batch() {
     let mut dry = f.app(true);
     select(&mut dry, "only-a");
     key(&mut dry, KeyCode::Char(' '));
-    let task = key(&mut dry, KeyCode::Char('A')).unwrap();
+    let task = key(&mut dry, KeyCode::Char('a')).unwrap();
     f.run(&mut dry, task);
     assert!(!dry.preview.as_ref().unwrap().pending.blocked());
     for size in [(48, 14), (140, 24)] {

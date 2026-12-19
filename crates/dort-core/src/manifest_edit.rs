@@ -920,7 +920,7 @@ impl Approval {
             crate::backups::Kind::Manifest,
             &backup_path.join("before.toml"),
             if p.repair_git.is_some() {
-                "Manifest repaired in Checks".into()
+                "Manifest repaired".into()
             } else {
                 path.display().to_string()
             },

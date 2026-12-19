@@ -788,6 +788,10 @@ impl App {
             Action::Secrets => return Some(Task::Secrets(crate::tui::secrets::Request::Open)),
             Action::About => self.shell.overlay = Some(Overlay::About),
             Action::Help => unreachable!("Help preserves the underlying surface"),
+            Action::Apply if self.tab == Tab::Files && self.files_page == FilesPage::Managed => {
+                let id = self.selected_managed_id()?.to_owned();
+                return Some(Task::Batch(dort_core::batch::Request::Apply(vec![id])));
+            }
             Action::Apply
                 if self
                     .data

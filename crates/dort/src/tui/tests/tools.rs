@@ -36,7 +36,7 @@ pub(super) fn app(f: &Fixture, dry: bool) -> App {
     app
 }
 pub(super) fn check(f: &Fixture, app: &mut App) {
-    let Some(Task::ToolsCheckPrepare(mut input)) = key(app, KeyCode::Char('C')) else {
+    let Some(Task::ToolsCheckPrepare(mut input)) = key(app, KeyCode::Char('c')) else {
         panic!("Check action")
     };
     input.search_dirs = vec![f.bin.clone()];
@@ -442,7 +442,7 @@ fn tool_keys_have_no_snapshot_pages_numbered_tasks_or_f3_mode_switches() {
 fn checked_tools_final_screen_keeps_actions_log_and_done_reveals_declared_state() {
     let f = Fixture::new();
     let mut app = app(&f, false);
-    let Some(Task::ToolsCheckPrepare(mut input)) = key(&mut app, KeyCode::Char('C')) else {
+    let Some(Task::ToolsCheckPrepare(mut input)) = key(&mut app, KeyCode::Char('c')) else {
         panic!("Check action")
     };
     input.search_dirs = vec![f.bin.clone()];

@@ -161,7 +161,7 @@ fn recovery_digits_switch_views_only_outside_the_filter() {
     }
     assert!(render(&app, 48, 14).contains("Filter saved copies [12"));
     key(&mut app, KeyCode::Enter);
-    assert!(key(&mut app, KeyCode::Char('R')).is_none());
+    assert!(key(&mut app, KeyCode::F(5)).is_none());
     key(&mut app, KeyCode::Char('3'));
     let screen = render(&app, 48, 14);
     assert!(
@@ -293,10 +293,7 @@ fn unavailable_history_is_not_empty_or_an_actionable_stale_selection() {
     assert!(text.contains("Recovery unavailable"));
     assert!(!text.contains("No retained transactions"));
     assert!(key(&mut app, KeyCode::Char('b')).is_none());
-    assert!(matches!(
-        key(&mut app, KeyCode::Char('R')),
-        Some(Task::History)
-    ));
+    assert!(matches!(key(&mut app, KeyCode::F(5)), Some(Task::History)));
     app.complete(Ok(Output::History {
         operation_history: None,
         environments: Default::default(),
@@ -353,7 +350,7 @@ fn preparing_table_enter_inspects_then_the_visible_action_uses_raw_identity() {
 fn error_done_never_repeats_work_and_recovery_stays_reachable() {
     let mut app = App::new(false);
     app.complete(Err("stale preview read".into()));
-    assert!(key(&mut app, KeyCode::Char('R')).is_none());
+    assert!(key(&mut app, KeyCode::F(5)).is_none());
     assert!(app.error.is_some());
     assert!(key(&mut app, KeyCode::Enter).is_none());
     assert!(app.error.is_none() && app.preview.is_none());

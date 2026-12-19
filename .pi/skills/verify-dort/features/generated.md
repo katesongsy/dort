@@ -137,7 +137,7 @@ Use the first fixture above, with `permissions = "0640"` in the mapping. Leave `
 ```sh
 python3 "$drive" tui generated-preview --label deploy-cancel \
   'wait:loaded.' "send:'f'" "wait:Managed" "send:'4'" 'wait:Preview generated file' "send:'v'" \
-  'wait:Review deployment' "send:'R'" 'wait:Review changes' 'snap:review' \
+  'wait:Review deployment' "send:'\r'" 'wait:Review changes' 'snap:review' \
   "send:'\x1b'" 'wait:Review deployment' "send:'\x1b'" 'wait:Files / Generated'
 (
   eval "$(python3 "$drive" env generated-preview)"
@@ -164,7 +164,7 @@ Deploy the fixture above before changing it locally. Change `size` to `24` and `
 ```sh
 python3 "$drive" tui generated-preview --label update-cancel \
   'wait:loaded.' "send:'f'" 'wait:Managed' "send:'4'" 'wait:Files / Generated' \
-  "send:'v'" 'wait:Update available' "send:'R'" 'wait:Review generated update' \
+  "send:'v'" 'wait:Update available' "send:'\r'" 'wait:Review generated update' \
   'snap:review' "send:'\x1b'" 'wait:Files / Generated'
 (
   eval "$(python3 "$drive" env generated-preview)"

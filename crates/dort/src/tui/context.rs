@@ -4,6 +4,7 @@ use super::{
     inventory::Page,
     shell::Action,
 };
+use ratatui::crossterm::event::KeyCode;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Scope {
@@ -17,103 +18,157 @@ pub struct Entry {
     pub scope: Scope,
     pub primary: Option<usize>,
 }
-pub(super) fn entry(action: Action, primary: Option<usize>) -> Entry {
-    use Action::*;
-    let scope = match action {
-        Inspect | AdoptSelected | Keep | Remove | IgnoreSelected | Rollback | Resume | Abandon
-        | ToggleMark => Scope::Item,
-        BatchAdopt | ApplyMarked | PinMarked | KeepMarked | RemoveMarked | ClearMarks => {
-            Scope::Marked
-        }
-        _ => Scope::View,
-    };
+fn item(action: Action, primary: Option<usize>) -> Entry {
     Entry {
         action,
-        scope,
+        scope: Scope::Item,
+        primary,
+    }
+}
+fn marked(action: Action, primary: Option<usize>) -> Entry {
+    Entry {
+        action,
+        scope: Scope::Marked,
+        primary,
+    }
+}
+fn view(action: Action, primary: Option<usize>) -> Entry {
+    Entry {
+        action,
+        scope: Scope::View,
         primary,
     }
 }
 /// Only operations belonging to this view. Keys and the rail own navigation and session commands.
 pub fn entries(app: &App) -> Vec<Entry> {
     use Action::*;
-    let (primary, other): (Vec<Action>, Vec<Action>) = match app.tab {
-        Tab::Overview => (vec![Apply], vec![Refresh]),
-        Tab::Files if app.discovering() => (
-            vec![AdoptSelected, IgnoreSelected, ToggleMark, BatchAdopt],
-            vec![
-                ClearMarks,
-                ExpandAll,
-                CollapseAll,
-                Adopt,
-                ClearFilter,
-                Refresh,
-            ],
-        ),
+    let managed_marks = !app.inventory.managed_marks.is_empty();
+    let candidate_marks = !app.inventory.candidate_marks.is_empty();
+    let (primary, other): (Vec<Entry>, Vec<Entry>) = match app.tab {
+        Tab::Overview => (vec![view(Apply, Some(0))], vec![view(Refresh, None)]),
+        Tab::Files if app.discovering() => {
+            let adopt = if candidate_marks {
+                marked(BatchAdopt, Some(0))
+            } else {
+                item(AdoptSelected, Some(0))
+            };
+            (
+                vec![
+                    adopt,
+                    item(IgnoreSelected, Some(1)),
+                    item(ToggleMark, Some(2)),
+                ],
+                vec![
+                    marked(ClearMarks, None),
+                    view(ExpandAll, None),
+                    view(CollapseAll, None),
+                    view(Adopt, None),
+                    view(ClearFilter, None),
+                    view(Refresh, None),
+                ],
+            )
+        }
         Tab::Files if app.files_page == Page::Templates => (vec![], vec![]),
-        Tab::Files if app.files_page == Page::Generated => (vec![], vec![ClearFilter, Refresh]),
-        Tab::Files => (
-            vec![
-                Apply,
-                Keep,
-                ApplyMarked,
-                PinMarked,
-                KeepMarked,
-                RemoveMarked,
-                ToggleMark,
-            ],
-            vec![
-                Remove,
-                KeepId,
-                RemoveId,
-                ClearMarks,
-                ExpandAll,
-                CollapseAll,
-                ClearFilter,
-                Adopt,
-                Refresh,
-            ],
-        ),
+        Tab::Files if app.files_page == Page::Generated => {
+            (vec![], vec![view(ClearFilter, None), view(Refresh, None)])
+        }
+        Tab::Files => {
+            let pin = if managed_marks {
+                marked(PinMarked, Some(2))
+            } else if app
+                .selected_managed_row()
+                .is_some_and(|row| row.pinned.is_some())
+            {
+                item(RepairPin, Some(2))
+            } else {
+                item(Pin, Some(2))
+            };
+            let primary = if managed_marks {
+                vec![
+                    marked(ApplyMarked, Some(0)),
+                    marked(KeepMarked, Some(1)),
+                    pin,
+                    marked(RemoveMarked, Some(3)),
+                    item(ToggleMark, Some(4)),
+                ]
+            } else {
+                vec![
+                    item(Apply, Some(0)),
+                    item(Keep, Some(1)),
+                    pin,
+                    item(ToggleMark, Some(3)),
+                ]
+            };
+            let mut other = vec![
+                view(KeepId, None),
+                view(RemoveId, None),
+                marked(ClearMarks, None),
+                view(ExpandAll, None),
+                view(CollapseAll, None),
+                view(ClearFilter, None),
+                view(Adopt, None),
+                view(Refresh, None),
+            ];
+            if !managed_marks {
+                other.insert(0, item(Remove, None));
+            }
+            (primary, other)
+        }
         Tab::Recovery if app.history.page == super::recovery::Page::Backups => (vec![], vec![]),
         Tab::Recovery if app.history.page == super::recovery::Page::Interruptions => (
-            vec![Rollback, Resume, Abandon],
-            vec![ClearFilter, Refresh, DismissWarning],
+            vec![
+                item(Rollback, Some(0)),
+                item(Resume, Some(1)),
+                item(Abandon, Some(2)),
+            ],
+            vec![
+                view(ClearFilter, None),
+                view(Refresh, None),
+                view(DismissWarning, None),
+            ],
         ),
-        Tab::Recovery => (vec![Rollback, Resume, Abandon], vec![ClearFilter, Refresh]),
-        Tab::Checks if app.showing_diagnostics => (vec![Diagnostics], vec![]),
+        Tab::Recovery => (
+            vec![
+                item(Rollback, Some(0)),
+                item(Resume, Some(1)),
+                item(Abandon, Some(2)),
+            ],
+            vec![view(ClearFilter, None), view(Refresh, None)],
+        ),
+        Tab::Checks if app.showing_diagnostics => (vec![view(Diagnostics, Some(0))], vec![]),
         Tab::Checks => (
             vec![
-                CheckCurrent,
-                CheckStandalone,
-                Configure(super::configuration::Kind::Repair),
+                view(CheckCurrent, Some(0)),
+                view(CheckStandalone, Some(1)),
+                view(Configure(super::configuration::Kind::Repair), Some(2)),
             ],
-            vec![StandaloneProfiles, Refresh],
+            vec![view(StandaloneProfiles, None), view(Refresh, None)],
         ),
         Tab::Git => (
-            vec![GitRefresh],
+            vec![view(GitRefresh, Some(0))],
             vec![
-                OpenExternal(Tool::Lazygit),
-                GitVersions,
-                GitCleanup,
-                ClearFilter,
+                view(OpenExternal(Tool::Lazygit), None),
+                view(GitVersions, None),
+                view(GitCleanup, None),
+                view(GitRoot, None),
+                view(ClearFilter, None),
             ],
         ),
         Tab::Tools => (
-            vec![ToolsCheck, ToolsInstallMissing],
             vec![
-                ToolsStandaloneCheck,
-                ToolDeclaration,
-                ToolsInstalled,
-                ToolAttempts,
+                view(ToolsCheck, Some(0)),
+                view(ToolsInstallMissing, Some(1)),
+            ],
+            vec![
+                view(ToolsStandaloneCheck, None),
+                view(ToolDeclaration, None),
+                view(ToolsInstalled, None),
+                view(ToolAttempts, None),
             ],
         ),
     };
-    let mut rows: Vec<_> = primary
-        .into_iter()
-        .enumerate()
-        .map(|(i, a)| entry(a, Some(i)))
-        .chain(other.into_iter().map(|a| entry(a, None)))
-        .filter(|e| app.offers_action(e.action))
-        .collect();
+    let mut rows: Vec<_> = primary.into_iter().chain(other).collect();
+    rows.retain(|e| app.offers_action(e.action));
     // Diagnostics is a refresh operation only when already in that subview.
     // Section destinations and session commands stay on keys and the rail.
     rows.retain(|e| {
@@ -122,7 +177,6 @@ pub fn entries(app: &App) -> Vec<Entry> {
             Discover | ManageIgnored | Diagnostics | ToolsInstalled | ToolAttempts
         ) || (e.action == Diagnostics && app.tab == Tab::Checks && app.showing_diagnostics)
     });
-    // Related task order is not the foreground primary; only an explicit Enter control is.
     rows.sort_by_key(|e| (e.scope, e.primary.unwrap_or(usize::MAX)));
     rows
 }
@@ -139,10 +193,10 @@ pub fn page_actions(app: &App) -> Vec<Action> {
 }
 
 pub(super) fn control_action(
-    key: ratatui::crossterm::event::KeyCode,
+    key: KeyCode,
     controls: impl IntoIterator<Item = super::components::ActionButton>,
 ) -> Option<Action> {
-    let ratatui::crossterm::event::KeyCode::Char(c) = key else {
+    let KeyCode::Char(c) = key else {
         return None;
     };
     let mut buf = [0; 4];
@@ -155,16 +209,18 @@ pub(super) fn control_action(
         })
 }
 
-pub(super) fn file_action(key: ratatui::crossterm::event::KeyCode, app: &App) -> Option<Action> {
-    use ratatui::crossterm::event::KeyCode;
-    let KeyCode::Char(c) = key else { return None };
-    let mut buf = [0; 4];
-    let shortcut = if c == ' ' {
-        "Space"
-    } else {
-        c.encode_utf8(&mut buf)
-    };
-    entries(app).into_iter().map(|e| e.action).find(|&action| {
-        super::navigation::context_key(super::workbench::shortcut(action)) == shortcut
-    })
+fn matches_key(shortcut: &str, key: KeyCode) -> bool {
+    match key {
+        KeyCode::Char(' ') => shortcut == "Space",
+        KeyCode::Char(c) => shortcut.len() == 1 && shortcut.starts_with(c),
+        KeyCode::Enter => shortcut == "Enter",
+        KeyCode::F(5) => shortcut == "F5",
+        _ => false,
+    }
+}
+pub(super) fn file_action(key: KeyCode, app: &App) -> Option<Action> {
+    entries(app)
+        .into_iter()
+        .map(|entry| entry.action)
+        .find(|&action| matches_key(super::workbench::shortcut(action), key))
 }

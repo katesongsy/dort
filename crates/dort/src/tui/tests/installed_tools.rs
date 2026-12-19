@@ -99,7 +99,7 @@ fi"#,
         "node",
         "printf P >> \"$HOME/calls\"; printf PRIVATE_PREFIX; exit 9",
     );
-    let Task::ToolsInstalledPrepare(mut inputs) = key(&mut app, KeyCode::Char('R')).unwrap() else {
+    let Task::ToolsInstalledPrepare(mut inputs) = key(&mut app, KeyCode::F(5)).unwrap() else {
         panic!("fresh inspection")
     };
     inputs.search_dirs = vec![f.bin.clone()];
@@ -408,7 +408,7 @@ fn only_current_results_survive_refresh_and_failed_queries_never_fall_back() {
         "brew",
         "printf Q >> \"$HOME/calls\"\nprintf PRIVATE_PROVIDER_PAYLOAD\nexit 0",
     );
-    let Task::ToolsInstalledPrepare(mut input) = key(&mut app, KeyCode::Char('R')).unwrap() else {
+    let Task::ToolsInstalledPrepare(mut input) = key(&mut app, KeyCode::F(5)).unwrap() else {
         panic!("fresh review");
     };
     input.search_dirs = vec![f.bin.clone()];

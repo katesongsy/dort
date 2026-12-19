@@ -217,7 +217,7 @@ impl Action {
             Self::Destination(Tab::Overview) => "Overview",
             Self::Destination(Tab::Files) => "Files: managed mappings",
             Self::Destination(Tab::Recovery) => "Recovery: all repositories",
-            Self::Destination(Tab::Checks) => "Checks: manifest validation",
+            Self::Destination(Tab::Checks) => "Manifest: validate dort.toml",
             Self::Destination(Tab::Git) => "Git: Status",
             Self::Destination(Tab::Tools) => "Tools: declared, installed and history",
             Self::ToolDeclaration => "Tools: add a tool declaration (no install)",

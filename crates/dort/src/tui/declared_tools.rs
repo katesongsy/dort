@@ -307,7 +307,7 @@ fn commands(app: &App) {
                 Target::Action(Action::ToolsInstallMissing),
             );
         }
-        app.presented("Check installed", "C", Target::Action(Action::ToolsCheck));
+        app.presented("Check installed", "c", Target::Action(Action::ToolsCheck));
         action(app, "Edit declaration", "e", KeyCode::Char('e'));
     }
     app.presented(

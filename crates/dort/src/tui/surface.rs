@@ -99,7 +99,7 @@ impl App {
                         .map_or("Edit manifest", |draft| draft.kind.label()),
                     Form::Init => "Session / Create or attach repository",
                     Form::Adopt => "Files / Adoption details",
-                    Form::Check => "Checks / Standalone manifest",
+                    Form::Check => "Manifest / Standalone manifest",
                     Form::KeepId => "Files / Unmanage",
                     Form::RemoveId => "Files / Delete file",
                     Form::BackupCopy => "History / Copy saved copy",

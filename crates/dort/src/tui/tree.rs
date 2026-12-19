@@ -360,5 +360,10 @@ pub fn toggle(app: &mut App) {
             }
         }
     }
-    app.status="Marks stay through filters and folded folders. Marking a folder marks its eligible files. E reviews discovery marks; A, K and D preview managed files.".into();
+    app.status = if app.discovering() {
+        "Marks stay through filters and folded folders. Press a to adopt marked files; clear marks in More."
+    } else {
+        "Marks stay through filters and folded folders. a, p, u and d act on all marked files."
+    }
+    .into();
 }

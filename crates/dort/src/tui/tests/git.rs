@@ -99,7 +99,7 @@ exit 90
         assert!(app.complete(result).is_none());
     }
     fn choose(&self, app: &mut App) {
-        key(app, KeyCode::Char('P'));
+        key(app, KeyCode::Char('w'));
         text(app, "git-only");
         let task = key(app, KeyCode::Enter).unwrap();
         self.run(app, task);
@@ -203,7 +203,7 @@ fn independent_git_status_matches_backend_without_patch_content() {
     key(&mut app, KeyCode::Esc);
     assert!(!app.should_quit() && render(&app, 100, 30).contains("0 displayed"));
     key(&mut app, KeyCode::Delete);
-    let task = key(&mut app, KeyCode::Char('R')).unwrap();
+    let task = key(&mut app, KeyCode::F(5)).unwrap();
     f.run(&mut app, task);
     assert_eq!(f.patch_calls(), 0);
     assert!(!render(&app, 100, 30).contains("PRIVATE-PATCH"));
@@ -284,14 +284,14 @@ fn summary_refusals_empty_and_missing_git_are_handled() {
     f.run(&mut app, task);
     for refusal in ["refuse", "bad-root"] {
         fs::write(f.root.join(refusal), "").unwrap();
-        let task = key(&mut app, KeyCode::Char('R')).unwrap();
+        let task = key(&mut app, KeyCode::F(5)).unwrap();
         f.run(&mut app, task);
         assert!(app.error.is_some());
         key(&mut app, KeyCode::Esc);
         fs::remove_file(f.root.join(refusal)).unwrap();
     }
     fs::write(f.root.join("empty"), "").unwrap();
-    let task = key(&mut app, KeyCode::Char('R')).unwrap();
+    let task = key(&mut app, KeyCode::F(5)).unwrap();
     f.run(&mut app, task);
     assert!(render(&app, 100, 30).contains("No changes"));
     f.readonly();
@@ -398,7 +398,7 @@ fn wide_git_preview_follows_keyboard_mouse_and_filter_without_confirmation() {
     assert!(render(&app, 140, 32).contains("untracked"));
 
     fs::write(f.root.join("patches"), "").unwrap();
-    let summary = wide_key(&mut app, KeyCode::Char('R')).unwrap();
+    let summary = wide_key(&mut app, KeyCode::F(5)).unwrap();
     f.run(&mut app, summary);
     wide_key(&mut app, KeyCode::Down);
     let preview = app.next_git_preview().unwrap();
@@ -518,11 +518,11 @@ fn stale_patch_reads_cannot_return_after_selection_refresh_page_or_size_changes(
     f.run(&mut app, latest);
     assert!(render(&app, 140, 32).contains("ALPHA-UNSTAGED"));
 
-    let summary = wide_key(&mut app, KeyCode::Char('R')).unwrap();
+    let summary = wide_key(&mut app, KeyCode::F(5)).unwrap();
     assert!(!render(&app, 140, 32).contains("ALPHA-UNSTAGED"));
     f.run(&mut app, summary);
     let before_refresh = app.next_git_preview().unwrap();
-    let summary = wide_key(&mut app, KeyCode::Char('R')).unwrap();
+    let summary = wide_key(&mut app, KeyCode::F(5)).unwrap();
     f.run(&mut app, summary);
     let after_refresh = app.next_git_preview().unwrap();
     f.run(&mut app, before_refresh);
@@ -551,7 +551,7 @@ fn patch_errors_and_empty_output_fall_back_without_diagnostics_or_retries_until_
         ("fail", "Could not read the selected patch"),
         ("no-hunks", "No patch for the selected change"),
     ] {
-        let summary = wide_key(&mut app, KeyCode::Char('R')).unwrap();
+        let summary = wide_key(&mut app, KeyCode::F(5)).unwrap();
         f.run(&mut app, summary);
         let preview = app.next_git_preview().unwrap();
         fs::write(f.root.join(marker), "").unwrap();
@@ -562,7 +562,7 @@ fn patch_errors_and_empty_output_fall_back_without_diagnostics_or_retries_until_
         assert!(app.next_git_preview().is_none() && app.error.is_none());
         fs::remove_file(f.root.join(marker)).unwrap();
     }
-    let summary = wide_key(&mut app, KeyCode::Char('R')).unwrap();
+    let summary = wide_key(&mut app, KeyCode::F(5)).unwrap();
     f.run(&mut app, summary);
     let preview = app.next_git_preview().unwrap();
     f.run(&mut app, preview);

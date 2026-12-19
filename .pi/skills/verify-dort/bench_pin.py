@@ -30,7 +30,7 @@ def run(binary, count, history, out):
             session.press(b'j', '›   [ ] managed-0000'.encode())
             session.press(b' j ', b'2 marked')
             started = time.monotonic()
-            session.press(b'P', b'Pin marked files')
+            session.press(b'p', b'Pin marked')
             reviewed = time.monotonic()
             session.ready_review(b'y Pin marked files')
             out.with_suffix('.review').write_bytes(session.screen.text())

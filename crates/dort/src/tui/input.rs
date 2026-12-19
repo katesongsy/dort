@@ -129,8 +129,7 @@ impl Hits {
             .retain(|hit| matches!(hit.click, Some(Target::Row(_))));
         self.actions.borrow_mut().clear();
     }
-    pub fn present(&self, mut action: super::components::ActionButton) {
-        action.key = super::navigation::context_key(action.key);
+    pub fn present(&self, action: super::components::ActionButton) {
         if !self
             .actions
             .borrow()

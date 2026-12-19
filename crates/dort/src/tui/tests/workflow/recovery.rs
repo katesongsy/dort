@@ -42,7 +42,7 @@ fn backups_copy_review_never_replaces_the_live_file_or_an_existing_copy() {
     run_task(&mut app, &f, load);
     let load = key(&mut app, KeyCode::Char('2')).expect("Backups opens its own list");
     run_task(&mut app, &f, load);
-    assert!(key(&mut app, KeyCode::Char('R')).is_none());
+    assert!(key(&mut app, KeyCode::F(5)).is_none());
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, "templates/older.jinja");
     key(&mut app, KeyCode::Enter);
@@ -151,7 +151,7 @@ fn diagnostics_share_doctor_metadata_and_keep_configuration_failure_content_free
     let text = crate::tui::tests::render(&app, 140, 45);
     assert!(text.contains("Diagnostics | Dort") && text.contains("Blocked writes: 0"));
     assert!(text.contains("Session file root:") && text.contains("Files shows live state"));
-    let task = key(&mut app, KeyCode::Char('R')).unwrap();
+    let task = key(&mut app, KeyCode::F(5)).unwrap();
     assert!(matches!(task, Task::Diagnostics));
     run_task(&mut app, &fixture, task);
     fs::create_dir_all(&fixture.host.config_dir).unwrap();
@@ -285,7 +285,7 @@ fn done_returns_from_preview_error_and_a_new_review_uses_corrected_input() {
     assert!(app.error.is_some());
     assert!(!crate::tui::tests::render(&app, 120, 35).contains("private-value-marker"));
     fs::write(fixture.root.join("dort.toml"), old).unwrap();
-    assert!(key(&mut app, KeyCode::Char('R')).is_none());
+    assert!(key(&mut app, KeyCode::F(5)).is_none());
     assert!(key(&mut app, KeyCode::Enter).is_none());
     app.complete(Ok(Output::Data(
         actions::load(&fixture.host, Some(&fixture.root)).unwrap(),

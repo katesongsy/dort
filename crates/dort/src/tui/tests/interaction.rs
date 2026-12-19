@@ -106,7 +106,7 @@ fn list_enter_opens_details_and_only_explicit_review_approves_checks_once() {
     let mut app = f.app(false);
     assert!(key(&mut app, KeyCode::Enter, 80, 24).is_none());
     assert!(app.tools_view.declared_details && f.calls().is_empty());
-    let Some(Task::ToolsCheckPrepare(mut input)) = key(&mut app, KeyCode::Char('C'), 80, 24) else {
+    let Some(Task::ToolsCheckPrepare(mut input)) = key(&mut app, KeyCode::Char('c'), 80, 24) else {
         panic!("named check action")
     };
     input.search_dirs = vec![f.bin.clone()];

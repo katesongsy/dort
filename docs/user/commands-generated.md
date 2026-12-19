@@ -11,13 +11,13 @@ Generate a regular home file from a repository template. Dort fills in values fo
 1. Open **Files → Generated** (`4`) and choose **New generated file**. Enter a **File ID** and a **Home destination**. Use `Tab` to move between fields. Add the text in **Template**. For a first file, try `machine = {{ host.hostname }}`. Keep **Template content** set to **In dort.toml**.
 2. Press `Esc` to leave the template field, then choose **Continue**. If Dort asks for inputs, fill in the values you need and choose **Review generated file**. For the hostname example, **Continue** opens the review directly. Check the resolved values and output. Approve **Save generated file**. Saving the declaration leaves your home files alone. Choose **Done** to return to **Generated**.
 3. Select the saved row and choose **Preview generated file** (`Enter`). Check the values, output, and destination status. Create the destination's parent folder before deploying. Use a destination that does not exist yet.
-4. Choose **Review deployment** (`R`). Check the destination, permissions, and escaped output. Scroll to the end and approve **Deploy generated file**. The result names the file Dort wrote. General **Apply** does not deploy generated files.
+4. Press `Enter` for **Review deployment**. Check the destination, permissions, and escaped output. Scroll to the end and approve **Deploy generated file**. The result names the file Dort wrote. General **Apply** does not deploy generated files.
 
 ### Update or remove a generated mapping
 
-Open a saved row with **Preview generated file**. If the template changed and the local file still matches the previous deployment, **Update available** appears. Choose **Review update** (`R`). Read the permissions and the `OLD` and `NEW` lines before approving **Update generated file**.
+Open a saved row with **Preview generated file**. If the template changed and the local file still matches the previous deployment, **Update available** appears. Press `Enter` for **Review update**. Read the permissions and the `OLD` and `NEW` lines before approving **Update generated file**.
 
-Local changes take precedence over template changes. Choose **Review replacement** (`R`) for local edits or changed permissions. If you approve, Dort keeps the previous file at the private path in the review. For a tracked deletion, choose **Review recreation** (`R`). Dort creates the file only if the destination is still missing and its parent folder exists. Press `Esc` to leave the local state alone.
+Local changes take precedence over template changes. Press `Enter` for **Review replacement** for local edits or changed permissions. If you approve, Dort keeps the previous file at the private path in the review. For a tracked deletion, press `Enter` for **Review recreation**. Dort creates the file only if the destination is still missing and its parent folder exists. Press `Esc` to leave the local state alone.
 
 If an update, replacement, or recreation stops, keep any files in place and open **Review generated recovery** in **Recovery**. Recovery checks the destination and private paths. It never creates or replaces the file.
 

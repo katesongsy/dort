@@ -32,7 +32,7 @@ fn every_view_has_its_own_help_and_preserves_navigation_state() {
         (Tab::Overview, "Overview", "Start with a repository"),
         (Tab::Files, "Managed files", "The tree shows where files go"),
         (Tab::Recovery, "History and recovery", "2 for Backups"),
-        (Tab::Checks, "Manifest checks", "Choose Check repository"),
+        (Tab::Checks, "Manifest", "Choose Check repository"),
         (Tab::Git, "Git status", "See which paths changed"),
         (
             Tab::Tools,

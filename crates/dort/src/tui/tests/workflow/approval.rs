@@ -415,12 +415,8 @@ fn fixture_review(fixture: &Fixture, app: &mut App, task: Task) {
 
 #[test]
 fn changed_destination_reviews_offer_named_choices_that_open_fresh_reviews() {
-    let shift = |app: &mut App, c| {
-        app.key(
-            KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT),
-            120,
-            40,
-        )
+    let press = |app: &mut App, c: char| {
+        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), 120, 40)
     };
     for mode in [UnmanageMode::Keep, UnmanageMode::Remove] {
         let fixture = Fixture::new(true);
@@ -443,13 +439,13 @@ fn changed_destination_reviews_offer_named_choices_that_open_fresh_reviews() {
             "{screen}"
         );
         let keep = mode == UnmanageMode::Keep;
-        assert_eq!(screen.contains("K Keep local copy"), keep, "{screen}");
-        assert_eq!(screen.contains("S Use source copy"), keep, "{screen}");
-        assert_eq!(screen.contains("B Back up and delete"), !keep, "{screen}");
+        assert_eq!(screen.contains("k Keep local copy"), keep, "{screen}");
+        assert_eq!(screen.contains("s Use source copy"), keep, "{screen}");
+        assert_eq!(screen.contains("b Back up and delete"), !keep, "{screen}");
         assert!(crate::tui::tests::approve_ready(&mut app, 120, 40).is_none());
-        assert!(shift(&mut app, if keep { 'B' } else { 'K' }).is_none());
+        assert!(press(&mut app, if keep { 'b' } else { 'k' }).is_none());
         assert!(app.preview.is_some());
-        let task = shift(&mut app, if keep { 'K' } else { 'B' }).unwrap();
+        let task = press(&mut app, if keep { 'k' } else { 'b' }).unwrap();
         let expected = if keep {
             DriftPolicy::KeepLocal
         } else {
@@ -480,13 +476,6 @@ fn changed_destination_reviews_offer_named_choices_that_open_fresh_reviews() {
 #[test]
 fn view_diff_compares_the_reviewed_copies_before_a_fresh_copy_choice() {
     let press = |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE), 120, 40);
-    let shift = |app: &mut App, c| {
-        app.key(
-            KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT),
-            120,
-            40,
-        )
-    };
     let fixture = Fixture::new(true);
     let mut app = App::new(false);
     app.complete(Ok(fixture.prepare(Request::Apply)));
@@ -509,20 +498,20 @@ fn view_diff_compares_the_reviewed_copies_before_a_fresh_copy_choice() {
         })));
     };
     review(&mut app, DriftPolicy::Refuse);
-    assert!(crate::tui::tests::render(&app, 120, 40).contains("V View diff"));
+    assert!(crate::tui::tests::render(&app, 120, 40).contains("v View diff"));
     assert!(
         crate::tui::compare::next(&mut app).is_none(),
         "nothing read until asked"
     );
 
-    assert!(shift(&mut app, 'V').is_none());
+    assert!(press(&mut app, KeyCode::Char('v')).is_none());
     let stale = read(&mut app);
     assert!(press(&mut app, KeyCode::Esc).is_none());
     assert!(app.preview.as_ref().unwrap().diff.is_none());
     assert!(app.complete(Ok(stale)).is_none());
     assert!(app.preview.as_ref().unwrap().diff.is_none());
 
-    assert!(shift(&mut app, 'V').is_none());
+    assert!(press(&mut app, KeyCode::Char('v')).is_none());
     assert!(crate::tui::tests::render(&app, 120, 40).contains("Reading both copies"));
     let output = read(&mut app);
     app.complete(Ok(output));
@@ -531,14 +520,14 @@ fn view_diff_compares_the_reviewed_copies_before_a_fresh_copy_choice() {
         "Compare local and source copies",
         "Source ordinary settings",
         r"Local ordinary local \u{1b}[31medit",
-        "K Keep local copy",
-        "S Use source copy",
+        "k Keep local copy",
+        "s Use source copy",
         "Esc Back to review",
     ] {
         assert!(screen.contains(expected), "{expected}\n{screen}");
     }
     assert!(!screen.contains('\x1b'), "{screen}");
-    assert!(!screen.contains("V View diff"), "{screen}");
+    assert!(!screen.contains("v View diff"), "{screen}");
     assert!(press(&mut app, KeyCode::End).is_none());
     assert!(
         press(&mut app, KeyCode::Char('y')).is_none(),
@@ -546,7 +535,7 @@ fn view_diff_compares_the_reviewed_copies_before_a_fresh_copy_choice() {
     );
     assert!(app.preview.is_some());
 
-    let task = shift(&mut app, 'K').unwrap();
+    let task = press(&mut app, KeyCode::Char('k')).unwrap();
     assert!(matches!(
         &task,
         Task::Files(Request::Unmanage {
@@ -556,8 +545,8 @@ fn view_diff_compares_the_reviewed_copies_before_a_fresh_copy_choice() {
     ));
     assert!(app.preview.is_none());
     fixture_review(&fixture, &mut app, task);
-    assert!(crate::tui::tests::render(&app, 120, 40).contains("V View diff"));
-    assert!(shift(&mut app, 'V').is_none());
+    assert!(crate::tui::tests::render(&app, 120, 40).contains("v View diff"));
+    assert!(press(&mut app, KeyCode::Char('v')).is_none());
     let output = read(&mut app);
     app.complete(Ok(output));
     crate::tui::tests::render(&app, 120, 40);
@@ -572,7 +561,7 @@ fn view_diff_compares_the_reviewed_copies_before_a_fresh_copy_choice() {
     assert!(app.preview.as_ref().unwrap().diff.is_none());
 
     fs::write(&home, "ORDINARY LOCAL \x1b[31mEDIT\n").unwrap();
-    assert!(shift(&mut app, 'V').is_none());
+    assert!(press(&mut app, KeyCode::Char('v')).is_none());
     let output = read(&mut app);
     app.complete(Ok(output));
     let screen = crate::tui::tests::render(&app, 120, 40);

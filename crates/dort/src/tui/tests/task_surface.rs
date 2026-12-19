@@ -142,7 +142,7 @@ fn read_failure_done_keeps_draft_without_retrying() {
     let screen = render(&app, 48, 14);
     assert!(screen.contains("Could not finish") && screen.contains("sanitized failure"));
     assert_done_footer(&screen);
-    assert!(key(&mut app, KeyCode::Char('R')).is_none());
+    assert!(key(&mut app, KeyCode::F(5)).is_none());
     assert!(app.error.is_some());
     assert!(key(&mut app, KeyCode::Enter).is_none());
     assert!(app.error.is_none());

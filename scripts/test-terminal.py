@@ -305,17 +305,17 @@ class Session:
             self.more_action('About Dort' if label == 'About' else label)
             return
         sections = {'Overview': b'o', 'Files': b'f', 'Tools': b't',
-                    'Recovery': b'r', 'Checks': b'c', 'Git': b'g'}
+                    'Recovery': b'r', 'Manifest': b'z', 'Git': b'g'}
         pages = {
             'Files': {'Managed': b'1', 'Discover': b'2', 'Ignored paths': b'3'},
-            'Checks': {'Manifest checks': b'1', 'Diagnostics': b'2'},
+            'Manifest': {'Manifest checks': b'1', 'Diagnostics': b'2'},
             'Tools': {'Declared tools': b'1', 'Installed packages': b'2',
                       'Installation history': b'3'},
         }
         self.send(sections[group])  # Section keys open the section's first page.
         self.settle()
         if group == 'Git' and label == 'Choose Git scope':
-            self.send(b'P')  # Advertised Git scope key; opens its own root draft.
+            self.send(b'w')
             self.settle()
             return
         page = pages.get(group, {}).get(label)
@@ -325,9 +325,9 @@ class Session:
 
     def destination(self, group):
         items = {"Overview": "Overview", "Files": "Managed", "Tools": "Declared tools",
-                 "Recovery": "Interruptions", "Checks": "Manifest checks [m]"}
+                 "Recovery": "Interruptions", "Manifest": "Manifest checks [m]"}
         if group == "Git":
-            self.navigate("Git", "Choose Git scope [g]")
+            self.navigate("Git", "Choose Git scope [w]")
             self.send(b"\x1b")
             self.settle()
         else:
@@ -560,23 +560,23 @@ def unmanage_journey(binary, record=lambda name, screen: None):
 
             select('edited')
             session.send(b'u')
-            session.wait(b'S Use source copy')
+            session.wait(b's Use source copy')
             record('drift-choice', session.stable())
             footer = session.screen.text().splitlines()[-1]
-            assert b'K Keep local copy' in footer and b'y Confirm' not in footer, footer
+            assert b'k Keep local copy' in footer and b'y Confirm' not in footer, footer
             session.send(b'y')
             session.resize((14, 47))
             session.wait(b'terminal too small')
             session.resize((30, 100))
-            session.wait(b'K Keep local copy')
+            session.wait(b'k Keep local copy')
             session.send(b'\x1b')
             session.wait(b'Dort / Files / Managed')
             edited = home / '.edited'
             assert edited.read_text() == 'edited local edit\n' and (repo / 'edited').is_file()
             before = transactions()
             session.send(b'u')
-            session.wait(b'K Keep local copy')
-            session.send(b'K')
+            session.wait(b'k Keep local copy')
+            session.send(b'k')
             session.wait(b'Keep local copy unchanged:')
             session.ready_review()
             edited.write_text('changed after review\n')
@@ -586,8 +586,8 @@ def unmanage_journey(binary, record=lambda name, screen: None):
             session.click_action('Done')
             assert (repo / 'edited').is_file() and transactions() == before, 'Stale approval wrote'
             session.send(b'u')
-            session.wait(b'K Keep local copy')
-            session.send(b'K')
+            session.wait(b'k Keep local copy')
+            session.send(b'k')
             session.wait(b'Keep local copy unchanged:')
             inode = edited.stat().st_ino
             confirm('keep-local')
@@ -596,20 +596,20 @@ def unmanage_journey(binary, record=lambda name, screen: None):
 
             select('replaced')
             session.send(b'u')
-            session.wait(b'V View diff')
-            session.send(b'V')
+            session.wait(b'v View diff')
+            session.send(b'v')
             session.wait(b'Local replaced local \\u{1b}[31medit')
             screen = session.stable()
             record('view-diff', screen)
             footer = screen.splitlines()[-1]
             assert b'Source replaced repository settings' in screen, screen
-            assert b'S Use source copy' in footer and b'y Confirm' not in footer, footer
+            assert b's Use source copy' in footer and b'y Confirm' not in footer, footer
             session.send(b'y')
             session.send(b'\x1b')
-            session.wait(b'V View diff')
-            session.send(b'V')
+            session.wait(b'v View diff')
+            session.send(b'v')
             session.wait(b'Compare local and source copies')
-            session.send(b'S')
+            session.send(b's')
             session.wait(b'Restore local copy:')
             assert (home / '.replaced').read_bytes() == b'replaced local \x1b[31medit\n'
             confirm('use-source')
@@ -620,9 +620,9 @@ def unmanage_journey(binary, record=lambda name, screen: None):
 
             select('foreign')
             session.send(b'd')
-            session.wait(b'B Back up and delete')
+            session.wait(b'b Back up and delete')
             record('foreign-link', session.stable())
-            session.send(b'B')
+            session.send(b'b')
             session.wait(b'Delete file')
             confirm('delete-foreign-link')
             assert not os.path.lexists(home / '.foreign')
@@ -633,7 +633,7 @@ def unmanage_journey(binary, record=lambda name, screen: None):
                 select(name)
                 session.send(b' ')
             session.wait(b'2 marked')
-            session.send(b'D')
+            session.send(b'd')
             session.wait(b'One approval / one transaction')
             confirm('delete-marked-shared')
             assert not any(os.path.lexists(home / name) for name in ('.shared-a', '.shared-b'))
@@ -642,7 +642,7 @@ def unmanage_journey(binary, record=lambda name, screen: None):
 
             session.destination('Recovery')
             session.wait(b'Recovery refreshed')
-            session.send(b'2')
+            session.send(b'1')
             session.wait(b'OUTCOME')
             session.send(b'\r')
             session.wait(b'Event details')
@@ -737,13 +737,13 @@ def history_copies(binary):
             session.press(b"2", b"5 saved copies shown")
             assert b"b Undo" not in session.screen.text()
             session.press(b"/.history-proof\r", b"1 saved copy shown")
-            session.send(b"R")
+            session.send(b'\x1b[15~')
             screen = session.stable()
             assert b"History / Backups" in screen and b"1 saved copy shown" in screen
-            assert b"Rebuild" not in screen and b" R " not in screen
+            assert b"Rebuild" not in screen and b" F5 " not in screen
             session.send(b"\x1b[3~")
             session.press(b"/manifest-repairs\r", b"1 saved copy shown")
-            session.wait(b"Manifest repaired in Checks")
+            session.wait(b"Manifest repaired")
             session.press(b"3", b"Recovery / Interruptions")
             session.click_label("1 History")
             session.wait(b"Filter history")
@@ -991,12 +991,14 @@ def manifest_reload(binary):
 
             session.press(b"a", b"Review effects before confirming")
             session.ready_review()
-            declare(first, "cedar")
+            (first / "dort.toml").write_text(
+                "schema=1\n[[files]]\nid='bravo'\nsource='source'\ntarget='~/.bravo-next'\nmode='link'\n"
+            )
             stays_on(session, b"y Confirm")
-            assert b".cedar" not in session.screen.text()
+            assert b".bravo-next" not in session.screen.text()
             session.send(b"y")
             session.wait(b"observe and approve again")
-            for target in (home / ".bravo", home / ".cedar"):
+            for target in (home / ".bravo", home / ".bravo-next"):
                 assert not target.exists() and not target.is_symlink()
             transactions = home / ".local/state/dort/repositories"
             assert not list(transactions.glob("*/transactions/*"))
@@ -1085,11 +1087,11 @@ def run():
                 assert b'Files / Managed' in session.screen.text(), 'An unassigned local number changed destination'
                 session.send(b't')
                 session.wait(b'Tools / Declared tools')
-                session.send(b'c')
-                session.wait(b'Checks / Manifest')
+                session.send(b'z')
+                session.wait(b'Manifest')
                 session.send(b'2')
                 session.done()
-                session.wait(b'Checks / Diagnostics')
+                session.wait(b'Manifest / Diagnostics')
                 session.send(b'o')
                 session.wait(b'Dort / Overview')
                 session.send(b'q')
@@ -1143,7 +1145,7 @@ def run():
                              XDG_STATE_HOME=str(discovery_home / ".local/state"))
         with Session([binary, "tui"], discovery_env, (24, 80)) as session:
             session.wait(b"loaded.")
-            session.send(b"F")
+            session.send(b"f2")
             session.wait(b"Filter files")
             session.send(b"/nvim\x1b")
             session.settle()
@@ -1171,7 +1173,7 @@ def run():
         (plugins / 'editor.lua').write_text('synthetic-plugin-preview\n')
         with Session([binary, 'tui'], discovery_env, (32, 140)) as session:
             session.wait(b'loaded.')
-            session.send(b'F')
+            session.send(b'f2')
             session.wait(b'Filter files')
             session.send(b'/settings.json\rljlj')  # Open .pi and agent.
             session.click_label('[ ] settings.json', offset=5)
@@ -1180,7 +1182,7 @@ def run():
             session.destination("Git")
             session.settle()
             assert b'synthetic-agent-preview' not in session.screen.text()
-            session.send(b'F')
+            session.send(b'f2')
             # The old status can survive a destination switch. Wait for the
             # refreshed list itself before typing into its filter.
             session.wait(b'[ ] settings.json')
@@ -1203,7 +1205,7 @@ def run():
         ignore_store = ignore_home / '.config' / 'dort' / 'discovery-ignore.toml'
         with Session([binary, 'tui'], ignore_env, (14, 48)) as session:
             session.wait(b'loaded.')
-            session.send(b'F')
+            session.send(b'f2')
             session.wait(b'Filter files')
             session.more_action('Ignore')
             session.wait(b'Ignore discovery path')
@@ -1244,7 +1246,7 @@ def run():
         assert not any('/.editor' in c['entry']['path'] for c in json.loads(output.stdout)['candidates'])
         with Session([binary, 'tui'], ignore_env, (14, 48)) as session:
             session.wait(b'loaded.')
-            session.send(b'F')
+            session.send(b'f2')
             session.wait(b'Filter files')
             session.navigate('Files', 'Ignored paths [3]')
             session.wait(b'Ignored paths [Active]')
@@ -1298,7 +1300,7 @@ def run():
             session.send(os.fsencode(standalone) + b"\r")
             session.wait(b"Declarations are valid")
             session.done()
-            session.wait(b"Checks / Manifest")
+            session.wait(b"Manifest")
             session.wait(b"Valid")
             session.wait(b"Declarations are valid")
             session.send(b"\x1b[6~" * 6)
@@ -1307,9 +1309,9 @@ def run():
             session.wait(b"Manifest check")
             session.send(b"j")
             session.done()
-            session.wait(b"Checks / Diagnostics")
+            session.wait(b"Manifest / Diagnostics")
             session.send(b"m")
-            session.wait(b"Checks / Manifest")
+            session.wait(b"Manifest")
             session.send(b"v\x10")  # Open Profiles directly without a footer focus stop.
             session.wait(b"PROFILE")
             session.send(b"\x1b[B \r")  # Toggle dev explicitly, then apply from that row.
@@ -1382,18 +1384,18 @@ def run():
 
         with Session([binary, "tui"], env) as session:
             session.wait(b"loaded.")
-            session.navigate("Checks", "Diagnostics [j]")
+            session.navigate("Manifest", "Diagnostics [j]")
             session.done()
-            session.wait(b"Checks / Diagnostics")
+            session.wait(b"Manifest / Diagnostics")
             session.wait(b"Registered repositories: 0")
-            session.send(b"R")
+            session.send(b'\x1b[15~')
             session.done()
             session.wait(b"Diagnostics | Dort")
             session.navigate("Session", "About")
             session.wait(b"About")
             session.wait(b"Local repository create/attach")
             session.send(b"\x1b")
-            session.wait(b"Checks / Diagnostics")
+            session.wait(b"Manifest / Diagnostics")
             session.send(b"q")
             session.finish()
         assert not list(home.iterdir()), "Diagnostics/About created local state"
@@ -1405,7 +1407,7 @@ def run():
         (config / "local.toml").write_text("selected_repository = 'private-config-marker'\ninvalid toml")
         with Session([binary, "tui"], env, (14, 48)) as session:
             session.wait(b"loaded.")
-            session.navigate("Checks", "Diagnostics [j]")
+            session.navigate("Manifest", "Diagnostics [j]")
             session.done()
             session.wait(b"Registered repositories: Unknown")
             session.wait(b"Operations: 0")
@@ -1414,7 +1416,7 @@ def run():
             session.wait(b"Config unavailable")
             assert b"private-config-marker" not in session.data
             session.send(b"\x1b[H")
-            session.wait(b"Checks / Diagnostics")
+            session.wait(b"Manifest / Diagnostics")
             session.send(b"q")
             session.finish()
         assert not (home / ".local").exists(), "Unavailable Diagnostics created state"
@@ -1483,7 +1485,7 @@ def run():
                          XDG_STATE_HOME=str(focus_home / '.local/state'))
         with Session([binary, 'tui'], focus_env, (40, 140)) as session:
             session.wait(b'loaded.')
-            session.send(b'F')
+            session.send(b'f2')
             session.wait(b'focus-start-marker')
             session.send(b'\r')  # Explicit reader, not a Tab focus stop.
             session.settle()
@@ -1509,7 +1511,7 @@ def run():
 
         with Session([binary, "tui"], env) as session:
             session.wait(b"loaded.")
-            session.send(b"F")
+            session.send(b"f2")
             session.wait(b"Eligible")
             session.send(b"\r")
             session.wait(b"Selected content")
@@ -1559,7 +1561,7 @@ def run():
         git_only.mkdir(mode=0o700)
         with Session([binary, "tui"], dict(env, PATH=str(bin_dir)), (30, 140)) as session:
             session.wait(b"loaded.")
-            session.navigate("Git", "Choose Git scope [g]")
+            session.navigate("Git", "Choose Git scope [w]")
             session.edit_fields('Exact Git root')
             session.send(os.fsencode(git_only) + b"\r")
             session.wait(b"q?name")
@@ -1567,7 +1569,7 @@ def run():
             session.send(b"/q?/\x1b")  # literal text, no quit/help/actions
             session.wait(b"0 displayed")
             (base / "tracked-view").touch()
-            session.send(b"\x1b[3~R")
+            session.send(b"\x1b[3~\x1b[15~")
             session.wait(b"Git / Status")
             session.wait(b"STAGED-PATCH")
             session.wait(b"PRIVATE-PATCH\\x1b[31m")
@@ -1577,7 +1579,7 @@ def run():
             session.send(b"/not-present\r")
             session.wait(b"No matches")
             assert b"PRIVATE-PATCH" not in session.screen.text()
-            session.send(b"\x1b[3~R")
+            session.send(b"\x1b[3~\x1b[15~")
             session.wait(b"PRIVATE-PATCH\\x1b[31m")
             session.send(b"us23")
             session.settle()
@@ -1590,7 +1592,7 @@ def run():
         print("PASS one Git Status page with escaped staged and unstaged previews")
         with Session([binary, "tui"], dict(env, PATH=str(bin_dir)), (14, 48)) as session:
             session.wait(b"loaded.")
-            session.navigate("Git", "Choose Git scope [g]")
+            session.navigate("Git", "Choose Git scope [w]")
             session.edit_fields('Exact Git root')
             session.send(os.fsencode(git_only) + b"\r")
             session.wait(b"PATH")
@@ -1609,7 +1611,7 @@ def run():
             session.send(b"/q?/\r")
             session.wait(b"0 displayed")
             session.wait(b"No matches")
-            session.send(b"\x1b[3~R")
+            session.send(b"\x1b[3~\x1b[15~")
             session.settle()  # identical summaries can otherwise match the prior frame
             session.wait(b"1 entries")
             session.wait(b"PATH")
@@ -1625,7 +1627,7 @@ def run():
 
         with Session([binary, "tui"], dict(env, PATH=str(bin_dir)), (24, 110)) as session:
             session.wait(b"loaded.")
-            session.navigate("Git", "Choose Git scope [g]")
+            session.navigate("Git", "Choose Git scope [w]")
             session.edit_fields('Exact Git root')
             session.send(os.fsencode(git_only) + b"\r")
             session.wait(b"PATH")
@@ -1656,7 +1658,7 @@ def run():
         (base / "tracked-view").touch()
         with Session([binary, "tui"], dict(env, PATH=str(bin_dir)), (30, 140)) as session:
             session.wait(b"loaded.")
-            session.navigate("Git", "Choose Git scope [g]")
+            session.navigate("Git", "Choose Git scope [w]")
             session.edit_fields('Exact Git root')
             session.send(os.fsencode(git_only) + b"\r")
             session.wait(b"PRIVATE-PATCH\\x1b[31m")
@@ -1707,7 +1709,7 @@ def run():
         lazygit.chmod(0o700)
         with Session([binary, "tui"], lazy_env, (30, 140)) as session:
             session.wait(b"loaded.")
-            session.navigate("Git", "Choose Git scope [g]")
+            session.navigate("Git", "Choose Git scope [w]")
             session.edit_fields('Exact Git root')
             session.send(os.fsencode(lazygit_root) + b"\r")
             session.wait(b"q?name")
@@ -2006,7 +2008,7 @@ def run():
             assert b"Dort / History" in screen and b"Filter history [123" in screen
             session.send(b"\r")
             session.press(b"3", b"Recovery / Interruptions")
-            session.press(b"R", b"Recovery refreshed")
+            session.press(b'\x1b[15~', b'Recovery refreshed')
             assert b"Recovery / Interruptions" in session.screen.text()
             session.click_label("1 History")
             session.wait(b"Dort / History")
@@ -2053,6 +2055,8 @@ def run():
             session.send(b"/q?/\x1b")
             session.settle()
             session.wait(b"No matches")
+            session.send(b"o")
+            session.wait(b"Dort / Overview")
             session.send(b"a")
             session.wait(b"Already up to date: 1")
             session.ready_review()
@@ -2141,7 +2145,7 @@ def run():
         batch_home, batch_repo, targets, batch_env = batch_fixture('batch-adopt', False)
         with Session([binary, 'tui'], batch_env) as session:
             session.wait(b'loaded.')
-            session.send(b'F')
+            session.send(b'f2')
             session.wait(b'Filter files')
             session.send(b'/bundle\rlljlj')  # Open .config and bundle, then select a leaf.
             session.click_label('[ ] only-a')
@@ -2149,7 +2153,7 @@ def run():
             session.wait(b'2 marked')
             session.send(b'\x1b[D')  # Folding does not remove either mark.
             session.wait(b'2 hidden')
-            session.send(b'lA')
+            session.send(b'la')
             session.wait(b'All editable defaults')
             session.wait(b'Review all')
             session.settle()
@@ -2197,7 +2201,7 @@ def run():
         batch_heads(batch_home, 1)
         print('PASS tree marks/folding, editable combined adoption and schema-4 whole rollback')
 
-        for operation in ('U', 'D'):
+        for operation in ('u', 'd'):
             batch_home, batch_repo, targets, batch_env = batch_fixture('batch-' + operation, True)
             with Session([binary, 'tui'], batch_env) as session:
                 session.wait(b'loaded.')
@@ -2205,7 +2209,7 @@ def run():
                 session.send(b'ljlj')  # Folders start closed.
                 session.click_label('[ ] only-a')
                 session.click_label('[ ] only-b')
-                session.send(b'/only-a\rA')  # Hidden only-b remains explicitly included.
+                session.send(b'/only-a\ra')
                 session.wait(b'One approval / one transaction')
                 session.ready_review()
                 session.send(b'y')
@@ -2217,7 +2221,7 @@ def run():
                 session.wait(b'Files / Managed')
                 session.send(operation.encode())
                 session.wait(b'One approval / one transaction')
-                if operation == 'D':
+                if operation == 'd':
                     session.wait(b'only-a')
                     session.send(b'\x1b[F')
                     session.wait(b'only-b')
@@ -2235,7 +2239,7 @@ def run():
                 session.finish()
             for name in ('only-a', 'only-b'):
                 assert not (targets / name).is_symlink()
-                if operation == 'U':
+                if operation == 'u':
                     assert (targets / name).read_text() == 'ordinary source settings\n'
                 else:
                     assert not (targets / name).exists()
@@ -2249,12 +2253,13 @@ def run():
         batch_home, batch_repo, targets, batch_env = batch_fixture('sequential-keep', True)
         with Session([binary, 'tui'], batch_env) as session:
             session.wait(b'loaded.')
-            session.destination('Files')
             session.send(b'a')
             session.ready_review()
             session.send(b'y')
             session.wait(b'Enter Done')
             session.click_action('Done')
+            session.wait(b'Dort / Overview')
+            session.destination('Files')
             session.wait(b'Dort / Files / Managed')
             session.press(b'l', '› [v] .config'.encode())
             session.press(b'j', '›   [>] bundle'.encode())
@@ -2270,7 +2275,7 @@ def run():
             session.press(b'\x1b[H', '› [v] .config'.encode())
             session.press(b'j', '›   [v] bundle'.encode())
             session.press(b'j', '›     [ ] only-b'.encode())
-            session.send(b' U')
+            session.send(b' u')
             session.wait(b'One approval / one transaction')
             assert b'only-a' not in session.screen.text(), 'Completed Keep leaked into a later batch'
             session.ready_review()

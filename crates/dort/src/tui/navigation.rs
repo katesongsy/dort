@@ -49,22 +49,11 @@ pub fn section_tab(group: usize) -> Option<Tab> {
         _ => None,
     }
 }
-pub fn context_key(key: &'static str) -> &'static str {
-    match key {
-        "o" => "O",
-        "f" => "F",
-        "t" => "T",
-        "r" => "R",
-        "c" => "C",
-        "g" => "P",
-        _ => key,
-    }
-}
 const SECTION_HINTS: [(&str, char); 6] = [
     ("Overview", 'o'),
     ("Files", 'f'),
     ("History", 'h'),
-    ("Checks", 'c'),
+    ("Manifest", 'z'),
     ("Git", 'g'),
     ("Tools", 't'),
 ];
@@ -172,8 +161,8 @@ pub fn location(app: &App) -> &'static str {
             super::recovery::Page::History => "History",
             super::recovery::Page::Backups => "History / Backups",
         },
-        Tab::Checks if app.showing_diagnostics => "Checks / Diagnostics",
-        Tab::Checks => "Checks / Manifest",
+        Tab::Checks if app.showing_diagnostics => "Manifest / Diagnostics",
+        Tab::Checks => "Manifest",
         Tab::Git => "Git / Status",
     }
 }

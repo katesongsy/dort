@@ -25,6 +25,14 @@ impl App {
             {
                 Some("Choose a registered repository.")
             }
+            Action::Pin | Action::RepairPin
+                if self.tab != Tab::Files || self.files_page != FilesPage::Managed =>
+            {
+                Some("Select an installed live link in Files / Managed.")
+            }
+            Action::Pin | Action::RepairPin if !self.selected_pin_eligible() => {
+                Some("Select an installed live link in Files / Managed.")
+            }
             Action::SwitchToLive
                 if !self
                     .selected_managed_row()
@@ -192,7 +200,8 @@ impl App {
                 )
             }
             Action::ToggleMark | Action::ClearMarks | Action::ExpandAll | Action::CollapseAll
-                if self.tab != Tab::Files || self.files_page == FilesPage::Generated =>
+                if self.tab != Tab::Files
+                    || !matches!(self.files_page, FilesPage::Managed | FilesPage::Discover) =>
             {
                 Some("Marks and folder controls are available in Managed and Discover.")
             }
@@ -226,6 +235,20 @@ impl App {
                 Some(
                     "Not eligible for adoption. Select a regular file. Folders can only be marked.",
                 )
+            }
+            Action::Apply if self.tab == Tab::Files && self.files_page == FilesPage::Managed => {
+                if self.selected_managed_id().is_none() {
+                    Some("Select a managed mapping to apply.")
+                } else if self
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.repository.as_ref())
+                    .is_none()
+                {
+                    Some("Choose a repository first.")
+                } else {
+                    None
+                }
             }
             Action::Apply
                 if self

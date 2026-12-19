@@ -573,7 +573,7 @@ fn scan(host: &HostContext) -> Result<Catalog> {
                 host,
                 slot.join("before.toml"),
                 Kind::Manifest,
-                "Manifest repaired in Checks".into(),
+                "Manifest repaired".into(),
                 None,
             );
         },
