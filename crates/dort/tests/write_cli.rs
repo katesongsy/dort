@@ -1256,7 +1256,7 @@ fn template_files_cli_reviews_exact_bytes_and_keeps_displaced_copies() {
         .args(["files", "templates", "list"])
         .assert()
         .success()
-        .stdout("templates/editor.jinja | 0 mappings | Editable\n");
+        .stdout("No template files found.\n");
     let shown = s
         .repo()
         .args(["files", "templates", "show", path])

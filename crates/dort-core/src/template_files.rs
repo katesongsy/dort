@@ -13,11 +13,10 @@ use crate::{
 };
 use rustix::{fs, io::Errno, process};
 use std::{
-    collections::{BTreeSet, VecDeque},
-    ffi::{OsStr, OsString},
+    collections::BTreeSet,
+    ffi::OsStr,
     fs::File,
     io::Write,
-    os::unix::ffi::OsStringExt,
     path::{Component, Path, PathBuf},
 };
 
@@ -309,49 +308,7 @@ pub fn list(host: &HostContext, root: &Path) -> Result<Vec<Row>> {
         .filter(|file| file.mode == FileMode::Template)
     {
         for path in file.source_paths() {
-            candidates.insert(path.clone());
-            if candidates.len() > INVENTORY_LIMIT {
-                return Err(invalid("Too many template paths to list."));
-            }
-        }
-    }
-    let mut folders = VecDeque::from([PathBuf::from(DIRECTORY)]);
-    let mut budget = INVENTORY_LIMIT;
-    while let Some(folder) = folders.pop_front() {
-        let absolute = root.join(&folder);
-        let handle = match trusted_parent(root, &absolute.join(".template-probe")) {
-            Ok(handle) if handle.missing => continue,
-            Ok(handle) => handle,
-            Err(e) if folder == Path::new(DIRECTORY) => return Err(e),
-            Err(_) => continue,
-        };
-        let dir = fs::Dir::read_from(&handle.directory)
-            .map_err(|e| io_error("list template folder", &absolute, e))?;
-        for item in dir {
-            let item = item.map_err(|e| io_error("list template folder", &absolute, e))?;
-            let name = item.file_name().to_bytes();
-            if name == b"." || name == b".." {
-                continue;
-            }
-            budget = budget
-                .checked_sub(1)
-                .ok_or_else(|| invalid("Too many entries under templates/ to list."))?;
-            let name = OsString::from_vec(name.to_vec());
-            let candidate = folder.join(&name);
-            if repo.checked_path(&candidate).is_err() {
-                continue;
-            }
-            let Ok(stat) = fs::statat(&handle.directory, &name, fs::AtFlags::SYMLINK_NOFOLLOW)
-            else {
-                continue;
-            };
-            match fs::FileType::from_raw_mode(stat.st_mode) {
-                fs::FileType::Directory => folders.push_back(candidate),
-                fs::FileType::RegularFile if writable_name(&candidate) => {
-                    candidates.insert(candidate);
-                }
-                _ => (),
-            }
+            candidates.insert(path);
             if candidates.len() > INVENTORY_LIMIT {
                 return Err(invalid("Too many template paths to list."));
             }
@@ -359,7 +316,7 @@ pub fn list(host: &HostContext, root: &Path) -> Result<Vec<Row>> {
     }
     Ok(candidates
         .into_iter()
-        .filter_map(|path| repo.inspect(&path).ok().map(|(row, _, _)| row))
+        .filter_map(|path| repo.inspect(path).ok().map(|(row, _, _)| row))
         .collect())
 }
 

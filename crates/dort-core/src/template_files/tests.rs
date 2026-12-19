@@ -128,7 +128,7 @@ fn template_files_blank_repository_lists_without_creating_folders() {
         fs::read(f.root.join("templates/new.jinja")).unwrap(),
         b"hello"
     );
-    assert_eq!(list(&f.host, &f.root).unwrap().len(), 1);
+    assert!(list(&f.host, &f.root).unwrap().is_empty());
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn template_files_create_reviews_exact_text_and_does_not_write_until_approved() 
 }
 
 #[test]
-fn template_files_list_and_show_include_unlinked_and_external_referenced_sources() {
+fn template_files_list_shows_only_inspectable_declared_sources_once() {
     let f = Fixture::with_templates();
     f.manifest(
         r#"
@@ -215,13 +215,14 @@ id = "settings"
 mode = "template"
 source = "old.conf"
 target = "~/settings"
-overrides = { linux = "templates/nested/settings.jinja" }
+overrides = { linux = "templates/nested/settings.jinja", macos = "templates/missing.jinja" }
 
 [[files]]
 id = "other"
 mode = "template"
 source = "templates/nested/settings.jinja"
 target = "~/other"
+overrides = { linux = "templates/link.jinja" }
 "#,
     );
     fs::create_dir(f.root.join("templates/nested")).unwrap();
@@ -244,17 +245,20 @@ target = "~/other"
                 mappings: 2,
                 editable: true
             },
-            Row {
-                path: "templates/unlinked.jinja".into(),
-                mappings: 0,
-                editable: true
-            },
         ]
     );
     let legacy = f.show("old.conf").unwrap();
     assert_eq!(legacy.text(), "{{ invalid");
     assert!(f.edit(legacy, "corrected").is_err());
+    assert_eq!(f.show("templates/unlinked.jinja").unwrap().text(), "there");
     assert!(f.show("unlinked.jinja").is_err());
+}
+
+#[test]
+fn template_files_list_ignores_an_undeclared_templates_path() {
+    let f = Fixture::registered();
+    f.write("templates", "not a directory");
+    assert!(list(&f.host, &f.root).unwrap().is_empty());
 }
 
 #[test]

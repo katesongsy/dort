@@ -136,7 +136,7 @@ impl Inventory {
             ui::prose(
                 frame,
                 area,
-                "No template files found. Create a .jinja file under templates/.",
+                "No template files to show. To create and use one, choose New template file in a generated file draft.",
                 ui::muted(),
             );
             return;

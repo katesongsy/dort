@@ -218,19 +218,19 @@ In a disposable repository, create `templates/editor.jinja` with 40 lines and de
 
 Open `templates/editor.jinja`, choose **Edit template file**, and append a line. Press Esc to leave the field. Try to quit and choose **Keep editing**. Open review, read to the end, and approve. Compare the edited file and both retained copies in the result against the expected bytes. Check that `dort.toml` and the Home destination did not change.
 
-Choose **New template file** (`s`). Create `templates/new.jinja`, then compare the approved text and mode `0644` on disk. Verify both paths with `dort files templates list` and `dort files templates show templates/new.jinja`. Clean up the run.
+Choose **New template file** (`s`). Create `templates/new.jinja`, then compare the approved text and mode `0644` on disk. Check that the path is absent from **Templates**, **Existing template file** in the generated-file draft, and `dort files templates list`. Check that `dort manifest check` names it as unreferenced and `dort files templates show templates/new.jinja` reads it by path. Clean up the run.
 
 Run this once against a repository with no `templates/` folder. The review names `Create folder: templates | permissions 0755` before the file, and approval makes both. The folder is `drwxr-xr-x`. For the refusal, open the review and create `templates/` from another shell before pressing `y`; Dort refuses without writing the file. The test harness cannot inject that step, so the unit test holds it.
 
 ## Delete a template file
 
-In a disposable repository, create `templates/unused.jinja` with three lines and `templates/used.jinja` declared as a template `source`. In **Files → Templates** (`5`) select the unreferenced row and press **Delete** (`d`). The review names the path, `Mappings declaring this path: 0`, the private path that keeps the file, and the escaped text. Press Esc and confirm the file is still there. Review again, press End, and choose **Delete template file**. Confirm the row is gone, the result names the retained path, and that path holds the same bytes in a `0700` folder. Select the referenced row, press `d`, and confirm the error names the mapping ID and leaves the file in place.
+In a disposable repository, create `templates/unused.jinja` with three lines and `templates/used.jinja` declared as a template `source`. In **Files → Templates** (`5`), select the referenced row and press **Delete** (`d`). Confirm the error names the mapping ID and leaves the file in place.
 
-The same two effects are reachable with `dort --dry-run files templates delete templates/unused.jinja` and `dort --yes files templates delete templates/unused.jinja`.
+Run `dort --dry-run files templates delete templates/unused.jinja`. Check that the review shows the path, `Mappings declaring this path: 0`, the retained path, and the escaped text. Confirm the file is still there. Run `dort --yes files templates delete templates/unused.jinja`. Confirm the original is gone and the retained path holds the same bytes in a `0700` folder.
 
 ## Reference an existing template file
 
-In a disposable repository, create `templates/editor.jinja` containing `font={{ size }}`. In **Files → Generated**, choose **New generated file**. Set ID `prefs` and destination `~/settings`. Tab to **Template content** and press Space, then Enter on `templates/editor.jinja`. Continue, set `size` to `18`, and review. The review names the template file and shows `font=18`. Save and check that `dort.toml` has `source = "templates/editor.jinja"`, that the template file is unchanged, and that `~/settings` does not exist.
+In a disposable repository, create `templates/editor.jinja` containing `font={{ size }}`. Declare it as the `source` of a generated mapping with a different ID and destination from the draft below. In **Files → Generated**, choose **New generated file**. Set ID `prefs` and destination `~/settings`. Tab to **Template content**, press Space, and choose **Existing template file**. Check that `templates/editor.jinja` appears once with `1 mapping`, then select it. Continue, set `size` to `18`, and review. The review names the template file and shows `font=18`. Save and check that `prefs` uses the same source, that the template file is unchanged, and that `~/settings` does not exist. Check that the template now shows `2 mappings` in **Templates** and `dort files templates list`.
 
 When you edit this mapping, the source picks and the manifest write are separate effects; a source change between review and approval blocks the save.
 
