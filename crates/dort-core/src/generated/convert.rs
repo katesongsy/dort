@@ -11,7 +11,7 @@ use crate::{
     error::io_error,
     journal,
     local::LocalConfig,
-    manifest::paths_overlap,
+    manifest::{paths_overlap, valid_source},
     manifest_edit,
     model::{FileMode, ManagedFile},
     observation::{self, Entry, Fingerprint, Kind, LinkState, Parent, ParentHandle},
@@ -50,12 +50,14 @@ pub enum ConversionStep {
     TemplateFile,
     Destination,
     Mapping,
+    SourceCleanup,
 }
 
-const STEPS: [ConversionStep; 3] = [
+const STEPS: [ConversionStep; 4] = [
     ConversionStep::TemplateFile,
     ConversionStep::Destination,
     ConversionStep::Mapping,
+    ConversionStep::SourceCleanup,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,8 +108,6 @@ pub struct ConvertReview<'a> {
     pub id: &'a str,
     pub source: &'a Path,
     pub destination: &'a Path,
-    /// Where the symlink points. The deployment record keeps this path.
-    pub retained: &'a Path,
     /// Repository-relative template file this conversion creates.
     pub template: &'a Path,
     /// Set when the review creates `templates/` first.
@@ -125,8 +125,7 @@ pub struct Converted {
     pub destination: PathBuf,
     /// Absolute template file the conversion created.
     pub template: PathBuf,
-    /// The old symlink target. Its contents are unchanged.
-    pub retained: PathBuf,
+    pub source_shared: bool,
     pub permissions: String,
 }
 
@@ -135,7 +134,7 @@ pub struct Converted {
 pub struct ConversionLocation {
     pub destination: PathBuf,
     pub template: PathBuf,
-    pub retained: PathBuf,
+    pub source: PathBuf,
     pub completed: Vec<ConversionStep>,
     #[serde(skip)]
     binding: String,
@@ -179,6 +178,7 @@ pub(crate) enum Boundary {
     TemplateFile,
     Exchanged,
     Mapping,
+    SourceCleanup,
 }
 
 fn invalid(message: impl Into<String>) -> Error {
@@ -222,7 +222,6 @@ impl Convert {
             id: &p.file.id,
             source: &p.source.path,
             destination: &p.destination,
-            retained: &p.source.path,
             template: &p.template,
             folder: p.folder.as_ref().map(|folder| folder.path.as_path()),
             before: text,
@@ -378,7 +377,10 @@ fn inspect(
     manifest.validate_selection(host, &profiles, Some(repository))?;
     let source_path = repository.join(
         file.source_for(host.platform)
-            .ok_or_else(|| invalid("A link mapping needs a repository source."))?,
+            .filter(|path| valid_conversion_source(path))
+            .ok_or_else(|| {
+                invalid("A link mapping needs an ordinary source file in the repository.")
+            })?,
     );
     let (text, source) =
         read_template(&source_path, repository, &manifest.files).map_err(|error| match error {
@@ -507,6 +509,18 @@ fn template_path(id: &str) -> Result<PathBuf> {
         ));
     }
     Ok(PathBuf::from(DIRECTORY).join(format!("{id}.jinja")))
+}
+
+fn valid_conversion_source(path: &Path) -> bool {
+    let reserved_root_file = path.components().count() == 1
+        && path.file_name().is_some_and(|name| {
+            name.eq_ignore_ascii_case("dort.toml") || name.eq_ignore_ascii_case("recipients.toml")
+        });
+    valid_source(path)
+        && !reserved_root_file
+        && !path
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
 }
 
 fn check_template_path(
@@ -673,7 +687,7 @@ impl Intent {
     fn receipt(&self) -> DeploymentRecord {
         DeploymentRecord {
             deployed: Stamp::from_digest(self.digest.clone(), Mode(self.permissions)),
-            retained: Some(self.source.path.clone()),
+            retained: None,
             recreation: None,
         }
     }
@@ -682,7 +696,7 @@ impl Intent {
         Ok(ConversionLocation {
             destination: self.destination.clone(),
             template: self.repository.join(&self.template),
-            retained: self.source.path.clone(),
+            source: self.source.path.clone(),
             completed: self.completed.clone(),
             binding: journal::digest(self.encode()?.as_bytes()),
         })
@@ -720,14 +734,19 @@ impl Intent {
         if !self.completed.contains(&ConversionStep::Destination) {
             self.complete(ConversionStep::Destination, state)?;
         }
-        self.ensure_mapping(host, at)?;
+        let mapping = self.mapping();
+        self.ensure_mapping(host, &mapping, at)?;
         if !self.completed.contains(&ConversionStep::Mapping) {
             self.complete(ConversionStep::Mapping, state)?;
+        }
+        let source_shared = self.ensure_source_cleanup(&mapping, at)?;
+        if !self.completed.contains(&ConversionStep::SourceCleanup) {
+            self.complete(ConversionStep::SourceCleanup, state)?;
         }
         Ok(Converted {
             destination: self.destination.clone(),
             template: self.repository.join(&self.template),
-            retained: self.source.path.clone(),
+            source_shared,
             permissions: Mode(self.permissions).label(),
         })
     }
@@ -742,7 +761,12 @@ impl Intent {
             return Err(stale());
         }
         match self.template_placement(&handle, &absolute)? {
-            Placement::Ours => return Ok(()),
+            Placement::Ours => {
+                return handle
+                    .directory
+                    .sync_all()
+                    .map_err(|error| io_error("sync template folder", &absolute, error));
+            }
             _ if self.completed.contains(&ConversionStep::TemplateFile) => return Err(conflict()),
             Placement::Foreign => {
                 return Err(invalid(format!(
@@ -816,25 +840,23 @@ impl Intent {
         }
         let receipt = self.receipt();
         if completed {
-            return if slot.load()?.as_ref() == Some(&receipt) {
-                Ok(())
-            } else {
-                Err(record::invalid())
-            };
+            let current = slot.load()?.ok_or_else(record::invalid)?;
+            if current == receipt {
+                return Ok(());
+            }
+            if !self.completed.contains(&ConversionStep::SourceCleanup)
+                && current.deployed == receipt.deployed
+                && current.retained.as_deref() == Some(self.source.path.as_path())
+                && current.recreation.is_none()
+            {
+                return slot.replace(receipt);
+            }
+            return Err(record::invalid());
         }
         ensure_receipt(slot, &receipt)
     }
 
-    fn ensure_mapping(
-        &self,
-        host: &HostContext,
-        at: &mut impl FnMut(Boundary) -> rustix::io::Result<()>,
-    ) -> Result<()> {
-        let (manifest, entry) = observation::read_manifest(&self.repository.join("dort.toml"))?;
-        if entry.stable_parents() != self.scope.manifest {
-            return Err(stale());
-        }
-        let file = find_file(&manifest, &self.file.id)?;
+    fn mapping(&self) -> ManagedFile {
         let mut mapping = self.file.clone();
         mapping.mode = FileMode::Template;
         mapping.source = Some(self.template.clone());
@@ -843,13 +865,48 @@ impl Intent {
         mapping.inputs = Default::default();
         mapping.local_inputs = None;
         mapping.permissions = Some(Mode(self.permissions).label());
-        if file == &mapping {
-            return Ok(());
+        mapping
+    }
+
+    fn read_manifest(&self) -> Result<(crate::Manifest, Entry)> {
+        let (manifest, entry) = observation::read_manifest(&self.repository.join("dort.toml"))?;
+        if !observation::same_parent_identity_and_access(
+            &entry.parents,
+            &self.scope.manifest.parents,
+        ) {
+            return Err(stale());
+        }
+        Ok((manifest, entry.stable_parents()))
+    }
+
+    fn ensure_mapping(
+        &self,
+        host: &HostContext,
+        mapping: &ManagedFile,
+        at: &mut impl FnMut(Boundary) -> rustix::io::Result<()>,
+    ) -> Result<()> {
+        let (manifest, entry) = self.read_manifest()?;
+        let file = find_file(&manifest, &self.file.id)?;
+        if file == mapping {
+            let path = self.repository.join("dort.toml");
+            let handle = trusted(&self.repository, &path)?;
+            if !observation::same_parent_identity_and_access(&handle.parents, &entry.parents)
+                || entry_in(&handle, &path)? != entry.fingerprint
+            {
+                return Err(stale());
+            }
+            return handle
+                .directory
+                .sync_all()
+                .map_err(|error| io_error("sync manifest folder", &path, error));
         }
         if self.completed.contains(&ConversionStep::Mapping) || file != &self.file {
             return Err(conflict());
         }
-        let preview = manifest_edit::Preview::prepare_converted(host, &self.repository, &mapping)?;
+        if entry != self.scope.manifest {
+            return Err(stale());
+        }
+        let preview = manifest_edit::Preview::prepare_converted(host, &self.repository, mapping)?;
         at(Boundary::Mapping).map_err(|error| {
             io_error(
                 "rewrite the mapping",
@@ -859,6 +916,71 @@ impl Intent {
         })?;
         preview.approve().execute_locked(host)?;
         Ok(())
+    }
+
+    fn ensure_source_cleanup(
+        &self,
+        mapping: &ManagedFile,
+        at: &mut impl FnMut(Boundary) -> rustix::io::Result<()>,
+    ) -> Result<bool> {
+        let completed = self.completed.contains(&ConversionStep::SourceCleanup);
+        if !completed {
+            self.ensure_template(at)?;
+        }
+        let (manifest, _) = self.read_manifest()?;
+        if find_file(&manifest, &mapping.id)? != mapping {
+            return Err(conflict());
+        }
+        let path = &self.source.path;
+        let expected = self
+            .source
+            .fingerprint
+            .as_ref()
+            .ok_or_else(invalid_intent)?;
+        let source_shared = manifest
+            .files
+            .iter()
+            .filter(|file| file.id != mapping.id)
+            .flat_map(ManagedFile::source_paths)
+            .any(|source| {
+                let candidate = self.repository.join(source);
+                candidate == *path
+                    || observation::inspect(&candidate, false)
+                        .ok()
+                        .and_then(|entry| entry.fingerprint)
+                        .is_some_and(|fp| {
+                            fp.device == expected.device && fp.inode == expected.inode
+                        })
+            });
+        if completed || source_shared {
+            return Ok(source_shared);
+        }
+
+        let handle = trusted(&self.repository, path)?;
+        let current = entry_in(&handle, path)?;
+        if let Some(current) = current {
+            if &current != expected
+                || !observation::same_parent_identity_and_access(
+                    &handle.parents,
+                    &self.source.parents,
+                )
+            {
+                return Err(invalid(
+                    "The original source changed. Move it to a safe path, then run recovery.",
+                ));
+            }
+            match fs::unlinkat(&handle.directory, &handle.name, fs::AtFlags::empty()) {
+                Ok(()) | Err(Errno::NOENT) => {}
+                Err(error) => return Err(io_error("remove original source", path, error)),
+            }
+        }
+        handle
+            .directory
+            .sync_all()
+            .map_err(|error| io_error("sync original source folder", path, error))?;
+        at(Boundary::SourceCleanup)
+            .map_err(|error| io_error("finish source cleanup", path, error))?;
+        Ok(false)
     }
 }
 
@@ -935,8 +1057,10 @@ fn write_new(
     if Fingerprint::from_stat(&stat).mode & 0o7777 != permissions {
         return Err(stale());
     }
-    let _ = handle.directory.sync_all();
-    Ok(())
+    handle
+        .directory
+        .sync_all()
+        .map_err(|error| io_error("sync template folder", path, error))
 }
 
 fn exchange(
@@ -994,7 +1118,6 @@ fn exchange(
             error,
         )
     })?;
-    // The stage now holds the old symlink. The receipt keeps its target.
     let _ = fs::unlinkat(directory, temporary.as_str(), fs::AtFlags::empty());
     let _ = directory.sync_all();
     Ok(())
@@ -1054,6 +1177,9 @@ fn load_pending(state: &PrivateDir, host: &HostContext) -> Result<Option<(Intent
         || !record::transaction_id_valid(&intent.digest)
         || intent.size as usize > TEMPLATE_LIMIT
         || intent.source.fingerprint.is_none()
+        || intent.file.source.as_deref().is_none_or(|source| {
+            !valid_conversion_source(source) || intent.source.path != intent.repository.join(source)
+        })
         || intent.permissions > 0o777
         || !Mode(intent.permissions).permits_update()
         || intent.completed.len() > STEPS.len()

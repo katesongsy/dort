@@ -116,7 +116,7 @@ fn mode(path: &std::path::Path) -> u32 {
 }
 
 #[test]
-fn managed_link_converts_on_key_and_keeps_exact_bytes_mode_manifest_and_link_target() {
+fn managed_link_converts_with_exact_bytes_and_removes_the_original() {
     let mut w = Workshop::new(140, 30);
     let (source, target) = w.link("#!/bin/sh\necho hi\n");
     let screen = w.screen();
@@ -129,13 +129,16 @@ fn managed_link_converts_on_key_and_keeps_exact_bytes_mode_manifest_and_link_tar
         review.contains("Template file: \"templates/settings.jinja\""),
         "{review}"
     );
-    assert!(review.contains("Retained link target"), "{review}");
     assert!(review.contains("SAME | #!/bin/sh\\n"), "{review}");
     assert!(review.contains("SAME | echo hi\\n"), "{review}");
     assert!(review.contains("Permissions: 0644"), "{review}");
     assert!(review.contains("Template permissions: 0644"), "{review}");
-    assert!(review.contains("- Create template file"), "{review}");
-    assert!(review.contains("- Change the mapping"), "{review}");
+    assert!(review.contains("1. Create template file"), "{review}");
+    assert!(review.contains("3. Change the mapping"), "{review}");
+    assert!(
+        review.contains("4. Remove the original source file"),
+        "{review}"
+    );
     assert!(screen.contains("Convert to generated file"), "{screen}");
 
     w.approve();
@@ -154,8 +157,10 @@ fn managed_link_converts_on_key_and_keeps_exact_bytes_mode_manifest_and_link_tar
             .file_type()
             .is_symlink()
     );
-    // The retained link target keeps its bytes for the deployment record.
-    assert_eq!(fs::read(&source).unwrap(), b"#!/bin/sh\necho hi\n");
+    assert_eq!(
+        fs::symlink_metadata(&source).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
 
     let manifest = dort_core::Manifest::parse(&w.manifest()).unwrap();
     assert_eq!(manifest.files.len(), 1);
@@ -215,7 +220,7 @@ fn refused_source_names_the_line_and_offers_no_review() {
 fn pending_conversion_shows_in_recovery_and_finishing_it_converges() {
     use std::os::unix::fs::PermissionsExt;
     let mut w = Workshop::new(80, 24);
-    let (_source, target) = w.link("keep\n");
+    let (source, target) = w.link("keep\n");
     w.press(KeyCode::Char('c'));
     // A closed record folder fails the record step after the destination exchange.
     let record = record_folder(&w);
@@ -225,6 +230,7 @@ fn pending_conversion_shows_in_recovery_and_finishing_it_converges() {
     let screen = w.screen();
     assert!(screen.contains("Conversion needs recovery."), "{screen}");
     assert!(w.app.data.as_ref().unwrap().conversion_recovery.is_some());
+    assert_eq!(fs::read(&source).unwrap(), b"keep\n");
     assert_eq!(fs::read(&target).unwrap(), b"keep\n");
     assert!(w.manifest().contains("mode = 'link'") || w.manifest().contains("mode = \"link\""));
 
@@ -247,9 +253,18 @@ fn pending_conversion_shows_in_recovery_and_finishing_it_converges() {
     let review = w.review().to_owned();
     assert!(review.contains("1. Template file created"), "{review}");
     assert!(!review.contains("2. Destination replaced"), "{review}");
+    assert!(
+        review.contains("removes the original source file unless another mapping still uses it"),
+        "{review}"
+    );
+    assert!(!review.contains("Retained link target"), "{review}");
     w.approve();
     let screen = w.screen();
     assert!(screen.contains("Converted"), "{screen}");
+    assert_eq!(
+        fs::symlink_metadata(&source).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
     assert_eq!(fs::read(&target).unwrap(), b"keep\n");
     assert!(
         dort_core::generated::pending_conversion(&w.host)
@@ -301,6 +316,7 @@ fn conversion_recovery_approval_does_not_resume_a_new_intent_at_the_same_target(
     fs::remove_file(w.repo.join("templates/settings.jinja")).unwrap();
     fs::remove_dir(w.repo.join("templates")).unwrap();
     fs::remove_file(&target).unwrap();
+    fs::write(&source, "keep\n").unwrap();
     std::os::unix::fs::symlink(&source, &target).unwrap();
     let second = interrupt();
     assert_eq!(

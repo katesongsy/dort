@@ -242,11 +242,15 @@ Approve and check that `templates/` is `0755`, the file is `0644` with the revie
 
 ## Convert a managed link
 
-In a disposable repository, put `font=18` in `files/editor.conf`, link `~/.editor.conf` to it, and declare a link mapping. In **Files → Managed**, select the mapping and press `c`. The review names the source, `templates/editor.jinja`, the destination, the retained link target, and the three effects. Press Esc and confirm the link and `dort.toml` are unchanged.
+In a disposable run, write `font=18` to `~/.editor.conf` and adopt it with `files add --id editor --source files/editor.conf`. In **Files → Managed**, select the mapping and press `c`. The review lists removal of `files/editor.conf` after the mapping changes. Press Esc and confirm the link, source, and `dort.toml` are unchanged.
 
-Reopen the review, press End, and choose **Convert to generated file**. Check that the destination is a regular file with the reviewed bytes, the template file matches, `templates/` is `0755`, and the mapping is `mode = "template"` with `source = "templates/editor.jinja"`. The old source file stays.
+Reopen the review and choose **Convert to generated file**. Verify the destination is a regular file and `templates/editor.jinja` matches the original bytes. Check that `templates/` is `0755`, `dort.toml` uses `mode = "template"` and `source = "templates/editor.jinja"`, and `files/editor.conf` is gone. If you committed the adopted file first, `git status --short` shows its deletion.
 
 A source containing `{{` refuses with the line number and changes nothing, for example `Line 2 of the source contains {{`. Clean up the run.
+
+## Resume before source removal
+
+In another disposable run, launch `dort --yes files convert-generated editor` under LLDB. Set a source breakpoint on the first line of `Intent::ensure_source_cleanup` in `convert.rs`. Kill the process at the breakpoint. Verify the manifest uses the template and the old source still exists. Run `dort recovery recover-conversion --dry-run`, then approve with `dort --yes recovery recover-conversion`. Check that the old source is gone and the template and destination still match the original bytes. Run the recovery preview again and confirm there is no pending conversion. Clean up the run.
 
 ## Conversion review style and refresh
 

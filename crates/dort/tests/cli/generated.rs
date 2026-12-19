@@ -692,7 +692,7 @@ fn generated_recovery_is_a_read_only_no_op_when_nothing_is_pending() {
 }
 
 #[test]
-fn convert_generated_reviews_read_only_then_converts_and_recovery_finishes() {
+fn convert_generated_reviews_read_only_then_removes_the_original() {
     use dort_core::{
         context::HostContext, local::RepositoryRegistry, platform::Platform, state::WriterLock,
     };
@@ -738,7 +738,10 @@ fn convert_generated_reviews_read_only_then_converts_and_recovery_finishes() {
         "{text}"
     );
     assert!(text.contains("SAME | keep\\n"), "{text}");
-    assert!(text.contains("Retained link target"), "{text}");
+    assert!(
+        text.contains("4. Remove the original source file unless another mapping still uses it."),
+        "{text}"
+    );
     assert!(
         fs::symlink_metadata(&destination)
             .unwrap()
@@ -753,14 +756,28 @@ fn convert_generated_reviews_read_only_then_converts_and_recovery_finishes() {
     assert_eq!(json["read_only"], true);
     assert_eq!(json["permissions"], "0644");
     assert_eq!(json["template_permissions"], "0644");
+    assert_eq!(json["source"], serde_json::json!(source));
+    assert!(json.get("retained").is_none());
+    let review = json["review"].as_str().unwrap();
     assert!(
-        json["review"]
-            .as_str()
-            .unwrap()
-            .contains("End of conversion review")
+        review.contains("4. Remove the original source file"),
+        "{review}"
     );
+    assert!(!review.contains("Retained link target"), "{review}");
+    assert!(review.contains("End of conversion review"), "{review}");
+    assert_eq!(fs::read(&source).unwrap(), b"keep\n");
 
-    convert().arg("--yes").assert().success();
+    let outcome = convert().arg("--yes").assert().success();
+    let text = std::str::from_utf8(&outcome.get_output().stdout).unwrap();
+    assert!(
+        text.contains("Review and commit the repository changes in Git."),
+        "{text}"
+    );
+    assert_eq!(
+        fs::symlink_metadata(&source).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    assert!(fs::symlink_metadata(&destination).unwrap().is_file());
     assert_eq!(fs::read(&destination).unwrap(), b"keep\n");
     assert_eq!(
         fs::read(root.join("templates/settings.jinja")).unwrap(),

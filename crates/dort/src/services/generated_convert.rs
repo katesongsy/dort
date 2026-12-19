@@ -23,16 +23,16 @@ pub fn review(change: &ConvertReview<'_>) -> Result<String> {
         ),
         "3. Change the mapping to mode = \"template\" with the template file as its source."
             .to_string(),
+        "4. Remove the original source file unless another mapping still uses it.".to_string(),
     ];
     let mut text = format!(
-        "Review conversion: {}\nRepository: {:?}\nActive profiles: {:?}\nSource: {:?}\nTemplate file: {:?}\nDestination: {:?}\nRetained link target: {:?}\nPermissions: {}\nTemplate permissions: {}\n",
+        "Review conversion: {}\nRepository: {:?}\nActive profiles: {:?}\nSource: {:?}\nTemplate file: {:?}\nDestination: {:?}\nPermissions: {}\nTemplate permissions: {}\n",
         change.id,
         change.repository,
         change.active_profiles,
         change.source,
         change.template,
         change.destination,
-        change.retained,
         change.permissions,
         change.template_permissions,
     );
@@ -41,16 +41,10 @@ pub fn review(change: &ConvertReview<'_>) -> Result<String> {
     }
     text.push_str("\nEffects:\n");
     for effect in &effects {
-        let _ = writeln!(
-            text,
-            "- {}",
-            effect
-                .split_once(". ")
-                .map_or(effect.as_str(), |(_, rest)| rest)
-        );
+        let _ = writeln!(text, "{effect}");
     }
     text.push_str(
-        "\nThe old symlink is removed after step 2. Its target file stays and the deployment record keeps that path.\nIf a step fails, Recovery shows the finished steps and finishes the rest. Cancel writes nothing.\n\n",
+        "\nIf a step fails, Recovery shows the finished steps and finishes the rest. Cancel writes nothing.\n\n",
     );
     check_size(&text)?;
     text.push_str("Contents:\nRendering must reproduce these bytes.\nSpaces are \\x20. Tabs are \\t. Line endings are \\r and \\n.\n");
@@ -108,6 +102,7 @@ fn step(step: ConversionStep) -> &'static str {
         ConversionStep::TemplateFile => "1. Template file created",
         ConversionStep::Destination => "2. Destination replaced",
         ConversionStep::Mapping => "3. Mapping changed",
+        ConversionStep::SourceCleanup => "4. Source cleanup finished",
     }
 }
 
@@ -124,11 +119,10 @@ pub fn steps(completed: &[ConversionStep]) -> String {
 
 pub fn recovery_review(location: &ConversionLocation) -> String {
     super::presentation::safe(&format!(
-        "{RECOVERY_LABEL}\nSource: {source:?}\nTemplate file: {template:?}\nDestination: {destination:?}\nRetained link target: {retained:?}\n\nFinished steps\n{steps}\n\nThe conversion writes only the steps that are not finished.\nThe destination may already hold the rendered file and the mapping may still be a link.\nIf it stops again, Recovery keeps every finished step.\nEnd of conversion recovery review",
-        source = location.retained,
+        "{RECOVERY_LABEL}\nSource: {source:?}\nTemplate file: {template:?}\nDestination: {destination:?}\n\nFinished steps\n{steps}\n\nRecovery checks finished steps before continuing.\nAfter the mapping changes, Dort removes the original source file unless another mapping still uses it.\nIf recovery stops again, Dort keeps every finished step.\nEnd of conversion recovery review",
+        source = location.source,
         template = location.template,
         destination = location.destination,
-        retained = location.retained,
         steps = steps(&location.completed),
     ))
 }
@@ -148,19 +142,25 @@ pub fn outcome(outcome: &ConvertOutcome) -> String {
     let status = status(outcome);
     super::presentation::safe(&match outcome {
         ConvertOutcome::Converted(done) => format!(
-            "{status}\nDestination: {:?}\nTemplate file: {:?}\nRetained link target: {:?}\nPermissions: {}\nNext: Preview the generated file for current status.",
-            done.destination, done.template, done.retained, done.permissions,
+            "{status}\nDestination: {:?}\nTemplate file: {:?}\nPermissions: {}\n{}Next: Review and commit the repository changes in Git.",
+            done.destination,
+            done.template,
+            done.permissions,
+            if done.source_shared {
+                "Another mapping still uses the original source path. Dort leaves it alone.\n"
+            } else {
+                ""
+            },
         ),
         ConvertOutcome::NeedsRecovery {
             location,
             completed,
             reason,
         } => format!(
-            "{status}\nFinished steps\n{}\nDestination: {:?}\nTemplate file: {:?}\nRetained link target: {:?}\nReason: {}\nNext: Keep any files. Open Recovery and run Finish conversion, or run `dort recovery recover-conversion`. Dort blocks other writes until recovery finishes.",
+            "{status}\nFinished steps\n{}\nDestination: {:?}\nTemplate file: {:?}\nReason: {}\nNext: Keep any files. Open Recovery and run Finish conversion, or run `dort recovery recover-conversion`. Dort blocks other writes until recovery finishes.",
             steps(completed),
             location.destination,
             location.template,
-            location.retained,
             super::presentation::inline(reason),
         ),
     })
