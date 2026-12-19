@@ -783,6 +783,8 @@ pub struct InstallResult {
     pub tool: String,
     pub report: Option<install::Report>,
     pub error: Option<String>,
+    #[serde(skip)]
+    pub process_executed: bool,
 }
 #[derive(Serialize)]
 pub struct Installed {
@@ -795,6 +797,15 @@ impl Installed {
             && self.results.iter().all(|r| {
                 r.error.is_none() && r.report.as_ref().is_some_and(installation::succeeded)
             })
+    }
+    pub fn possible_partial_effects(&self) -> bool {
+        self.results.iter().any(|r| {
+            r.process_executed
+                && (r.error.is_some()
+                    || r.report
+                        .as_ref()
+                        .is_some_and(|report| !installation::succeeded(report)))
+        })
     }
 }
 impl InstallApproval {
@@ -827,6 +838,7 @@ impl InstallApproval {
                     tool,
                     report: None,
                     error: Some(error.to_string()),
+                    process_executed: false,
                 })
                 .into_iter()
                 .collect();
@@ -837,18 +849,32 @@ impl InstallApproval {
         }
         let mut results = Vec::new();
         for (tool, approval) in pending.by_ref() {
-            let result = install::execute(host, lock, approval, |event| progress(&tool, event));
+            let mut post_inspection = false;
+            let result = install::execute(host, lock, approval, |event| {
+                if event == install::Event::PostInspection {
+                    post_inspection = true;
+                }
+                progress(&tool, event);
+            });
+            let process_executed = match &result {
+                Ok(report) => report
+                    .outcome
+                    .is_some_and(|outcome| outcome.process != install::ProcessOutcome::Unavailable),
+                Err(_) => post_inspection,
+            };
             let success = result.as_ref().is_ok_and(installation::succeeded);
             results.push(match result {
                 Ok(report) => InstallResult {
                     tool,
                     report: Some(report),
                     error: None,
+                    process_executed,
                 },
                 Err(error) => InstallResult {
                     tool,
                     report: None,
                     error: Some(withheld(error).to_string()),
+                    process_executed,
                 },
             });
             if !success {

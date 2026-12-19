@@ -156,6 +156,27 @@ fn read_failure_done_keeps_draft_without_retrying() {
     assert!(app.should_quit(), "an error panel is not a text editor");
 }
 #[test]
+fn failed_install_warns_only_when_package_manager_process_ran() {
+    for (process_executed, warning) in [(false, false), (true, true)] {
+        let mut app = App::new(false);
+        app.tab = Tab::Tools;
+        let installed = crate::services::declared_tools::Installed {
+            results: vec![crate::services::declared_tools::InstallResult {
+                tool: "go".into(),
+                report: None,
+                error: Some("Homebrew returned no formula".into()),
+                process_executed,
+            }],
+            not_started: vec![],
+        };
+        assert!(
+            app.complete(Ok(Output::ToolsMissingInstalled(installed)))
+                .is_none()
+        );
+        assert_eq!(app.write_warning, warning);
+    }
+}
+#[test]
 fn unresolved_active_root_is_not_presented_as_a_frozen_old_observation() {
     let mut app = App::new(false);
     app.data = Some(Data {
@@ -696,6 +717,7 @@ fn tools_install_results_keeps_full_log_with_state_symbols() {
                     tool: "a".into(),
                     report: None,
                     error: Some("Install failed".into()),
+                    process_executed: true,
                 }]
             },
             not_started: vec![],
@@ -806,6 +828,7 @@ fn install_result_details_render_metadata_styles_below_actions() {
     let installed = crate::services::declared_tools::Installed {
         results: vec![crate::services::declared_tools::InstallResult {
             tool: "fd".into(),
+            process_executed: true,
             report: Some(dort_core::tools::install::Report {
                 scope,
                 attempt_id: Some("record-id".into()),

@@ -436,10 +436,37 @@ fn combined_install_stops_after_first_failed_process_without_replaying_or_undoin
     let lock = WriterLock::acquire(&f.host).unwrap();
     let installed = approval.execute(&f.host, &lock, |_, _| {});
     assert!(!installed.succeeded());
+    assert!(installed.possible_partial_effects());
+    assert!(installed.results[0].process_executed);
     assert_eq!(installed.results.len(), 1);
     assert_eq!(installed.not_started, ["b"]);
     assert!(!f.calls().contains('B'));
     assert!(!f.host.home.join("b").exists());
+}
+#[test]
+fn preflight_install_failure_never_reports_process_execution() {
+    let f = Fixture::new();
+    let checked = f
+        .input()
+        .prepare(&f.host)
+        .unwrap()
+        .approve()
+        .check(&f.host)
+        .unwrap();
+    let approval = checked.prepare_missing(&f.host).unwrap().approve().unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    fs::write(
+        f.repo.join("dort.toml"),
+        "schema=1\n[[tools]]\nid='a'\nbinary='a'\n[tools.install]\nprovider='brew'\npackage='a'\n",
+    )
+    .unwrap();
+    let installed = approval.execute(&f.host, &lock, |_, _| {});
+    assert!(!installed.succeeded());
+    assert!(!installed.possible_partial_effects());
+    assert_eq!(installed.results.len(), 1);
+    assert!(!installed.results[0].process_executed);
+    assert!(installed.results[0].error.is_some());
+    assert_eq!(f.calls(), "Q");
 }
 #[test]
 fn check_with_progress_reports_scope_label_position_and_total() {

@@ -26,6 +26,7 @@ case "$*" in
 '--repository') printf '%s\n' "$HOME/prefix/Homebrew";;
 '--cellar') printf '%s\n' "$HOME/prefix/Cellar";;
 'info --json=v2 --formula homebrew/core/demo')
+ if [ -f "$HOME/formula.json" ]; then /bin/cat "$HOME/formula.json"; exit; fi
  if [ -f "$HOME/bad-info" ]; then printf '{"formulae":[{"name":"alias","full_name":"alias","tap":"foreign/tap","disabled":false,"versions":{"stable":"1.2"},"installed":[]}]}'; exit 0; fi
  printf '{"formulae":[{"name":"demo","full_name":"demo","tap":"homebrew/core","disabled":false,"aliases":[],"oldnames":[],"versions":{"stable":"2.7"},"description":"PRIVATE_DESCRIPTION","installed":['
  if [ -f "$HOME/installed" ]; then printf '{"version":"2.7"}'; fi
@@ -562,7 +563,7 @@ fn explicit_cross_catalog_prerequisites_are_fresh_and_never_installed() {
     }
 }
 #[test]
-fn capability_tokens_canonical_metadata_and_layout_paths_fail_closed() {
+fn capability_tokens_and_layout_paths_fail_closed() {
     for (old, new) in [
         (
             "--no-ask --skip-post-install",
@@ -572,11 +573,6 @@ fn capability_tokens_canonical_metadata_and_layout_paths_fail_closed() {
             "HOMEBREW_NO_INSTALL_UPGRADE HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK",
             "UNSUPPORTED HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK",
         ),
-        ("\"disabled\":false", "\"disabled\":true"),
-        ("\"aliases\":[]", "\"aliases\":[\"other\"]"),
-        ("\"oldnames\":[]", "\"oldnames\":[\"renamed\"]"),
-        ("\"tap\":\"homebrew/core\"", "\"tap\":\"third/tap\""),
-        ("\"stable\":\"2.7\"", "\"stable\":null"),
         ("$HOME/prefix/Homebrew\";;", "$HOME/prefix/Cellar\";;"),
     ] {
         let f = Fixture::new();
@@ -588,6 +584,103 @@ fn capability_tokens_canonical_metadata_and_layout_paths_fail_closed() {
         assert!(!f.calls().contains("install --formula"));
     }
 }
+#[test]
+fn canonical_go_formula_with_other_names_installs() {
+    let f = Fixture::new();
+    fs::write(f.repo.join("dort.toml"), MANIFEST.replace("demo", "go")).unwrap();
+    fs::write(
+        &f.executable,
+        BREW.replace("demo", "go")
+            .replace(
+                "\"aliases\":[]",
+                "\"aliases\":[\"go@1.27\",\"golang\",\"google-go\"]",
+            )
+            .replace("\"oldnames\":[]", "\"oldnames\":[\"go-old\"]")
+            .replace("\"full_name\":\"go\"", "\"full_name\":\"homebrew/core/go\""),
+    )
+    .unwrap();
+    let mut request = f.request();
+    request.tool = "go".into();
+    request.bound_tools = BTreeSet::from(["go".into()]);
+    let mut scope = f.scope();
+    scope.catalogs[0].tools = request.bound_tools.clone();
+    let preview = brew::prepare(&f.home.host, request, scope, &[&f.report()]).unwrap();
+    let report = f.execute(preview).unwrap();
+    assert_eq!(report.outcome.unwrap().process, ProcessOutcome::Success);
+    assert!(
+        f.calls()
+            .contains("install --formula --no-ask --skip-post-install homebrew/core/go\n")
+    );
+}
+
+#[test]
+fn invalid_formula_metadata_refuses_install_with_specific_errors() {
+    use serde_json::json;
+    let valid = json!({
+        "name": "demo", "full_name": "demo", "tap": "homebrew/core", "disabled": false,
+        "versions": {"stable": "2.7"}, "installed": [],
+    });
+    let mut cases = vec![
+        (json!([]), "returned no formula"),
+        (json!([valid, valid]), "returned multiple formulas"),
+    ];
+    for (field, value, reason) in [
+        (
+            "/name",
+            json!("PRIVATE_CANONICAL"),
+            "Use its canonical name",
+        ),
+        ("/tap", json!("PRIVATE_TAP"), "not from homebrew/core"),
+        (
+            "/full_name",
+            json!("PRIVATE_FULL_NAME"),
+            "inconsistent full name",
+        ),
+        ("/disabled", json!(true), "formula is disabled"),
+        ("/versions/stable", json!(null), "has no stable version"),
+        (
+            "/versions/stable",
+            json!("PRIVATE INVALID VERSION"),
+            "invalid stable version",
+        ),
+        (
+            "/versions/stable",
+            json!("1".repeat(257)),
+            "invalid stable version",
+        ),
+        (
+            "/installed",
+            json!(vec![json!({"version": "2.7"}); 257]),
+            "too many installed versions",
+        ),
+        (
+            "/installed",
+            json!([{"version": "HEAD-PRIVATE"}]),
+            "unsupported installed version",
+        ),
+    ] {
+        let mut row = valid.clone();
+        *row.pointer_mut(field).unwrap() = value;
+        cases.push((json!([row]), reason));
+    }
+    for (rows, reason) in cases {
+        let f = Fixture::new();
+        fs::write(
+            f.home.host.home.join("formula.json"),
+            json!({"formulae": rows}).to_string(),
+        )
+        .unwrap();
+        let Err(error) = f.execute(f.preview()) else {
+            panic!("expected {reason}");
+        };
+        let error = error.to_string();
+        assert!(error.contains(reason), "expected {reason}, got {error}");
+        assert!(!error.contains("PRIVATE"));
+        assert!(!f.calls().contains("install --formula"));
+        assert!(!f.home.host.state_dir.join("tools-attempts").exists());
+    }
+}
+
 #[test]
 fn brew_and_npm_history_preserves_independent_outcomes_and_raw_artifacts() {
     let f = Fixture::new();

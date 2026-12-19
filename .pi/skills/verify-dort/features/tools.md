@@ -8,7 +8,7 @@ Declare a tool in the manifest, find out whether the package manager reports it 
 - **Installed packages** (`2`): current inventory, no declaration or repository needed. `a` turns a package into a declaration with the fields filled in.
 - **Installation history** (`3`): install records including failures. `x` prepares closure of an unresolved record; closure re-queries and only acknowledges the unchanged record.
 - **Check installed** (`C`): reviews the detected package-manager queries, then runs them once.
-- **Install missing** (`i`): review one eligible set, then install serially. First failure stops the run; earlier effects stay.
+- **Install missing** (`i`): review one eligible set, then install serially. First failure stops the run; earlier effects stay. A failed installer process sets the write warning; a preflight refusal does not.
 - **Declaration editing**: `a` add, `e` edit, `d` remove.
 - **Tool settings** (`s`, only when detection needs paths): program path, extra search directories, npm CLI and global prefix.
 

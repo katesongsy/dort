@@ -63,7 +63,8 @@ exit 94''')
  for arg do :; done
  package=${arg##*/}
  marker="$HOME/$package"; [ "$package" != demo ] || marker="$HOME/installed"
- printf '{"formulae":[{"name":"%s","full_name":"%s","tap":"homebrew/core","disabled":false,"versions":{"stable":"2.7"},"installed":[' "$package" "$package"
+ name="$package"; [ ! -f "$HOME/bad-info" ] || name=renamed
+ printf '{"formulae":[{"name":"%s","full_name":"%s","tap":"homebrew/core","disabled":false,"aliases":["%s@2"],"oldnames":["old-%s"],"versions":{"stable":"2.7"},"installed":[' "$name" "$name" "$package" "$package"
  if [ -f "$marker" ]; then printf '{"version":"2.7"}'; fi
  printf ']}]}';;
 'install --formula --no-ask --skip-post-install '*)
@@ -163,6 +164,7 @@ def normal_installs(Session, binary, base, env):
             assert calls(home) == before, 'Enter approved installation'
             session.send(b'yy')
             session.done()
+            assert 'I' in calls(home), 'Approved install did not run'
             session.wait(b'Tool details')
             session.send(b'\x1b')
             session.wait(b'Installed')
@@ -181,7 +183,7 @@ def normal_installs(Session, binary, base, env):
 
 
 def batch_guards(Session, binary, base, env):
-    for mode in ('failure', 'joined', 'dry-run', 'attention'):
+    for mode in ('failure', 'preflight', 'joined', 'dry-run', 'attention'):
         home, repo, bin_dir, scoped = fixture(binary, base, env, 'b-' + mode)
         # Two independent declarations share one reviewed scope and one serial approval.
         path = repo / 'dort.toml'
@@ -192,6 +194,8 @@ def batch_guards(Session, binary, base, env):
                 program(bin_dir / binary_name, 'exit 0')
         if mode == 'failure':
             (home / 'fail').write_text('fixture')
+        if mode == 'preflight':
+            (home / 'bad-info').write_text('fixture')
         if mode == 'joined':
             (home / 'hold').write_text('fixture')
         args = [binary, '--dry-run', 'tui'] if mode == 'dry-run' else [binary, 'tui']
@@ -242,10 +246,25 @@ def batch_guards(Session, binary, base, env):
                 session.wait(b'Dort / Results')
                 session.send(b'\x1b[6~' * 12)
                 session.wait(b'Not started')
+                session.done()
+                warning = b'Earlier write failed:'
+                session.settle()
+                assert (warning in session.screen.text()) == (mode == 'failure')
+                session.destination('Recovery')
+                session.wait(b'Blocked writes: 0')
+                if mode == 'failure':
+                    session.wait(warning)
+                    session.click_action('Dismiss warning')
+                    session.settle()
+                    assert warning not in session.screen.text()
+                    session.destination('Tools')
+                    assert warning not in session.screen.text()
+                else:
+                    assert b'Dismiss warning' not in session.screen.text()
                 session.send(b'q')
                 session.finish()
             assert b'PRIVATE_PROVIDER_OUTPUT' not in session.data
-        assert calls(home).count('I') == (2 if mode == 'joined' else 1), 'Approved batch was replayed or did not stop on failure'
+        assert calls(home).count('I') == {'joined': 2, 'failure': 1, 'preflight': 0}[mode], calls(home)
         print('PASS serial combined approval and joined worker', mode)
 
 
