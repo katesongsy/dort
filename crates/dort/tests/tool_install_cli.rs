@@ -52,9 +52,6 @@ impl Fixture {
             "absent" => "exit 0",
             "unavailable" => "printf flag > \"$HOME/unavailable\"; exit 0",
             "conflict" => "printf flag > \"$HOME/conflict\"; exit 0",
-            "collision" => {
-                "for d in \"$HOME\"/.local/state/dort/tools-attempts/*; do printf malformed > \"$d/outcome.json\"; done; exit 9"
-            }
             _ => "printf installed > \"$HOME/installed\"",
         };
         fs::write(&executable, format!(r##"#!/bin/sh
@@ -118,6 +115,9 @@ printf PRIVATE_OUTPUT; printf PRIVATE_ERROR >&2
         )
         .unwrap()
     }
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.host.state_dir.join("tools-attempts.sqlite3")).unwrap()
+    }
 }
 #[test]
 fn dry_run_and_nonterminal_refusal_never_query_and_exact_install_has_private_attempt() {
@@ -136,7 +136,7 @@ fn dry_run_and_nonterminal_refusal_never_query_and_exact_install_has_private_att
             .contains("install_missing")
     );
     assert_eq!(f.calls(), "");
-    assert!(!f.host.state_dir.join("tools-attempts").exists());
+    assert!(!f.host.state_dir.join("tools-attempts.sqlite3").exists());
     f.install().assert().code(2);
     assert_eq!(f.calls(), "");
     let out = f
@@ -206,10 +206,16 @@ fn failed_install_reports_observed_failure_without_claiming_readiness() {
     assert_eq!(f.attempts()[0]["summary"]["status"], "process_failed");
 }
 #[test]
-fn unresolved_attempt_blocks_only_installs_and_closes_only_after_fresh_confirmation() {
-    let f = Fixture::new("collision");
-    f.install().arg("--yes").assert().failure();
+fn unresolved_attempt_does_not_block_later_install_and_closes_only_after_fresh_confirmation() {
+    let f = Fixture::new("ok");
+    f.install().arg("--yes").assert().success();
     let id = f.attempts()[0]["id"].as_str().unwrap().to_owned();
+    f.db()
+        .execute(
+            "UPDATE attempts SET outcome = ?1 WHERE id = ?2",
+            rusqlite::params![b"malformed".as_slice(), &id],
+        )
+        .unwrap();
     assert_eq!(f.attempts()[0]["unresolved"], true);
     assert_eq!(f.attempts()[0]["summary"]["status"], "unresolved");
     let before = f.calls();
@@ -223,14 +229,32 @@ fn unresolved_attempt_blocks_only_installs_and_closes_only_after_fresh_confirmat
         .assert()
         .code(2);
     assert_eq!(f.calls(), before);
-    f.install().arg("--yes").assert().failure();
-    assert_eq!(f.calls(), format!("{before}Q")); // New collection only; no locked query/spawn.
+    fs::remove_file(f.host.home.join("installed")).unwrap();
+    f.install().arg("--yes").assert().success();
+    assert_eq!(f.calls(), format!("{before}QQIQ"));
+    let attempts = f.attempts();
+    assert_eq!(attempts.as_array().unwrap().len(), 2);
+    assert!(
+        attempts
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == id && row["unresolved"] == true)
+    );
+    let after_install = f.calls();
     f.cmd()
         .args(["--json", "--yes", "tools", "close-attempt", &id])
         .assert()
         .success();
-    assert_eq!(f.calls(), format!("{before}QQ"));
-    assert_eq!(f.attempts()[0]["unresolved"], false);
-    assert_eq!(f.attempts()[0]["explicitly_closed"], true);
-    assert_eq!(f.attempts()[0]["summary"]["status"], "explicitly_closed");
+    assert_eq!(f.calls(), format!("{after_install}Q"));
+    let attempts = f.attempts();
+    let row = attempts
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(row["unresolved"], false);
+    assert_eq!(row["explicitly_closed"], true);
+    assert_eq!(row["summary"]["status"], "explicitly_closed");
 }

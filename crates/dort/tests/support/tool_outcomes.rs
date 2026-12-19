@@ -1,11 +1,29 @@
 use super::*;
-fn artifacts(root: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+fn artifacts(state_dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let db = rusqlite::Connection::open(state_dir.join("tools-attempts.sqlite3")).unwrap();
     let mut out = vec![];
-    for d in fs::read_dir(root).unwrap() {
-        for f in fs::read_dir(d.unwrap().path()).unwrap() {
-            let p = f.unwrap().path();
-            out.push((p.clone(), fs::read(p).unwrap()));
-        }
+    let mut attempts = db
+        .prepare("SELECT id, intent, outcome, damaged, head FROM attempts ORDER BY id")
+        .unwrap();
+    let mut rows = attempts.query([]).unwrap();
+    while let Some(row) = rows.next().unwrap() {
+        let id: String = row.get(0).unwrap();
+        let intent: Option<Vec<u8>> = row.get(1).unwrap();
+        let outcome: Option<Vec<u8>> = row.get(2).unwrap();
+        let head: String = row.get(4).unwrap();
+        out.push((format!("{id}:intent"), intent.unwrap_or_default()));
+        out.push((format!("{id}:outcome"), outcome.unwrap_or_default()));
+        out.push((format!("{id}:head"), head.into_bytes()));
+    }
+    let mut closures = db
+        .prepare("SELECT attempt_id, ordinal, record FROM closures ORDER BY attempt_id, ordinal")
+        .unwrap();
+    let mut rows = closures.query([]).unwrap();
+    while let Some(row) = rows.next().unwrap() {
+        let id: String = row.get(0).unwrap();
+        let ordinal: i64 = row.get(1).unwrap();
+        let record: Vec<u8> = row.get(2).unwrap();
+        out.push((format!("{id}:closure:{ordinal}"), record));
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
@@ -41,13 +59,13 @@ fn shared_outcomes_distinguish_native_failure_present_absent_conflict_and_unknow
                 .unwrap()
                 .contains("Check installed again")
         );
-        let root = f.host.state_dir.join("tools-attempts");
-        let before = artifacts(&root);
+        let state_dir = f.host.state_dir.clone();
+        let before = artifacts(&state_dir);
         let calls = f.calls();
         let attempts = f.attempts();
         assert_eq!(attempts[0]["summary"], report["summary"]);
         assert_eq!(attempts[0]["unresolved"], false);
-        assert_eq!(before, artifacts(&root));
+        assert_eq!(before, artifacts(&state_dir));
         assert_eq!(calls, f.calls());
         assert_eq!(calls, "QQIQ");
         for (_, bytes) in &before {

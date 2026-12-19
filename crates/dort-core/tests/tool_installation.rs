@@ -15,6 +15,7 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::PathBuf,
     process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const MANIFEST: &str = "# PRIVATE_MANIFEST_BODY\nschema=1\n[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n[[tools]]\nid='node'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n";
@@ -156,8 +157,55 @@ impl Fixture {
     fn calls(&self) -> String {
         fs::read_to_string(self.home.host.home.join("calls")).unwrap_or_default()
     }
-    fn attempt_dir(&self, id: &str) -> PathBuf {
-        self.home.host.state_dir.join("tools-attempts").join(id)
+    fn db_path(&self) -> PathBuf {
+        self.home.host.state_dir.join("tools-attempts.sqlite3")
+    }
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.db_path()).unwrap()
+    }
+    fn intent(&self, id: &str) -> Vec<u8> {
+        self.db()
+            .query_row("SELECT intent FROM attempts WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
+    fn outcome(&self, id: &str) -> Vec<u8> {
+        self.db()
+            .query_row("SELECT outcome FROM attempts WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
+    fn closure(&self, id: &str, ordinal: i64) -> Vec<u8> {
+        self.db()
+            .query_row(
+                "SELECT record FROM closures WHERE attempt_id = ?1 AND ordinal = ?2",
+                rusqlite::params![id, ordinal],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+    fn set_intent(&self, id: &str, value: &[u8]) {
+        self.db()
+            .execute(
+                "UPDATE attempts SET intent = ?1 WHERE id = ?2",
+                rusqlite::params![value, id],
+            )
+            .unwrap();
+    }
+    fn set_outcome(&self, id: &str, value: Option<&[u8]>) {
+        self.db()
+            .execute(
+                "UPDATE attempts SET outcome = ?1 WHERE id = ?2",
+                rusqlite::params![value, id],
+            )
+            .unwrap();
+    }
+    fn damage(&self, id: &str) {
+        self.db()
+            .execute("UPDATE attempts SET damaged = 1 WHERE id = ?1", [id])
+            .unwrap();
     }
     fn incomplete(&self) -> String {
         let p = self.preview();
@@ -208,9 +256,12 @@ fn a_binary_appearing_after_durable_intent_refuses_spawn_and_retains_unresolved_
 fn process_free_prepare_and_fixed_install_have_private_durable_metadata_only() {
     let f = Fixture::new();
     assert!(install::diagnose(&f.home.host).unwrap().is_empty());
+    assert!(!f.db_path().exists());
+    assert!(!f.home.host.state_dir.join("tools-attempts").exists());
     let before = f.inspect();
     let p = prepare(&f.home.host, f.request(), &before).unwrap();
     assert_eq!(f.calls(), "q");
+    assert!(!f.db_path().exists());
     assert!(!f.home.host.state_dir.join("tools-attempts").exists());
     assert_eq!(p.review().timeout_seconds, 600);
     assert_eq!(p.review().arguments.last().unwrap(), "demo@1.2.3");
@@ -239,13 +290,14 @@ fn process_free_prepare_and_fixed_install_have_private_durable_metadata_only() {
     let attempts = install::diagnose(&f.home.host).unwrap();
     assert!(!attempts[0].unresolved && !attempts[0].explicitly_closed);
     assert!(journal::diagnose(&f.home.host).unwrap().is_empty());
-    for entry in fs::read_dir(f.attempt_dir(result.attempt_id.as_ref().unwrap())).unwrap() {
-        let entry = entry.unwrap();
-        assert_eq!(
-            entry.metadata().unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-        let text = fs::read_to_string(entry.path()).unwrap();
+    assert_eq!(
+        fs::metadata(f.db_path()).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(!f.home.host.state_dir.join("tools-attempts").exists());
+    let id = result.attempt_id.as_ref().unwrap();
+    for bytes in [f.intent(id), f.outcome(id)] {
+        let text = String::from_utf8_lossy(&bytes);
         for private in [
             "PRIVATE_MANIFEST_BODY",
             "PRIVATE_PROVIDER_OUTPUT",
@@ -261,9 +313,7 @@ fn process_free_prepare_and_fixed_install_have_private_durable_metadata_only() {
 fn raw_payload_checksums_and_head_bound_closures_are_preserved() {
     let f = Fixture::new();
     let id = f.incomplete();
-    let path = f.attempt_dir(&id).join("intent.json");
-    let mut envelope: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut envelope: serde_json::Value = serde_json::from_slice(&f.intent(&id)).unwrap();
     let payload: serde_json::Value =
         serde_json::from_str(envelope["payload"].as_str().unwrap()).unwrap();
     assert_eq!(payload["schema"], 2);
@@ -278,13 +328,13 @@ fn raw_payload_checksums_and_head_bound_closures_are_preserved() {
         "fixture envelope: {} bytes",
         bytes.len()
     );
-    fs::write(&path, &bytes).unwrap();
+    f.set_intent(&id, &bytes);
     assert!(install::diagnose(&f.home.host).unwrap()[0].scope.is_some());
     assert!(f.close(&id).explicitly_closed);
-    assert_eq!(fs::read(&path).unwrap(), bytes);
+    assert_eq!(f.intent(&id), bytes);
     // Same typed JSON, different raw payload, stale checksum: reject and invalidate closure.
     envelope["payload"] = format!("{raw}\n").into();
-    fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
+    f.set_intent(&id, &serde_json::to_vec(&envelope).unwrap());
     let a = install::diagnose(&f.home.host).unwrap();
     assert!(a[0].unresolved && a[0].scope.is_none());
 }
@@ -312,6 +362,7 @@ fn fresh_satisfaction_is_noop_and_fresh_conflict_or_unmanaged_binary_refuses() {
             assert!(result.is_err());
         }
         assert_eq!(f.calls(), "qq");
+        assert!(!f.db_path().exists());
         assert!(!f.home.host.state_dir.join("tools-attempts").exists());
     }
 }
@@ -377,14 +428,18 @@ fn failed_or_unverified_install_records_observed_partial_outcome_without_replay(
     }
 }
 #[test]
-fn unresolved_attempt_blocks_only_tools_installs_and_closure_is_guarded_and_fresh() {
+fn unresolved_attempt_is_informational_and_closure_is_guarded_and_fresh() {
     let f = Fixture::new();
     let id = f.incomplete();
     assert_eq!(f.calls(), "qq");
     assert!(journal::diagnose(&f.home.host).unwrap().is_empty());
     let p = f.preview();
-    assert!(install::execute(&f.home.host, &f.lock, p.approve(), |_| {}).is_err());
-    assert_eq!(f.calls(), "qqq");
+    let out = install::execute(&f.home.host, &f.lock, p.approve(), |_| {}).unwrap();
+    assert!(out.attempt_id.is_some());
+    assert_eq!(f.calls(), "qqqqiq");
+    let attempts = install::diagnose(&f.home.host).unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert!(attempts.iter().any(|a| a.id == id && a.unresolved));
     // Tools attempt state does not silently block unrelated file writers.
     let mut declaration = dort_core::Manifest::parse(MANIFEST)
         .unwrap()
@@ -428,23 +483,27 @@ fn unresolved_attempt_blocks_only_tools_installs_and_closure_is_guarded_and_fres
     );
     // Later metadata damage invalidates closure. A new explicit fresh closure binds it,
     // without overwriting the damaged artifact or pretending the install succeeded.
-    fs::write(
-        f.attempt_dir(&id).join("close-0000.json"),
-        "PRIVATE_BAD_CLOSURE",
-    )
-    .unwrap();
-    assert!(install::diagnose(&f.home.host).unwrap()[0].unresolved);
-    assert!(!f.close(&id).unresolved);
-    assert_eq!(
-        fs::read_to_string(f.attempt_dir(&id).join("close-0000.json")).unwrap(),
-        "PRIVATE_BAD_CLOSURE"
+    f.db()
+        .execute(
+            "UPDATE closures SET record = ?1 WHERE attempt_id = ?2 AND ordinal = 0",
+            rusqlite::params![b"PRIVATE_BAD_CLOSURE".as_slice(), &id],
+        )
+        .unwrap();
+    assert!(
+        install::diagnose(&f.home.host)
+            .unwrap()
+            .iter()
+            .any(|a| a.id == id && a.unresolved)
     );
+    assert!(!f.close(&id).unresolved);
+    assert_eq!(f.closure(&id, 0), b"PRIVATE_BAD_CLOSURE");
 }
+
 #[test]
 fn damaged_intent_needs_explicit_scope_and_changed_head_or_failed_query_cannot_close() {
     let f = Fixture::new();
     let id = f.incomplete();
-    fs::write(f.attempt_dir(&id).join("intent.json"), "PRIVATE_BAD_INTENT").unwrap();
+    f.set_intent(&id, b"PRIVATE_BAD_INTENT");
     assert!(install::diagnose(&f.home.host).unwrap()[0].scope.is_none());
     assert!(
         install::prepare_close(
@@ -468,7 +527,7 @@ fn damaged_intent_needs_explicit_scope_and_changed_head_or_failed_query_cannot_c
     };
     let p = install::prepare_close(&f.home.host, request.clone()).unwrap();
     assert!(!p.review().original_scope_known);
-    fs::write(f.attempt_dir(&id).join("unexpected"), "metadata").unwrap();
+    f.damage(&id);
     let before = f.calls();
     assert!(install::close(&f.home.host, &f.lock, p.approve()).is_err());
     assert_eq!(f.calls(), before);
@@ -531,7 +590,7 @@ fn intent_guard_and_outcome_failure_never_claim_unpersisted_success() {
     fs::create_dir(&outside).unwrap();
     let result = install::execute(&f.home.host, &f.lock, p.approve(), |event| {
         if event == Event::FreshInspection {
-            symlink(&outside, f.home.host.state_dir.join("tools-attempts")).unwrap();
+            symlink(&outside, f.db_path()).unwrap();
         }
     });
     assert!(result.is_err());
@@ -543,9 +602,7 @@ fn intent_guard_and_outcome_failure_never_claim_unpersisted_success() {
     let result = install::execute(&f.home.host, &f.lock, p.approve(), |event| {
         if event == Event::PostInspection {
             let id = install::diagnose(&f.home.host).unwrap().remove(0).id;
-            let path = f.attempt_dir(&id).join("outcome.json");
-            fs::write(&path, "PRIVATE_PARTIAL_RECORD").unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+            f.damage(&id);
         }
     });
     let error = result.err().unwrap().to_string();
@@ -605,6 +662,7 @@ fn malformed_file_journals_block_installs_before_a_provider_query() {
     }
     assert!(install::execute(&f.home.host, &f.lock, p.approve(), |_| {}).is_err());
     assert_eq!(f.calls(), "q");
+    assert!(!f.db_path().exists());
     assert!(!f.home.host.state_dir.join("tools-attempts").exists());
 }
 
@@ -701,4 +759,154 @@ fn process_exit_leaves_explicit_attempts_and_never_replays_or_rolls_back() {
         assert_eq!(fs::read_to_string(executable).unwrap(), PROGRAM);
         drop(home);
     }
+}
+fn now_millis() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
+
+#[test]
+fn legacy_file_attempt_records_import_and_remain_visible() {
+    let f = Fixture::new();
+    let result = f.execute();
+    let id = result.attempt_id.unwrap();
+    let intent = f.intent(&id);
+    let outcome = f.outcome(&id);
+    fs::remove_file(f.db_path()).unwrap();
+    let root = f.home.host.state_dir.join("tools-attempts");
+    fs::create_dir(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let dir = root.join(&id);
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    for (name, bytes) in [("intent.json", &intent), ("outcome.json", &outcome)] {
+        let path = dir.join(name);
+        fs::write(&path, bytes).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let attempts = install::diagnose(&f.home.host).unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].id, id);
+    assert_eq!(attempts[0].summary().status, install::Status::ExactReported);
+    assert!(!attempts[0].unresolved);
+    assert_eq!(attempts[0].scope.as_ref().unwrap().tool, "demo");
+    assert!(root.join(&id).is_dir());
+    let other = "b".repeat(64);
+    let extra = root.join(&other);
+    fs::create_dir(&extra).unwrap();
+    fs::set_permissions(&extra, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(install::diagnose(&f.home.host).unwrap().len(), 1);
+}
+
+#[test]
+fn attempt_retention_prunes_expired_rows_and_closures_on_write() {
+    let f = Fixture::new();
+    let _ = f.execute();
+    fs::remove_file(f.home.host.home.join("installed")).unwrap();
+    let _ = f.execute();
+    let attempts = install::diagnose(&f.home.host).unwrap();
+    assert_eq!(attempts.len(), 2);
+    let old_id = attempts[0].id.clone();
+    let recent_id = attempts[1].id.clone();
+    f.set_outcome(&old_id, None);
+    assert!(f.close(&old_id).explicitly_closed);
+    let old_started = now_millis() - 91 * 24 * 60 * 60 * 1000;
+    f.db()
+        .execute(
+            "UPDATE attempts SET started_ms = ?1 WHERE id = ?2",
+            rusqlite::params![old_started, &old_id],
+        )
+        .unwrap();
+    let count =
+        |sql: &str, id: &str| -> i64 { f.db().query_row(sql, [id], |row| row.get(0)).unwrap() };
+    assert_eq!(
+        count("SELECT count(*) FROM attempts WHERE id = ?1", &old_id),
+        1
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM closures WHERE attempt_id = ?1",
+            &old_id
+        ),
+        1
+    );
+    assert_eq!(install::diagnose(&f.home.host).unwrap().len(), 2);
+    f.set_outcome(&recent_id, None);
+    let closed = f.close(&recent_id);
+    assert!(closed.explicitly_closed && !closed.unresolved);
+    assert_eq!(
+        count("SELECT count(*) FROM attempts WHERE id = ?1", &old_id),
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM closures WHERE attempt_id = ?1",
+            &old_id
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM closures WHERE attempt_id = ?1",
+            &recent_id
+        ),
+        1
+    );
+    let attempts = install::diagnose(&f.home.host).unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].id, recent_id);
+}
+
+#[test]
+fn changed_record_head_is_reported_and_rejects_stale_closure() {
+    let f = Fixture::new();
+    let id = f.incomplete();
+    let preview = install::prepare_close(
+        &f.home.host,
+        install::CloseRequest {
+            brew_prefix: None,
+            id: id.clone(),
+            npm_binding: None,
+            executable: None,
+            search_dirs: vec![],
+        },
+    )
+    .unwrap();
+    let started: i64 = f
+        .db()
+        .query_row(
+            "SELECT started_ms FROM attempts WHERE id = ?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    f.db()
+        .execute(
+            "UPDATE attempts SET started_ms = ?1 WHERE id = ?2",
+            rusqlite::params![started.saturating_sub(1), &id],
+        )
+        .unwrap();
+    let attempt = install::diagnose(&f.home.host)
+        .unwrap()
+        .into_iter()
+        .find(|attempt| attempt.id == id)
+        .unwrap();
+    assert_eq!(attempt.problem, Some(install::Problem::Changed));
+    assert!(attempt.unresolved);
+    assert!(install::close(&f.home.host, &f.lock, preview.approve()).is_err());
+}
+
+#[test]
+fn corrupt_attempt_database_is_an_error_not_a_healthy_empty_inventory() {
+    let f = Fixture::new();
+    if let Some(parent) = f.db_path().parent() {
+        fs::create_dir_all(parent).unwrap();
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    fs::write(f.db_path(), "not a database").unwrap();
+    fs::set_permissions(f.db_path(), fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(install::diagnose(&f.home.host).is_err());
+    assert_eq!(fs::read(f.db_path()).unwrap(), b"not a database");
 }

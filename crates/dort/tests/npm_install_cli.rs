@@ -57,10 +57,7 @@ fi
 printf I >> "$HOME/calls"
 printf '%s\n' "$@" > "$HOME/argv"
 printf PRIVATE_NPM_OUTPUT; printf PRIVATE_NPM_ERROR >&2
-if [ -f "$HOME/collision" ]; then
- for d in "$HOME"/.local/state/dort/tools-attempts/*; do printf bad > "$d/outcome.json"; done
- exit 9
-fi
+if [ -f "$HOME/collision" ]; then exit 9; fi
 printf installed > "$HOME/installed"
 "##).unwrap();
         fs::write(&brew, "#!/bin/sh\nprintf M >> \"$HOME/calls\"\nprintf '{\"formulae\":[{\"full_name\":\"node\",\"installed\":[{\"version\":\"20.1.0\"}]}]}'\n").unwrap();
@@ -111,6 +108,9 @@ printf installed > "$HOME/installed"
         )
         .unwrap()
     }
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.host.state_dir.join("tools-attempts.sqlite3")).unwrap()
+    }
 }
 #[test]
 fn npm_dry_run_is_process_free_and_exact_install_uses_independent_runtime_catalog() {
@@ -118,7 +118,7 @@ fn npm_dry_run_is_process_free_and_exact_install_uses_independent_runtime_catalo
     f.install().args(["--dry-run", "--yes"]).assert().success();
     assert_eq!(f.calls(), "");
     assert!(!f.host.home.join("installed").exists());
-    assert!(!f.host.state_dir.join("tools-attempts").exists());
+    assert!(!f.host.state_dir.join("tools-attempts.sqlite3").exists());
     f.install().assert().code(2);
     assert_eq!(f.calls(), "");
     let output = f
@@ -158,32 +158,35 @@ fn npm_attempts_have_known_and_damaged_scope_closure_without_current_manifest() 
     let f = Fixture::new();
     fs::write(f.host.home.join("collision"), "fixture").unwrap();
     f.install().arg("--yes").assert().code(1);
+    let id = f.attempts()[0]["id"].as_str().unwrap().to_owned();
+    f.db()
+        .execute(
+            "UPDATE attempts SET outcome = ?1 WHERE id = ?2",
+            rusqlite::params![b"bad".as_slice(), &id],
+        )
+        .unwrap();
     let a = f.attempts();
-    let id = a[0]["id"].as_str().unwrap();
     assert_eq!(a[0]["unresolved"], true);
     fs::write(f.repo.join("dort.toml"), "INVALID_CURRENT_MANIFEST").unwrap();
     let calls = f.calls();
     f.cmd()
-        .args(["--json", "--dry-run", "tools", "close-attempt", id])
+        .args(["--json", "--dry-run", "tools", "close-attempt", &id])
         .assert()
         .success();
     assert_eq!(calls, f.calls());
     f.cmd()
-        .args(["--json", "--yes", "tools", "close-attempt", id])
+        .args(["--json", "--yes", "tools", "close-attempt", &id])
         .assert()
         .success();
     assert_eq!(f.attempts()[0]["explicitly_closed"], true);
-    fs::write(
-        f.host
-            .state_dir
-            .join("tools-attempts")
-            .join(id)
-            .join("intent.json"),
-        "PRIVATE_DAMAGE",
-    )
-    .unwrap();
+    f.db()
+        .execute(
+            "UPDATE attempts SET intent = ?1 WHERE id = ?2",
+            rusqlite::params![b"PRIVATE_DAMAGE".as_slice(), &id],
+        )
+        .unwrap();
     f.cmd()
-        .args(["--json", "--yes", "tools", "close-attempt", id])
+        .args(["--json", "--yes", "tools", "close-attempt", &id])
         .assert()
         .code(2);
     f.cmd()
@@ -192,7 +195,7 @@ fn npm_attempts_have_known_and_damaged_scope_closure_without_current_manifest() 
             "--yes",
             "tools",
             "close-attempt",
-            id,
+            &id,
             "--provider",
             "npm",
             "--executable",
