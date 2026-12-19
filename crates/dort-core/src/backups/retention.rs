@@ -6,6 +6,7 @@ use crate::{
     local::{LocalConfig, repository_state_path},
     observation::{self, Fingerprint},
     state::{PrivateDir, WriterLock},
+    state_db::KEEP_DAYS,
 };
 use rustix::fs::{self, AtFlags, FileType};
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,6 @@ use zeroize::Zeroizing;
 mod tests;
 
 const DAY: i64 = 24 * 60 * 60;
-const KEEP_DAYS: i64 = 90;
 const KEEP_VERSIONS: usize = 5;
 const RECORD: &str = "complete.json";
 const ORIGIN: &str = "origin.json";
