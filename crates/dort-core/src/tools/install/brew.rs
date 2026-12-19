@@ -551,10 +551,6 @@ struct Formula {
     full_name: String,
     tap: String,
     disabled: bool,
-    #[serde(default)]
-    aliases: Vec<String>,
-    #[serde(default)]
-    oldnames: Vec<String>,
     installed: Vec<Installed>,
     versions: Versions,
 }
@@ -569,26 +565,46 @@ struct Installed {
 }
 pub(super) fn formula_info(s: &super::Scope) -> Result<(String, Vec<String>)> {
     let bytes = query(s, &probe_arguments(&s.package)[4])?;
-    let mut info: Info = serde_json::from_slice(&bytes)
+    let info: Info = serde_json::from_slice(&bytes)
         .map_err(|_| invalid("invalid Homebrew formula metadata; raw output withheld"))?;
-    if info.formulae.len() != 1 {
-        return Err(invalid("ambiguous Homebrew formula metadata"));
-    }
-    let f = info.formulae.remove(0);
-    if f.name != s.package
-        || (f.full_name != s.package && f.full_name != format!("homebrew/core/{}", s.package))
-        || f.tap != "homebrew/core"
-        || f.disabled
-        || !f.aliases.is_empty()
-        || !f.oldnames.is_empty()
-        || f.versions
-            .stable
-            .as_ref()
-            .is_none_or(|v| !super::super::valid_observed_version(v))
-        || f.installed.len() > 256
-    {
+    let [f]: [Formula; 1] = info.formulae.try_into().map_err(|rows: Vec<Formula>| {
+        if rows.is_empty() {
+            invalid("Homebrew returned no formula. Check the package's canonical name.")
+        } else {
+            invalid("Homebrew returned multiple formulas. Check the package's canonical name.")
+        }
+    })?;
+    if f.name != s.package {
         return Err(invalid(
-            "Homebrew target is not an available unambiguous canonical core formula",
+            "Homebrew resolved the package to a different formula. Use its canonical name.",
+        ));
+    }
+    if f.tap != "homebrew/core" {
+        return Err(invalid(
+            "Homebrew formula is not from homebrew/core. Choose a core formula.",
+        ));
+    }
+    if f.full_name != s.package && f.full_name != format!("homebrew/core/{}", s.package) {
+        return Err(invalid(
+            "Homebrew returned an inconsistent full name. Check the package's canonical name.",
+        ));
+    }
+    if f.disabled {
+        return Err(invalid(
+            "Homebrew formula is disabled. Choose another formula.",
+        ));
+    }
+    let stable = f.versions.stable.ok_or_else(|| {
+        invalid("Homebrew formula has no stable version. Choose a formula with a stable release.")
+    })?;
+    if !super::super::valid_observed_version(&stable) {
+        return Err(invalid(
+            "Homebrew returned an invalid stable version. Check the formula in Homebrew.",
+        ));
+    }
+    if f.installed.len() > 256 {
+        return Err(invalid(
+            "Homebrew returned too many installed versions. Check the formula in Homebrew.",
         ));
     }
     // HEAD availability is not permission to install HEAD; only the fixed stable
@@ -599,11 +615,13 @@ pub(super) fn formula_info(s: &super::Scope) -> Result<(String, Vec<String>)> {
             || i.version.starts_with("HEAD")
             || f.versions.head.as_ref() == Some(&i.version)
         {
-            return Err(invalid("unsupported Homebrew installed version metadata"));
+            return Err(invalid(
+                "Homebrew returned an unsupported installed version. Check the formula in Homebrew.",
+            ));
         }
         versions.push(i.version);
     }
     versions.sort();
     versions.dedup();
-    Ok((f.versions.stable.expect("validated stable"), versions))
+    Ok((stable, versions))
 }
