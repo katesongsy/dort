@@ -2,7 +2,10 @@ use super::{Event, Log, PastJournal};
 use crate::{Error, Result, context::HostContext, error::io_error, state::PrivateDir, state_db};
 use rusqlite::{Connection, Row, TransactionBehavior, params};
 use rustix::fs::Dir;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 const NAME: &str = "history.sqlite3";
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORT");
@@ -44,7 +47,11 @@ impl Store {
         let path = dir.path.join(NAME);
         if let Some(db) = state_db::open(&dir, NAME, write)? {
             if version(&db, &path)? == VERSION {
-                return Ok(Some(Self { db, path }));
+                let store = Self { db, path };
+                if write {
+                    store.prune()?;
+                }
+                return Ok(Some(store));
             }
         } else {
             if !write && !has_legacy_entries(&dir)? {
@@ -58,7 +65,26 @@ impl Store {
             drop(db);
             db = require_db(&dir, false)?;
         }
-        Ok(Some(Self { db, path }))
+        let store = Self { db, path };
+        if write {
+            store.prune()?;
+        }
+        Ok(Some(store))
+    }
+
+    fn prune(&self) -> Result<()> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+            .unwrap_or(0);
+        let cutoff = now.saturating_sub(state_db::KEEP_DAYS * state_db::DAY_MILLIS);
+        let cutoff = u64::try_from(cutoff).unwrap_or(0).to_be_bytes();
+        self.sql(self.db.execute(
+            "DELETE FROM events WHERE started < ?1",
+            params![&cutoff[..]],
+        ))?;
+        Ok(())
     }
 
     pub(super) fn insert(&self, event: &Event) -> Result<()> {
