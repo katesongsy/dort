@@ -9,11 +9,23 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     sync::Barrier,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const OLD_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const FIRST_ID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SECOND_ID: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+fn recent(offset_ms: u64) -> u64 {
+    now_millis().saturating_sub(offset_ms)
+}
 
 fn mode(path: &Path, bits: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
@@ -65,6 +77,27 @@ fn empty_reads_create_no_state_or_database() {
     assert!(history::read_event(&f.host, OLD_ID).unwrap().is_none());
     assert_eq!(fs::read_dir(&f.host.state_dir).unwrap().count(), 1);
     assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+}
+
+#[test]
+fn retention_prunes_expired_events_and_keeps_recent_on_write() {
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    let f = support::TestHome::new();
+    let root = legacy(&f.host);
+    legacy_event(&root, OLD_ID, recent(91 * DAY_MS));
+    legacy_event(&root, FIRST_ID, recent(DAY_MS));
+    let log = history::read(&f.host).unwrap();
+    assert_eq!(log.events.len(), 2);
+    record(&f.host, "new").finish(Outcome::Succeeded);
+    let log = history::read(&f.host).unwrap();
+    assert_eq!(log.events.len(), 2);
+    assert!(log.events.iter().all(|event| event.id != OLD_ID));
+    assert!(log.events.iter().any(|event| event.id == FIRST_ID));
+    assert!(
+        log.events
+            .iter()
+            .any(|event| event.items == [Item::Id("new".into())])
+    );
 }
 
 #[test]
@@ -136,10 +169,10 @@ fn records_updates_interruption_no_effect_and_partial_without_taking_writer_lock
 fn legacy_import_preserves_ids_validates_events_and_never_scans_again() {
     let f = support::TestHome::new();
     let root = legacy(&f.host);
-    let old = legacy_event(&root, OLD_ID, 3);
+    let old = legacy_event(&root, OLD_ID, recent(3000));
     let old_bytes = fs::read(&old).unwrap();
-    legacy_event(&root, FIRST_ID, u64::MAX);
-    legacy_event(&root, SECOND_ID, u64::MAX);
+    legacy_event(&root, FIRST_ID, recent(2000));
+    legacy_event(&root, SECOND_ID, recent(1000));
     fs::write(root.join("invalid-neighbor"), "not an event").unwrap();
     let event = history::read_event(&f.host, OLD_ID).unwrap().unwrap();
     assert_eq!(event.id, OLD_ID);
@@ -177,7 +210,7 @@ fn legacy_import_preserves_ids_validates_events_and_never_scans_again() {
 fn failed_import_is_retryable_and_recording_remains_advisory() {
     let f = support::TestHome::new();
     let root = legacy(&f.host);
-    legacy_event(&root, OLD_ID, 12);
+    legacy_event(&root, OLD_ID, recent(1000));
     mode(&root, 0o755);
     record(&f.host, "during failure").finish(Outcome::Succeeded);
     assert!(history::read(&f.host).is_err());
@@ -196,7 +229,7 @@ fn failed_import_is_retryable_and_recording_remains_advisory() {
 #[test]
 fn concurrent_import_and_recording_keep_all_events() {
     let f = support::TestHome::new();
-    legacy_event(&legacy(&f.host), OLD_ID, 36);
+    legacy_event(&legacy(&f.host), OLD_ID, recent(1000));
     let workers = 6;
     let barrier = Barrier::new(workers + 1);
     let host = &f.host;
@@ -230,7 +263,7 @@ fn concurrent_import_and_recording_keep_all_events() {
 #[test]
 fn bad_database_is_not_overwritten_or_hidden_by_legacy_history() {
     let f = support::TestHome::new();
-    legacy_event(&legacy(&f.host), OLD_ID, 1);
+    legacy_event(&legacy(&f.host), OLD_ID, recent(1000));
     let db = f.host.state_dir.join("history.sqlite3");
     for contents in ["not a database", ""] {
         fs::write(&db, contents).unwrap();
