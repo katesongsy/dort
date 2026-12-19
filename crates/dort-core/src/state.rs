@@ -301,6 +301,18 @@ impl WriterLock {
         Self::acquire_in(host, &directory)
     }
 
+    pub(crate) fn backup_index_stale(&self, host: &HostContext) -> Result<bool> {
+        self.check_context(host)?;
+        let Some(dir) = PrivateDir::open(&host.state_dir, false)? else {
+            return Ok(false);
+        };
+        Ok(match dir.read_bounded(BACKUP_WRITE, 16)?.as_deref() {
+            None => false,
+            Some("writing") => self.pending_backup_index.is_none(),
+            Some(_) => true,
+        })
+    }
+
     pub(crate) fn backup_index_repaired(&self, host: &HostContext) -> Result<()> {
         self.check_context(host)?;
         let directory = PrivateDir::open(&host.state_dir, false)?.ok_or_else(|| {

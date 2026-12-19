@@ -368,7 +368,8 @@ fn rebuild_store(host: &HostContext, store: &mut Store) -> Result<()> {
             "A backup folder exceeds the listing limit. The backup catalog was not rebuilt.",
         ));
     }
-    store.replace(&scan)
+    let slots = retention::scan_slots(host)?;
+    store.replace(&scan, &slots)
 }
 
 fn mark(host: &HostContext, backup: &Backup, status: Availability) {

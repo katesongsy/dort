@@ -29,7 +29,21 @@ pub(crate) const CIPHERTEXT: &str = "ciphertext.age";
 const METADATA_LIMIT: u64 = 16 * 1024;
 const READ_BUDGET: u64 = 128 * 1024 * 1024;
 
-type Timestamp = (i64, i64);
+pub(super) type Timestamp = (i64, i64);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SlotKind {
+    Manifest = 0,
+    Template = 1,
+    Secret = 2,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct SlotRecord {
+    pub(super) key: VersionKey,
+    pub(super) saved: Timestamp,
+    pub(super) slot: PathBuf,
+}
 
 fn now() -> Timestamp {
     SystemTime::now()
@@ -56,7 +70,7 @@ pub(crate) struct SecretOrigin {
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum VersionKey {
+pub(super) enum VersionKey {
     Manifest(String),
     Template { repository: String, path: PathBuf },
     Secret(SecretOrigin),
@@ -103,8 +117,88 @@ pub(crate) fn complete_template(
     complete(slot, content, journal::digest(before))
 }
 
-pub(crate) fn complete_secret(slot: &PrivateDir, origin: SecretOrigin, sha256: String) {
-    complete(slot, Content::Secret(origin), sha256);
+pub(crate) fn complete_secret(slot: &PrivateDir, origin: SecretOrigin, sha256: String) -> bool {
+    complete(slot, Content::Secret(origin), sha256)
+}
+
+fn read_completion(slot: &PrivateDir) -> Option<Completion> {
+    let stamp = file_stamp(slot, RECORD, METADATA_LIMIT).ok()?;
+    let record: Completion =
+        serde_json::from_slice(&read(slot, RECORD, &stamp, METADATA_LIMIT).ok()?).ok()?;
+    (record.schema == 1 && valid_timestamp(record.saved) && journal::valid_id(&record.sha256))
+        .then_some(record)
+}
+
+fn completion_saved(slot: &PrivateDir) -> Option<Timestamp> {
+    read_completion(slot).map(|record| record.saved)
+}
+
+fn publish_slot(host: &HostContext, record: SlotRecord) {
+    let result = super::Store::write(host).and_then(|mut store| store.publish_slot(&record));
+    if result.is_err() {
+        crate::state::flag_backup_index(host);
+    }
+}
+
+pub(crate) fn record_template_slot(
+    host: &HostContext,
+    slot: &PrivateDir,
+    repository: &str,
+    path: &Path,
+) {
+    let Some(saved) = completion_saved(slot) else {
+        crate::state::flag_backup_index(host);
+        return;
+    };
+    publish_slot(
+        host,
+        SlotRecord {
+            key: VersionKey::Template {
+                repository: repository.to_owned(),
+                path: path.to_owned(),
+            },
+            saved,
+            slot: slot.path.clone(),
+        },
+    );
+}
+
+pub(crate) fn record_secret_slot(host: &HostContext, slot: &PrivateDir, origin: &SecretOrigin) {
+    let Some(saved) = completion_saved(slot) else {
+        crate::state::flag_backup_index(host);
+        return;
+    };
+    publish_slot(
+        host,
+        SlotRecord {
+            key: VersionKey::Secret(origin.clone()),
+            saved,
+            slot: slot.path.clone(),
+        },
+    );
+}
+
+pub(crate) fn record_manifest_slot(host: &HostContext, slot: &PrivateDir, repository: &str) {
+    let mut saved: Option<Timestamp> = None;
+    for name in ["before.toml", "previous-entry.toml"] {
+        let Ok(stamp) = file_stamp(slot, name, super::LIMIT) else {
+            crate::state::flag_backup_index(host);
+            return;
+        };
+        saved = saved.max(Some(stamp.modified));
+    }
+    let Some(saved) = saved.filter(|saved| valid_timestamp(*saved)) else {
+        crate::state::flag_backup_index(host);
+        return;
+    };
+    publish_slot(
+        host,
+        SlotRecord {
+            key: VersionKey::Manifest(repository.to_owned()),
+            saved,
+            slot: slot.path.clone(),
+        },
+    );
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +206,23 @@ enum Store<'a> {
     Manifests(&'a str),
     Templates(&'a str),
     Secrets(&'a LocalConfig),
+}
+
+impl<'a> Store<'a> {
+    fn slot_kind(self) -> SlotKind {
+        match self {
+            Self::Manifests(_) => SlotKind::Manifest,
+            Self::Templates(_) => SlotKind::Template,
+            Self::Secrets(_) => SlotKind::Secret,
+        }
+    }
+
+    fn slot_repository(self) -> Option<&'a str> {
+        match self {
+            Self::Manifests(repository) | Self::Templates(repository) => Some(repository),
+            Self::Secrets(_) => None,
+        }
+    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -172,17 +283,11 @@ fn read(
 
 pub(super) fn completed_template_edit(slot: &Path, origin: &Path) -> Option<String> {
     let slot = PrivateDir::open(slot, false).ok()??;
-    let stamp = file_stamp(&slot, RECORD, METADATA_LIMIT).ok()?;
-    let record: Completion =
-        serde_json::from_slice(&read(&slot, RECORD, &stamp, METADATA_LIMIT).ok()?).ok()?;
-    (record.schema == 1
-        && valid_timestamp(record.saved)
-        && journal::valid_id(&record.sha256)
-        && matches!(record.content, Content::TemplateEdit(path) if path == origin))
-    .then_some(record.sha256)
+    let record = read_completion(&slot)?;
+    matches!(record.content, Content::TemplateEdit(path) if path == origin).then_some(record.sha256)
 }
 
-fn valid_timestamp((seconds, nanos): Timestamp) -> bool {
+pub(super) fn valid_timestamp((seconds, nanos): Timestamp) -> bool {
     seconds > 0 && (0..1_000_000_000).contains(&nanos)
 }
 
@@ -318,23 +423,57 @@ fn same_files(slot: &PrivateDir, files: &BTreeMap<&str, Fingerprint>) -> bool {
         })
 }
 
-fn select(
-    versions: &mut Vec<Version>,
+trait SelectionEntry {
+    fn key(&self) -> &VersionKey;
+    fn saved(&self) -> Timestamp;
+    fn slot(&self) -> &Path;
+}
+
+impl SelectionEntry for Version {
+    fn key(&self) -> &VersionKey {
+        &self.key
+    }
+
+    fn saved(&self) -> Timestamp {
+        self.saved
+    }
+
+    fn slot(&self) -> &Path {
+        &self.unit.slot
+    }
+}
+
+impl SelectionEntry for SlotRecord {
+    fn key(&self) -> &VersionKey {
+        &self.key
+    }
+
+    fn saved(&self) -> Timestamp {
+        self.saved
+    }
+
+    fn slot(&self) -> &Path {
+        &self.slot
+    }
+}
+
+fn select<T: SelectionEntry>(
+    items: &mut Vec<T>,
     now: Timestamp,
-) -> impl Iterator<Item = (&[Version], &[Version])> {
-    versions.retain(|v| v.saved <= now);
-    versions.sort_unstable_by(|a, b| {
-        a.key
-            .cmp(&b.key)
-            .then_with(|| b.saved.cmp(&a.saved))
-            .then_with(|| a.unit.slot.cmp(&b.unit.slot))
+) -> impl Iterator<Item = (&[T], &[T])> {
+    items.retain(|v| v.saved() <= now);
+    items.sort_unstable_by(|a, b| {
+        a.key()
+            .cmp(b.key())
+            .then_with(|| b.saved().cmp(&a.saved()))
+            .then_with(|| a.slot().cmp(b.slot()))
     });
     let cutoff = (now.0.saturating_sub(KEEP_DAYS * DAY), now.1);
-    versions
-        .chunk_by(|a, b| a.key == b.key)
+    items
+        .chunk_by(|a, b| a.key() == b.key())
         .filter_map(move |group| {
             let first_expired = group
-                .partition_point(|v| v.saved >= cutoff)
+                .partition_point(|v| v.saved() >= cutoff)
                 .max(KEEP_VERSIONS);
             (first_expired < group.len())
                 .then(|| (&group[..KEEP_VERSIONS], &group[first_expired..]))
@@ -357,6 +496,132 @@ fn scan(root: &PrivateDir, store: Store<'_>, budget: &mut u64) -> Result<Vec<Ver
             verified_version(&dir, store, budget).ok()
         })
         .collect())
+}
+
+fn slot_metadata(slot: &PrivateDir, store: Store<'_>) -> Option<(VersionKey, Timestamp)> {
+    let names = observation::directory_names(&slot.file, &slot.path, 4).ok()?;
+    let listed = |expected: &[&str]| {
+        names.len() == expected.len()
+            && expected
+                .iter()
+                .all(|name| names.iter().any(|actual| actual == name))
+    };
+    match store {
+        Store::Manifests(repository) if listed(&["before.toml", "previous-entry.toml"]) => {
+            let mut saved: Option<Timestamp> = None;
+            for name in ["before.toml", "previous-entry.toml"] {
+                let stamp = file_stamp(slot, name, super::LIMIT).ok()?;
+                saved = saved.max(Some(stamp.modified));
+            }
+            let saved = saved.filter(|saved| valid_timestamp(*saved))?;
+            Some((VersionKey::Manifest(repository.to_owned()), saved))
+        }
+        Store::Manifests(_) => None,
+        Store::Templates(repository) => {
+            let edit = listed(&[RECORD, ORIGIN, "reviewed-before", "previous-entry"]);
+            let remove = listed(&[RECORD, ORIGIN, "removed"]);
+            if !edit && !remove {
+                return None;
+            }
+            let record = read_completion(slot)?;
+            let path = match &record.content {
+                Content::TemplateEdit(path) if edit => path,
+                Content::TemplateDelete(path) if remove => path,
+                _ => return None,
+            };
+            let stamp = file_stamp(slot, ORIGIN, METADATA_LIMIT).ok()?;
+            let origin: PathBuf =
+                serde_json::from_slice(&read(slot, ORIGIN, &stamp, METADATA_LIMIT).ok()?).ok()?;
+            if &origin != path || !super::valid_template_origin(path) {
+                return None;
+            }
+            let data_files = if edit {
+                &["reviewed-before", "previous-entry"][..]
+            } else {
+                &["removed"][..]
+            };
+            for name in data_files {
+                file_stamp(slot, name, super::LIMIT).ok()?;
+            }
+            Some((
+                VersionKey::Template {
+                    repository: repository.to_owned(),
+                    path: path.clone(),
+                },
+                record.saved,
+            ))
+        }
+        Store::Secrets(local) => {
+            if !listed(&[RECORD, CIPHERTEXT]) {
+                return None;
+            }
+            let record = read_completion(slot)?;
+            let Content::Secret(origin) = record.content else {
+                return None;
+            };
+            let name = slot.path.file_name()?;
+            if super::secret_slot_id(name) != Some(origin.id.as_str())
+                || !local.repositories.contains_key(&origin.repository)
+                || observation::validate_output_path(&origin.target).is_err()
+            {
+                return None;
+            }
+            file_stamp(slot, CIPHERTEXT, super::LIMIT).ok()?;
+            Some((VersionKey::Secret(origin), record.saved))
+        }
+    }
+}
+
+pub(super) fn scan_slots(host: &HostContext) -> Result<Vec<SlotRecord>> {
+    let local = LocalConfig::load(host)?;
+    let mut records = vec![];
+    for id in local.repositories.keys() {
+        let root = repository_state_path(host, id)?;
+        collect_slots(
+            &root.join("manifest-edits"),
+            Store::Manifests(id),
+            &mut records,
+        );
+        collect_slots(
+            &root.join("template-edits"),
+            Store::Templates(id),
+            &mut records,
+        );
+    }
+    collect_slots(
+        &host.state_dir.join("secret-backups"),
+        Store::Secrets(&local),
+        &mut records,
+    );
+    Ok(records)
+}
+
+fn collect_slots(root_path: &Path, store: Store<'_>, records: &mut Vec<SlotRecord>) {
+    let Ok(Some(root)) = PrivateDir::open(root_path, false) else {
+        return;
+    };
+    let Ok(names) = observation::directory_names(&root.file, &root.path, super::LIST_LIMIT) else {
+        return;
+    };
+    for name in names {
+        let known = match store {
+            Store::Secrets(_) => super::secret_slot_id(&name).is_some(),
+            _ => name.to_str().is_some_and(journal::valid_id),
+        };
+        if !known {
+            continue;
+        }
+        let Ok(slot) = root.child(&name) else {
+            continue;
+        };
+        if let Some((key, saved)) = slot_metadata(&slot, store) {
+            records.push(SlotRecord {
+                key,
+                saved,
+                slot: slot.path.clone(),
+            });
+        }
+    }
 }
 
 fn still_named(dir: &PrivateDir) -> Result<()> {
@@ -425,32 +690,102 @@ fn retire(
     quarantine.sync()
 }
 
-fn sweep(host: &HostContext, state: &PrivateDir, now: Timestamp) -> Result<()> {
-    let local = LocalConfig::load(host)?;
-    let mut budget = READ_BUDGET;
-    let mut visit = |path: &Path, store| -> Result<()> {
-        if let Some(root) = PrivateDir::open(path, false)? {
-            let mut versions = scan(&root, store, &mut budget)?;
-            for (keep, expired) in select(&mut versions, now) {
-                for version in expired {
-                    if keep.iter().any(|v| checked_slot(&root, &v.unit).is_err()) {
-                        break;
-                    }
-                    let _ = retire(&root, state, &version.unit, || {
-                        let updated = super::Store::open(host, true).and_then(|store| {
-                            store.map_or(Ok(()), |mut store| {
-                                store.retire(&version.unit.slot, version.unit.files.keys().copied())
-                            })
-                        });
-                        if updated.is_err() {
-                            crate::state::flag_backup_index(host);
-                        }
-                        Ok(())
-                    });
-                }
-            }
+fn index_store(host: &HostContext, lock: &WriterLock) -> Option<super::Store> {
+    if lock.backup_index_stale(host).unwrap_or(true) {
+        return None;
+    }
+    let store = super::Store::open(host, false).ok().flatten()?;
+    (!store.retention_empty().unwrap_or(true)).then_some(store)
+}
+
+fn slot_present(path: &Path) -> bool {
+    matches!(PrivateDir::open(path, false), Ok(Some(_)))
+}
+
+fn retire_version(host: &HostContext, state: &PrivateDir, root: &PrivateDir, version: &Version) {
+    let _ = retire(root, state, &version.unit, || {
+        let updated = super::Store::open(host, true).and_then(|store| {
+            store.map_or(Ok(()), |mut store| {
+                store.retire(&version.unit.slot, version.unit.files.keys().copied())
+            })
+        });
+        if updated.is_err() {
+            crate::state::flag_backup_index(host);
         }
         Ok(())
+    });
+}
+
+fn sweep_index(
+    host: &HostContext,
+    state: &PrivateDir,
+    root: &PrivateDir,
+    store: Store<'_>,
+    rows: &mut Vec<SlotRecord>,
+    now: Timestamp,
+    budget: &mut u64,
+) -> Result<()> {
+    for (keep, expired) in select(rows, now) {
+        for candidate in expired {
+            if keep.iter().any(|record| !slot_present(&record.slot)) {
+                break;
+            }
+            if *budget == 0 {
+                break;
+            }
+            let Ok(Some(slot)) = PrivateDir::open(&candidate.slot, false) else {
+                continue;
+            };
+            let Ok(version) = verified_version(&slot, store, budget) else {
+                continue;
+            };
+            if version.key != candidate.key || version.saved != candidate.saved {
+                continue;
+            }
+            retire_version(host, state, root, &version);
+        }
+    }
+    Ok(())
+}
+
+fn sweep_scan(
+    host: &HostContext,
+    state: &PrivateDir,
+    root: &PrivateDir,
+    store: Store<'_>,
+    now: Timestamp,
+    budget: &mut u64,
+) -> Result<()> {
+    let mut versions = scan(root, store, budget)?;
+    for (keep, expired) in select(&mut versions, now) {
+        for version in expired {
+            if keep.iter().any(|v| checked_slot(root, &v.unit).is_err()) {
+                break;
+            }
+            retire_version(host, state, root, version);
+        }
+    }
+    Ok(())
+}
+
+fn sweep(host: &HostContext, lock: &WriterLock, state: &PrivateDir, now: Timestamp) -> Result<()> {
+    let local = LocalConfig::load(host)?;
+    let mut budget = READ_BUDGET;
+    let index = index_store(host, lock);
+    let mut visit = |path: &Path, store: Store<'_>| -> Result<()> {
+        let Some(root) = PrivateDir::open(path, false)? else {
+            return Ok(());
+        };
+        if let Some(index) = &index {
+            match index.slots(store.slot_kind(), store.slot_repository()) {
+                Ok(mut rows) => {
+                    rows.retain(|record| record.slot.parent() == Some(root.path.as_path()));
+                    return sweep_index(host, state, &root, store, &mut rows, now, &mut budget);
+                }
+                Err(_) => crate::state::flag_backup_index(host),
+            }
+        }
+        sweep_scan(host, state, &root, store, now, &mut budget)
     };
     for id in local.repositories.keys() {
         let root = repository_state_path(host, id)?;
@@ -495,6 +830,6 @@ pub(crate) fn after_write(host: &HostContext, lock: &WriterLock) {
             }
         }
         state.replace("last-check", &now.0.to_string())?;
-        sweep(host, &state, now)
+        sweep(host, lock, &state, now)
     })();
 }

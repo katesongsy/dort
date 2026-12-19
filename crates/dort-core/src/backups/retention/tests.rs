@@ -1,9 +1,15 @@
+use super::super::Store as CatalogStore;
 use super::*;
 use crate::{
     local::RepositoryRegistry,
     platform::{Architecture, Platform},
 };
-use std::{fs as stdfs, io::Write, os::unix::fs::symlink, time::Duration};
+use std::{
+    fs as stdfs,
+    io::Write,
+    os::unix::fs::{PermissionsExt, symlink},
+    time::Duration,
+};
 
 fn setup() -> (tempfile::TempDir, HostContext, String) {
     let temp = tempfile::tempdir().unwrap();
@@ -28,15 +34,19 @@ fn dir(path: &Path) -> PrivateDir {
     PrivateDir::open(path, true).unwrap().unwrap()
 }
 
+fn set_time(path: &Path, saved: Timestamp) {
+    stdfs::File::open(path)
+        .unwrap()
+        .set_modified(UNIX_EPOCH + Duration::new(saved.0 as u64, saved.1 as u32))
+        .unwrap();
+}
+
 fn manifest(root: &Path, n: usize, saved: Timestamp, displaced: &str) -> PathBuf {
     let slot = dir(&root.join(format!("{n:064x}")));
     slot.create("before.toml", b"schema=1\n").unwrap();
     slot.create(displaced, b"schema=1\n").unwrap();
     for name in ["before.toml", displaced] {
-        stdfs::File::open(slot.path.join(name))
-            .unwrap()
-            .set_modified(UNIX_EPOCH + Duration::new(saved.0 as u64, saved.1 as u32))
-            .unwrap();
+        set_time(&slot.path.join(name), saved);
     }
     slot.path
 }
@@ -73,7 +83,8 @@ fn sweep_keeps_five_and_inclusive_age_boundary_without_counting_damaged_slots() 
     symlink(&outside, linked_file.join("before.toml")).unwrap();
     let future = manifest(&root, 14, (today.0 + 2 * DAY, 0), "previous-entry.toml");
     let state = dir(&host.state_dir.join("retired-backups"));
-    sweep(&host, &state, today).unwrap();
+    let lock = WriterLock::acquire(&host).unwrap();
+    sweep(&host, &lock, &state, today).unwrap();
     assert!(!stale.exists());
     assert!(link_slot.is_symlink());
     assert_eq!(stdfs::read(&outside).unwrap(), b"schema=1\n");
@@ -87,7 +98,7 @@ fn sweep_keeps_five_and_inclusive_age_boundary_without_counting_damaged_slots() 
     ]) {
         assert!(path.is_dir(), "{}", path.display());
     }
-    sweep(&host, &state, (today.0 + DAY, today.1)).unwrap();
+    sweep(&host, &lock, &state, (today.0 + DAY, today.1)).unwrap();
     assert!(protected[..5].iter().all(|path| path.is_dir()));
     assert!(!protected[5].exists());
 }
@@ -128,7 +139,8 @@ fn exact_template_origin_combines_edit_and_delete_but_protects_unconfirmed_copie
     let damaged = put(9, template, false, true);
     stdfs::write(damaged.join("previous-entry"), b"interrupted edit").unwrap();
     let state = dir(&host.state_dir.join("retired-backups"));
-    sweep(&host, &state, today).unwrap();
+    let lock = WriterLock::acquire(&host).unwrap();
+    sweep(&host, &lock, &state, today).unwrap();
     versions.retain(|path| path.is_dir());
     assert_eq!(versions.len(), 5);
     assert!(
@@ -195,7 +207,7 @@ fn secret_retention_requires_the_registered_repository_target_and_variant() {
     let before = crate::backups::catalog(&host).unwrap();
     assert_eq!(before.rows.len(), 11);
     let lock = WriterLock::acquire(&host).unwrap();
-    sweep(&host, &state, (now().0 + 100 * DAY, 0)).unwrap();
+    sweep(&host, &lock, &state, (now().0 + 100 * DAY, 0)).unwrap();
     drop(lock);
     assert_eq!(originals.iter().filter(|path| path.is_dir()).count(), 5);
     assert!(others.iter().all(|path| path.is_dir()));
@@ -239,4 +251,474 @@ fn changed_slots_are_preserved_and_interrupted_detach_keeps_the_entire_unit() {
     for name in ["before.toml", "previous-entry.toml"] {
         assert_eq!(stdfs::read(retired.join(name)).unwrap(), b"schema=1\n");
     }
+}
+
+fn manifest_sweep(indexed: bool) -> (Vec<bool>, Option<bool>) {
+    let (_temp, host, id) = setup();
+    let root = repository_state_path(&host, &id)
+        .unwrap()
+        .join("manifest-edits");
+    let today = (1000 * DAY, 42);
+    let paths: Vec<_> = (1..=12)
+        .map(|n| manifest(&root, n, ((800 + n as i64) * DAY, 0), "previous-entry.toml"))
+        .collect();
+    if indexed {
+        crate::backups::rebuild(&host).unwrap();
+    }
+    let orphan = indexed.then(|| manifest(&root, 20, (1, 0), "previous-entry.toml"));
+    let state = dir(&host.state_dir.join("retired-backups"));
+    let lock = WriterLock::acquire(&host).unwrap();
+    sweep(&host, &lock, &state, today).unwrap();
+    (
+        paths.iter().map(|path| path.is_dir()).collect(),
+        orphan.map(|path| path.is_dir()),
+    )
+}
+
+#[test]
+fn index_sweep_retires_same_set_as_full_scan_and_leaves_orphans() {
+    let (scanned, _) = manifest_sweep(false);
+    let expected: Vec<_> = (1..=12).map(|n| n >= 8).collect();
+    assert_eq!(scanned, expected);
+    let (indexed, orphan) = manifest_sweep(true);
+    assert_eq!(indexed, expected);
+    assert_eq!(orphan, Some(true));
+}
+
+#[test]
+fn index_sweep_skips_corrupt_candidate_and_keeps_its_row() {
+    let (_temp, host, id) = setup();
+    let root = repository_state_path(&host, &id)
+        .unwrap()
+        .join("manifest-edits");
+    let today = (1000 * DAY, 0);
+    let saved = |n: usize| (100 * DAY + n as i64, 0);
+    let paths: Vec<_> = (1..=7)
+        .map(|n| manifest(&root, n, saved(n), "previous-entry.toml"))
+        .collect();
+    let corrupt = &paths[0];
+    for name in ["before.toml", "previous-entry.toml"] {
+        let file = corrupt.join(name);
+        stdfs::write(&file, b"not a manifest\n").unwrap();
+        set_time(&file, saved(1));
+    }
+    crate::backups::rebuild(&host).unwrap();
+    let rows = CatalogStore::open(&host, false)
+        .unwrap()
+        .unwrap()
+        .slots(SlotKind::Manifest, Some(&id))
+        .unwrap();
+    assert_eq!(rows.len(), 7);
+    assert!(rows.iter().any(|row| row.slot == *corrupt));
+    let state = dir(&host.state_dir.join("retired-backups"));
+    let lock = WriterLock::acquire(&host).unwrap();
+    sweep(&host, &lock, &state, today).unwrap();
+    assert!(corrupt.is_dir());
+    assert!(!paths[1].exists());
+    assert!(paths[2..].iter().all(|path| path.is_dir()));
+    drop(lock);
+    let rows = CatalogStore::open(&host, false)
+        .unwrap()
+        .unwrap()
+        .slots(SlotKind::Manifest, Some(&id))
+        .unwrap();
+    assert_eq!(rows.len(), 6);
+    assert!(rows.iter().any(|row| row.slot == *corrupt));
+    assert!(!rows.iter().any(|row| row.slot == paths[1]));
+}
+
+#[test]
+fn index_sweep_keeps_slot_whose_saved_timestamp_changed() {
+    let (_temp, host, id) = setup();
+    let root = repository_state_path(&host, &id)
+        .unwrap()
+        .join("manifest-edits");
+    let today = (1000 * DAY, 0);
+    let saved = |n: usize| (100 * DAY + n as i64, 0);
+    let paths: Vec<_> = (1..=7)
+        .map(|n| manifest(&root, n, saved(n), "previous-entry.toml"))
+        .collect();
+    crate::backups::rebuild(&host).unwrap();
+    let moved = &paths[0];
+    for name in ["before.toml", "previous-entry.toml"] {
+        set_time(&moved.join(name), today);
+    }
+    let state = dir(&host.state_dir.join("retired-backups"));
+    let lock = WriterLock::acquire(&host).unwrap();
+    sweep(&host, &lock, &state, today).unwrap();
+    assert!(moved.is_dir());
+    assert!(!paths[1].exists());
+    assert!(paths[2..].iter().all(|path| path.is_dir()));
+}
+
+#[test]
+fn repair_flag_falls_back_to_full_scan_without_trusting_stale_rows() {
+    let (_temp, host, id) = setup();
+    let root = repository_state_path(&host, &id)
+        .unwrap()
+        .join("manifest-edits");
+    let today = (1000 * DAY, 0);
+    let paths: Vec<_> = (1..=7)
+        .map(|n| manifest(&root, n, (100 * DAY + n as i64, 0), "previous-entry.toml"))
+        .collect();
+    crate::backups::rebuild(&host).unwrap();
+    let recent = &paths[6];
+    for name in ["before.toml", "previous-entry.toml"] {
+        set_time(&recent.join(name), today);
+    }
+    let orphan = manifest(&root, 8, (50 * DAY, 0), "previous-entry.toml");
+    crate::state::flag_backup_index(&host);
+    let state = dir(&host.state_dir.join("retired-backups"));
+    let lock = WriterLock::acquire(&host).unwrap();
+    sweep(&host, &lock, &state, today).unwrap();
+    assert!(recent.is_dir());
+    assert!(!orphan.exists());
+    assert!(!paths[0].exists());
+    assert!(!paths[1].exists());
+    assert!(paths[2..].iter().all(|path| path.is_dir()));
+}
+
+#[test]
+fn stale_writing_marker_falls_back_to_full_scan() {
+    let (_temp, host, id) = setup();
+    let root = repository_state_path(&host, &id)
+        .unwrap()
+        .join("manifest-edits");
+    let today = (1000 * DAY, 0);
+    for n in 1..=7 {
+        manifest(&root, n, (100 * DAY + n as i64, 0), "previous-entry.toml");
+    }
+    crate::backups::rebuild(&host).unwrap();
+    let orphan = manifest(&root, 8, (50 * DAY, 0), "previous-entry.toml");
+    let state_dir = PrivateDir::open(&host.state_dir, false).unwrap().unwrap();
+    state_dir
+        .create("backup-index-pending", b"writing")
+        .unwrap();
+    let state = dir(&host.state_dir.join("retired-backups"));
+    let lock = WriterLock::acquire(&host).unwrap();
+    assert!(lock.backup_index_stale(&host).unwrap());
+    sweep(&host, &lock, &state, today).unwrap();
+    assert!(!orphan.exists());
+}
+
+#[test]
+fn index_sweep_groups_template_edits_and_deletes() {
+    let (_temp, host, id) = setup();
+    let root = repository_state_path(&host, &id)
+        .unwrap()
+        .join("template-edits");
+    let template = Path::new("templates/one.jinja");
+    let other = Path::new("templates/other.jinja");
+    let put = |n: usize, path: &Path, deleted: bool| {
+        let slot = dir(&root.join(format!("{n:064x}")));
+        slot.create(ORIGIN, &serde_json::to_vec(path).unwrap())
+            .unwrap();
+        if deleted {
+            slot.create("removed", b"template text").unwrap();
+        } else {
+            slot.create("reviewed-before", b"template text").unwrap();
+            slot.create("previous-entry", b"template text").unwrap();
+        }
+        assert!(complete_template(&slot, path, deleted, b"template text"));
+        slot.path
+    };
+    let versions: Vec<_> = (0..6).map(|n| put(n, template, n % 2 == 0)).collect();
+    let only_other = put(6, other, true);
+    crate::backups::rebuild(&host).unwrap();
+    let store = CatalogStore::open(&host, false).unwrap().unwrap();
+    let rows = store.slots(SlotKind::Template, Some(&id)).unwrap();
+    assert_eq!(rows.len(), 7);
+    assert_eq!(
+        rows.iter()
+            .filter(|row| row.key
+                == VersionKey::Template {
+                    repository: id.clone(),
+                    path: template.into(),
+                })
+            .count(),
+        6
+    );
+    drop(store);
+    let state = dir(&host.state_dir.join("retired-backups"));
+    let lock = WriterLock::acquire(&host).unwrap();
+    sweep(&host, &lock, &state, (now().0 + 100 * DAY, 0)).unwrap();
+    assert_eq!(versions.iter().filter(|path| path.is_dir()).count(), 5);
+    assert!(only_other.is_dir());
+}
+
+#[test]
+fn index_sweep_keeps_future_dated_versions_and_version_floor() {
+    let (_temp, host, id) = setup();
+    let root = repository_state_path(&host, &id)
+        .unwrap()
+        .join("manifest-edits");
+    let today = (1000 * DAY, 42);
+    let boundary = (910 * DAY, 42);
+    let past: Vec<_> = (1..=6)
+        .map(|n| manifest(&root, n, boundary, "previous-entry.toml"))
+        .collect();
+    let future = manifest(&root, 7, (today.0 + 2 * DAY, 0), "previous-entry.toml");
+    crate::backups::rebuild(&host).unwrap();
+    let state = dir(&host.state_dir.join("retired-backups"));
+    let lock = WriterLock::acquire(&host).unwrap();
+    sweep(&host, &lock, &state, today).unwrap();
+    assert!(past.iter().all(|path| path.is_dir()));
+    assert!(future.is_dir());
+    sweep(&host, &lock, &state, (today.0 + DAY, today.1)).unwrap();
+    assert!(past[..5].iter().all(|path| path.is_dir()));
+    assert!(!past[5].exists());
+    assert!(future.is_dir());
+}
+
+const V1_SCHEMA: &str = "
+    CREATE TABLE backups (
+        path TEXT PRIMARY KEY,
+        id TEXT NOT NULL,
+        kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 4),
+        context TEXT NOT NULL,
+        modified_seconds INTEGER NOT NULL,
+        modified_nanos INTEGER NOT NULL,
+        fingerprint TEXT NOT NULL,
+        parents TEXT NOT NULL,
+        expected TEXT,
+        repository_id TEXT,
+        transaction_id TEXT,
+        availability INTEGER NOT NULL DEFAULT 0 CHECK(availability BETWEEN 0 AND 2),
+        CHECK((repository_id IS NULL) = (transaction_id IS NULL))
+    ) STRICT;
+    CREATE INDEX backups_id ON backups(id);
+    CREATE INDEX backups_order ON backups(modified_seconds DESC, modified_nanos DESC, path)
+        WHERE availability = 0;
+    CREATE INDEX backups_journal ON backups(repository_id, transaction_id);
+    CREATE INDEX backups_detached ON backups(availability) WHERE availability != 0;
+    CREATE TABLE catalog_meta (
+        singleton INTEGER PRIMARY KEY CHECK(singleton = 1),
+        skipped INTEGER NOT NULL CHECK(skipped >= 0),
+        capacity INTEGER NOT NULL CHECK(capacity BETWEEN 0 AND 2)
+    ) STRICT;
+";
+
+fn write_catalog_version(host: &HostContext, version: i32, schema: Option<&str>) {
+    let path = host.state_dir.join("backup-catalog.sqlite3");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.pragma_update(None, "application_id", 0x444f_424b_i32)
+        .unwrap();
+    if let Some(schema) = schema {
+        db.execute_batch(schema).unwrap();
+        db.execute("INSERT INTO catalog_meta VALUES (1, 0, 0)", [])
+            .unwrap();
+    }
+    db.pragma_update(None, "user_version", version).unwrap();
+    drop(db);
+    stdfs::set_permissions(&path, stdfs::Permissions::from_mode(0o600)).unwrap();
+}
+
+#[test]
+fn v1_catalog_migrates_and_rebuild_indexes_retention_slots() {
+    let (_temp, host, id) = setup();
+    let root = repository_state_path(&host, &id)
+        .unwrap()
+        .join("manifest-edits");
+    let paths: Vec<_> = (1..=2)
+        .map(|n| manifest(&root, n, (10 + n as i64, 0), "previous-entry.toml"))
+        .collect();
+    write_catalog_version(&host, 1, Some(V1_SCHEMA));
+    assert!(CatalogStore::open(&host, false).unwrap().is_none());
+    let store = CatalogStore::open(&host, true).unwrap().unwrap();
+    assert!(store.summary().unwrap().is_none());
+    assert!(store.retention_empty().unwrap());
+    assert!(store.slots(SlotKind::Manifest, None).unwrap().is_empty());
+    drop(store);
+    assert!(CatalogStore::open(&host, false).unwrap().is_some());
+    let catalog = crate::backups::rebuild(&host).unwrap();
+    assert_eq!(catalog.rows.len(), 2);
+    let store = CatalogStore::open(&host, false).unwrap().unwrap();
+    let rows = store.slots(SlotKind::Manifest, Some(&id)).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row.key == VersionKey::Manifest(id.clone()))
+    );
+    for path in &paths {
+        let row = rows.iter().find(|row| row.slot == *path).unwrap();
+        assert!(valid_timestamp(row.saved));
+    }
+}
+
+#[test]
+fn unsupported_catalog_version_is_invalid() {
+    let (_temp, host, _id) = setup();
+    write_catalog_version(&host, 3, None);
+    assert!(CatalogStore::open(&host, false).is_err());
+    assert!(CatalogStore::open(&host, true).is_err());
+}
+
+#[test]
+fn rebuild_excludes_manifest_repair_slots_from_retention_index() {
+    let (_temp, host, _id) = setup();
+    let repairs = host.state_dir.join("manifest-repairs");
+    let slot = dir(&repairs.join(format!("{:064x}", 1)));
+    slot.create("before.toml", b"schema=1\n").unwrap();
+    slot.create("previous-entry.toml", b"schema=1\n").unwrap();
+    for name in ["before.toml", "previous-entry.toml"] {
+        set_time(&slot.path.join(name), (10, 0));
+    }
+    crate::backups::rebuild(&host).unwrap();
+    let store = CatalogStore::open(&host, false).unwrap().unwrap();
+    assert!(store.slots(SlotKind::Manifest, None).unwrap().is_empty());
+}
+
+#[test]
+fn manifest_edit_push_records_retention_slot() {
+    let (_temp, host, id) = setup();
+    let repo = host.home.join("repo");
+    let change = crate::manifest_edit::Change::Profile {
+        old: None,
+        new: Some(crate::manifest_edit::Profile {
+            name: "work".into(),
+            default: true,
+            macos: true,
+            linux: false,
+        }),
+    };
+    crate::manifest_edit::Preview::prepare(&host, &repo, &change)
+        .unwrap()
+        .approve()
+        .execute(&host)
+        .unwrap();
+    let rows = CatalogStore::open(&host, false)
+        .unwrap()
+        .unwrap()
+        .slots(SlotKind::Manifest, Some(&id))
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].key, VersionKey::Manifest(id.clone()));
+    assert!(
+        rows[0].slot.starts_with(
+            repository_state_path(&host, &id)
+                .unwrap()
+                .join("manifest-edits")
+        )
+    );
+    assert!(valid_timestamp(rows[0].saved));
+}
+
+#[test]
+fn template_edit_and_delete_push_record_retention_slots() {
+    let (_temp, host, id) = setup();
+    let repo = host.home.join("repo");
+    stdfs::create_dir_all(repo.join("templates")).unwrap();
+    stdfs::write(repo.join("templates/one.jinja"), "hello\n").unwrap();
+    let template = Path::new("templates/one.jinja");
+    let key = VersionKey::Template {
+        repository: id.clone(),
+        path: template.into(),
+    };
+    let source = crate::template_files::show(&host, &repo, template).unwrap();
+    crate::template_files::Preview::prepare(
+        &host,
+        &repo,
+        crate::template_files::Change::Edit(source),
+        "updated\n".into(),
+    )
+    .unwrap()
+    .approve()
+    .execute(&host)
+    .unwrap();
+    let rows = CatalogStore::open(&host, false)
+        .unwrap()
+        .unwrap()
+        .slots(SlotKind::Template, Some(&id))
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].key, key);
+    let first = rows[0].slot.clone();
+    let source = crate::template_files::show(&host, &repo, template).unwrap();
+    crate::template_files::Preview::prepare(
+        &host,
+        &repo,
+        crate::template_files::Change::Delete(source),
+        String::new(),
+    )
+    .unwrap()
+    .approve()
+    .execute(&host)
+    .unwrap();
+    let rows = CatalogStore::open(&host, false)
+        .unwrap()
+        .unwrap()
+        .slots(SlotKind::Template, Some(&id))
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.key == key));
+    assert!(rows.iter().any(|row| row.slot == first));
+    assert!(rows.iter().any(|row| row.slot != first));
+}
+
+#[test]
+fn secret_backup_push_records_retention_slots() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let host = HostContext::new(
+        home.clone(),
+        None,
+        None,
+        Platform::Linux,
+        Architecture::X86_64,
+    )
+    .unwrap();
+    let repo = home.join("repo");
+    stdfs::create_dir_all(repo.join(".git")).unwrap();
+    stdfs::write(
+        repo.join("dort.toml"),
+        "schema = 1\n[[secrets]]\nid = 'sample'\ntarget = '~/.sample'\n",
+    )
+    .unwrap();
+    let lock = WriterLock::acquire(&host).unwrap();
+    let id = RepositoryRegistry::register(&host, &lock, &repo).unwrap();
+    drop(lock);
+    crate::secrets::init(&host).unwrap();
+    crate::secrets::add_recipient(&host, &repo, None).unwrap();
+    let target = host.home.join(".sample");
+    stdfs::write(&target, b"old secret").unwrap();
+    stdfs::set_permissions(&target, stdfs::Permissions::from_mode(0o644)).unwrap();
+    crate::secrets::PreparedSecretEdit::prepare_import(&host, &repo, "sample")
+        .unwrap()
+        .approve()
+        .execute()
+        .unwrap();
+    stdfs::write(&target, b"new secret").unwrap();
+    stdfs::set_permissions(&target, stdfs::Permissions::from_mode(0o644)).unwrap();
+    crate::secrets::PreparedSecretDeployment::prepare(&host, &repo, "sample")
+        .unwrap()
+        .approve()
+        .execute()
+        .unwrap();
+    crate::secrets::removal::Preview::prepare(&host, &repo, "sample")
+        .unwrap()
+        .approve()
+        .execute()
+        .unwrap();
+    let rows = CatalogStore::open(&host, false)
+        .unwrap()
+        .unwrap()
+        .slots(SlotKind::Secret, None)
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    let origin = |variant| {
+        VersionKey::Secret(SecretOrigin {
+            repository: id.clone(),
+            id: "sample".into(),
+            target: target.clone(),
+            variant,
+        })
+    };
+    assert!(
+        rows.iter()
+            .any(|row| row.key == origin(SecretVariant::Home))
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.key == origin(SecretVariant::Repository))
+    );
 }
