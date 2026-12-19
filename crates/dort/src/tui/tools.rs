@@ -371,7 +371,7 @@ impl State {
                         self.declare_installed(declarations);
                         return Some(None);
                     }
-                    KeyCode::Char('r' | 'R') => return Some(Some(self.prepare_installed())),
+                    KeyCode::F(5) => return Some(Some(self.prepare_installed())),
                     KeyCode::Esc if !self.installed.details => return Some(self.back()),
                     _ => (),
                 }

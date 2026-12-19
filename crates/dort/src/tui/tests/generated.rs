@@ -661,7 +661,7 @@ fn jinja_draft_reads_host_values_without_a_choice_and_saves_no_host_key() {
             "{}",
             w.screen()
         );
-        w.press(KeyCode::Char('R'));
+        w.press(KeyCode::Enter);
         assert!(w.review().contains("host.os = \"linux\" (this host)"));
         assert!(
             w.review()
@@ -685,7 +685,7 @@ fn jinja_draft_reads_host_values_without_a_choice_and_saves_no_host_key() {
         w.press(KeyCode::Esc);
         w.press(KeyCode::Char('v'));
         assert!(w.screen().contains("Update available"), "{}", w.screen());
-        w.press(KeyCode::Char('R'));
+        w.press(KeyCode::Enter);
         assert!(w.review().contains("host.os = \"linux\" (this host)"));
         assert!(w.review().contains("inputs.theme = \"light\" (dort.toml)"));
         assert!(w.review().contains("NEW | theme=[light]\\n"));
@@ -859,7 +859,7 @@ fn generated_local_inputs_from_empty_repository_to_deploy_and_update() {
         w.press(KeyCode::End);
         let screen = w.screen();
         assert!(screen.contains("editor=["), "{screen}");
-        w.press(KeyCode::Char('R'));
+        w.press(KeyCode::Enter);
         assert!(
             w.review()
                 .contains("local.editor = \"  vim\\t\" (local settings on this machine)")
@@ -893,7 +893,7 @@ fn generated_local_inputs_from_empty_repository_to_deploy_and_update() {
         w.press(KeyCode::Esc);
         w.press(KeyCode::Char('v'));
         assert!(w.screen().contains("Update available"));
-        w.press(KeyCode::Char('R'));
+        w.press(KeyCode::Enter);
         assert!(w.review().contains("NEW | editor=[nano]\\n"));
         assert_eq!(fs::read(&target).unwrap(), b"editor=[  vim\t]\n");
         w.approve();
@@ -1024,7 +1024,7 @@ target = "~/config/settings"
         );
         w.press(KeyCode::Home);
         w.press(KeyCode::Char(' '));
-        w.press(KeyCode::Char('A'));
+        w.press(KeyCode::Char('a'));
         assert!(w.review().contains("shell") && !w.review().contains("settings4"));
         w.press(KeyCode::Esc);
         w.press(KeyCode::End);

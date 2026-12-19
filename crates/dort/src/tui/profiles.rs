@@ -89,7 +89,7 @@ fn controls(app: &App) -> impl Iterator<Item = ActionButton> {
         ),
         (
             Kind::RenameProfile.label(),
-            "r",
+            "m",
             Action::Configure(Kind::RenameProfile),
             editable,
         ),

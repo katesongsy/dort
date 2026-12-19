@@ -517,7 +517,7 @@ impl App {
                 .position(|row| &row.repository_id == r && &row.transaction_id == t)
         });
         if data.history_error.is_some() {
-            self.status = "Recovery unavailable. Write status unknown. r retries.".into();
+            self.status = "Recovery unavailable. Write status unknown. Press F5 to refresh.".into();
         } else if identity.is_some() && position.is_none() {
             self.status = "Operation gone. Showing the nearest row.".into();
         } else {

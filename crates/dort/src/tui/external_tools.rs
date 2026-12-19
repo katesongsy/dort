@@ -43,7 +43,7 @@ impl Tool {
     pub(super) fn stopped(self, status: ExitStatus) -> String {
         match self {
             Self::Lazygit => {
-                format!("Lazygit stopped ({status}). Press Esc, then R to refresh Git status.")
+                format!("Lazygit stopped ({status}). Press Esc, then F5 to refresh Git status.")
             }
             Self::Yazi => format!("Yazi stopped ({status}). Press Esc to return to Overview."),
         }

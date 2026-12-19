@@ -1128,8 +1128,28 @@ impl App {
     pub(super) fn file_review_needs_environment(&self) -> bool {
         self.tab == Tab::Files
             && self.registered_repository()
-            && matches!(self.preview.as_ref().map(|p| &p.pending), Some(Pending::Files(plan))
-                if plan.has_blockers() && plan.inputs.files.iter().any(|file| !file.mapping.requires.is_empty()))
+            && match self.preview.as_ref().map(|p| &p.pending) {
+                Some(Pending::Files(plan)) => {
+                    plan.has_blockers()
+                        && plan
+                            .inputs
+                            .files
+                            .iter()
+                            .any(|file| !file.mapping.requires.is_empty())
+                }
+                Some(Pending::Batch(plan))
+                    if plan.inputs.action == dort_core::batch::Action::Apply =>
+                {
+                    plan.has_blockers()
+                        && plan.items.iter().any(|item| {
+                            item.inputs
+                                .files
+                                .iter()
+                                .any(|file| !file.mapping.requires.is_empty())
+                        })
+                }
+                _ => false,
+            }
     }
     pub fn batch_removal_ids(&self) -> Vec<String> {
         match self.preview.as_ref().map(|p| &p.pending) {

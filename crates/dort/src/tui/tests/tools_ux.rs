@@ -16,7 +16,7 @@ fn footer_preserves_context_relevance_then_more_back_help_at_every_size() {
     render(&app, 48, 14);
     let (root, _) = super::workbench::strip_actions(&app, 48);
     assert!(
-        root.iter().any(|a| a.key == "C"),
+        root.iter().any(|a| a.key == "c"),
         "Check stays visible beside Details"
     );
     assert!(
@@ -39,9 +39,9 @@ fn footer_preserves_context_relevance_then_more_back_help_at_every_size() {
             .iter()
             .map(|a| a.key)
             .chain(hidden.iter().map(|a| a.key))
-            .filter(|k| ["Enter", "i", "C", "e", "a", "d"].contains(k))
+            .filter(|k| ["Enter", "i", "c", "e", "a", "d"].contains(k))
             .collect();
-        assert_eq!(ordered, ["Enter", "i", "C", "e", "a", "d"]);
+        assert_eq!(ordered, ["Enter", "i", "c", "e", "a", "d"]);
         assert_eq!(shown[0].key, "Enter");
         assert!(shown.len() <= 8);
         let hidden_labels: Vec<_> = hidden.iter().map(|a| a.label).collect();
@@ -227,11 +227,11 @@ fn task_actions_are_not_local_destinations_and_shell_keys_remain_global() {
         .map(|(label, _)| *label)
         .collect();
     assert_eq!(labels, ["1 Declared", "2 Installed", "3 History"]);
-    key(&mut app, KeyCode::Char('c'));
+    key(&mut app, KeyCode::Char('z'));
     assert!(app.tab == Tab::Checks);
     key(&mut app, KeyCode::Char('t'));
     assert!(app.tab == Tab::Tools);
-    let task = key(&mut app, KeyCode::Char('C')).unwrap();
+    let task = key(&mut app, KeyCode::Char('c')).unwrap();
     assert!(matches!(task, Task::ToolsCheckPrepare(_)));
     assert!(f.calls().is_empty());
 }

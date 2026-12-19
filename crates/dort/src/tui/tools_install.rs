@@ -240,7 +240,7 @@ impl State {
                 self.details = true;
                 self.scroll = 0;
             }
-            KeyCode::Char('r') => return Some(Outcome::Task(Box::new(self.open_attempts()))),
+            KeyCode::F(5) => return Some(Outcome::Task(Box::new(self.open_attempts()))),
             KeyCode::Char('x') => return self.prepare_close().map(|t| Outcome::Task(Box::new(t))),
             KeyCode::Down | KeyCode::PageDown => {
                 let count = if key.code == KeyCode::Down {
@@ -500,7 +500,7 @@ impl State {
                 action("Close record", "x", KeyCode::Char('x'));
             }
         }
-        action("Refresh history", "R", KeyCode::Char('R'));
+        action("Refresh history", "F5", KeyCode::F(5));
         action("Back", "Esc", KeyCode::Esc);
     }
 }

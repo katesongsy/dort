@@ -254,7 +254,7 @@ fn startup_keeps_navigation_and_help_available_until_files_load() {
         ('f', "Files / Managed"),
         ('t', "Tools / Declared tools"),
         ('r', "Recovery / Interruptions"),
-        ('c', "Checks / Manifest"),
+        ('z', "Manifest"),
         ('f', "Files / Managed"),
     ] {
         assert!(app.key(key(KeyCode::Char(section)), 100, 25).is_none());
@@ -880,7 +880,7 @@ fn discovery_marks_ineligible_entries_and_enter_preserves_existing_draft() {
     app.shell.adoption.target = "retained target".into();
     app.shell.adoption.id = "retained-id".into();
     app.shell.adoption.source = "retained/source".into();
-    let task = key(&mut app, KeyCode::Char('F')).unwrap();
+    let task = key(&mut app, KeyCode::Char('d')).unwrap();
     run_task(&mut app, &fixture, task);
     app.inventory.candidate_folded = std::sync::Arc::new(super::visibility::Folds::all(false));
     app.inventory.group = None;
@@ -964,7 +964,7 @@ fn discovery_is_independent_metadata_only_and_keeps_exact_candidate_identity() {
     let fixture = Fixture::new(false);
     fs::write(fixture.host.home.join(".q?config"), "private-body-marker\n").unwrap();
     let mut app = onboarding_app(&fixture, false);
-    let task = key(&mut app, KeyCode::Char('F')).unwrap();
+    let task = key(&mut app, KeyCode::Char('d')).unwrap();
     run_task(&mut app, &fixture, task);
     let discovery = app.discovery.as_ref().unwrap();
     assert!(discovery.repository.is_none());
@@ -985,11 +985,11 @@ fn discovery_is_independent_metadata_only_and_keeps_exact_candidate_identity() {
     assert_eq!(app.shell.adoption.source, "files/.q?config");
     key(&mut app, KeyCode::Esc);
     fs::write(fixture.host.home.join(".aaa"), "ordinary\n").unwrap();
-    let task = key(&mut app, KeyCode::Char('R')).unwrap();
+    let task = key(&mut app, KeyCode::F(5)).unwrap();
     run_task(&mut app, &fixture, task);
     assert_eq!(app.candidate_selected, 1);
     fs::remove_file(fixture.host.home.join(".q?config")).unwrap();
-    let task = key(&mut app, KeyCode::Char('R')).unwrap();
+    let task = key(&mut app, KeyCode::F(5)).unwrap();
     run_task(&mut app, &fixture, task);
     assert!(app.status.contains("disappeared"));
     assert!(!fixture.host.config_dir.exists() && !fixture.host.state_dir.exists());
@@ -1002,7 +1002,7 @@ fn wide_candidate_inspection_then_direct_action_opens_exact_draft() {
     fs::write(&path, "ordinary settings\n").unwrap();
     let mut app = onboarding_app(&fixture, false);
     app.shell.adoption.target = "retained target".into();
-    let task = key(&mut app, KeyCode::Char('F')).unwrap();
+    let task = key(&mut app, KeyCode::Char('d')).unwrap();
     run_task(&mut app, &fixture, task);
     for code in [KeyCode::Enter, KeyCode::PageDown, KeyCode::Home] {
         assert!(
@@ -1369,6 +1369,14 @@ fn file_search_is_text_only_and_never_narrows_approved_apply() {
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.inventory.managed.query, "q?/");
     assert!(!app.inventory.managed.editing);
+    assert!(key(&mut app, KeyCode::Char('a')).is_none());
+    assert!(app.preview.is_none());
+    assert!(
+        app.status.contains("Select a managed mapping to apply."),
+        "{}",
+        app.status
+    );
+    key(&mut app, KeyCode::Char('o'));
     let task = key(&mut app, KeyCode::Char('a')).unwrap();
     run_task(&mut app, &fixture, task);
     let preview = app.preview.as_ref().unwrap();
@@ -1392,6 +1400,7 @@ fn file_search_is_text_only_and_never_narrows_approved_apply() {
             .contains("Operation ID:")
     );
     key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('f'));
     key(&mut app, KeyCode::Delete);
     assert_eq!(app.visible_file_rows().as_ref(), [0, 1]);
     key(&mut app, KeyCode::Char('/'));
@@ -1399,7 +1408,7 @@ fn file_search_is_text_only_and_never_narrows_approved_apply() {
     key(&mut app, KeyCode::Esc);
     assert_eq!(app.selected, 1);
     assert_eq!(app.visible_file_rows().as_ref(), [1]);
-    let task = key(&mut app, KeyCode::Char('R')).unwrap();
+    let task = key(&mut app, KeyCode::F(5)).unwrap();
     run_task(&mut app, &fixture, task);
     assert_eq!(app.selected, 1);
     assert_eq!(app.inventory.managed.query, "second");
@@ -1473,13 +1482,13 @@ fn candidate_search_retains_raw_selection_and_does_not_change_manual_drafts() {
     fs::write(fixture.host.home.join(".aaa"), "ordinary\n").unwrap();
     fs::write(fixture.host.home.join(".q?config"), "ordinary\n").unwrap();
     let mut app = onboarding_app(&fixture, false);
-    let task = key(&mut app, KeyCode::Char('F')).unwrap();
+    let task = key(&mut app, KeyCode::Char('d')).unwrap();
     run_task(&mut app, &fixture, task);
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, "q?");
     key(&mut app, KeyCode::Esc);
     let selected = app.candidate_selected;
-    let task = key(&mut app, KeyCode::Char('R')).unwrap();
+    let task = key(&mut app, KeyCode::F(5)).unwrap();
     run_task(&mut app, &fixture, task);
     assert_eq!(app.candidate_selected, selected);
     assert_eq!(app.visible_file_rows().as_ref(), [selected]);
@@ -1961,7 +1970,12 @@ fn profile_edit_rename_and_delete_use_the_selected_name() {
     assert_eq!(manifest.profiles.platform[&Platform::Linux], ["work"]);
     assert_eq!(manifest.files[0].profiles, ["work"]);
 
-    assert!(pick(&mut app, "work: On", "R Rename profile").is_none());
+    assert!(click_label(&mut app, 140, 24, "work: On").is_none());
+    assert!(key(&mut app, KeyCode::Char('m')).is_none());
+    assert!(matches!(
+        app.shell.overlay,
+        Some(super::shell::Overlay::Form(super::shell::Form::Configure))
+    ));
     assert_eq!(
         app.shell.configuration.as_ref().unwrap().fields(),
         [("New name for work", "")]
@@ -2232,7 +2246,7 @@ fn managed_tree_displays_destination_names_and_marks_mapping_ids() {
     click_label(&mut app, 48, 14, "[>] .config");
     let reopened = render(&app, 48, 14);
     assert!(reopened.contains("[x] editor.conf") && reopened.contains("[ ] shell.conf"));
-    assert!(matches!(key(&mut app, KeyCode::Char('A')),
+    assert!(matches!(key(&mut app, KeyCode::Char('a')),
         Some(Task::Batch(dort_core::batch::Request::Apply(ids))) if ids == ["editor-mapping"]));
     click_label(&mut app, 48, 14, "editor.conf");
     key(&mut app, KeyCode::Enter);
@@ -2527,7 +2541,7 @@ fn blocked_apply_forces_takeover_and_applies_remaining_files_in_one_review() {
     ));
     let task = app
         .key(
-            KeyEvent::new(KeyCode::Char('L'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE),
             110,
             30,
         )
@@ -2560,7 +2574,7 @@ fn blocked_apply_forces_takeover_and_applies_remaining_files_in_one_review() {
     );
     let task = key(&mut app, KeyCode::Char('a')).unwrap();
     run_task(&mut app, &f, task);
-    let task = key(&mut app, KeyCode::Char('L')).unwrap();
+    let task = key(&mut app, KeyCode::Char('l')).unwrap();
     run_task(&mut app, &f, task);
     let task = approve(&mut app);
     run_task(&mut app, &f, task);
@@ -2581,11 +2595,11 @@ fn apply_marked_forces_takeover_for_selected_blocked_rows_only() {
     super::tests::destination(&mut app, super::app::Tab::Files, 80, 24);
     key(&mut app, KeyCode::Char(' '));
     assert!(app.inventory.managed_marks.contains("editor"));
-    let task = key(&mut app, KeyCode::Char('A')).unwrap();
+    let task = key(&mut app, KeyCode::Char('a')).unwrap();
     run_task(&mut app, &f, task);
     let screen = super::tests::render(&app, 110, 30);
     assert!(screen.contains("Review force take over and apply"));
-    let task = key(&mut app, KeyCode::Char('L')).unwrap();
+    let task = key(&mut app, KeyCode::Char('l')).unwrap();
     run_task(&mut app, &f, task);
     let preview = app.preview.as_ref().unwrap();
     assert!(preview.text.contains("editor:") && !preview.text.contains("keep:"));

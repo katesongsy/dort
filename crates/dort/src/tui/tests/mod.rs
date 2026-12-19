@@ -398,7 +398,7 @@ fn long_lists_keep_selection_visible_through_resize_and_form_back() {
         assert!(render(&app, width, height).contains("› [ ] file-120"));
         assert_eq!(app.selected, 120);
     }
-    app.key(key(KeyCode::Char('p')), 48, 14);
+    assert!(app.activate(super::shell::Action::Choose).is_none());
     for _ in 0..201 {
         app.key(key(KeyCode::Down), 48, 14);
     }
@@ -497,7 +497,7 @@ fn shell_focus_help_and_search_restore_destination_without_intercepting_text() {
     assert!(app.tab == Tab::Files);
     app.key(key(KeyCode::BackTab), 80, 24);
     assert!(app.preview.is_none());
-    app.key(key(KeyCode::Char('p')), 80, 24);
+    assert!(app.activate(super::shell::Action::Choose).is_none());
     click_label(&mut app, 80, 24, "Create/attach");
     focus_form(&mut app);
     for c in "q?/".chars() {
@@ -511,7 +511,7 @@ fn shell_focus_help_and_search_restore_destination_without_intercepting_text() {
     app.key(key(KeyCode::Esc), 80, 24);
     app.key(key(KeyCode::Esc), 80, 24);
     assert!(app.tab == Tab::Files && app.shell.overlay.is_none());
-    app.key(key(KeyCode::Char('p')), 80, 24);
+    assert!(app.activate(super::shell::Action::Choose).is_none());
     click_label(&mut app, 80, 24, "Create/attach");
     app.key(
         KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),

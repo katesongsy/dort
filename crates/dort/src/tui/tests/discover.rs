@@ -97,12 +97,12 @@ fn discover_reuses_results_until_refreshed() {
     app.complete(Ok(f.finish(reread)));
     assert!(render(&app, 140, 40).contains("Changed or ineligible file"));
 
-    f.press(&mut app, KeyCode::Char('R'));
+    f.press(&mut app, KeyCode::F(5));
     assert!(render(&app, 140, 40).contains(".new-setting"));
 
     f.press(&mut app, KeyCode::Char('1'));
     fs::write(f.host.home.join(".another-setting"), "ordinary settings").unwrap();
-    f.press(&mut app, KeyCode::Char('R'));
+    f.press(&mut app, KeyCode::F(5));
     f.press(&mut app, KeyCode::Char('2'));
     assert!(render(&app, 140, 40).contains(".another-setting"));
 }
@@ -602,7 +602,7 @@ fn already_managed_candidates_are_marked_and_cannot_be_adopted_again() {
     assert!(app.status.contains("Files / Generated"), "{}", app.status);
     key(&mut app, KeyCode::Char(' '));
     assert!(!app.inventory.candidate_marks.contains(&target));
-    assert!(key(&mut app, KeyCode::Char('A')).is_none());
+    assert!(key(&mut app, KeyCode::Char('a')).is_none());
     assert!(app.batch_editor.is_none());
 }
 

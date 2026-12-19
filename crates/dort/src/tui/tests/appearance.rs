@@ -175,7 +175,8 @@ fn compatible_cells_preserve_geometry_raw_mouse_identity_and_textual_states() {
             }
             assert!(matches!(
                 key(&mut app, KeyCode::Enter, w, h),
-                Some(Task::Files(dort_core::planner::Request::Apply))
+                Some(Task::Batch(dort_core::batch::Request::Apply(ids)))
+                    if ids == ["accent-mapping".to_owned()]
             ));
             // Terminal fallback does not change the request ID.
             let task = app.activate(super::shell::Action::Remove);
@@ -223,7 +224,7 @@ fn signal_tools_chrome_and_focus_keep_their_geometry_without_color() {
             assert_eq!(cells[(0, 3)].symbol(), "▸");
             assert_eq!(cells[(0, 3)].bg, Color::Rgb(112, 228, 206));
             assert!(cells[(0, 3)].modifier.contains(Modifier::REVERSED));
-            for (y, shortcut) in (1..=6).zip(["o", "f", "t", "h", "c", "g"]) {
+            for (y, shortcut) in (1..=6).zip(["o", "f", "t", "h", "z", "g"]) {
                 assert_eq!(cells[(14, y)].symbol(), shortcut);
                 if y != rail.1 {
                     assert_eq!(cells[(14, y)].fg, Color::Rgb(145, 153, 163));
@@ -339,7 +340,7 @@ fn signal_check_review_keeps_warning_and_foreground_action_distinct() {
     let fixture = crate::services::declared_tools_tests::Fixture::new();
     let mut app = super::tools_tests::app(&fixture, false);
     let (w, h) = (48, 14);
-    let Some(Task::ToolsCheckPrepare(mut inputs)) = key(&mut app, KeyCode::Char('C'), w, h) else {
+    let Some(Task::ToolsCheckPrepare(mut inputs)) = key(&mut app, KeyCode::Char('c'), w, h) else {
         panic!("Check installed must open a review");
     };
     inputs.search_dirs = vec![fixture.bin.clone()];

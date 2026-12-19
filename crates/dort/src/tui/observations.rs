@@ -1,6 +1,5 @@
 //! Read-only dashboards built from typed data.
 use super::{app::App, components as ui, external_tools::Tool, input::Target, shell::Action};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use ratatui::{
     Frame,
@@ -77,9 +76,17 @@ pub(super) fn overview_controls(app: &App) -> impl Iterator<Item = ui::ActionBut
             key: "l",
             target: Target::Action(Action::Clone),
         },
+        ui::ActionButton {
+            label: "Discover files",
+            key: super::workbench::shortcut(Action::Discover),
+            target: Target::Action(Action::Discover),
+        },
     ]
     .into_iter()
-    .filter(|_| !app.registered_repository())
+    .filter(|button| {
+        !matches!(button.target, Target::Action(Action::Init | Action::Clone))
+            || !app.registered_repository()
+    })
     .chain(app.offers_action(yazi).then_some(ui::ActionButton {
         label: yazi.label(),
         key: super::workbench::shortcut(yazi),
@@ -91,8 +98,8 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
     for control in overview_controls(app) {
         app.hits.present(control);
     }
+    app.presented("Choose repository", "p", Target::Action(Action::Choose));
     let Some(data) = app.data.as_ref().filter(|_| !app.loading_repository()) else {
-        app.presented("Choose repository", "p", Target::Action(Action::Choose));
         ui::reader::Reader::new(&app.hits).report(
             frame,
             area,
@@ -140,8 +147,6 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
             fields.push(("Next", "Attach this repository.".into(), Tone::Neutral));
         }
     } else {
-        app.presented("Choose repository", "p", Target::Action(Action::Choose));
-        app.presented("Discover files", "f", Target::Action(Action::Discover));
         app.presented(
             "Standalone check",
             "v",
@@ -406,11 +411,7 @@ pub fn checks(frame: &mut Frame, area: Rect, app: &App) {
             Tone::Neutral,
         ));
     }
-    app.presented(
-        "Recheck scope",
-        "r",
-        Target::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE)),
-    );
+    app.presented("Recheck scope", "F5", Target::Action(Action::Refresh));
     dashboard(
         frame,
         area,
@@ -557,7 +558,7 @@ fn diagnostics(frame: &mut Frame, area: Rect, app: &App) {
     ));
     app.presented(
         "Refresh Diagnostics",
-        "r",
+        "F5",
         Target::Action(Action::Diagnostics),
     );
     dashboard(frame, area, app, "Host details", metrics, lines);

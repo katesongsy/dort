@@ -26,18 +26,18 @@ impl Topic {
     pub(super) fn guide(self) -> &'static Guide {
         match self {
             Self::Overview => {
-                guide!("Overview", "Start with a repository, the folder Dort uses to store and share your settings. Choose repository (Ctrl-P) to open one, or use Create/attach to set one up.";
+                guide!("Overview", "Start with a repository, the folder Dort uses to store and share your settings. Choose repository (p) to open one, or use Create/attach to set one up.";
                     "Bring a file into Dort" => "Open Files, then Discover. Select a regular file to adopt. Dort shows where it will copy the file and what link will replace the original before you approve.",
                     "Read the counts" => "Linked files point to the expected source. Needs apply counts links that need work. Blocked mappings have a conflict. Open Files to see why.",
                     "Find other work" => "Use Tools to check or install packages listed by the repository. Use Git to see repository changes. Use History to see what changed and open saved copies.",
                     "Move links out of this repository" => "Open F2 More and choose Unmanage repository. Review every installed link, skipped entry and released pin. Dort copies the bytes currently in use on this machine to regular Home files. The repository files, manifest and registration stay in place.",
-                    "Use a repository you already have" => "Open Profiles to choose groups of files and tools. Open Checks to validate the repository's dort.toml file. Open Environment to see tool and file changes for this machine.",
+                    "Use a repository you already have" => "Open Profiles to choose groups of files and tools. Open Manifest to validate the repository's dort.toml file. Open Environment to see tool and file changes for this machine.",
                 )
             }
             Self::Discover => {
                 guide!("Discover files", "Find files in your home folder. Pick a regular file and choose Adopt selected to prepare a draft. You can browse without a repository. Adoption needs one.";
-                    "Read the list" => "File means regular file. Dir is a folder and Link points to another path. A folder groups entries; open or close it with Enter. Check Details for why a selected file can or cannot be adopted.",
-                    "Work on several files" => "Press Space to mark a file or the eligible files in a folder. Marks survive filtering and folding. Open F2 More for Adopt marked or to clear marks. Check the hidden mark count before reviewing.",
+                    "Read the list" => "File means regular file. Dir is a folder and Link points to another path. A folder groups entries; open or close it with Enter. Check Details for why a selected file can or cannot be adopted. Left folds a group, Right or l opens one, = expands all groups and - collapses all groups.",
+                    "Work on several files" => "Press Space to mark a file or the eligible files in a folder. Marks survive filtering and folding. Press a to adopt the selected file, or all marked files when marks exist. Open F2 More to clear marks. Check the hidden mark count before reviewing.",
                     "Hide a path" => "Use Ignore selected in More to hide the file, or a folder and its descendants, from discovery on this machine. Use Ignored paths to undo it.",
                 )
             }
@@ -60,20 +60,21 @@ impl Topic {
             Self::Managed => {
                 guide!("Managed files", "The tree shows where files go on this machine. Select a file and press Enter to see the mapping ID, repository source and link status.";
                     "Read status" => "Linked means the destination points to the expected source. Needs apply means it is not in place yet. Blocked means Dort found a conflict. Read the reason in Details before applying.",
+                    "Tree controls" => "Left folds the selected group, Right or l opens one, = expands all groups and - collapses all groups.",
                     "Template files" => "Press 5 to open Templates. Press 4 for Generated.",
-                    "Choose which files to apply" => "Apply reviews the active profiles, even with a filter on screen. To review a subset, press Space to mark the mappings and use Apply marked. Marks can be hidden by the filter.",
-                    "Pin marked files" => "Mark installed live links and choose Pin marked files (P). Review the exact commit and all marked files before you approve.",
-                    "Change what Dort manages" => "Add file mapping or Edit file mapping saves a declaration for later apply. Unmanage leaves a regular local file at the destination. Delete file removes the local file or link. Both remove the repository file when no other mapping uses it. If the destination changed, the review names what it found and offers Keep local copy (K), Use source copy (S) or Back up and delete (B).",
+                    "Choose which files to apply" => "Press a to apply. With marks present, a reviews only the marked mappings, including hidden ones. Without marks, a reviews the selected mapping. Apply on Overview covers every active file.",
+                    "Pin marked files" => "Mark installed live links and press p to pin them. Review the exact commit and all marked files before you approve.",
+                    "Change what Dort manages" => "Add file mapping or Edit file mapping saves a declaration for later apply. Press u to unmanage the selection or marked files. Press d to delete the selection or marked files. Unmanage leaves a regular local file at the destination. Delete removes the local file or link. Both remove the repository file when no other mapping uses it. If the destination changed, the review names what it found and offers Keep local copy (k), Use source copy (s) or Back up and delete (b).",
                     "Pin a link" => "Select an installed live link and choose Pin version (p). In Git, choose Check incoming (i) to review updates. To restore a missing pinned link, choose Repair pin (p).",
                     "Switch to live" => "Select a pinned link and choose Switch to live (s). Review the checkout source before approving. Future edits to that source appear at the Home path.",
-                    "Take over links from an older repository" => "Open Apply or Apply marked. When links from another repository block the review, choose Review force take over and apply (L). This opens a preview without writing files. Review each previous and proposed link, the comparison, released pins and any remaining file changes. Press y once to take over the links, then apply the remaining files. Esc cancels before approval.",
+                    "Take over links from an older repository" => "Open Apply or Apply marked. When links from another repository block the review, choose Review force take over and apply (l). This opens a preview without writing files. Review each previous and proposed link, the comparison, released pins and any remaining file changes. Press y once to take over the links, then apply the remaining files. Esc cancels before approval.",
                     "Unmanage an entire old repository" => "Select the old repository in Overview, open F2 More and choose Unmanage repository. Review every installed link and skipped entry before approving.",
                 )
             }
             Self::ManagedDetails => {
                 guide!("Managed file details", "Compare Source in the repository with Destination in your home folder. Linked means the destination points to the expected source. If Blocked, read Reason and check the two file types.";
                     "Choose a change" => "Edit file mapping changes the declaration. Review environment checks required tools before you apply. Unmanage leaves a regular local file at the destination. Delete file removes it. Both remove the repository file when no other mapping uses it.",
-                    "Return to the list" => "Press Esc to choose a different mapping or mark a group. Apply marked uses the marks. Filtering alone never limits Apply.",
+                    "Return to the list" => "Press Esc to choose a different mapping or mark a group. With marks present, a applies only the marked mappings. Without marks, a applies the selected mapping. Filtering alone never hides marks from a.",
                 )
             }
             Self::TemplateFiles => {
@@ -147,9 +148,9 @@ impl Topic {
                 guide!("Generated file preview", "Read the resolved values, their sources, the template output, and the destination status. No files are written.";
                     "Read the output" => "Use arrows or page keys to scroll. Home goes to the top; End goes to the last line. Esc returns to Generated.",
                     "Check the status" => "Dort shows template updates and local changes separately. The preview leaves the deployed file alone.",
-                    "Deploy for the first time" => "For a new file, choose Review deployment (R). Press y when Deploy generated file appears. Esc cancels the review.",
-                    "Update a deployed file" => "When Update available appears, choose Review update (R). Read the contents and permission changes. Press y when Update generated file appears at the end.",
-                    "Keep or replace local changes" => "Choose Review replacement (R) to compare local changes. Dort keeps the local file at the private path shown if you approve. For a local deletion, choose Review recreation (R). Scroll to the end before pressing y. Esc leaves the destination alone.",
+                    "Deploy for the first time" => "For a new file, press Enter for Review deployment. Press y when Deploy generated file appears. Esc cancels the review.",
+                    "Update a deployed file" => "When Update available appears, press Enter for Review update. Read the contents and permission changes. Press y when Update generated file appears at the end.",
+                    "Keep or replace local changes" => "Press Enter for Review replacement to compare local changes. Dort keeps the local file at the private path shown if you approve. For a local deletion, press Enter for Review recreation. Scroll to the end before pressing y. Esc leaves the destination alone.",
                 )
             }
             Self::Recovery => {
@@ -166,25 +167,25 @@ impl Topic {
                 )
             }
             Self::Checks => {
-                guide!("Manifest checks", "Choose Check repository to validate dort.toml for the current repository, or Standalone check to use a separate manifest. A manifest lists the files, tools and profiles Dort should use.";
+                guide!("Manifest", "Choose Check repository (c) to validate dort.toml for the current repository, or Standalone check (v) to use a separate manifest. A manifest lists the files, tools and profiles Dort should use.";
                     "What a check covers" => "Dort checks the declarations and counts the files and tools selected by the active profiles. If it offers a package manager check, read and approve that part separately. Use Files for live file state or Diagnostics for path and host problems.",
                 )
             }
             Self::CheckResults => {
-                guide!("Manifest check results", "Valid means Dort accepted the declarations. Selected files and Selected tools count what your active profiles include. Use Check again after changing the manifest or profiles.";
+                guide!("Manifest check results", "Valid means Dort accepted the declarations. Selected files and Selected tools count what your active profiles include. Press F5 to recheck after changing the manifest or profiles.";
                     "Read the results" => "Check Scope to see which manifest was checked. Effective profiles lists the groups in use. Unavailable lists features Dort cannot use here. A tool result appears only for tools included in the check.",
                     "Next steps" => "Open Files for live link status. Choose Review environment to see proposed changes on this machine.",
                 )
             }
             Self::Diagnostics => {
-                guide!("Diagnostics", "Check the detected host, Git, paths and repository state when a command is blocked or uses the wrong folder. Choose Refresh diagnostics to read them again.";
+                guide!("Diagnostics", "Check the detected host, Git, paths and repository state when a command is blocked or uses the wrong folder. Press F5 to refresh diagnostics.";
                     "What to fix" => "Check the session repository and manifest path first. Read any history or write warning before trying another change. If recovery is required, open Recovery and inspect the record.",
                 )
             }
             Self::Git => {
                 guide!("Git status", "See which paths changed in the Git repository. Pick a row to compare Staged changes prepared for a commit with Unstaged changes still in the working files. Untracked means Git has not added the path.";
                     "Read one entry" => GIT_PATCH,
-                    "Choose the repository" => "Use More to choose a Git root or return to the current file repository. Refresh after changing files outside Dort.",
+                    "Choose the repository" => "Press w to choose a Git root or use More to return to the current file repository. Press F5 after changing files outside Dort.",
                     "Check incoming" => "Choose Check incoming (i) for a repository with pins. Review the remote and branch before fetching. Approve activation separately after reviewing the exact commit.",
                     "Restore a version" => "Choose Versions (v), select a previous pinned commit, and press Enter to review. Read the effects, then press y to restore or Esc to cancel.",
                     "Clean up old versions" => "Choose Clean up old versions (x) to review stored copies to remove permanently. The active and most recent restorable versions stay. Read the effects, then press y to remove or Esc to cancel.",
@@ -448,13 +449,13 @@ impl Topic {
             Self::KeepId => {
                 guide!("Unmanage and keep a local file", "In Exact ID, type the mapping name as shown in Managed. Choose Review read-only preview to check the destination before taking it out of Dort.";
                     "What stays" => "Dort leaves a regular local file at the destination, even if the link was deleted. It backs up and removes the repository file unless another mapping uses it.",
-                    "Changed destination" => "If a regular file replaced the link, choose Keep local copy (K) to leave it exactly as it is, or Use source copy (S) to back it up and restore the repository copy. View diff (V) compares the two copies first. Dort never follows another link.",
+                    "Changed destination" => "If a regular file replaced the link, choose Keep local copy (k) to leave it exactly as it is, or Use source copy (s) to back it up and restore the repository copy. View diff (v) compares the two copies first. Dort never follows another link.",
                 )
             }
             Self::RemoveId => {
                 guide!("Delete a file", "In Exact ID, type the mapping name as shown in Managed. Choose Review read-only preview to check the exact local destination to remove.";
                     "What goes" => "Dort deletes the local destination, the mapping and the repository file unless another mapping uses it. Each is backed up first. Use Unmanage if you want a local copy.",
-                    "Changed destination" => "If something else replaced the link, choose Back up and delete (B) to remove it. Dort removes another link itself, never what it points to. Folders stay blocked; move them aside.",
+                    "Changed destination" => "If something else replaced the link, choose Back up and delete (b) to remove it. Dort removes another link itself, never what it points to. Folders stay blocked; move them aside.",
                 )
             }
             Self::CreateProfile => {

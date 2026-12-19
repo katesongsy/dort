@@ -434,35 +434,9 @@ fn declared_tools_project_the_selected_command_beside_the_list() {
 #[test]
 fn files_show_the_contextual_actions_that_their_keys_dispatch() {
     use super::{actions::Task, shell::Action, workbench};
-    let mut app = app();
-    for (discovering, expected) in [
-        (
-            false,
-            vec![
-                (Action::Keep, "u", "Unmanage"),
-                (Action::KeepMarked, "U", "Unmanage marked"),
-                (Action::ToggleMark, "Space", "Mark/unmark"),
-                (Action::Adopt, "m", "Manual adopt"),
-                (Action::Apply, "a", "Apply"),
-                (Action::ApplyMarked, "A", "Apply marked"),
-            ],
-        ),
-        (
-            true,
-            vec![
-                (Action::AdoptSelected, "a", "Adopt"),
-                (Action::BatchAdopt, "A", "Adopt marked"),
-                (Action::IgnoreSelected, "i", "Ignore"),
-            ],
-        ),
-    ] {
-        app.files_page = if discovering {
-            FilesPage::Discover
-        } else {
-            FilesPage::Managed
-        };
-        render(&app, 140, 40);
-        let actions = workbench::actions(&app);
+    let assert_actions = |app: &App, expected: Vec<(Action, &str, &str)>| {
+        render(app, 140, 40);
+        let actions = workbench::actions(app);
         for (action, key, label) in expected {
             assert!(
                 actions.iter().any(
@@ -473,7 +447,51 @@ fn files_show_the_contextual_actions_that_their_keys_dispatch() {
                 "missing {key} {label}"
             );
         }
-    }
+    };
+    let mut app = app();
+    app.files_page = FilesPage::Managed;
+    assert_actions(
+        &app,
+        vec![
+            (Action::Keep, "u", "Unmanage selected"),
+            (Action::ToggleMark, "Space", "Mark/unmark"),
+            (Action::Adopt, "m", "Manual adopt"),
+            (Action::Apply, "a", "Apply selected"),
+            (Action::Pin, "p", "Pin selected"),
+            (Action::Remove, "d", "Delete selected"),
+            (Action::ExpandAll, "=", "Expand all"),
+            (Action::CollapseAll, "-", "Collapse all"),
+        ],
+    );
+    app.inventory
+        .managed_marks
+        .insert("/synthetic/.row-001".into());
+    assert_actions(
+        &app,
+        vec![
+            (Action::KeepMarked, "u", "Unmanage marked"),
+            (Action::ApplyMarked, "a", "Apply marked"),
+            (Action::PinMarked, "p", "Pin marked"),
+            (Action::RemoveMarked, "d", "Delete marked"),
+        ],
+    );
+    assert!(!workbench::actions(&app).iter().any(|a| matches!(
+        a.target,
+        Target::Action(Action::Keep | Action::Apply | Action::Pin | Action::Remove)
+    )));
+    app.inventory.managed_marks.clear();
+    app.files_page = FilesPage::Discover;
+    assert_actions(&app, vec![(Action::AdoptSelected, "a", "Adopt selected")]);
+    app.inventory
+        .candidate_marks
+        .insert("/synthetic/.hidden-candidate".into());
+    assert_actions(&app, vec![(Action::BatchAdopt, "a", "Adopt marked")]);
+    assert!(
+        !workbench::actions(&app)
+            .iter()
+            .any(|a| matches!(a.target, Target::Action(Action::AdoptSelected)))
+    );
+    app.inventory.candidate_marks.clear();
     app.files_page = FilesPage::Managed;
     let request = app.key(
         KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE),

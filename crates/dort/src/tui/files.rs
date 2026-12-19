@@ -266,6 +266,29 @@ impl App {
         self.mapping_at(super::tree::selected(self)?.raw?)
     }
 
+    pub(super) fn selected_managed_id(&self) -> Option<&str> {
+        if self.tab != super::app::Tab::Files || self.files_page != Page::Managed {
+            return None;
+        }
+        let raw = super::tree::selected(self)?.raw?;
+        if !self.visible_file_rows().contains(&raw) {
+            return None;
+        }
+        self.data
+            .as_ref()?
+            .files
+            .get(raw)
+            .map(|(id, _)| id.as_str())
+    }
+
+    pub(super) fn selected_pin_eligible(&self) -> bool {
+        self.selected_managed_row().is_some_and(|row| {
+            row.mode == FileMode::Link
+                && (matches!(row.state, "Linked" | "No longer selected")
+                    || row.pinned.is_some() && row.state == "Blocked")
+        })
+    }
+
     pub(super) fn template_selected(&self) -> bool {
         self.files_page == Page::Generated && self.selected_mapping().is_some()
     }
@@ -293,23 +316,6 @@ pub(super) fn controls(app: &App) -> impl Iterator<Item = ui::ActionButton> {
         Action::ConvertGenerated,
         mapping.is_some_and(|file| file.mode == FileMode::Link),
     );
-    let row = app.selected_managed_row();
-    let pin = if row.is_some_and(|row| row.pinned.is_some()) {
-        Action::RepairPin
-    } else {
-        Action::Pin
-    };
-    let pin = (
-        pin.label(),
-        "p",
-        pin,
-        app.action_reason(pin).is_none()
-            && row.is_some_and(|row| {
-                row.mode == FileMode::Link
-                    && (matches!(row.state, "Linked" | "No longer selected")
-                        || row.pinned.is_some() && row.state == "Blocked")
-            }),
-    );
     let live = (
         Action::SwitchToLive.label(),
         "s",
@@ -317,9 +323,9 @@ pub(super) fn controls(app: &App) -> impl Iterator<Item = ui::ActionButton> {
         app.action_reason(Action::SwitchToLive).is_none(),
     );
     let managed = if app.inventory.details {
-        [live, pin, environment, edit, add, convert]
+        [live, environment, edit, add, convert]
     } else {
-        [live, pin, environment, add, edit, convert]
+        [live, environment, add, edit, convert]
     };
     let generated = [
         (
@@ -692,7 +698,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             } else if !app.registered_repository() {
                 "Choose a registered repository to create a generated file."
             } else {
-                "Open Checks to fix the manifest before creating a generated file."
+                "Open Manifest to fix the manifest before creating a generated file."
             }
         } else if !app.discovering() {
             app.data

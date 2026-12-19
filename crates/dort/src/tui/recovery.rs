@@ -527,7 +527,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 frame,
                 rows[2],
                 "Generated recovery unavailable",
-                "r retries",
+                "F5 refreshes",
             );
         }
     }
@@ -552,7 +552,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 frame,
                 rows[3],
                 "Conversion recovery unavailable",
-                "r retries",
+                "F5 refreshes",
             );
         }
     }

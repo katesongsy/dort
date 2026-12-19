@@ -103,7 +103,7 @@ fn empty_review_explains_why_and_opens_affected_details_or_edit_without_executio
 fn review_help_dry_run_and_shrink_keep_the_real_approval_boundary() {
     let f = Fixture::new();
     let mut app = app(&f, false);
-    let Some(Task::ToolsCheckPrepare(mut inputs)) = key(&mut app, KeyCode::Char('C')) else {
+    let Some(Task::ToolsCheckPrepare(mut inputs)) = key(&mut app, KeyCode::Char('c')) else {
         panic!("Check")
     };
     inputs.search_dirs = vec![f.bin.clone()];
@@ -145,7 +145,7 @@ fn refresh_invalidates_changed_declarations_and_late_reviews_never_reopen_after_
     run(&f, &mut app, Task::Refresh);
     assert!(app.tools_view.declared.checked.is_none());
     assert_eq!(f.calls(), "Q");
-    let Some(Task::ToolsCheckPrepare(mut inputs)) = key(&mut app, KeyCode::Char('C')) else {
+    let Some(Task::ToolsCheckPrepare(mut inputs)) = key(&mut app, KeyCode::Char('c')) else {
         panic!("Check")
     };
     inputs.search_dirs = vec![f.bin.clone()];
@@ -213,7 +213,7 @@ fn declared_workflow_gallery_export_probe() {
                 key(&mut app, KeyCode::Enter);
             }
             "Check review" => {
-                let Some(Task::ToolsCheckPrepare(mut inputs)) = key(&mut app, KeyCode::Char('C'))
+                let Some(Task::ToolsCheckPrepare(mut inputs)) = key(&mut app, KeyCode::Char('c'))
                 else {
                     panic!("Check")
                 };
@@ -394,7 +394,7 @@ fn environment_check_populates_tools_without_another_query() {
     let Some(Task::EnvironmentCheck {
         mut detection,
         resume,
-    }) = key(&mut app, KeyCode::Char('C'))
+    }) = key(&mut app, KeyCode::Char('c'))
     else {
         panic!("Check environment")
     };
@@ -474,11 +474,11 @@ fn environment_review_and_resume_check_tools_before_touching_editor() {
     std::fs::write(f.host.home.join("fail-b"), "").unwrap();
     let mut app = app(&f, false);
     let check = |app: &mut super::app::App, keyboard| {
-        assert!(render(app, 80, 24).contains("C Check environment"));
+        assert!(render(app, 80, 24).contains("c Check environment"));
         let task = if keyboard {
-            key(app, KeyCode::Char('C'))
+            key(app, KeyCode::Char('c'))
         } else {
-            super::tests::click_label(app, 80, 24, "C Check environment")
+            super::tests::click_label(app, 80, 24, "c Check environment")
         };
         let Some(Task::EnvironmentCheck {
             mut detection,

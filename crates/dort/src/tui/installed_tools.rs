@@ -478,7 +478,7 @@ impl State {
             }
             action("Add declaration", "a", KeyCode::Char('a'));
         }
-        action("Check installed", "R", KeyCode::Char('R'));
+        action("Check installed", "F5", KeyCode::F(5));
         action("Filter packages", "/", KeyCode::Char('/'));
         action("Back", "Esc", KeyCode::Esc);
     }

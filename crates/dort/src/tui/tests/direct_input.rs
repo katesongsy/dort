@@ -332,7 +332,10 @@ fn mouse_buttons_use_raw_picker_paths_and_modal_hits_do_not_reach_destination_ta
     let size = (80, 24);
     let mut app = fixture(Tab::Files);
     app.data.as_mut().unwrap().known_roots = vec!["/synthetic/raw-root-end".into()];
-    press(&mut app, KeyCode::Char('p'), size);
+    assert!(
+        app.activate(super::shell::Action::Choose).is_none(),
+        "session-only picker overlay"
+    );
     let (x, y) = at(&app, "raw-root-end", size);
     assert!(
         mouse(
@@ -357,7 +360,7 @@ fn mouse_buttons_use_raw_picker_paths_and_modal_hits_do_not_reach_destination_ta
         matches!(task, Some(Task::Select(Some(ref root))) if root.to_str() == Some("/synthetic/raw-root-end"))
     );
     press(&mut app, KeyCode::Esc, size);
-    press(&mut app, KeyCode::Char('p'), size);
+    assert!(app.activate(super::shell::Action::Choose).is_none());
     assert!(super::tests::click_label(&mut app, size.0, size.1, "Create/attach").is_none());
     assert!(app.tab == Tab::Files && matches!(app.shell.overlay, Some(Overlay::Form(Form::Init))));
     press(&mut app, KeyCode::Esc, size);
@@ -368,7 +371,7 @@ fn mouse_buttons_use_raw_picker_paths_and_modal_hits_do_not_reach_destination_ta
     assert!(render(&app, size.0, size.1).contains("Undo is unavailable"));
     app.start(false);
     assert!(app.tab == Tab::Recovery && app.is_busy());
-    press(&mut app, KeyCode::Char('c'), size); // Task-time navigation explains its pause.
+    press(&mut app, KeyCode::Char('z'), size);
     assert!(app.tab == Tab::Recovery && app.is_busy() && app.interaction_notice.is_some());
 }
 #[test]

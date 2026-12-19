@@ -46,29 +46,6 @@ impl App {
                 KeyModifiers::NONE,
             );
         }
-        if !self.key_text_entry()
-            && self.tab == Tab::Git
-            && key.code == KeyCode::Char('P')
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-        {
-            key.code = KeyCode::Char('g');
-            key.modifiers = KeyModifiers::NONE;
-            return self.dispatch_key(key, width, height, false);
-        }
-        // Lowercase section letters are global outside text; uppercase retains
-        // the former contextual workflow action. Never alter typed field text.
-        if !self.key_text_entry()
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            && let KeyCode::Char(letter @ ('F' | 'T' | 'R' | 'C')) = key.code
-        {
-            key.code = KeyCode::Char(letter.to_ascii_lowercase());
-            key.modifiers = KeyModifiers::NONE;
-            return self.dispatch_key(key, width, height, false);
-        }
         self.dispatch_key(key, width, height, true)
     }
     /// A rendered typed control invokes its contextual action, not a section alias.
@@ -80,12 +57,6 @@ impl App {
         height: u16,
     ) -> Option<Task> {
         self.dispatch_key(key, width, height, false)
-    }
-    /// `c` stays the Checks shortcut unless the current screen offers conversion or a check.
-    fn c_means_conversion_or_environment_check(&self) -> bool {
-        self.environment_can_check()
-            || self.action_reason(Action::ConvertGenerated).is_none()
-            || self.conversion_recovery_pending()
     }
     fn conversion_recovery_pending(&self) -> bool {
         self.data
@@ -205,7 +176,6 @@ impl App {
             && key.modifiers == KeyModifiers::NONE
             && !self.key_text_entry()
             && let KeyCode::Char(letter) = key.code
-            && !(letter == 'c' && self.c_means_conversion_or_environment_check())
             && let Some(place) = crate::tui::navigation::section_shortcut(letter)
         {
             if width < 48 || height < 14 {
@@ -379,7 +349,7 @@ impl App {
             return self.approve_preview();
         }
         if self.apply_takeover_available()
-            && key.code == KeyCode::Char('L')
+            && key.code == KeyCode::Char('l')
             && !key
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -413,7 +383,7 @@ impl App {
         {
             return self.activate(Action::EnvironmentPlan);
         }
-        if matches!(key.code, KeyCode::Char('c' | 'C'))
+        if key.code == KeyCode::Char('c')
             && !key
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -531,7 +501,7 @@ impl App {
             return None;
         }
         if let Some(Overlay::Generated(report)) = &self.shell.overlay {
-            if matches!(key.code, KeyCode::Char('r' | 'R'))
+            if key.code == KeyCode::Enter
                 && !key
                     .modifiers
                     .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
@@ -742,7 +712,7 @@ impl App {
                     self.form_focus = self.form_page();
                     return None;
                 }
-                KeyCode::Char('r' | 'R')
+                KeyCode::F(5)
                     if !key
                         .modifiers
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
@@ -888,7 +858,7 @@ impl App {
                 return task;
             }
             let action = match key.code {
-                KeyCode::Char('g') => Some(Action::GitRoot),
+                KeyCode::Char('w') => Some(Action::GitRoot),
                 KeyCode::Char('l') => Some(Action::OpenExternal(super::Tool::Lazygit)),
                 KeyCode::Char('i') => Some(Action::GitIncoming),
                 KeyCode::Char('v') => Some(Action::GitVersions),
@@ -1012,11 +982,6 @@ impl App {
                 self.details_scroll = 0;
             }
             KeyCode::Delete if self.tab == Tab::Files => return self.activate(Action::ClearFilter),
-            KeyCode::Char('P')
-                if self.tab == Tab::Files && self.files_page == FilesPage::Managed =>
-            {
-                return self.activate(Action::PinMarked);
-            }
             KeyCode::Char('p') => return self.activate(Action::Choose),
             KeyCode::Char('c')
                 if self.tab == Tab::Recovery
@@ -1032,7 +997,9 @@ impl App {
             {
                 return self.activate(Action::ConvertGenerated);
             }
-            KeyCode::Char('c') => return self.activate(Action::CheckCurrent),
+            KeyCode::Char('c') if self.tab == Tab::Checks && !self.showing_diagnostics => {
+                return self.activate(Action::CheckCurrent);
+            }
             KeyCode::Char('v')
                 if !matches!(self.tab, Tab::Tools | Tab::Recovery)
                     && !(self.tab == Tab::Files && self.files_page == FilesPage::Generated) =>
@@ -1040,8 +1007,7 @@ impl App {
                 return self.activate(Action::CheckStandalone);
             }
             KeyCode::Char('?') => return self.activate(Action::Help),
-            KeyCode::Char('r') => return self.activate(Action::Refresh),
-            KeyCode::Char('f') => return self.activate(Action::Discover),
+            KeyCode::F(5) => return self.activate(Action::Refresh),
             KeyCode::Char('m') if self.tab != Tab::Files => return self.activate(Action::Adopt),
             KeyCode::Enter if self.tab == Tab::Checks => {
                 return self.activate(self.checks_primary());
@@ -1079,7 +1045,7 @@ impl App {
             KeyCode::Char('x') if self.tab == Tab::Recovery => {
                 return self.activate(Action::Abandon);
             }
-            KeyCode::Char('D')
+            KeyCode::Char('d')
                 if self.tab == Tab::Recovery
                     && self.history.page == crate::tui::recovery::Page::Interruptions
                     && self.write_warning =>

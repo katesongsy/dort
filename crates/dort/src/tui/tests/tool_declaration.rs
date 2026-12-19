@@ -216,7 +216,7 @@ fn stale_declaration_done_keeps_draft_and_fresh_review_is_required() {
     app.start(true);
     app.complete(f.output(task).map_err(|e| actions::diagnostic(&e)));
     assert!(app.failed_write && app.preview.is_none());
-    assert!(key(&mut app, KeyCode::Char('R')).is_none());
+    assert!(key(&mut app, KeyCode::F(5)).is_none());
     assert!(key(&mut app, KeyCode::Enter).is_none());
     let review = key(&mut app, KeyCode::Enter).unwrap();
     assert!(matches!(review, Task::ToolDeclaration(_)));

@@ -25,7 +25,7 @@ target = "~/settings"
             let task = click_label(&mut w.app, width, height, "Review deployment").unwrap();
             w.run(task);
         } else {
-            w.press(KeyCode::Char('R'));
+            w.press(KeyCode::Enter);
         }
         let screen = w.screen();
         assert!(
@@ -48,7 +48,7 @@ target = "~/settings"
         w.press(KeyCode::Esc);
         assert!(!target.exists());
         assert!(w.screen().contains("Generated file preview"));
-        w.press(KeyCode::Char('R'));
+        w.press(KeyCode::Enter);
         w.screen();
         w.press(KeyCode::End);
         w.screen();
@@ -70,7 +70,7 @@ target = "~/settings"
         assert!(screen.contains("Local file deleted"), "{screen}");
         assert!(!screen.contains("Review deployment"), "{screen}");
         assert!(screen.contains("Review recreation"), "{screen}");
-        w.press(KeyCode::Char('R'));
+        w.press(KeyCode::Enter);
         w.press(KeyCode::Char('y'));
         assert!(!target.exists());
         assert!(w.review().contains("Detected: Local file deleted"));
@@ -92,7 +92,7 @@ fn dry_run_and_blocked_deployment_never_offer_approval() {
     let screen = w.screen();
     assert!(screen.contains("Generated file preview"), "{screen}");
     fs::write(&target, b"existing").unwrap();
-    w.press(KeyCode::Char('R'));
+    w.press(KeyCode::Enter);
     let screen = w.screen();
     assert!(screen.contains("already exists"), "{screen}");
     assert!(!screen.contains("Deploy generated file"), "{screen}");
@@ -101,7 +101,7 @@ fn dry_run_and_blocked_deployment_never_offer_approval() {
     fs::remove_file(&target).unwrap();
     w.app.dry_run = true;
     w.screen();
-    w.press(KeyCode::Char('R'));
+    w.press(KeyCode::Enter);
     w.screen();
     w.press(KeyCode::End);
     let screen = w.screen();
@@ -168,7 +168,7 @@ fn tracked_update_displays_exact_escaped_diff_and_requires_a_fresh_approval() {
 
     w.app.dry_run = true;
     w.press(KeyCode::Enter);
-    w.press(KeyCode::Char('R'));
+    w.press(KeyCode::Enter);
     w.screen();
     w.press(KeyCode::End);
     let screen = w.screen();
@@ -180,7 +180,7 @@ fn tracked_update_displays_exact_escaped_diff_and_requires_a_fresh_approval() {
     w.app.dry_run = false;
 
     w.press(KeyCode::Enter);
-    w.press(KeyCode::Char('R'));
+    w.press(KeyCode::Enter);
     w.approve();
     let screen = w.screen();
     assert!(screen.contains("Generated update recorded"), "{screen}");
@@ -217,7 +217,7 @@ fn tracked_update_rejects_stale_input_and_live_edits() {
         fs::write(&source, "proposed").unwrap();
         w.screen();
         w.press(KeyCode::Enter);
-        w.press(KeyCode::Char('R'));
+        w.press(KeyCode::Enter);
         assert!(w.review().contains("NEW | proposed"));
         if change_live {
             fs::write(&target, "local edit").unwrap();
@@ -243,7 +243,7 @@ fn tracked_update_rejects_stale_input_and_live_edits() {
             assert!(screen.contains("Local edits"), "{screen}");
             assert!(!screen.contains("Review update"));
             assert!(screen.contains("Review replacement"), "{screen}");
-            w.press(KeyCode::Char('R'));
+            w.press(KeyCode::Enter);
             assert!(w.review().contains("OLD | local\\x20edit"));
         }
     }
@@ -351,7 +351,7 @@ fn update_refuses_when_the_full_review_exceeds_the_display_limit() {
     fs::write(source, " ".repeat(20_000)).unwrap();
     w.screen();
     w.press(KeyCode::Enter);
-    w.press(KeyCode::Char('R'));
+    w.press(KeyCode::Enter);
     let screen = w.screen();
     assert!(screen.contains("too large to display"), "{screen}");
     w.press(KeyCode::End);

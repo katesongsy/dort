@@ -18,25 +18,25 @@ use ratatui::{
 pub fn shortcut(action: Action) -> &'static str {
     match action {
         Action::ToolsStandaloneCheck => "m",
-        Action::ToolsCheck => "C",
+        Action::ToolsCheck => "c",
         Action::ToolsInstallMissing => "i",
         Action::ToolsConfigure => "s",
         Action::ToolDeclaration => "a",
         Action::Init => "n",
         Action::Choose => "p",
-        Action::Discover => "f",
+        Action::Discover => "d",
         Action::Apply => "a",
         Action::Inspect => "Enter",
-        Action::BatchAdopt => "A",
-        Action::ApplyMarked => "A",
-        Action::TakeOverLinks => "L",
-        Action::KeepLocalCopy => "K",
-        Action::UseSourceCopy => "S",
-        Action::ViewDiff => "V",
-        Action::BackUpAndDelete => "B",
-        Action::PinMarked => "P",
-        Action::KeepMarked => "U",
-        Action::RemoveMarked => "D",
+        Action::BatchAdopt => "a",
+        Action::ApplyMarked => "a",
+        Action::TakeOverLinks => "l",
+        Action::KeepLocalCopy => "k",
+        Action::UseSourceCopy => "s",
+        Action::ViewDiff => "v",
+        Action::BackUpAndDelete => "b",
+        Action::PinMarked => "p",
+        Action::KeepMarked => "u",
+        Action::RemoveMarked => "d",
         Action::ToggleMark => "Space",
         Action::IgnoreSelected => "i",
         Action::AdoptSelected => "a",
@@ -47,11 +47,14 @@ pub fn shortcut(action: Action) -> &'static str {
         Action::Rollback => "b",
         Action::Resume => "s",
         Action::Abandon => "x",
-        Action::DismissWarning => "D",
+        Action::DismissWarning => "d",
         Action::CheckCurrent => "c",
         Action::CheckStandalone => "v",
         Action::Configure(super::configuration::Kind::Repair) => "e",
-        Action::Diagnostics => "r",
+        Action::Diagnostics | Action::Refresh | Action::GitRefresh => "F5",
+        Action::GitRoot => "w",
+        Action::ExpandAll => "=",
+        Action::CollapseAll => "-",
         Action::OpenExternal(tool) => tool.shortcut(),
         Action::GitIncoming => "i",
         Action::GitVersions => "v",
@@ -61,24 +64,33 @@ pub fn shortcut(action: Action) -> &'static str {
         _ => "",
     }
 }
-fn short(action: Action) -> &'static str {
+fn short(app: &App, action: Action) -> &'static str {
     match action {
         Action::Init => "Create/attach",
         Action::Choose => "Choose repository",
         Action::Discover => "Discover files",
+        Action::Apply
+            if app.tab == Tab::Files && app.files_page == super::inventory::Page::Managed =>
+        {
+            "Apply selected"
+        }
+        Action::Apply if app.tab == Tab::Overview => "Apply active files",
         Action::Apply => "Apply",
         Action::Inspect => "Details",
         Action::BatchAdopt => "Adopt marked",
         Action::ToggleMark => "Mark/unmark",
         Action::ApplyMarked => "Apply marked",
+        Action::Pin => "Pin selected",
+        Action::RepairPin => "Repair selected pin",
+        Action::PinMarked => "Pin marked",
         Action::KeepMarked => "Unmanage marked",
         Action::RemoveMarked => "Delete marked",
         Action::IgnoreSelected => "Ignore",
         Action::ManageIgnored => "Ignored paths",
-        Action::AdoptSelected => "Adopt",
+        Action::AdoptSelected => "Adopt selected",
         Action::Adopt => "Manual adopt",
-        Action::Keep => "Unmanage",
-        Action::Remove => "Delete file",
+        Action::Keep => "Unmanage selected",
+        Action::Remove => "Delete selected",
         Action::Rollback => "Undo",
         Action::Resume => "Resume",
         Action::Abandon => "Abandon",
@@ -86,6 +98,11 @@ fn short(action: Action) -> &'static str {
         Action::CheckCurrent => "Check repository",
         Action::CheckStandalone => "Standalone check",
         Action::Diagnostics => "Diagnostics",
+        Action::ExpandAll => "Expand all",
+        Action::CollapseAll => "Collapse all",
+        Action::GitRefresh => "Refresh Git",
+        Action::GitRoot => "Choose Git scope",
+        Action::Refresh => "Refresh data and history",
         _ => action.label(),
     }
 }
@@ -301,15 +318,12 @@ pub fn actions(app: &App) -> Vec<ui::ActionButton> {
                 .any(|action| matches!(action.target, Target::Action(a) if a == entry.action))
             {
                 result.push(ui::ActionButton {
-                    label: short(entry.action),
+                    label: short(app, entry.action),
                     key: shortcut(entry.action),
                     target: Target::Action(entry.action),
                 });
             }
         }
-    }
-    for action in &mut result {
-        action.key = super::navigation::context_key(action.key);
     }
     result
 }
@@ -408,7 +422,12 @@ fn compact(label: &'static str) -> &'static str {
         "Continue"
     } else if label == "Run checks" || label.starts_with("Check") {
         "Check"
-    } else if label.starts_with("Apply") && label != "Apply marked" {
+    } else if label.starts_with("Apply")
+        && !matches!(
+            label,
+            "Apply selected" | "Apply marked" | "Apply active files"
+        )
+    {
         "Apply"
     } else if label.starts_with("Read") {
         "Read"
@@ -577,8 +596,8 @@ fn title(app: &App) -> &'static str {
         Tab::Overview => "Overview",
         Tab::Files => app.files_page.location(),
         Tab::Recovery => super::navigation::location(app),
-        Tab::Checks if app.showing_diagnostics => "Checks / Diagnostics",
-        Tab::Checks => "Checks / Manifest",
+        Tab::Checks if app.showing_diagnostics => "Manifest / Diagnostics",
+        Tab::Checks => "Manifest",
         Tab::Git => super::navigation::location(app),
         Tab::Tools => "Tools",
     }
@@ -732,7 +751,7 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
     if app.apply_takeover_available() && app.action_reason(Action::TakeOverLinks).is_none() {
         app.presented(
             Action::TakeOverLinks.label(),
-            "L",
+            shortcut(Action::TakeOverLinks),
             Target::Action(Action::TakeOverLinks),
         );
     }
@@ -770,8 +789,8 @@ fn overlay(frame: &mut Frame, inner: Rect, app: &App, overlay: &Overlay) {
             if let Some(label) = review {
                 app.presented(
                     label,
-                    "r",
-                    Target::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE)),
+                    "Enter",
+                    Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
                 );
             }
             if frame.area().width >= 64 {

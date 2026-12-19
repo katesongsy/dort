@@ -1,3 +1,6 @@
+#[cfg(test)]
+#[path = "tests/action_keys.rs"]
+mod action_keys_tests;
 mod actions;
 #[cfg(test)]
 #[path = "tests/adoption_defaults.rs"]

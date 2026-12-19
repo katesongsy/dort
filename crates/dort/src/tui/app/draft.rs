@@ -15,7 +15,7 @@ impl DraftExit {
         let destination = match self {
             Self::Back => return "Discard your changes and go back?".into(),
             Self::Quit => return "Discard your changes and quit Dort?".into(),
-            Self::Navigate(Place::Manifest) => "Checks / Manifest",
+            Self::Navigate(Place::Manifest) => "Manifest",
             Self::Navigate(Place::History) => "History",
             Self::Navigate(Place::Files(page)) => page.location(),
             Self::Navigate(Place::Destination(tab)) => Action::Destination(tab).label(),
