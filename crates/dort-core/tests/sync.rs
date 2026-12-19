@@ -429,6 +429,63 @@ fn cleanup_keeps_active_and_latest_usable_prior_and_removes_only_reviewed_copies
 }
 
 #[test]
+fn cleanup_runs_while_an_unresolved_tool_attempt_exists() {
+    let Some(f) = Fixture::new() else { return };
+    f.pin().approve().execute().unwrap();
+    f.activate("second\n");
+    let prior = f.activate("third\n");
+    let active = f.activate("fourth\n");
+    f.change("fetch only\n");
+    let Incoming::Available { review } = f.fetch().approve().execute().unwrap() else {
+        panic!()
+    };
+    let unused = review.review().candidate.clone();
+    let root = f.home.host.state_dir.join("tools-attempts");
+    fs::create_dir(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let attempt = root.join("a".repeat(64));
+    fs::create_dir(&attempt).unwrap();
+    fs::set_permissions(&attempt, fs::Permissions::from_mode(0o700)).unwrap();
+    let attempts = dort_core::tools::install::diagnose(&f.home.host).unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert!(attempts[0].unresolved);
+    let preview = f.cleanup().unwrap();
+    assert!(
+        preview
+            .review()
+            .keep
+            .iter()
+            .any(|t| t.path == f.retained(&prior))
+    );
+    assert!(
+        preview
+            .review()
+            .keep
+            .iter()
+            .any(|t| t.path == f.retained(&active))
+    );
+    assert!(
+        preview
+            .review()
+            .remove
+            .iter()
+            .any(|t| t.path == f.inbox(&unused))
+    );
+    let outcome = preview.approve().unwrap().execute().unwrap();
+    assert!(outcome.failure.is_none());
+    assert!(!outcome.removed.is_empty());
+    assert!(!f.inbox(&unused).exists());
+    assert_eq!(
+        dort_core::tools::install::diagnose(&f.home.host)
+            .unwrap()
+            .iter()
+            .filter(|a| a.unresolved)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn cleanup_refuses_redirected_swapped_or_stale_targets_and_recovery() {
     let Some(f) = Fixture::new() else { return };
     let first = f.pin().approve().execute().unwrap().review.candidate;

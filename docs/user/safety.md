@@ -8,10 +8,10 @@ Dort is experimental. Keep a backup outside the repository before [adopting your
 | --- | --- |
 | Dort blocked a change | Read the reason before trying again. If Dort names an unfinished operation, open **Recovery** and select its record. For a path or permissions problem, see [Common blockers](#common-blockers). |
 | A file write stopped | Open **Recovery** and inspect what changed. Keep the files and backup paths in place. If a generated update, replacement, or recreation stopped, choose **Review generated recovery**. The new file may already be visible. |
-| An install stopped or its result is uncertain | Check **Tools → History** and inspect the record. Use **Close record** when offered to review a fresh package check. If an environment run stopped, open **Environment run** in **Recovery**. Do not repeat the install until you know what changed. |
+| An install stopped or its result is uncertain | Check **Tools → History** and inspect the record. An unresolved install record does not block a later install. Use **Close record** when offered to review a fresh package check. If an environment run stopped, open **Environment run** in **Recovery**. Do not repeat the install until you know what changed. |
 | You lost a secret or its key | Follow [Secrets recovery](secrets.md#save-a-recovery-copy). Recover encrypted backups with a matching private key. Treat the recovered readable copy as private. |
 
-A failed or interrupted write can leave a private record and block later writes. Never delete recovery state to bypass a warning. Use **Recovery** or `dort recovery list` to inspect the record and review the options it offers. Recovery checks the current files before it acts and refuses files that no longer match. Dort never resumes on its own.
+A failed or interrupted file write can leave a private record and block later writes. Never delete recovery state to bypass a warning. Use **Recovery** or `dort recovery list` to inspect the record and review the options it offers. Recovery checks the current files before it acts and refuses files that no longer match. Dort never resumes on its own.
 
 Open **History** to undo an eligible file or tool declaration change. To [copy an earlier file](commands-recovery.md#copy-a-backup), select a version in the event's **Saved copies** or search **Backups** (`2`). Reviewing an interrupted generated update checks what happened without replacing the file.
 
@@ -54,7 +54,7 @@ Dort stores local configuration and records here:
 - Configuration: `${XDG_CONFIG_HOME:-$HOME/.config}/dort/`
 - State: `${XDG_STATE_HOME:-$HOME/.local/state}/dort/`
 - Repository records: `repositories/<id>/` under the state directory
-- Tool install records: `tools-attempts/` under the state directory
+- Tool install records: `tools-attempts.sqlite3` under the state directory
 
 Keep these folders and any backups private. Secret backups are encrypted and use `secret-backups/` under the state directory. Other backups are private but unencrypted. Some file operations keep a backup beside the destination. The result or recovery review names its path.
 
