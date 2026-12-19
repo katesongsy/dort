@@ -700,7 +700,7 @@ impl Scope {
             SecretOperation::Deploy => "Writing local secret file",
         });
         let directory_synced = slot.publish(&path, payload, || self.verify())?;
-        let backup = backup.map(|backup| backup.finish(directory_synced));
+        let backup = backup.map(|backup| backup.finish(&self.host, directory_synced));
         if directory_synced {
             progress("Checking saved backups");
             retention::after_write(&self.host, &lock);
@@ -721,9 +721,12 @@ struct SavedBackup {
 }
 
 impl SavedBackup {
-    fn finish(self, completed: bool) -> PathBuf {
-        if completed && let Some((slot, origin, sha256)) = self.record {
-            retention::complete_secret(&slot, origin, sha256);
+    fn finish(self, host: &HostContext, completed: bool) -> PathBuf {
+        if completed
+            && let Some((slot, origin, sha256)) = self.record
+            && retention::complete_secret(&slot, origin.clone(), sha256)
+        {
+            retention::record_secret_slot(host, &slot, &origin);
         }
         self.path
     }

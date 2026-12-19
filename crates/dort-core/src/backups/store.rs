@@ -1,10 +1,15 @@
-use super::{Availability, Backup, Capacity, Catalog, Kind, Reference};
+use super::{
+    Availability, Backup, Capacity, Catalog, Kind, Reference,
+    retention::{
+        SecretOrigin, SecretVariant, SlotKind, SlotRecord, Timestamp, VersionKey, valid_timestamp,
+    },
+};
 use crate::{
     Error, Result,
     context::HostContext,
     history::JournalRef,
     journal,
-    observation::{Fingerprint, Parent},
+    observation::{self, Fingerprint, Parent},
     state_db,
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
@@ -12,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 const NAME: &str = "backup-catalog.sqlite3";
 const APPLICATION_ID: i32 = 0x444f_424b;
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 const SCHEMA: &str = "
     CREATE TABLE backups (
         path TEXT PRIMARY KEY,
@@ -40,6 +45,32 @@ const SCHEMA: &str = "
         capacity INTEGER NOT NULL CHECK(capacity BETWEEN 0 AND 2)
     ) STRICT;
 ";
+const RETENTION_SCHEMA: &str = "
+    CREATE TABLE retention_slots (
+        slot TEXT PRIMARY KEY,
+        kind INTEGER NOT NULL CHECK(kind BETWEEN 0 AND 2),
+        repository_id TEXT NOT NULL,
+        template_path TEXT,
+        secret_id TEXT,
+        secret_target TEXT,
+        secret_variant INTEGER,
+        saved_seconds INTEGER NOT NULL,
+        saved_nanos INTEGER NOT NULL,
+        CHECK(
+            (kind = 0 AND template_path IS NULL AND secret_id IS NULL
+                AND secret_target IS NULL AND secret_variant IS NULL)
+            OR (kind = 1 AND template_path IS NOT NULL AND secret_id IS NULL
+                AND secret_target IS NULL AND secret_variant IS NULL)
+            OR (kind = 2 AND template_path IS NULL AND secret_id IS NOT NULL
+                AND secret_target IS NOT NULL AND secret_variant IS NOT NULL
+                AND secret_variant BETWEEN 0 AND 1)
+        )
+    ) STRICT;
+    CREATE INDEX retention_slots_order ON retention_slots(
+        kind, repository_id, template_path, secret_id, secret_target, secret_variant,
+        saved_seconds DESC, saved_nanos DESC, slot
+    );
+";
 const COLUMNS: &str = "path, id, kind, context, modified_seconds, modified_nanos, fingerprint, parents, expected, repository_id, transaction_id, availability";
 
 pub(super) struct Store {
@@ -62,7 +93,7 @@ impl Store {
             None => return Ok(None),
         };
         let mut store = Self { db, path };
-        if !ready(&store.db, &store.path)? {
+        if schema_state(&store.db, &store.path)? != SchemaState::Ready {
             if !write {
                 return Ok(None);
             }
@@ -73,9 +104,10 @@ impl Store {
                     .db
                     .transaction_with_behavior(TransactionBehavior::Immediate),
             )?;
-            if !ready(&tx, path)? {
-                state_db::sql(path, tx.execute_batch(SCHEMA))?;
-                state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
+            match schema_state(&tx, path)? {
+                SchemaState::Ready => {}
+                SchemaState::Init => create_schema(&tx, path)?,
+                SchemaState::Migrate => migrate_schema(&tx, path)?,
             }
             state_db::sql(path, tx.commit())?;
         }
@@ -111,7 +143,7 @@ impl Store {
         .transpose()
     }
 
-    pub(super) fn replace(&mut self, scan: &Catalog) -> Result<()> {
+    pub(super) fn replace(&mut self, scan: &Catalog, slots: &[SlotRecord]) -> Result<()> {
         let path = &self.path;
         let tx = state_db::sql(
             path,
@@ -119,8 +151,12 @@ impl Store {
                 .transaction_with_behavior(TransactionBehavior::Immediate),
         )?;
         state_db::sql(path, tx.execute("DELETE FROM backups", []))?;
+        state_db::sql(path, tx.execute("DELETE FROM retention_slots", []))?;
         for backup in &scan.rows {
             upsert(&tx, path, backup)?;
+        }
+        for record in slots {
+            upsert_slot(&tx, path, record)?;
         }
         state_db::sql(
             path,
@@ -133,6 +169,40 @@ impl Store {
             ),
         )?;
         state_db::sql(path, tx.commit())
+    }
+
+    pub(super) fn publish_slot(&mut self, slot: &SlotRecord) -> Result<()> {
+        upsert_slot(&self.db, &self.path, slot)
+    }
+
+    pub(super) fn slots(
+        &self,
+        kind: SlotKind,
+        repository: Option<&str>,
+    ) -> Result<Vec<SlotRecord>> {
+        let mut select = self.sql(self.db.prepare(
+            "SELECT slot, kind, repository_id, template_path, secret_id, secret_target,
+                    secret_variant, saved_seconds, saved_nanos
+             FROM retention_slots
+             WHERE kind = ?1 AND (?2 IS NULL OR repository_id = ?2)
+             ORDER BY kind, repository_id, template_path, secret_id, secret_target,
+                      secret_variant, saved_seconds DESC, saved_nanos DESC, slot",
+        ))?;
+        let mut rows = self.sql(select.query(params![kind as i64, repository]))?;
+        let mut slots = vec![];
+        while let Some(row) = self.sql(rows.next())? {
+            slots.push(self.decode_slot(row)?);
+        }
+        Ok(slots)
+    }
+
+    pub(super) fn retention_empty(&self) -> Result<bool> {
+        let filled: i64 = self.sql(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM retention_slots)",
+            [],
+            |row| row.get(0),
+        ))?;
+        Ok(filled == 0)
     }
 
     pub(super) fn publish(&mut self, rows: &[Backup], superseded: Option<&Path>) -> Result<()> {
@@ -165,6 +235,13 @@ impl Store {
         for name in names {
             remove(&tx, path, &slot.join(name))?;
         }
+        state_db::sql(
+            path,
+            tx.execute(
+                "DELETE FROM retention_slots WHERE slot = ?1",
+                [slot.to_str()],
+            ),
+        )?;
         state_db::sql(path, tx.commit())
     }
 
@@ -321,6 +398,77 @@ impl Store {
         ))
     }
 
+    fn decode_slot(&self, row: &Row<'_>) -> Result<SlotRecord> {
+        let invalid_row = || invalid(&self.path);
+        let slot: String = self.sql(row.get(0))?;
+        let kind: i64 = self.sql(row.get(1))?;
+        let repository: String = self.sql(row.get(2))?;
+        let template: Option<String> = self.sql(row.get(3))?;
+        let secret_id: Option<String> = self.sql(row.get(4))?;
+        let secret_target: Option<String> = self.sql(row.get(5))?;
+        let secret_variant: Option<i64> = self.sql(row.get(6))?;
+        let saved: Timestamp = (self.sql(row.get(7))?, self.sql(row.get(8))?);
+        let slot_path = Path::new(&slot);
+        let slot_name = slot_path.file_name();
+        if !slot_path.is_absolute()
+            || slot.len() > 4096
+            || !journal::valid_id(&repository)
+            || !valid_timestamp(saved)
+        {
+            return Err(invalid_row());
+        }
+        let valid_slot_id = || {
+            slot_name
+                .and_then(|name| name.to_str())
+                .is_some_and(journal::valid_id)
+        };
+        let key = match kind {
+            0 => {
+                if !valid_slot_id() {
+                    return Err(invalid_row());
+                }
+                VersionKey::Manifest(repository)
+            }
+            1 => {
+                let path = template.ok_or_else(invalid_row)?;
+                if !valid_slot_id() || !super::valid_template_origin(Path::new(&path)) {
+                    return Err(invalid_row());
+                }
+                VersionKey::Template {
+                    repository,
+                    path: path.into(),
+                }
+            }
+            2 => {
+                let id = secret_id.ok_or_else(invalid_row)?;
+                let target = secret_target.ok_or_else(invalid_row)?;
+                let variant = match secret_variant {
+                    Some(0) => SecretVariant::Repository,
+                    Some(1) => SecretVariant::Home,
+                    _ => return Err(invalid_row()),
+                };
+                if !crate::manifest::valid_secret_id(&id)
+                    || observation::validate_output_path(Path::new(&target)).is_err()
+                    || slot_name.and_then(super::secret_slot_id) != Some(id.as_str())
+                {
+                    return Err(invalid_row());
+                }
+                VersionKey::Secret(SecretOrigin {
+                    repository,
+                    id,
+                    target: target.into(),
+                    variant,
+                })
+            }
+            _ => return Err(invalid_row()),
+        };
+        Ok(SlotRecord {
+            key,
+            saved,
+            slot: slot.into(),
+        })
+    }
+
     fn sql<T>(&self, result: rusqlite::Result<T>) -> Result<T> {
         state_db::sql(&self.path, result)
     }
@@ -351,7 +499,88 @@ fn upsert(db: &Connection, path: &Path, row: &Backup) -> Result<()> {
     Ok(())
 }
 
-fn ready(db: &Connection, path: &Path) -> Result<bool> {
+struct SlotFields<'a> {
+    kind: i64,
+    repository: &'a str,
+    template: Option<&'a Path>,
+    secret_id: Option<&'a str>,
+    secret_target: Option<&'a Path>,
+    secret_variant: Option<i64>,
+}
+
+fn slot_fields(key: &VersionKey) -> SlotFields<'_> {
+    match key {
+        VersionKey::Manifest(repository) => SlotFields {
+            kind: 0,
+            repository,
+            template: None,
+            secret_id: None,
+            secret_target: None,
+            secret_variant: None,
+        },
+        VersionKey::Template { repository, path } => SlotFields {
+            kind: 1,
+            repository,
+            template: Some(path),
+            secret_id: None,
+            secret_target: None,
+            secret_variant: None,
+        },
+        VersionKey::Secret(origin) => SlotFields {
+            kind: 2,
+            repository: &origin.repository,
+            template: None,
+            secret_id: Some(&origin.id),
+            secret_target: Some(&origin.target),
+            secret_variant: Some(match origin.variant {
+                SecretVariant::Repository => 0,
+                SecretVariant::Home => 1,
+            }),
+        },
+    }
+}
+
+fn upsert_slot(db: &Connection, path: &Path, record: &SlotRecord) -> Result<()> {
+    let fields = slot_fields(&record.key);
+    let slot = record.slot.to_str().ok_or_else(|| invalid(path))?;
+    let template = fields
+        .template
+        .map(|value| value.to_str().ok_or_else(|| invalid(path)))
+        .transpose()?;
+    let secret_target = fields
+        .secret_target
+        .map(|value| value.to_str().ok_or_else(|| invalid(path)))
+        .transpose()?;
+    state_db::sql(
+        path,
+        db.execute(
+            "INSERT OR REPLACE INTO retention_slots (slot, kind, repository_id, template_path,
+         secret_id, secret_target, secret_variant, saved_seconds, saved_nanos)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                slot,
+                fields.kind,
+                fields.repository,
+                template,
+                fields.secret_id,
+                secret_target,
+                fields.secret_variant,
+                record.saved.0,
+                record.saved.1,
+            ],
+        ),
+    )?;
+    Ok(())
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum SchemaState {
+    Init,
+    Migrate,
+    Ready,
+}
+
+fn schema_state(db: &Connection, path: &Path) -> Result<SchemaState> {
     let application_id: i32 = state_db::sql(
         path,
         db.pragma_query_value(None, "application_id", |row| row.get(0)),
@@ -360,11 +589,32 @@ fn ready(db: &Connection, path: &Path) -> Result<bool> {
         path,
         db.pragma_query_value(None, "user_version", |row| row.get(0)),
     )?;
-    match (application_id, version) {
-        (APPLICATION_ID, 0) => Ok(false),
-        (APPLICATION_ID, VERSION) => Ok(true),
+    if application_id != APPLICATION_ID {
+        return Err(invalid(path));
+    }
+    match version {
+        0 => Ok(SchemaState::Init),
+        1 => Ok(SchemaState::Migrate),
+        version if version == VERSION => Ok(SchemaState::Ready),
         _ => Err(invalid(path)),
     }
+}
+
+fn create_schema(db: &Connection, path: &Path) -> Result<()> {
+    state_db::sql(path, db.execute_batch(SCHEMA))?;
+    state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
+    state_db::sql(path, db.pragma_update(None, "user_version", VERSION))
+}
+
+fn migrate_schema(db: &Connection, path: &Path) -> Result<()> {
+    state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
+    invalidate_summary(db, path)?;
+    state_db::sql(path, db.pragma_update(None, "user_version", VERSION))
+}
+
+fn invalidate_summary(db: &Connection, path: &Path) -> Result<()> {
+    state_db::sql(path, db.execute("DELETE FROM catalog_meta", []))?;
+    Ok(())
 }
 
 fn invalid(path: &Path) -> Error {

@@ -374,6 +374,7 @@ pub struct Folder {
 
 pub struct Preview {
     root: PathBuf,
+    repository_id: String,
     home: PathBuf,
     state_dir: PathBuf,
     config: Entry,
@@ -472,6 +473,7 @@ impl Preview {
         let mappings = repo.references(path);
         Ok(Self {
             root: root.to_owned(),
+            repository_id: id.to_owned(),
             home: host.home.clone(),
             state_dir: host.state_dir.clone(),
             config: binding.stable_parents(),
@@ -852,6 +854,7 @@ impl Approval {
                 && !durability_unknown
                 && retention::complete_template(&state, p.change.path(), false, old.text.as_bytes())
             {
+                retention::record_template_slot(host, &state, &p.repository_id, p.change.path());
                 if let Some(row) = crate::backups::publish_copy(
                     host,
                     crate::backups::Kind::Template,
@@ -947,7 +950,9 @@ fn delete(
     }
     let removed = Removed { path: kept };
     if moved && gone && !durability_unknown {
-        retention::complete_template(&state, p.change.path(), true, source.text.as_bytes());
+        if retention::complete_template(&state, p.change.path(), true, source.text.as_bytes()) {
+            retention::record_template_slot(host, &state, &p.repository_id, p.change.path());
+        }
         return Ok(Outcome::Deleted(removed));
     }
     Ok(Outcome::NeedsAttention {

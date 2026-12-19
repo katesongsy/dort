@@ -116,6 +116,7 @@ struct SecretAddition {
 
 pub struct Preview {
     repository: PathBuf,
+    repository_id: Option<String>,
     backup_root: PathBuf,
     repair_git: Option<Entry>,
     config: Entry,
@@ -693,6 +694,7 @@ impl Preview {
             generated,
             removal,
             repository: repository.to_owned(),
+            repository_id: Some(repository_id.to_owned()),
             backup_root: repository_state_path(host, repository_id)?.join("manifest-edits"),
             repair_git: None,
             config,
@@ -760,6 +762,7 @@ impl Preview {
             generated: Some(Ok(generated)),
             removal: None,
             repository: repository.to_owned(),
+            repository_id: Some(repository_id.to_owned()),
             backup_root: repository_state_path(host, repository_id)?.join("manifest-edits"),
             repair_git: None,
             config,
@@ -972,6 +975,11 @@ impl Approval {
             .sync_all()
             .map_err(|e| io_error("sync manifest folder", path, e))?;
         backup.sync()?;
+        if p.repair_git.is_none()
+            && let Some(repository_id) = &p.repository_id
+        {
+            crate::backups::retention::record_manifest_slot(host, &backup, repository_id);
+        }
         Ok(Some(backup_path.join("before.toml")))
     }
 }

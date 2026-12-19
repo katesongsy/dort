@@ -121,7 +121,7 @@ impl Approval {
                 preview.encrypted, saved.path,
             )))?;
         }
-        let backup = backup.map(|saved| saved.finish(true));
+        let backup = backup.map(|saved| saved.finish(&preview.host, true));
         progress("Checking saved backups");
         super::retention::after_write(&preview.host, &lock);
         Ok(backup)
