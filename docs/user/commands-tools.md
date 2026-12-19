@@ -8,7 +8,7 @@ Tools has three tabs: **1 Declared**, **2 Installed**, **3 History**.
 
 `Enter` opens details. Actions:
 
-- `C` Check installed: review detected package-manager queries, then run once.
+- `c` Check installed: review detected package-manager queries, then run once.
 - `m` Check manifest file: enter its absolute path and review the check. The result does not change the selected repository or enable installs.
 - `i` Install missing: review one eligible set, then install serially.
 - `a` Add declaration, `e` Edit declaration, `d` Remove declaration.
@@ -20,13 +20,13 @@ Status is Installed, Missing, Version differs, Couldn't check or Needs attention
 
 ## Installed packages
 
-`2` opens the current package inventory. `R` Check installed prepares a fresh query. `/` filters the display. `Enter` opens package details. `a` starts a declaration with the package name as the Tool ID and Command name. Edit either field if needed. Saving returns to Installed.
+`2` opens the current package inventory. `F5` Check installed prepares a fresh query. `/` filters the display. `Enter` opens package details. `a` starts a declaration with the package name as the Tool ID and Command name. Edit either field if needed. Saving returns to Installed.
 
 The result needs no repository or tool declaration. Query approval is separate from declaration approval.
 
 ## Installation history
 
-`3` lists install records. `Enter` opens details. `x` prepares closure of an unresolved record. **Close record** runs a fresh query and acknowledges the record without retrying the install. Retry and repair stay manual.
+`3` lists install records. `Enter` opens details. `x` prepares closure of an unresolved record. `F5` refreshes the records. **Close record** runs a fresh query and acknowledges the record without retrying the install. Retry and repair stay manual.
 
 ## Tool settings
 

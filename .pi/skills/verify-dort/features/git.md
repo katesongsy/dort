@@ -6,7 +6,7 @@ Inspect changes in the checkout, or check incoming commits for pinned files. Sta
 
 - **Status**: staged, unstaged, and untracked paths in one list.
 - **Open Lazygit** (`l`): open Lazygit in the selected repository if Dort finds it at startup. Quit Lazygit to return to Status.
-- **Choose Git scope** (`P` / `g`): which repository the view covers.
+- **Choose Git scope** (`w`): which repository the view covers.
 - **Patch preview**: highlight a tracked change to see its patch. CLI `git diff` lists paths unless you pass `--patch`.
 - **Filter** (`/`): narrow the list. Numbers are text inside a filter.
 
@@ -111,5 +111,5 @@ Run `cargo test -p dort-core --lib git::sync::ssh::tests --locked` for supported
 - **Patches show file content.** Use synthetic files in evidence. Review real patches privately.
 - **Untracked files have no patch.** Add a tracked change to the fixture to test patch previews.
 - **The header root is truncated** to the terminal width. Use `dort git status --json` or the repository path from `run.json` when you need the full path.
-- **Scope and filter are separate.** `P` picks the repository. `/` filters the displayed paths.
+- **Scope and filter are separate.** `w` picks the repository. `/` filters the displayed paths.
 - **Git and Lazygit are separate installs.** Use absolute entries on `PATH`. Dort can show Status with no Lazygit installed. Lazygit uses your Git settings.

@@ -19,9 +19,9 @@ JSON and nonterminal writes still need `--yes`.
 Run `dort` or `dort tui`.
 
 - `F1`: Help.
-- `Ctrl-P`: Choose a repository. `Ctrl-T`: Open its profiles. You can also click the scope in the header. Leave a review before switching.
+- `Ctrl-P`: Choose a repository. On Overview, `p` also chooses a repository. `Ctrl-T`: Open its profiles. You can also click the scope in the header. Leave a review before switching.
 - `F2`: More actions, including preview-only mode and About.
-- Sections: Overview `o`, Files `f`, Tools `t`, History `h`, Checks `c`, Git `g`.
+- Sections: Overview `o`, Files `f`, Tools `t`, History `h`, Manifest `z`, Git `g`. Press `F5` to refresh the current page.
 - `r`: open Recovery to review interruptions.
 - `Enter`: open the selected item or invoke the primary action.
 - `Esc`: back.
@@ -37,7 +37,7 @@ Press `Tab` on a partial path to complete it. If several names match, choose one
 
 Reviews show exact effects. Confirm once. Help keeps drafts; choosing another destination drops approval. A window below 48×14 clears approval. If `dort.toml` changes during an Apply review, open a fresh review before approving.
 
-After a failure, `R` retries a read or asks for a fresh preview. It never replays an approval. After a failed write, `R` only refreshes. Press `r` to open Recovery. A blocked earlier operation names its repository and action; open Recovery.
+After a failure, choose Done to return and press `F5` to refresh. Approval is never replayed. Press `r` to open Recovery. A blocked earlier operation names its repository and action; open Recovery.
 
 ### Overview
 
@@ -45,12 +45,12 @@ If Yazi is on your PATH when Dort starts, press `y` or choose **Open Yazi** in *
 
 ### Files
 Press `f` to open **1 Managed**. Use `2` for **Discover**, `3` for **Ignored paths**, `4` for **Generated**, and `5` for **Templates**. `g` opens Git. Dort refreshes the managed list after an external edit to `dort.toml` once you close any open draft or review.
-- **Managed:** `u` Unmanage restores a local copy and removes the mapping and unused repository source. `U` Unmanage marked does the same for marked files. `m` Manual adopt opens an adoption draft. `a` Apply reviews all active files; `A` Apply marked reviews marked files only.
-- **Discover:** `a` Adopt opens a draft for the selected file; `A` Adopt marked opens a batch draft. `i` Ignore reviews excluding the selected path from discovery. Press `R` to rescan after changes outside Dort.
+- **Managed:** `u` Unmanage restores a local copy and removes the mapping and unused repository source. With marks present, `u` unmanages all marked files. `m` Manual adopt opens an adoption draft. `a` applies the selected mapping, or all marked mappings when marks exist. Apply on Overview reviews all active files. `p` pins the selected link, or all marked links when marks exist.
+- **Discover:** `a` adopts the selected file, or all marked files when marks exist. `i` Ignore reviews excluding the selected path from discovery. Press `F5` to rescan after changes outside Dort.
 - **Ignored paths:** `Enter` opens the details for the selected path. `u` Unignore reviews removing it. The path stays where it is.
 - In **Managed**, use **Add file mapping** for a file already in the repository. Select a mapping and use **Edit file mapping** to change its declaration. Review and save before applying. Adoption also lets you choose active profiles.
-- In **Managed** and **Discover**, `Space` marks or unmarks. Hidden marks still count. In file lists, `Home` and `End` select the first and last rows.
-- **Delete file** (`d`) removes the local destination, mapping, and unused repository source. **Delete marked** (`D`) does the same for marked files. Review the paths and any changed destination before approving.
+- In **Managed** and **Discover**, `Space` marks or unmarks. Hidden marks still count. Press `=` to expand all tree groups and `-` to collapse all groups. In file lists, `Home` and `End` select the first and last rows.
+- **Delete file** (`d`) removes the local destination, mapping, and unused repository source for the selected mapping, or for all marked mappings when marks exist. Review the paths and any changed destination before approving.
 #### Generated files
 
 [Work with generated files](commands-generated.md#generated-files) and [repository templates](commands-generated.md#repository-template-files).
@@ -126,7 +126,7 @@ Compare readable text before choosing a copy:
 dort --repo PATH files plan unmanage editor --mode keep --diff
 ```
 
-The comparison prints file contents and cannot use `--json`. In the TUI review, choose **View diff** (`V`). Binary, large, or unavailable copies show a reason instead.
+The comparison prints file contents and cannot use `--json`. In the TUI review, choose **View diff** (`v`). Binary, large, or unavailable copies show a reason instead.
 
 These commands support ordinary-file link mappings only. Add `--confirm-remove editor` for an extra deletion guard.
 
@@ -199,9 +199,9 @@ If a run stops, review **Resume**. Dort rechecks confirmed work without reinstal
 
 An unfinished run cannot be replaced with a new plan. If Resume is blocked and you want to start over, review **Abandon environment run**. Dort keeps the old run record and leaves completed links and packages in place. Before retrying an uncertain install, close any unresolved install record in **Tools History** (or `dort tools close-attempt ID`), then review a new plan. Dort does not upgrade, downgrade, or uninstall a mismatched package. Use the package manager outside Dort to select the declared version, or correct the declaration, then check again.
 
-In the TUI, open **Overview → Environment** with `3`, or choose **Review environment**. Press `C` or choose **Check environment** to review and run the checks, including package-manager checks for the selected tools. Dort returns to the updated environment review. Check results stay in memory until you quit or the inputs change. Press `C` to refresh them. Checking does not apply files or install packages. To continue after a stopped run, open **Environment run** in **Recovery** and choose **Review resume**. To keep completed changes and start over, choose **Abandon run** on the run record.
+In the TUI, open **Overview → Environment** with `3`, or choose **Review environment**. Press `c` or choose **Check environment** to review and run the checks, including package-manager checks for the selected tools. Dort returns to the updated environment review. Check results stay in memory until you quit or the inputs change. Press `c` to refresh them. Checking does not apply files or install packages. To continue after a stopped run, open **Environment run** in **Recovery** and choose **Review resume**. To keep completed changes and start over, choose **Abandon run** on the run record.
 
-## Checks
+## Manifest
 
 ```sh
 dort doctor

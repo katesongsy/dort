@@ -12,7 +12,7 @@ Use a live link if an app needs to edit the source. Dort keeps pinned copies rea
 2. Open **Files / Managed**, select the live link, and choose **Pin version** (`p`). Or run `dort files pin ID`.
 3. Review and approve the link change. The first pin uses `HEAD`. Other pins in the same repository use the group's existing commit.
 
-To pin several live links, mark them with Space and choose **Pin marked files** (`P`). One review lists the commit and every marked file. Correct any blocked file or unmark it before reviewing again.
+To pin several live links, mark them with Space and press `p` (Pin marked). One review lists the commit and every marked file. Correct any blocked file or unmark it before reviewing again.
 
 Use the file details or `dort files list` to distinguish live and pinned links. Run `dort files pins` to see the active commit and check all pins, including inactive ones.
 

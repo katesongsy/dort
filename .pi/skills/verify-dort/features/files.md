@@ -9,14 +9,14 @@ Adopt a real file from HOME into the repository, and manage the resulting link. 
 - **Ignored paths** (`3`): exclusions.
 - **Adopt**: copy one regular file into `files/`, add a base-profile mapping, replace the destination with a symlink.
 - **Add file mapping** (`n` from Managed): save a mapping for an existing repository source, then use Apply to link it.
-- **Apply** (`a` from Managed): deploy all changed active links as one reviewed batch.
-- **Unmanage** (`u`, or `U` for marked files): drop the mapping and keep the local file.
+- **Apply** (`a` from Managed): review the selected mapping, or all marked mappings when marks exist. On Overview, `a` reviews all active links.
+- **Unmanage** (`u`): drop the selected mapping and keep the local file; with marks present, unmanage all marked mappings.
 - **Remove**: delete the managed link, keep the repository source.
 - **History**: per-operation records under `$XDG_STATE_HOME/dort/repositories/<id>/transactions/`.
 
 ## How to get to it (user POV)
 
-Press `f` to open Managed. Press `2` for Discover or `3` for Ignored paths. In Discover, `Enter` opens details. On a wide terminal, `Tab` moves focus between the list and details without changing the selected file. `i` ignores the selected path, and Space marks or unmarks it. Press `a` to adopt the selected file or `A` to adopt marked files. Review the draft. Approving **Adopt all** copies the source and creates the link immediately. No Apply follows adoption. Press `g` to open Git.
+Press `f` to open Managed. Press `2` for Discover or `3` for Ignored paths. In Discover, `Enter` opens details. On a wide terminal, `Tab` moves focus between the list and details without changing the selected file. `i` ignores the selected path, and Space marks or unmarks it. Press `a` to adopt the selected file, or all marked files when marks exist. Review the draft. Approving **Adopt all** copies the source and creates the link immediately. No Apply follows adoption. Press `g` to open Git.
 
 CLI:
 
@@ -105,7 +105,7 @@ An adoption worked when all four hold:
 - **Adoption is destructive.** The destination is replaced by a link. Backups live under the repository, not in HOME.
 - **`--confirm-remove ID`** is an extra guard beyond `--yes` for `files remove --mode remove`.
 - **Approval needs the whole review.** If the review opens on a summary, choose **Full effects** (`F3`). Press `End` when **End Read** is shown. Confirm only once the footer names the `y` action.
-- **`Left`/`Right` fold and unfold a tree group** when the file list has focus.
+- **`Left`/`Right` (or `l`) fold and unfold a tree group** when the file list has focus. `=` expands all groups and `-` collapses all groups.
 - **Preview follows links.** A selected link shows its target's content and names the followed path. Managed files preview their content too.
 - **Discover names managed targets.** An already-managed target shows `Managed` with its ID and refuses adoption.
 - **Groups cannot be adopted directly.** `.config` shows as Group; open it or mark its children.

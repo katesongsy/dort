@@ -1,4 +1,4 @@
-# Checks
+# Manifest
 
 Validate the manifest's structure, and see host and local state paths. Checks are structural only.
 
@@ -11,7 +11,7 @@ Validate the manifest's structure, and see host and local state paths. Checks ar
 
 ## How to get to it (user POV)
 
-TUI: `c`. Footer shows `Enter Check repository`, `v Standalone check`.
+TUI: `z`. Footer shows `Enter Check repository`, `v Standalone check`.
 
 CLI:
 
@@ -28,7 +28,7 @@ dort --json doctor
 python3 .pi/skills/verify-dort/drive.py cli my-proof --label manifest-check -- \
   --repo @REPO manifest check
 python3 .pi/skills/verify-dort/drive.py tui my-proof --label checks \
-  "wait:loaded." "send:'c'" "wait:Manifest checks" "snap:checks"
+  "wait:loaded." "send:'z'" "wait:Manifest" "snap:checks"
 ```
 
 Break the manifest to prove the check bites — that is the half of the journey a passing run cannot show:
@@ -53,4 +53,4 @@ cp "$DORT_EVIDENCE/dort.toml.good" "$DORT_REPO/dort.toml"
 - **Profiles come from the repository**, so `--repo ... manifest check --profile dev` needs `dev` defined; a standalone check only sees its own file.
 - **A passing check proves structure, not usability.** It reads no file sources and runs no package managers.
 - **`dort doctor` is not a health check of your setup.** Paths only.
-- **The TUI keeps the last result.** After editing the manifest, `R` refreshes; the old result stays on screen otherwise.
+- **The TUI keeps the last result.** After editing the manifest, `F5` rechecks; the old result stays on screen otherwise.

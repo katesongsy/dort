@@ -8,11 +8,11 @@ Inspect every local operation record and act on an interrupted one. Recovery is 
 - **Backups** (`2`): search saved copies across events and find unlinked copies.
 - **Interruptions** (`3`): unfinished work and damaged records across repositories.
 - **Details** (`Enter`): one record's effects and state. In a wide split, `Tab` moves focus between the list and details without changing the selected record.
-- **`R` retry**: after a failure, retries a read or asks for a fresh preview. It never replays an approval.
+- **`F5` refresh**: after a failure, choose Done and refresh the read. It never replays an approval.
 - **Undo** (`b`): reverse an unchanged file or declaration operation. Refuses changed state.
 - **Resume**: continue an intact repository setup.
 - **Abandon**: mark an incomplete setup abandoned. Keeps any published repository and registration.
-- **Dismiss warning** (`D`): remove the session write warning from Recovery after reviewing a failed write or install.
+- **Dismiss warning** (`d`): remove the session write warning from Recovery after reviewing a failed write or install.
 
 ## How to get to it (user POV)
 
@@ -86,7 +86,7 @@ The CLI fixture shows that history and a template preview keep all old backups. 
 
 - **Changed state blocks rollback.** Editing the linked file or the manifest after the operation makes it refuse. That refusal is the correct behaviour to prove, not a bug.
 - **An unresolved record blocks new writes.** A blocked operation names its repository and action; open Recovery.
-- **`R` after a failed write only refreshes.** Open Recovery with `r` and choose the action again.
+- **`F5` after a failed write only refreshes.** Open Recovery with `r` and choose the action again.
 - **Abandon keeps the repository and registration.** It is not a cleanup.
 - **`--dry-run` on every recovery verb** prints the diagnosis without changing anything. Use it first, and keep its output as evidence.
 - **Records are per state directory.** A run with its own `XDG_STATE_HOME` sees only its own history.

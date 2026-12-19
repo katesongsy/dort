@@ -18,10 +18,10 @@ A service change usually reaches the CLI and TUI. State which surface you proved
 | [Generated configuration](generated.md) | Files → Generated → New generated file | `dort files preview-generated ID` |
 | [Secrets](secrets.md) | Files → Secrets | `dort secrets ...` |
 | [Tools: declared, installed, history](tools.md) | `t` Tools | `dort tools ...` |
-| [Checks: manifest and diagnostics](checks.md) | `c` Checks | `dort manifest check`, `dort doctor` |
+| [Manifest: checks and diagnostics](checks.md) | `z` Manifest | `dort manifest check`, `dort doctor` |
 | [Git: status, diff and pinned sync](git.md) | `g` Git | `dort git status`, `dort git incoming` |
 | [Recovery and history](recovery.md) | `h` History, `2` Backups, `3` Interruptions | `dort history`, `dort recovery list` |
-| [Repository handoff](handoff.md) | Overview `F2 More` → Unmanage repository; blocked Apply → Review force take over and apply (`L`) | — |
+| [Repository handoff](handoff.md) | Overview `F2 More` → Unmanage repository; blocked Apply → Review force take over and apply (`l`) | — |
 
 ## Common setup
 

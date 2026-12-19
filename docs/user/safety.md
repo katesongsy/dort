@@ -20,9 +20,9 @@ An install can leave packages or other partial changes behind. Closing a record 
 ## Approvals
 
 - A **preview** lists proposed effects without writing. `--dry-run` also skips locks, prompts, and package-manager calls.
-- **Check manifest** validates declarations and profiles and warns about unreferenced files in dotfile source folders. It leaves files unchanged. Use **Managed** for live links and a package-manager check for installed packages. If **Checks** offers a package-manager check, that step needs separate approval.
+- **Check manifest** validates declarations and profiles and warns about unreferenced files in dotfile source folders. It leaves files unchanged. Use **Managed** for live links and a package-manager check for installed packages. If **Manifest** offers a package-manager check, that step needs separate approval.
 - A **package-manager check** runs the commands you approve. Those commands may read configuration or change caches. Dort keeps check results in memory until you quit or refresh them. Checks do not install packages or apply links.
-- **Apply** writes reviewed changes. File **Apply** creates or changes links for the selected scope. **Run environment** can also install tools. Adoption and secret or generated file deployment have their own approvals.
+- **Apply** writes reviewed changes. File **Apply** creates or changes links for the selected scope: the selected mapping or marks on **Managed**, or all active files on **Overview**. **Run environment** can also install tools. Adoption and secret or generated file deployment have their own approvals.
 
 Review the paths, scope, and effects before approving. For a file summary, choose **Full effects** when offered. Press `End` if the footer says **End Read**. One approval covers one review. Changing destinations, shrinking the terminal below 48×14, or a failed write can require a fresh review. In scripts, `--yes` replaces interactive approval.
 

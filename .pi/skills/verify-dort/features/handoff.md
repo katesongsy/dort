@@ -5,13 +5,13 @@ Move installed Home links between repositories with reviewed copies and pin rele
 ## Sub-features
 
 - **Unmanage repository** (`Overview` → `F2 More` → `Unmanage repository`): review all verified installed links, including inactive profiles and skipped entries with reasons. Copy currently used bytes to regular Home files; pinned links copy the retained pinned version and release only replaced pins.
-- **Review force take over and apply** (inside a blocked **Apply** or **Apply marked** review, key `L`): open a preview without writing files. The preview lists blocked links from another repository plus any remaining file changes. Approval runs the takeover, then applies the remaining files. Files does not offer takeover outside Apply.
+- **Review force take over and apply** (inside a blocked **Apply** or **Apply marked** review, key `l`): open a preview without writing files. The preview lists blocked links from another repository plus any remaining file changes. Approval runs the takeover, then applies the remaining files. Files does not offer takeover outside Apply.
 - **Separate approval**: the review is preview only. Read to the end and wait for the `y` action, or press `Esc` to cancel.
 
 ## How to get to it (user POV)
 
 1. Register an older repository and a replacement repository whose manifests list the same Home paths.
-2. Open the replacement repository, mark mappings to move if needed, then choose **Apply** or **Apply marked**. In the blocked review, choose **Review force take over and apply** (`L`). Nothing changes until `y` approves.
+2. Open the replacement repository, mark mappings to move if needed, then choose **Apply** or **Apply marked**. In the blocked review, choose **Review force take over and apply** (`l`). Nothing changes until `y` approves.
 3. For **Unmanage repository**, choose the old repository in `Overview` (or `Ctrl-P` for this session), open `F2 More`, and choose **Unmanage repository**.
 4. Read the review. `Esc` cancels. Press `End` if offered, wait for the `y` action, then approve.
 
@@ -122,11 +122,11 @@ python3 .pi/skills/verify-dort/drive.py tui handoff-proof --label takeover \
   --size 34 110 \
   "wait:loaded." "send:'f'" "wait:Managed" \
   "send:' '" "send:'\x1b[B'" "send:' '" \
-  "send:'A'" "wait:Review force take over and apply" "snap:blocked-apply" \
-  "send:'L'" "wait:Nothing has changed yet" "snap:takeover-review" \
+  "send:'a'" "wait:Review force take over and apply" "snap:blocked-apply" \
+  "send:'l'" "wait:Nothing has changed yet" "snap:takeover-review" \
   "send:'\x1b'" "wait:Managed" "snap:cancelled" \
-  "send:'A'" "wait:Review force take over and apply" \
-  "send:'L'" "wait:Nothing has changed yet" \
+  "send:'a'" "wait:Review force take over and apply" \
+  "send:'l'" "wait:Nothing has changed yet" \
   "send:'\x1b[F'" "wait:y Force take over and apply" "snap:ready" \
   "send:'y'" "wait:Finished" "snap:result"
 ```

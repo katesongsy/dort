@@ -86,7 +86,7 @@ def trial(binary, env, repo, evidence, managed, candidates):
         session.click_label('.b-second')
         session.wait(b'Path:')
         session.press(b' ', b'2 marked')
-        session.press(b'A', b'Files / Adopt marked')
+        session.press(b'a', b'Files / Adopt marked')
         session.wait(b'files/.b-second')
         batch = session.screen.text()
         assert b'files/.a-first' in batch, batch

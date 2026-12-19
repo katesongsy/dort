@@ -107,7 +107,7 @@ def calls(home):
 
 def check(session, home):
     before = calls(home)
-    session.send(b'C')
+    session.send(b'c')
     session.wait(b'Review installed checks')
     session.ready_review(b'y Run checks')
     session.send(b'\r\r')
@@ -201,7 +201,7 @@ def batch_guards(Session, binary, base, env):
         args = [binary, '--dry-run', 'tui'] if mode == 'dry-run' else [binary, 'tui']
         with Session(args, scoped) as session:
             session.wait(b'loaded.')
-            session.send(b'tC')
+            session.send(b'tc')
             session.wait(b'Check the tools declared for your active profiles.')
             assert calls(home) == ''
             if mode == 'dry-run':
@@ -254,7 +254,7 @@ def batch_guards(Session, binary, base, env):
                 session.wait(b'Blocked writes: 0')
                 if mode == 'failure':
                     session.wait(warning)
-                    session.click_action('Dismiss warning')
+                    session.send(b'd')
                     session.settle()
                     assert warning not in session.screen.text()
                     session.destination('Tools')
@@ -482,8 +482,8 @@ def interaction_surface_workflows(Session, binary, base, env):
             assert footer != rows[-1] and b'Review' not in footer
             session.mouse(0, 0, 0)
             session.wait(b'q?/')
-            session.destination('Checks')
-            session.wait(b'Checks')
+            session.destination('Manifest')
+            session.wait(b'Manifest')
             session.navigate('Tools', 'Declared tools [1]')
             session.send(b'a')
             session.wait(b'q?/')
