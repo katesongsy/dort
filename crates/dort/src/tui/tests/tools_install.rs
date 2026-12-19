@@ -57,7 +57,10 @@ fn install(f: &Fixture, app: &mut App) {
     assert!(matches!(task, Task::ToolsInstallMissing(_)));
     run(f, app, task);
 }
-fn known_unresolved(f: &Fixture) {
+fn attempt_db(f: &Fixture) -> rusqlite::Connection {
+    rusqlite::Connection::open(f.host.state_dir.join("tools-attempts.sqlite3")).unwrap()
+}
+fn install_attempt(f: &Fixture) -> String {
     let checked = checked(f);
     let preview =
         installation::Request::selected(&checked.reconciliation, "demo", &checked.snapshots)
@@ -65,24 +68,25 @@ fn known_unresolved(f: &Fixture) {
             .prepare(&f.host)
             .unwrap();
     let lock = WriterLock::acquire(&f.host).unwrap();
-    install::execute(&f.host, &lock, preview.approve(), |_| {}).unwrap();
-    let attempt = install::diagnose(&f.host).unwrap().remove(0);
-    fs::remove_file(
-        f.host
-            .state_dir
-            .join("tools-attempts")
-            .join(attempt.id)
-            .join("outcome.json"),
-    )
-    .unwrap();
+    let report = install::execute(&f.host, &lock, preview.approve(), |_| {}).unwrap();
+    report.attempt_id.unwrap()
+}
+fn known_unresolved(f: &Fixture) {
+    let id = install_attempt(f);
+    attempt_db(f)
+        .execute("UPDATE attempts SET outcome = NULL WHERE id = ?1", [&id])
+        .unwrap();
 }
 fn damaged(f: &Fixture) {
-    let root = f.host.state_dir.join("tools-attempts");
-    fs::create_dir(&root).unwrap();
-    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-    let record = root.join("a".repeat(64));
-    fs::create_dir(&record).unwrap();
-    fs::set_permissions(record, fs::Permissions::from_mode(0o700)).unwrap();
+    let id = install_attempt(f);
+    attempt_db(f)
+        .execute(
+            "UPDATE attempts SET intent = ?1 WHERE id = ?2",
+            rusqlite::params![b"damaged".as_slice(), &id],
+        )
+        .unwrap();
+    let _ = fs::remove_file(f.host.home.join("installed"));
+    let _ = fs::remove_file(f.host.home.join("calls"));
 }
 #[test]
 fn all_providers_use_one_real_review_show_exact_scope_and_revalidate_without_replay() {
@@ -298,7 +302,9 @@ fn damaged_history_asks_only_necessary_scope_values_retains_drafts_and_respects_
 fn unavailable_history_is_not_a_healthy_empty_list_and_closure_navigation_clears_approval() {
     let f = fixture(Provider::Brew);
     let mut app = app(&f, false);
-    fs::write(f.host.state_dir.join("tools-attempts"), "unavailable").unwrap();
+    let db = f.host.state_dir.join("tools-attempts.sqlite3");
+    fs::write(&db, "unavailable").unwrap();
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o600)).unwrap();
     let task = key(&mut app, KeyCode::Char('3')).unwrap();
     run(&f, &mut app, task);
     assert!(app.tools_view.installation.error.is_some());

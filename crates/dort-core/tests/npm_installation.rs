@@ -172,8 +172,47 @@ impl Fixture {
     fn mark(&self, name: &str) {
         fs::write(self.home.host.home.join(name), "fixture").unwrap();
     }
-    fn attempt(&self, id: &str) -> PathBuf {
-        self.home.host.state_dir.join("tools-attempts").join(id)
+    fn db_path(&self) -> PathBuf {
+        self.home.host.state_dir.join("tools-attempts.sqlite3")
+    }
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.db_path()).unwrap()
+    }
+    fn intent(&self, id: &str) -> Vec<u8> {
+        self.db()
+            .query_row("SELECT intent FROM attempts WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
+    fn outcome(&self, id: &str) -> Vec<u8> {
+        self.db()
+            .query_row("SELECT outcome FROM attempts WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
+    fn closure(&self, id: &str, ordinal: i64) -> Vec<u8> {
+        self.db()
+            .query_row(
+                "SELECT record FROM closures WHERE attempt_id = ?1 AND ordinal = ?2",
+                rusqlite::params![id, ordinal],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+    fn set_intent(&self, id: &str, value: &[u8]) {
+        self.db()
+            .execute(
+                "UPDATE attempts SET intent = ?1 WHERE id = ?2",
+                rusqlite::params![value, id],
+            )
+            .unwrap();
+    }
+    fn damage(&self, id: &str) {
+        self.db()
+            .execute("UPDATE attempts SET damaged = 1 WHERE id = ?1", [id])
+            .unwrap();
     }
     fn pending(&self) -> String {
         let p = self.preview();
@@ -221,21 +260,17 @@ fn exact_npm_is_process_free_until_approval_and_has_native_effects_and_schema_tw
         assert!(f.prefix.join(path).is_file());
     }
     let id = report.attempt_id.unwrap();
-    for name in ["intent.json", "outcome.json"] {
-        let text = fs::read_to_string(f.attempt(&id).join(name)).unwrap();
-        let e: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        fs::metadata(f.db_path()).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    for bytes in [f.intent(&id), f.outcome(&id)] {
+        let text = String::from_utf8_lossy(&bytes);
+        let e: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let payload: serde_json::Value =
             serde_json::from_str(e["payload"].as_str().unwrap()).unwrap();
         assert_eq!(payload["schema"], 2);
         assert!(!text.contains("PRIVATE_NPM"));
-        assert_eq!(
-            fs::metadata(f.attempt(&id).join(name))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
-        );
     }
     assert!(!install::diagnose(&f.home.host).unwrap()[0].unresolved);
 }
@@ -516,13 +551,11 @@ fn historical_npm_closure_does_not_require_current_manifest_or_invent_runtime_tr
     let a = install::close(&f.home.host, &f.lock, p.approve()).unwrap();
     assert!(a.explicitly_closed && !a.unresolved);
     assert!(!f.prefix.exists());
-    let envelope: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(f.attempt(&id).join("close-0000.json")).unwrap())
-            .unwrap();
+    let envelope: serde_json::Value = serde_json::from_slice(&f.closure(&id, 0)).unwrap();
     let payload: serde_json::Value =
         serde_json::from_str(envelope["payload"].as_str().unwrap()).unwrap();
     assert_eq!(payload["schema"], 2);
-    fs::write(f.attempt(&id).join("intent.json"), "DAMAGED_PRIVATE").unwrap();
+    f.set_intent(&id, b"DAMAGED_PRIVATE");
     assert!(install::diagnose(&f.home.host).unwrap()[0].unresolved);
     let request = install::CloseRequest {
         brew_prefix: None,
@@ -655,7 +688,7 @@ fn npm_process_exit_preserves_intent_prefix_effects_and_outcome_without_replay()
     }
 }
 #[test]
-fn npm_attempts_guard_installations_across_repositories() {
+fn unresolved_npm_attempt_does_not_block_installations_across_repositories() {
     let f = Fixture::new();
     let id = f.pending();
     let repo = f.home.repository("other");
@@ -673,28 +706,18 @@ fn npm_attempts_guard_installations_across_repositories() {
         )
         .unwrap()
     };
-    let p = prepare();
-    let calls = f.calls();
-    assert!(install::execute(&f.home.host, &f.lock, p.approve(), |_| {}).is_err());
-    assert_eq!(calls, f.calls());
-    let p = install::prepare_close(
-        &f.home.host,
-        install::CloseRequest {
-            id,
-            executable: None,
-            search_dirs: vec![],
-            npm_binding: None,
-            brew_prefix: None,
-        },
-    )
-    .unwrap();
-    install::close(&f.home.host, &f.lock, p.approve()).unwrap();
     let r = install::execute(&f.home.host, &f.lock, prepare().approve(), |_| {}).unwrap();
     assert!(r.attempt_id.is_some());
     let attempts = install::diagnose(&f.home.host).unwrap();
     assert_eq!(attempts.len(), 2);
-    assert!(attempts.iter().all(|a| !a.unresolved));
+    assert!(attempts.iter().any(|a| a.id == id && a.unresolved));
+    assert!(
+        attempts
+            .iter()
+            .any(|a| a.id != id && !a.unresolved && !a.explicitly_closed)
+    );
 }
+
 #[test]
 fn damaged_attempt_and_changed_cli_or_head_cannot_be_closed_with_stale_approval() {
     let f = Fixture::new();
@@ -712,7 +735,7 @@ fn damaged_attempt_and_changed_cli_or_head_cannot_be_closed_with_stale_approval(
     assert!(install::close(&f.home.host, &f.lock, p.approve()).is_err());
     assert_eq!(calls, f.calls());
     let p = install::prepare_close(&f.home.host, request.clone()).unwrap();
-    fs::write(f.attempt(&id).join("unexpected"), "metadata").unwrap();
+    f.damage(&id);
     assert!(install::close(&f.home.host, &f.lock, p.approve()).is_err());
     let p = install::prepare_close(&f.home.host, request).unwrap();
     f.mark("unavailable");
