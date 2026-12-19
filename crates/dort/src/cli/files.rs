@@ -630,7 +630,7 @@ fn convert_generated(
     let review = generated_convert::review(&change)?;
     if cli.dry_run && cli.json {
         print_ascii_json(
-            &serde_json::json!({"schema": 1, "read_only": true, "id": change.id, "repository": change.repository, "active_profiles": change.active_profiles, "source": change.source, "template": change.template, "destination": change.destination, "retained": change.retained, "permissions": change.permissions, "template_permissions": change.template_permissions, "review": review}),
+            &serde_json::json!({"schema": 1, "read_only": true, "id": change.id, "repository": change.repository, "active_profiles": change.active_profiles, "source": change.source, "template": change.template, "destination": change.destination, "permissions": change.permissions, "template_permissions": change.template_permissions, "review": review}),
             "could not encode conversion review",
         )?;
     } else if !cli.json {
