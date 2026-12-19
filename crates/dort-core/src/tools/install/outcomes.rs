@@ -48,7 +48,7 @@ impl NextStep {
     pub fn hint(self) -> &'static str {
         match self {
             Self::ReviewClosure => {
-                "Inspect attempt metadata; unresolved records need fresh-query closure before another install. Closure is not success, repair or proof of root termination."
+                "Inspect attempt metadata; an unresolved record can be closed after a fresh check. Closure is not success, repair or proof of root termination."
             }
             Self::FreshReview => {
                 "Check installed again, then review and approve a new installation. Earlier approvals are not replayed."
@@ -116,7 +116,7 @@ impl Summary {
             binary,
             explanation: match status {
                 Status::Unresolved => {
-                    "Attempt metadata is incomplete, malformed or changed; later Tools installs remain blocked."
+                    "Attempt metadata is incomplete, malformed or changed. Later Tools installs are not blocked."
                 }
                 Status::ExplicitlyClosed => {
                     "Only unchanged historical metadata was acknowledged after fresh inspection; no install success, repair or root termination is implied."

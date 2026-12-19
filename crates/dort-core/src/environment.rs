@@ -559,13 +559,6 @@ impl Preview {
             .transpose()?
             .flatten();
         let mut blockers = vec![];
-        if plan.rows.iter().any(|row| row.install.is_some())
-            && install::diagnose(host)?
-                .iter()
-                .any(|attempt| attempt.unresolved)
-        {
-            blockers.push("An earlier install is unresolved. Review its record in Tools History before installing another package.".into());
-        }
         match (&previous, resume) {
             (None, true) => {
                 blockers.push("No run to resume. Review a new environment plan.".into())
