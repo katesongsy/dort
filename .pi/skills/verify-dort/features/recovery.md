@@ -12,6 +12,7 @@ Inspect every local operation record and act on an interrupted one. Recovery is 
 - **Undo** (`b`): reverse an unchanged file or declaration operation. Refuses changed state.
 - **Resume**: continue an intact repository setup.
 - **Abandon**: mark an incomplete setup abandoned. Keeps any published repository and registration.
+- **Dismiss warning** (`D`): remove the session write warning from Recovery after reviewing a failed write or install.
 
 ## How to get to it (user POV)
 
@@ -79,6 +80,7 @@ The CLI fixture shows that history and a template preview keep all old backups. 
 - A guarded review shows `y` only after its effects reach the bottom of the pane. `Enter` opens a review and never approves.
 - A rollback that succeeds removes the mapping and restores the destination; a rollback over changed state exits nonzero with a diagnosis and touches nothing.
 - `Blocked writes: 0` after a clean teardown is the signal that nothing is left to resolve.
+- The write warning stays on every tab until you dismiss it from Recovery > Interruptions.
 
 ## Gotchas
 

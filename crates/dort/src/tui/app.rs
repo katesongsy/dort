@@ -211,6 +211,7 @@ impl App {
                 self.external_programs.get(tool).is_some()
                     && (tool == Tool::Lazygit || self.external_tool_root(tool).is_some())
             }
+            Action::DismissWarning => self.write_warning,
             _ => true,
         }
     }

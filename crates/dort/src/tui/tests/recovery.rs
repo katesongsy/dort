@@ -446,3 +446,36 @@ fn recovery_split_focus_survives_resize_and_compact_return() {
     let grown = render(&app, 110, 18);
     assert!(grown.contains("Operation details [Active]") && app.selected == selected);
 }
+
+#[test]
+fn write_warning_clears_only_after_recovery_acknowledgement() {
+    let mut app = App::new(false);
+    app.start(true);
+    app.complete(Err("failed after publication".into()));
+    assert!(app.write_warning);
+    assert!(render(&app, 80, 24).contains("Earlier write failed: Possible partial effects"));
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    assert!(app.write_warning);
+    app.tab = Tab::Recovery;
+    app.history.page = recovery::Page::Interruptions;
+    let screen = render(&app, 140, 40);
+    assert!(
+        screen.contains("Earlier write failed: Possible partial effects"),
+        "{screen}"
+    );
+    assert!(screen.contains("Dismiss warning"), "{screen}");
+    assert!(super::tests::click_label(&mut app, 140, 40, "Dismiss warning").is_none());
+    assert!(!app.write_warning);
+    for tab in [
+        Tab::Overview,
+        Tab::Files,
+        Tab::Recovery,
+        Tab::Checks,
+        Tab::Git,
+        Tab::Tools,
+    ] {
+        app.tab = tab;
+        let screen = render(&app, 140, 40);
+        assert!(!screen.contains("Earlier write failed:"), "{screen}");
+    }
+}

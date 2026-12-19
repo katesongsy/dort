@@ -877,6 +877,14 @@ impl App {
                 }
                 self.status = "Choose an operation in Recovery first.".into();
             }
+            Action::DismissWarning
+                if self.tab == Tab::Recovery
+                    && self.history.page == crate::tui::recovery::Page::Interruptions
+                    && self.write_warning =>
+            {
+                self.write_warning = false;
+                self.status = "Write warning dismissed.".into();
+            }
             _ => {
                 self.status =
                     "Action unavailable. Choose a repository, file or operation as labeled.".into()

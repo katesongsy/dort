@@ -456,7 +456,7 @@ impl App {
         let operation = activity
             .as_ref()
             .map_or("Install missing tools", |a| a.operation);
-        self.write_warning |= failed;
+        self.write_warning |= failed && installed.possible_partial_effects();
         self.status = if failed {
             "Stopped. Earlier installs may remain. No rollback."
         } else {

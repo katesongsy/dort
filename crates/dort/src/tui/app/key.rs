@@ -1079,6 +1079,13 @@ impl App {
             KeyCode::Char('x') if self.tab == Tab::Recovery => {
                 return self.activate(Action::Abandon);
             }
+            KeyCode::Char('D')
+                if self.tab == Tab::Recovery
+                    && self.history.page == crate::tui::recovery::Page::Interruptions
+                    && self.write_warning =>
+            {
+                return self.activate(Action::DismissWarning);
+            }
             _ => (),
         }
         self.clamp_file_selection();
