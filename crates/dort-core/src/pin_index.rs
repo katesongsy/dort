@@ -72,7 +72,7 @@ impl<'a> Index<'a> {
             )
             .ok()?;
         let (repository, kind, transaction_id) = record.parts();
-        let fingerprint = serde_json::to_string(fingerprint).ok()?;
+        let fingerprint = self.fingerprint(fingerprint)?;
         let (payload, checksum): (String, String) = query
             .query_row(
                 params![repository, kind, transaction_id, fingerprint],
@@ -95,10 +95,9 @@ impl<'a> Index<'a> {
         if !durable(directory, names, observed) {
             return;
         }
-        let (Ok(fingerprint), Ok(payload)) = (
-            serde_json::to_string(observed),
-            serde_json::to_string(value),
-        ) else {
+        let (Some(fingerprint), Ok(payload)) =
+            (self.fingerprint(observed), serde_json::to_string(value))
+        else {
             return;
         };
         let (repository, kind, transaction_id) = record.parts();
@@ -116,6 +115,17 @@ impl<'a> Index<'a> {
         if !self.pending.is_empty() {
             let _ = write(self.host, self.pending);
         }
+    }
+
+    fn fingerprint(&self, files: &[Option<Fingerprint>]) -> Option<String> {
+        files.first()?.as_ref()?;
+        serde_json::to_string(&(
+            &self.host.home,
+            &self.host.config_dir,
+            &self.host.state_dir,
+            files,
+        ))
+        .ok()
     }
 }
 

@@ -449,11 +449,6 @@ struct IndexedPin<T> {
     history: Option<T>,
 }
 
-#[derive(Deserialize)]
-struct IndexedPinPhase {
-    phase: Phase,
-}
-
 #[derive(Serialize, Deserialize)]
 struct HistoryRecord {
     repository: PathBuf,
@@ -948,7 +943,7 @@ pub(crate) fn guard_pending(host: &HostContext) -> Result<()> {
             let fingerprint = pin_index::fingerprints(&directory, RECORD_FILES);
             if fingerprint
                 .as_deref()
-                .and_then(|fp| index.get::<IndexedPinPhase>(key, fp))
+                .and_then(|fp| index.get::<IndexedPin<serde::de::IgnoredAny>>(key, fp))
                 .is_some_and(|cached| cached.phase.terminal())
             {
                 continue;
