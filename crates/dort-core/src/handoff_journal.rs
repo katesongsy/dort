@@ -7,6 +7,7 @@ use crate::{
     journal::{self, Diagnosis, Phase},
     local::{LocalConfig, repository_state_path},
     observation::{self, Entry, Kind},
+    pin_index::{self, Index},
     pins::{self, PinGroup},
     recovery::UndoEffect,
     secrets::protection::ProtectedPaths,
@@ -21,6 +22,7 @@ const INTENT: &str = "handoff-intent.json";
 const DONE: &str = "handoff-complete";
 const UNDO: &str = "handoff-reversing";
 const RESTORED: &str = "handoff-restored";
+const RECORD_FILES: &[&str] = &[INTENT, DONE, UNDO, RESTORED];
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -165,8 +167,9 @@ pub(crate) fn retain_pins(host: &HostContext, id: &str) -> Result<Vec<PinGroup>>
     let Some(root) = PrivateDir::open(&journal::transactions(host, id)?, false)? else {
         return Ok(Vec::new());
     };
+    let mut index = Index::open(host);
     let mut groups = Vec::new();
-    for tx in observation::names(&root.path, 4096)? {
+    for tx in observation::directory_names(&root.file, &root.path, 4096)? {
         let dir = root.child(&tx)?;
         if !is_handoff(&dir) {
             continue;
@@ -175,14 +178,34 @@ pub(crate) fn retain_pins(host: &HostContext, id: &str) -> Result<Vec<PinGroup>>
             .to_str()
             .filter(|id| journal::valid_id(id))
             .ok_or_else(|| invalid("Invalid handoff folder."))?;
-        let (r, _, phase) = load(&dir, id, tx)?;
-        if phase != Phase::RolledBack
-            && let Some(step) = r.pins
+        let key = pin_index::Record::Handoff(id, tx);
+        let fingerprint = pin_index::fingerprints(&dir, RECORD_FILES);
+        if let Some(cached) = fingerprint
+            .as_deref()
+            .and_then(|fp| index.get::<Option<PinGroup>>(key, fp))
+            && cached
+                .as_ref()
+                .is_none_or(|group| group.validate(host).is_ok())
         {
-            step.previous.validate(host)?;
-            groups.push(step.previous);
+            groups.extend(cached);
+            continue;
         }
+        let (record, _, phase) = load(&dir, id, tx)?;
+        let retained = record
+            .pins
+            .filter(|_| phase != Phase::RolledBack)
+            .map(|step| step.previous);
+        if let Some(group) = &retained {
+            group.validate(host)?;
+        }
+        if phase.terminal()
+            && let Some(fingerprint) = fingerprint.as_deref()
+        {
+            index.remember(key, &dir, RECORD_FILES, fingerprint, &retained);
+        }
+        groups.extend(retained);
     }
+    index.flush();
     Ok(groups)
 }
 

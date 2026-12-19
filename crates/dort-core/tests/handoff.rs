@@ -11,6 +11,7 @@ use dort_core::{
     state::WriterLock,
     sync,
 };
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt, symlink},
@@ -170,14 +171,25 @@ fn unmanage_copies_active_pinned_bytes_and_inactive_links_and_can_undo_without_c
             .repositories
             .contains_key(&f.old_id)
     );
-    let cleanup = sync::CleanupPreview::prepare(host, &f.old).unwrap();
-    assert!(
-        cleanup
-            .review()
-            .keep
-            .iter()
-            .any(|row| formerly_pinned.starts_with(&row.path))
-    );
+    let protects_pins = || {
+        let cleanup = sync::CleanupPreview::prepare(host, &f.old).unwrap();
+        assert!(
+            cleanup
+                .review()
+                .keep
+                .iter()
+                .any(|row| formerly_pinned.starts_with(&row.path))
+        );
+    };
+    protects_pins();
+    let db = rusqlite::Connection::open(host.state_dir.join("pin-index.sqlite3")).unwrap();
+    let changed = db.execute(
+        "UPDATE records SET fingerprint = '[]', payload = 'null', checksum = ?1 WHERE transaction_id = ?2",
+        [format!("{:x}", Sha256::digest(b"null")), tx.clone()],
+    ).unwrap();
+    assert_eq!(changed, 1);
+    drop(db);
+    protects_pins();
     fs::rename(&f.old, f.old.with_extension("unavailable")).unwrap();
     f.rollback(&tx, &lock);
     assert_eq!(fs::read_link(f.target("pin")).unwrap(), formerly_pinned);

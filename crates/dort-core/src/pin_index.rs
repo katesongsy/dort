@@ -21,12 +21,16 @@ const SCHEMA: &str = "
 #[derive(Clone, Copy)]
 pub(crate) enum Record<'a> {
     Active(&'a str),
+    Pin(&'a str, &'a str),
+    Handoff(&'a str, &'a str),
 }
 
 impl<'a> Record<'a> {
     fn parts(self) -> (&'a str, i32, &'a str) {
         match self {
             Self::Active(repo) => (repo, 0, ""),
+            Self::Pin(repo, tx) => (repo, 1, tx),
+            Self::Handoff(repo, tx) => (repo, 2, tx),
         }
     }
 }

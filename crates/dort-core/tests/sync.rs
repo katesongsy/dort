@@ -3,11 +3,13 @@ mod support;
 use dort_core::{
     Error,
     adoption::Boundary,
+    context::HostContext,
     journal::{self, Phase},
     lifecycle,
     local::RepositoryRegistry,
     pins::CommitOid,
     planner::{self, Request},
+    platform::{Architecture, Platform},
     recovery,
     state::WriterLock,
     sync::{self, FetchPreview, Incoming, Preview},
@@ -15,6 +17,7 @@ use dort_core::{
 use std::{
     fs,
     os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -784,6 +787,34 @@ fn refuses_stale_target_missing_or_changed_bytes_and_removed_history() {
 }
 
 #[test]
+fn versions_recheck_checkpoints_after_the_index_is_warm() {
+    let Some(f) = Fixture::new() else { return };
+    let first = f.pin().approve().execute().unwrap();
+    f.activate("second\n");
+    let expected = first.review.candidate;
+    let previous = || f.versions().most_recent_usable().unwrap().commit.clone();
+    assert_eq!(previous(), expected);
+    assert_eq!(previous(), expected);
+    let db = f.home.host.state_dir.join("pin-index.sqlite3");
+    fs::remove_file(&db).unwrap();
+    assert_eq!(previous(), expected);
+    let completed = f
+        .state()
+        .join("transactions")
+        .join(first.transaction_id)
+        .join("completed");
+    let original = fs::read(&completed).unwrap();
+    let mut damaged = original.clone();
+    damaged[0] = b'!';
+    fs::write(&completed, damaged).unwrap();
+    assert!(sync::versions(&f.home.host, &f.repo).is_err());
+    assert!(f.cleanup().is_err());
+    fs::write(completed, original).unwrap();
+    fs::write(db, b"damaged cache").unwrap();
+    assert_eq!(previous(), expected);
+}
+
+#[test]
 fn interrupted_restore_returns_to_exact_before_state() {
     for stop in 0..=2 {
         let Some(f) = Fixture::new() else { return };
@@ -1167,6 +1198,69 @@ fn refuses_unreadable_history_missing_source_and_content_filters() {
         &["config", "url.ext::unsafe.insteadOf", "https://"],
     );
     assert!(FetchPreview::prepare(&f.home.host, &f.repo, &f.git, None, None).is_err());
+}
+
+#[test]
+fn pin_index_crash_child() {
+    let Some(home) = std::env::var_os("DORT_TEST_PIN_CRASH_HOME") else {
+        return;
+    };
+    let repository = PathBuf::from(std::env::var_os("DORT_TEST_PIN_CRASH_REPO").unwrap());
+    let host = HostContext::new(
+        home.into(),
+        None,
+        None,
+        Platform::Linux,
+        Architecture::X86_64,
+    )
+    .unwrap();
+    Preview::switch_to_live(&host, &repository, "pin")
+        .unwrap()
+        .approve()
+        .execute_with_observer(|event| {
+            if event.boundary == Boundary::Mutation && event.sequence == 2 {
+                use rustix::process::{Signal, getpid, kill_process};
+                kill_process(getpid(), Signal::KILL).unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn killed_pin_operation_requires_recovery_with_a_warm_index() {
+    let Some(f) = Fixture::new() else { return };
+    f.pin().approve().execute().unwrap();
+    let host = &f.home.host;
+    let before = fs::read_link(f.target("pin")).unwrap();
+    let pinned = f.versions().active.unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "pin_index_crash_child"])
+        .env("DORT_TEST_PIN_CRASH_HOME", &host.home)
+        .env("DORT_TEST_PIN_CRASH_REPO", &f.repo)
+        .output()
+        .unwrap();
+    assert_eq!(
+        status.status.signal(),
+        Some(rustix::process::Signal::KILL.as_raw())
+    );
+    assert!(sync::versions(host, &f.repo).is_err());
+    let pending = journal::diagnose(host)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.blocks_writes())
+        .unwrap();
+    assert_eq!(pending.journal_schema, Some(7));
+    let preview = recovery::preview(host, &f.repo_id, &pending.transaction_id).unwrap();
+    let lock = WriterLock::acquire(host).unwrap();
+    recovery::execute(
+        host,
+        &lock,
+        recovery::Approval::from_preview(preview).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fs::read_link(f.target("pin")).unwrap(), before);
+    assert_eq!(f.versions().active, Some(pinned));
 }
 
 #[test]
