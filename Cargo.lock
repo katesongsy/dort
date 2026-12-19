@@ -574,6 +574,7 @@ dependencies = [
  "dort-core",
  "libc",
  "ratatui",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",

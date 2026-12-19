@@ -111,6 +111,39 @@ impl Fixture {
     fn calls(&self) -> String {
         fs::read_to_string(self.home.host.home.join("calls")).unwrap_or_default()
     }
+    fn db_path(&self) -> PathBuf {
+        self.home.host.state_dir.join("tools-attempts.sqlite3")
+    }
+    fn db(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.db_path()).unwrap()
+    }
+    fn intent(&self, id: &str) -> Vec<u8> {
+        self.db()
+            .query_row("SELECT intent FROM attempts WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
+    fn outcome(&self, id: &str) -> Vec<u8> {
+        self.db()
+            .query_row("SELECT outcome FROM attempts WHERE id = ?1", [id], |row| {
+                row.get(0)
+            })
+            .unwrap()
+    }
+    fn set_intent(&self, id: &str, value: &[u8]) {
+        self.db()
+            .execute(
+                "UPDATE attempts SET intent = ?1 WHERE id = ?2",
+                rusqlite::params![value, id],
+            )
+            .unwrap();
+    }
+    fn damage(&self, id: &str) {
+        self.db()
+            .execute("UPDATE attempts SET damaged = 1 WHERE id = ?1", [id])
+            .unwrap();
+    }
     fn execute(&self, p: install::Preview) -> dort_core::Result<install::Report> {
         install::execute(&self.home.host, &self.lock, p.approve(), |_| {})
     }
@@ -168,7 +201,7 @@ fn process_free_review_and_fixed_native_install_record_current_not_exact() {
     let calls = f.calls();
     let p = brew::prepare(&f.home.host, f.request(), f.scope(), &[&r]).unwrap();
     assert_eq!(calls, f.calls());
-    assert!(!f.home.host.state_dir.join("tools-attempts").exists());
+    assert!(!f.db_path().exists());
     assert!(
         p.review()
             .warning
@@ -185,11 +218,13 @@ fn process_free_review_and_fixed_native_install_record_current_not_exact() {
     assert_eq!(out.observed_versions, ["2.7"]);
     assert!(!out.readiness_verified && !out.possible_partial_effects);
     let id = out.attempt_id.unwrap();
-    let dir = f.home.host.state_dir.join("tools-attempts").join(&id);
-    for name in ["intent.json", "outcome.json"] {
-        let bytes = fs::read_to_string(dir.join(name)).unwrap();
-        assert!(!bytes.contains("PRIVATE"));
-        let env: serde_json::Value = serde_json::from_str(&bytes).unwrap();
+    assert_eq!(
+        fs::metadata(f.db_path()).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    for bytes in [f.intent(&id), f.outcome(&id)] {
+        assert!(!String::from_utf8_lossy(&bytes).contains("PRIVATE"));
+        let env: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         let payload: serde_json::Value =
             serde_json::from_str(env["payload"].as_str().unwrap()).unwrap();
         assert_eq!(payload["schema"], 3);
@@ -214,7 +249,7 @@ fn newly_satisfied_is_noop_without_attempt_or_upgrade() {
     let out = f.execute(p).unwrap();
     assert!(out.no_op && out.attempt_id.is_none());
     assert!(!f.calls().contains("install --formula"));
-    assert!(!f.home.host.state_dir.join("tools-attempts").exists());
+    assert!(!f.db_path().exists());
 }
 #[test]
 fn unknown_capabilities_layout_identity_and_catalogs_refuse_without_intent() {
@@ -229,7 +264,7 @@ fn unknown_capabilities_layout_identity_and_catalogs_refuse_without_intent() {
         let p = f.preview();
         f.flag(flag);
         assert!(f.execute(p).is_err(), "{flag}");
-        assert!(!f.home.host.state_dir.join("tools-attempts").exists());
+        assert!(!f.db_path().exists());
         assert!(!f.calls().contains("install --formula"));
     }
 }
@@ -330,7 +365,7 @@ fn unapproved_probe_paths_are_never_observed_or_copied_into_errors() {
     let error = f.execute(p).err().unwrap().to_string();
     assert!(error.contains("layout differs"));
     assert!(!error.contains("PRIVATE_TOKEN") && !error.contains("private-link"));
-    assert!(!f.home.host.state_dir.join("tools-attempts").exists());
+    assert!(!f.db_path().exists());
 }
 #[test]
 fn unsupported_policy_qualified_taps_and_unmanaged_candidates_are_not_installable() {
@@ -443,28 +478,24 @@ fn known_and_damaged_historical_closure_need_no_current_manifest_and_bind_head()
     assert_eq!(p.review().fresh_probes, [vec!["--prefix".to_owned()]]);
     let a = install::close(&f.home.host, &f.lock, p.approve()).unwrap();
     assert!(a.explicitly_closed && !a.unresolved);
-    let dir = f.home.host.state_dir.join("tools-attempts").join(&id);
-    fs::write(dir.join("intent.json"), "damaged").unwrap();
+    f.set_intent(&id, b"damaged");
     let mut req = close_request(id.clone());
     req.executable = Some(f.executable.clone());
     req.search_dirs = f.request().search_dirs;
     req.brew_prefix = Some(f.home.host.home.join("prefix"));
     let p = install::prepare_close(&f.home.host, req.clone()).unwrap();
     assert!(!p.review().original_scope_known);
-    fs::write(dir.join("unexpected"), "metadata").unwrap();
+    f.damage(&id);
     let calls = f.calls();
     assert!(install::close(&f.home.host, &f.lock, p.approve()).is_err());
     assert_eq!(calls, f.calls());
     let p = install::prepare_close(&f.home.host, req).unwrap();
     let a = install::close(&f.home.host, &f.lock, p.approve()).unwrap();
     assert!(a.explicitly_closed && !a.unresolved);
-    assert_eq!(
-        fs::read_to_string(dir.join("intent.json")).unwrap(),
-        "damaged"
-    );
+    assert_eq!(f.intent(&id), b"damaged");
 }
 #[test]
-fn unresolved_tools_block_before_any_fresh_probe() {
+fn unresolved_tools_do_not_block_a_later_install() {
     let f = Fixture::new();
     let p = f.preview();
     assert!(
@@ -477,10 +508,14 @@ fn unresolved_tools_block_before_any_fresh_probe() {
     );
     fs::write(f.repo.join("dort.toml"), MANIFEST).unwrap();
     let p = f.preview();
-    let calls = f.calls();
-    assert!(f.execute(p).is_err());
-    assert_eq!(calls, f.calls());
+    let out = f.execute(p).unwrap();
+    assert_eq!(out.outcome.unwrap().process, ProcessOutcome::Success);
+    assert!(f.calls().contains("install --formula"));
+    let attempts = install::diagnose(&f.home.host).unwrap();
+    assert_eq!(attempts.len(), 2);
+    assert_eq!(attempts.iter().filter(|a| a.unresolved).count(), 1);
 }
+
 #[test]
 fn malformed_file_journal_blocks_before_probe_but_not_historical_closure() {
     let f = Fixture::new();
@@ -580,7 +615,7 @@ fn capability_tokens_and_layout_paths_fail_closed() {
         fs::write(&f.executable, BREW.replace(old, new)).unwrap();
         let p = f.preview();
         assert!(f.execute(p).is_err(), "{old}");
-        assert!(!f.home.host.state_dir.join("tools-attempts").exists());
+        assert!(!f.db_path().exists());
         assert!(!f.calls().contains("install --formula"));
     }
 }
@@ -677,7 +712,7 @@ fn invalid_formula_metadata_refuses_install_with_specific_errors() {
         assert!(error.contains(reason), "expected {reason}, got {error}");
         assert!(!error.contains("PRIVATE"));
         assert!(!f.calls().contains("install --formula"));
-        assert!(!f.home.host.state_dir.join("tools-attempts").exists());
+        assert!(!f.db_path().exists());
     }
 }
 
@@ -700,16 +735,10 @@ fn brew_and_npm_history_preserves_independent_outcomes_and_raw_artifacts() {
         .approve()
         .inspect()
     };
-    let bytes = |id: &str, name: &str| {
-        fs::read(
-            f.home
-                .host
-                .state_dir
-                .join("tools-attempts")
-                .join(id)
-                .join(name),
-        )
-        .unwrap()
+    let bytes = |id: &str, name: &str| match name {
+        "intent.json" => f.intent(id),
+        "outcome.json" => f.outcome(id),
+        _ => panic!("unexpected artifact {name}"),
     };
     fs::write(f.repo.join("dort.toml"),"schema=1\n[[tools]]\nid='node'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='pkg'\nbinary='pkg'\n[tools.install]\nprovider='npm'\npackage='pkg'\nversion='1.2.3'\nruntime_tool='node'\n").unwrap();
     let node = f.home.host.home.join("lookup/node");

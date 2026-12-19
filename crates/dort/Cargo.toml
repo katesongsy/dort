@@ -30,3 +30,4 @@ unicode-width = "0.2"
 
 [dev-dependencies]
 assert_cmd.workspace = true
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }

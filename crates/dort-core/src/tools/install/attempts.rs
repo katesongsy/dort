@@ -1,20 +1,59 @@
 //! Private install record storage.
 use super::{Outcome, Scope, Sources, invalid};
 use crate::{
-    Result, adoption,
+    Error, Result, adoption,
     context::HostContext,
     error::io_error,
     journal,
     observation::Fingerprint,
     state::{PrivateDir, WriterLock},
+    state_db,
 };
-use rustix::fs::{self, Mode, OFlags};
+use rusqlite::{Connection, Row, TransactionBehavior, params};
+use rustix::fs::{self, AtFlags, Dir, Mode, OFlags};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::{fs::File, io::Read, path::PathBuf};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
-const MAX_ATTEMPTS: usize = 256;
+const NAME: &str = "tools-attempts.sqlite3";
+const LEGACY_DIR: &str = "tools-attempts";
+const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DOTA");
+const VERSION: i32 = 1;
+const MAX_CLOSURES: usize = 32;
 const MAX_FILE: usize = 64 * 1024;
-#[derive(Debug, Clone, Copy, Serialize)]
+const LEGACY_LIMIT: usize = 64;
+const SCHEMA: &str = "
+    CREATE TABLE attempts (
+        id TEXT PRIMARY KEY,
+        started_ms INTEGER NOT NULL,
+        intent BLOB,
+        outcome BLOB,
+        damaged INTEGER NOT NULL CHECK(damaged = 0 OR damaged = 1),
+        head TEXT NOT NULL
+    ) STRICT;
+    CREATE INDEX attempts_started ON attempts(started_ms);
+    CREATE TABLE closures (
+        attempt_id TEXT NOT NULL,
+        ordinal INTEGER NOT NULL CHECK(ordinal < 32),
+        record BLOB NOT NULL,
+        PRIMARY KEY(attempt_id, ordinal)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE attempt_import (
+        complete INTEGER PRIMARY KEY CHECK(complete = 1)
+    ) STRICT;
+";
+const INSERT_ATTEMPT: &str = "INSERT INTO attempts (id, started_ms, intent, outcome, damaged, head)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
+const INSERT_CLOSURE: &str =
+    "INSERT INTO closures (attempt_id, ordinal, record) VALUES (?1, ?2, ?3)";
+const SELECT_ROWS: &str = "SELECT a.id, a.started_ms, a.intent, a.outcome, a.damaged, a.head,
+            c.ordinal, c.record
+     FROM attempts a LEFT JOIN closures c ON c.attempt_id = a.id";
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Problem {
     MissingIntent,
@@ -109,67 +148,152 @@ pub(super) struct Handle {
     pub id: String,
     head: String,
 }
-fn root(host: &HostContext) -> PathBuf {
-    host.state_dir.join("tools-attempts")
+#[derive(Clone)]
+struct ClosureRow {
+    ordinal: i64,
+    record: Vec<u8>,
 }
-fn directory(host: &HostContext, id: &str) -> Result<PrivateDir> {
-    if !journal::valid_id(id) {
-        return Err(invalid("invalid Tools attempt identifier"));
-    }
-    PrivateDir::open(&root(host).join(id), false)?.ok_or_else(|| invalid("Tools attempt not found"))
+struct Stored {
+    id: String,
+    started_ms: i64,
+    intent: Option<Vec<u8>>,
+    outcome: Option<Vec<u8>>,
+    damaged: bool,
+    head: String,
+    closures: Vec<ClosureRow>,
 }
-fn names(dir: &PrivateDir, limit: usize) -> Result<Vec<String>> {
-    let mut names = vec![];
-    for item in
-        fs::Dir::read_from(&dir.file).map_err(|e| io_error("list Tools state", &dir.path, e))?
-    {
-        let item = item.map_err(|e| io_error("list Tools state entry", &dir.path, e))?;
-        let raw = item.file_name().to_bytes();
-        if raw == b"." || raw == b".." {
-            continue;
-        }
-        if names.len() >= limit {
-            return Err(invalid("Tools state entry limit exceeded"));
-        }
-        names.push(String::from_utf8(raw.to_vec()).map_err(|_| {
-            invalid("Tools state names must be UTF-8; explicit manual repair required")
-        })?);
-    }
-    names.sort();
-    Ok(names)
-}
-fn read_bytes(dir: &PrivateDir, name: &str) -> Result<Vec<u8>> {
-    let mut file = File::from(
-        fs::openat(
-            &dir.file,
-            name,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
+impl Stored {
+    fn computed_head(&self) -> Result<String> {
+        head_of(
+            &self.id,
+            self.started_ms,
+            self.damaged,
+            self.intent.as_deref(),
+            self.outcome.as_deref(),
+            &self.closures,
         )
-        .map_err(|e| io_error("open private Tools metadata", dir.path.join(name), e))?,
-    );
-    dir.check_file(&file, name)?;
-    let stat = |file: &File| {
-        fs::fstat(file)
-            .map(|s| Fingerprint::from_stat(&s))
-            .map_err(|e| io_error("inspect Tools metadata", &dir.path, e))
-    };
-    let before = stat(&file)?;
-    if before.size < 0 || before.size as usize > MAX_FILE {
-        return Err(invalid("Tools metadata exceeds bounded read limit"));
     }
-    let mut bytes = vec![];
-    (&mut file)
-        .take(MAX_FILE as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| io_error("read Tools metadata", &dir.path, e))?;
-    let named = fs::statat(&dir.file, name, fs::AtFlags::SYMLINK_NOFOLLOW)
-        .map_err(|e| io_error("recheck Tools metadata", &dir.path, e))?;
-    if bytes.len() > MAX_FILE || before != stat(&file)? || before != Fingerprint::from_stat(&named)
-    {
-        return Err(invalid("Tools metadata changed during bounded read"));
+
+    fn head_without_latest(&self) -> Result<String> {
+        let closures = &self.closures[..self.closures.len().saturating_sub(1)];
+        head_of(
+            &self.id,
+            self.started_ms,
+            self.damaged,
+            self.intent.as_deref(),
+            self.outcome.as_deref(),
+            closures,
+        )
     }
-    Ok(bytes)
+
+    fn attempt(&self) -> Result<Attempt> {
+        let computed = self.computed_head()?;
+        let mut a = Attempt {
+            id: self.id.clone(),
+            scope: None,
+            outcome: None,
+            observed_versions: Vec::new(),
+            problem: None,
+            unresolved: true,
+            explicitly_closed: false,
+            head: computed.clone(),
+        };
+        let mut intent = None;
+        match &self.intent {
+            None => a.problem = Some(Problem::MissingIntent),
+            Some(bytes) => {
+                match decode_envelope::<Intent>(bytes).and_then(|i| validate_intent(i, &self.id)) {
+                    Ok(i) => {
+                        a.scope = Some(i.scope.clone());
+                        intent = Some(i);
+                    }
+                    Err(_) => a.problem = Some(Problem::Malformed),
+                }
+            }
+        }
+        if self.damaged {
+            a.problem = Some(Problem::Malformed);
+        }
+        if let Some(bytes) = &self.outcome {
+            let completed = decode_envelope::<Completed>(bytes).ok();
+            let intent_digest = self
+                .intent
+                .as_deref()
+                .map(journal::digest)
+                .unwrap_or_default();
+            if let (Some(i), Some(c)) = (&intent, completed)
+                && c.schema == i.schema
+                && c.id == self.id
+                && (i.schema >= 3
+                    || c.outcome.package != super::PackageState::ProviderCurrentPresent)
+                && (i.schema < 3 || c.outcome.package != super::PackageState::ExactPresent)
+                && (i.schema >= 3 || c.observed_versions.is_empty())
+                && c.observed_versions.len() <= 256
+                && c.observed_versions
+                    .iter()
+                    .all(|v| super::super::valid_observed_version(v) && !v.starts_with("HEAD"))
+                && (c.outcome.package != super::PackageState::ProviderCurrentPresent
+                    || !c.observed_versions.is_empty())
+                && c.intent_sha256 == intent_digest
+            {
+                a.outcome = Some(c.outcome);
+                a.observed_versions = c.observed_versions;
+            } else {
+                a.problem = Some(Problem::Malformed);
+            }
+        }
+        if a.problem.is_none() && a.outcome.is_some() {
+            a.unresolved = false;
+        }
+        if let Some(latest) = self.closures.last() {
+            let without = self.head_without_latest()?;
+            let valid = decode_envelope::<Closure>(&latest.record).is_ok_and(|c| {
+                c.schema == c.scope.schema()
+                    && c.id == self.id
+                    && c.head == without
+                    && c.scope.preview().is_ok()
+                    && c.observed_records <= super::planning::MAX_VERSION_CLAIMS
+            });
+            if valid {
+                a.explicitly_closed = true;
+                a.unresolved = false;
+            } else {
+                a.problem = Some(Problem::Malformed);
+                a.unresolved = true;
+            }
+        }
+        if computed != self.head {
+            a.problem = Some(Problem::Changed);
+            a.unresolved = true;
+            a.explicitly_closed = false;
+        }
+        Ok(a)
+    }
+}
+fn head_of(
+    id: &str,
+    started_ms: i64,
+    damaged: bool,
+    intent: Option<&[u8]>,
+    outcome: Option<&[u8]>,
+    closures: &[ClosureRow],
+) -> Result<String> {
+    let intent = intent.map(journal::digest);
+    let outcome = outcome.map(journal::digest);
+    let closures: Vec<(i64, String)> = closures
+        .iter()
+        .map(|c| (c.ordinal, journal::digest(&c.record)))
+        .collect();
+    Ok(journal::digest(
+        journal::encode(&(id, started_ms, damaged, intent, outcome, closures))?.as_bytes(),
+    ))
+}
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| i64::try_from(duration.as_millis()).ok())
+        .unwrap_or(0)
 }
 fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     let payload = journal::encode(value)?;
@@ -183,8 +307,11 @@ fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-fn read<T: DeserializeOwned>(dir: &PrivateDir, name: &str) -> Result<T> {
-    let envelope: Envelope = serde_json::from_slice(&read_bytes(dir, name)?)
+fn decode_envelope<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    if bytes.len() > MAX_FILE {
+        return Err(invalid("Tools metadata exceeds bounded read limit"));
+    }
+    let envelope: Envelope = serde_json::from_slice(bytes)
         .map_err(|_| invalid("malformed Tools metadata; contents withheld"))?;
     if journal::digest(envelope.payload.as_bytes()) != envelope.sha256 {
         return Err(invalid("Tools metadata checksum mismatch"));
@@ -255,8 +382,7 @@ fn valid_npm_package(s: &str) -> bool {
 fn schema(scope: &Scope) -> u32 {
     if scope.brew.is_some() { 3 } else { 2 }
 }
-fn intent(dir: &PrivateDir, id: &str) -> Result<Intent> {
-    let i: Intent = read(dir, "intent.json")?;
+fn validate_intent(i: Intent, id: &str) -> Result<Intent> {
     if i.schema != schema(&i.scope)
         || i.scope.npm.is_some() != i.sources.npm.is_some()
         || i.scope.brew.is_some() != i.sources.brew.is_some()
@@ -280,10 +406,374 @@ fn intent(dir: &PrivateDir, id: &str) -> Result<Intent> {
     }
     Ok(i)
 }
-// Binds immutable record bytes, all unexpected entries and directory identity.
-// Unsafe/unreadable artifacts are never followed/read; their stable metadata is
-// still part of the explicit closure review. This is not authenticity vs same user.
-fn head(dir: &PrivateDir, exclude: Option<&str>) -> Result<String> {
+struct Store {
+    db: Connection,
+    path: PathBuf,
+}
+impl Store {
+    fn open(host: &HostContext, write: bool) -> Result<Option<Self>> {
+        let Some(dir) = state_db::directory(host, write)? else {
+            return Ok(None);
+        };
+        let path = dir.path.join(NAME);
+        if let Some(db) = state_db::open(&dir, NAME, write)? {
+            if version(&db, &path)? == VERSION {
+                let mut store = Self { db, path };
+                if write {
+                    store.prune()?;
+                }
+                return Ok(Some(store));
+            }
+        } else {
+            if !write && !has_legacy_entries(&dir)? {
+                return Ok(None);
+            }
+            state_db::seed(&dir, NAME, APPLICATION_ID)?;
+        }
+        let mut db = require_db(&dir, true)?;
+        initialize(&mut db, &dir, &path)?;
+        if !write {
+            drop(db);
+            db = require_db(&dir, false)?;
+        }
+        let mut store = Self { db, path };
+        if write {
+            store.prune()?;
+        }
+        Ok(Some(store))
+    }
+
+    fn prune(&mut self) -> Result<()> {
+        let path = &self.path;
+        let cutoff = now_ms().saturating_sub(state_db::KEEP_DAYS * state_db::DAY_MILLIS);
+        let tx = state_db::sql(
+            path,
+            self.db
+                .transaction_with_behavior(TransactionBehavior::Immediate),
+        )?;
+        state_db::sql(
+            path,
+            tx.execute(
+                "DELETE FROM closures WHERE attempt_id IN
+                 (SELECT id FROM attempts WHERE started_ms < ?1)",
+                [cutoff],
+            ),
+        )?;
+        state_db::sql(
+            path,
+            tx.execute("DELETE FROM attempts WHERE started_ms < ?1", [cutoff]),
+        )?;
+        state_db::sql(path, tx.commit())
+    }
+
+    fn list(&self) -> Result<Vec<Stored>> {
+        let mut statement = self.sql(
+            self.db
+                .prepare(&format!("{SELECT_ROWS} ORDER BY a.id, c.ordinal")),
+        )?;
+        let mut rows = self.sql(statement.query([]))?;
+        let mut out: Vec<Stored> = Vec::new();
+        while let Some(row) = self.sql(rows.next())? {
+            let mut stored = self.decode_row(row)?;
+            if let Some(last) = out.last_mut()
+                && last.id == stored.id
+            {
+                last.closures.append(&mut stored.closures);
+            } else {
+                out.push(stored);
+            }
+        }
+        Ok(out)
+    }
+
+    fn load(&self, id: &str) -> Result<Option<Stored>> {
+        let mut statement = self.sql(
+            self.db
+                .prepare(&format!("{SELECT_ROWS} WHERE a.id = ?1 ORDER BY c.ordinal")),
+        )?;
+        let mut rows = self.sql(statement.query([id]))?;
+        let mut out: Option<Stored> = None;
+        while let Some(row) = self.sql(rows.next())? {
+            let mut stored = self.decode_row(row)?;
+            match &mut out {
+                Some(current) if current.id == stored.id => {
+                    current.closures.append(&mut stored.closures);
+                }
+                Some(_) => return Err(db_invalid(&self.path)),
+                None => out = Some(stored),
+            }
+        }
+        Ok(out)
+    }
+
+    fn decode_row(&self, row: &Row<'_>) -> Result<Stored> {
+        let invalid_row = || db_invalid(&self.path);
+        let id: String = self.sql(row.get(0))?;
+        let started_ms: i64 = self.sql(row.get(1))?;
+        let intent: Option<Vec<u8>> = self.sql(row.get(2))?;
+        let outcome: Option<Vec<u8>> = self.sql(row.get(3))?;
+        let damaged: i64 = self.sql(row.get(4))?;
+        let head: String = self.sql(row.get(5))?;
+        let ordinal: Option<i64> = self.sql(row.get(6))?;
+        let record: Option<Vec<u8>> = self.sql(row.get(7))?;
+        let damaged = match damaged {
+            0 => false,
+            1 => true,
+            _ => return Err(invalid_row()),
+        };
+        if !journal::valid_id(&id)
+            || !journal::valid_id(&head)
+            || intent.as_ref().is_some_and(|bytes| bytes.len() > MAX_FILE)
+            || outcome.as_ref().is_some_and(|bytes| bytes.len() > MAX_FILE)
+        {
+            return Err(invalid_row());
+        }
+        let closure = match (ordinal, record) {
+            (None, None) => None,
+            (Some(ordinal), Some(record)) => {
+                let ordinal = usize::try_from(ordinal).map_err(|_| invalid_row())?;
+                if ordinal >= MAX_CLOSURES || record.len() > MAX_FILE {
+                    return Err(invalid_row());
+                }
+                Some(ClosureRow {
+                    ordinal: ordinal as i64,
+                    record,
+                })
+            }
+            _ => return Err(invalid_row()),
+        };
+        Ok(Stored {
+            id,
+            started_ms,
+            intent,
+            outcome,
+            damaged,
+            head,
+            closures: closure.into_iter().collect(),
+        })
+    }
+
+    fn insert_begin(&mut self, id: &str, started_ms: i64, intent: &[u8]) -> Result<Handle> {
+        let head = head_of(id, started_ms, false, Some(intent), None, &[])?;
+        let path = &self.path;
+        let tx = state_db::sql(
+            path,
+            self.db
+                .transaction_with_behavior(TransactionBehavior::Immediate),
+        )?;
+        state_db::sql(
+            path,
+            tx.execute(
+                INSERT_ATTEMPT,
+                params![id, started_ms, intent, Option::<&[u8]>::None, 0_i64, &head],
+            ),
+        )?;
+        state_db::sql(path, tx.commit())?;
+        Ok(Handle {
+            id: id.into(),
+            head,
+        })
+    }
+
+    fn update_outcome(&mut self, stored: &Stored, outcome: &[u8]) -> Result<()> {
+        let head = head_of(
+            &stored.id,
+            stored.started_ms,
+            stored.damaged,
+            stored.intent.as_deref(),
+            Some(outcome),
+            &stored.closures,
+        )?;
+        let path = &self.path;
+        let tx = state_db::sql(
+            path,
+            self.db
+                .transaction_with_behavior(TransactionBehavior::Immediate),
+        )?;
+        state_db::sql(
+            path,
+            tx.execute(
+                "UPDATE attempts SET outcome = ?1, head = ?2 WHERE id = ?3",
+                params![outcome, &head, &stored.id],
+            ),
+        )?;
+        state_db::sql(path, tx.commit())
+    }
+
+    fn add_closure(
+        &mut self,
+        forced_id: &str,
+        ordinal: i64,
+        record: &[u8],
+        head: &str,
+    ) -> Result<()> {
+        let path = &self.path;
+        let tx = state_db::sql(
+            path,
+            self.db
+                .transaction_with_behavior(TransactionBehavior::Immediate),
+        )?;
+        state_db::sql(
+            path,
+            tx.execute(INSERT_CLOSURE, params![forced_id, ordinal, record]),
+        )?;
+        state_db::sql(
+            path,
+            tx.execute(
+                "UPDATE attempts SET head = ?1 WHERE id = ?2",
+                params![head, forced_id],
+            ),
+        )?;
+        state_db::sql(path, tx.commit())
+    }
+
+    fn sql<T>(&self, result: rusqlite::Result<T>) -> Result<T> {
+        state_db::sql(&self.path, result)
+    }
+}
+fn db_invalid(path: &Path) -> Error {
+    Error::Invalid(format!(
+        "Invalid tool attempts database: {}",
+        path.display()
+    ))
+}
+fn require_db(dir: &PrivateDir, write: bool) -> Result<Connection> {
+    state_db::open(dir, NAME, write)?.ok_or_else(|| {
+        Error::Invalid(format!(
+            "Tool attempts database is missing: {}",
+            dir.path.join(NAME).display()
+        ))
+    })
+}
+fn version(db: &Connection, path: &Path) -> Result<i32> {
+    let application_id: i32 = state_db::sql(
+        path,
+        db.pragma_query_value(None, "application_id", |row| row.get(0)),
+    )?;
+    if application_id != APPLICATION_ID {
+        return Err(Error::Invalid(format!(
+            "Not a Dort tool attempts database: {}",
+            path.display()
+        )));
+    }
+    let version: i32 = state_db::sql(
+        path,
+        db.pragma_query_value(None, "user_version", |row| row.get(0)),
+    )?;
+    match version {
+        0 => Ok(0),
+        version if version == VERSION => Ok(version),
+        _ => Err(Error::Invalid(format!(
+            "Unsupported tool attempts database version {version}: {}",
+            path.display()
+        ))),
+    }
+}
+fn initialize(db: &mut Connection, dir: &PrivateDir, path: &Path) -> Result<()> {
+    let tx = state_db::sql(
+        path,
+        db.transaction_with_behavior(TransactionBehavior::Immediate),
+    )?;
+    let current = version(&tx, path)?;
+    if current == 0 {
+        state_db::sql(path, tx.execute_batch(SCHEMA))?;
+        import_legacy(&tx, dir, path)?;
+        state_db::sql(
+            path,
+            tx.execute("INSERT INTO attempt_import VALUES (1)", []),
+        )?;
+        state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
+    }
+    state_db::sql(path, tx.commit())
+}
+fn legacy_root(dir: &PrivateDir) -> Result<Option<PrivateDir>> {
+    PrivateDir::open(&dir.path.join(LEGACY_DIR), false)
+}
+fn legacy_entries(root: &PrivateDir) -> Result<Dir> {
+    Dir::read_from(&root.file).map_err(|e| io_error("list Tools state", &root.path, e))
+}
+fn has_legacy_entries(dir: &PrivateDir) -> Result<bool> {
+    let Some(root) = legacy_root(dir)? else {
+        return Ok(false);
+    };
+    Ok(legacy_entries(&root)?.any(|entry| {
+        !matches!(
+            entry.as_ref().map(|e| e.file_name().to_bytes()),
+            Ok(b"." | b"..")
+        )
+    }))
+}
+fn names(dir: &PrivateDir, limit: usize) -> Result<Vec<String>> {
+    let mut names = vec![];
+    for item in legacy_entries(dir)? {
+        let item = item.map_err(|e| io_error("list Tools state entry", &dir.path, e))?;
+        let raw = item.file_name().to_bytes();
+        if raw == b"." || raw == b".." {
+            continue;
+        }
+        if names.len() >= limit {
+            return Err(invalid("Tools state entry limit exceeded"));
+        }
+        names.push(String::from_utf8(raw.to_vec()).map_err(|_| {
+            invalid("Tools state names must be UTF-8; explicit manual repair required")
+        })?);
+    }
+    names.sort();
+    Ok(names)
+}
+fn read_bytes(dir: &PrivateDir, name: &str) -> Result<Vec<u8>> {
+    let mut file = File::from(
+        fs::openat(
+            &dir.file,
+            name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|e| io_error("open private Tools metadata", dir.path.join(name), e))?,
+    );
+    dir.check_file(&file, name)?;
+    let stat = |file: &File| {
+        fs::fstat(file)
+            .map(|s| Fingerprint::from_stat(&s))
+            .map_err(|e| io_error("inspect Tools metadata", &dir.path, e))
+    };
+    let before = stat(&file)?;
+    if before.size < 0 || before.size as usize > MAX_FILE {
+        return Err(invalid("Tools metadata exceeds bounded read limit"));
+    }
+    let mut bytes = vec![];
+    (&mut file)
+        .take(MAX_FILE as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| io_error("read Tools metadata", &dir.path, e))?;
+    let named = fs::statat(&dir.file, name, AtFlags::SYMLINK_NOFOLLOW)
+        .map_err(|e| io_error("recheck Tools metadata", &dir.path, e))?;
+    if bytes.len() > MAX_FILE || before != stat(&file)? || before != Fingerprint::from_stat(&named)
+    {
+        return Err(invalid("Tools metadata changed during bounded read"));
+    }
+    Ok(bytes)
+}
+fn closure_index(name: &str) -> Option<usize> {
+    let digits = name.strip_prefix("close-")?.strip_suffix(".json")?;
+    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+fn legacy_started_ms(dir: &PrivateDir) -> Result<i64> {
+    let modified = match fs::statat(&dir.file, "intent.json", AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => Fingerprint::from_stat(&stat).modified,
+        Err(_) => fs::fstat(&dir.file)
+            .map(|stat| Fingerprint::from_stat(&stat).modified)
+            .map_err(|e| io_error("inspect Tools attempt directory", &dir.path, e))?,
+    };
+    Ok(modified
+        .0
+        .saturating_mul(1000)
+        .saturating_add(modified.1 / 1_000_000))
+}
+fn legacy_directory_fingerprint(dir: &PrivateDir, exclude: Option<&str>) -> Result<String> {
     let stat = fs::fstat(&dir.file)
         .map_err(|e| io_error("inspect Tools attempt directory", &dir.path, e))?;
     let identity = (
@@ -294,17 +784,17 @@ fn head(dir: &PrivateDir, exclude: Option<&str>) -> Result<String> {
         stat.st_mode,
     );
     let mut entries = vec![];
-    for name in names(dir, 32)?
+    for name in names(dir, LEGACY_LIMIT)?
         .into_iter()
         .filter(|n| Some(n.as_str()) != exclude)
     {
-        let stat = fs::statat(&dir.file, name.as_str(), fs::AtFlags::SYMLINK_NOFOLLOW)
+        let stat = fs::statat(&dir.file, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
             .map_err(|e| io_error("inspect Tools attempt entry", &dir.path, e))?;
         let fp = Fingerprint::from_stat(&stat);
         let digest = read_bytes(dir, &name)
             .ok()
             .map(|bytes| journal::digest(&bytes));
-        let named = fs::statat(&dir.file, name.as_str(), fs::AtFlags::SYMLINK_NOFOLLOW)
+        let named = fs::statat(&dir.file, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
             .map_err(|e| io_error("recheck Tools attempt entry", &dir.path, e))?;
         if fp != Fingerprint::from_stat(&named) {
             return Err(invalid("Tools attempt changed during diagnosis"));
@@ -315,115 +805,111 @@ fn head(dir: &PrivateDir, exclude: Option<&str>) -> Result<String> {
         journal::encode(&(identity, entries))?.as_bytes(),
     ))
 }
-fn closure_index(name: &str) -> Option<usize> {
-    let digits = name.strip_prefix("close-")?.strip_suffix(".json")?;
-    if digits.len() != 4 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
-}
-fn scan(dir: &PrivateDir, id: &str) -> Result<Attempt> {
-    let before = head(dir, None)?;
-    let files = names(dir, 32)?;
-    let i = intent(dir, id).ok();
-    let mut a = Attempt {
-        id: id.into(),
-        scope: i.as_ref().map(|i| i.scope.clone()),
-        outcome: None,
-        observed_versions: Vec::new(),
-        problem: None,
-        unresolved: true,
-        explicitly_closed: false,
-        head: before.clone(),
+fn import_legacy(db: &Connection, dir: &PrivateDir, path: &Path) -> Result<()> {
+    let Some(root) = legacy_root(dir)? else {
+        return Ok(());
     };
-    if i.is_none() {
-        a.problem = Some(if files.iter().any(|n| n == "intent.json") {
-            Problem::Malformed
-        } else {
-            Problem::MissingIntent
-        });
-    }
-    if files.iter().any(|n| {
-        !["intent.json", "outcome.json"].contains(&n.as_str()) && closure_index(n).is_none()
-    }) {
-        a.problem = Some(Problem::Malformed);
-    }
-    if files.iter().any(|n| n == "outcome.json") {
-        let completed = read::<Completed>(dir, "outcome.json").ok();
-        if let (Some(i), Some(c)) = (&i, completed)
-            && c.schema == i.schema
-            && c.id == id
-            && (i.schema >= 3 || c.outcome.package != super::PackageState::ProviderCurrentPresent)
-            && (i.schema < 3 || c.outcome.package != super::PackageState::ExactPresent)
-            && (i.schema >= 3 || c.observed_versions.is_empty())
-            && c.observed_versions.len() <= 256
-            && c.observed_versions
-                .iter()
-                .all(|v| super::super::valid_observed_version(v) && !v.starts_with("HEAD"))
-            && (c.outcome.package != super::PackageState::ProviderCurrentPresent
-                || !c.observed_versions.is_empty())
-            && c.intent_sha256 == journal::digest(&read_bytes(dir, "intent.json")?)
-        {
-            a.outcome = Some(c.outcome);
-            a.observed_versions = c.observed_versions;
-        } else {
-            a.problem = Some(Problem::Malformed);
+    let mut insert_attempt = state_db::sql(path, db.prepare(INSERT_ATTEMPT))?;
+    let mut insert_closure = state_db::sql(path, db.prepare(INSERT_CLOSURE))?;
+    for entry in legacy_entries(&root)? {
+        let entry = entry.map_err(|e| io_error("list Tools state entry", &root.path, e))?;
+        let raw = entry.file_name();
+        if matches!(raw.to_bytes(), b"." | b"..") {
+            continue;
         }
-    }
-    if a.problem.is_none() && a.outcome.is_some() {
-        a.unresolved = false;
-    }
-    if let Some(name) = files.iter().rev().find(|n| closure_index(n).is_some()) {
-        if let Ok(c) = read::<Closure>(dir, name)
-            && c.schema == c.scope.schema()
-            && c.id == id
-            && c.head == head(dir, Some(name))?
-            && c.scope.preview().is_ok()
-            && c.observed_records <= super::planning::MAX_VERSION_CLAIMS
-        {
-            a.explicitly_closed = true;
-            a.unresolved = false;
-        } else {
-            a.problem = Some(Problem::Malformed);
-            a.unresolved = true;
-        }
-    }
-    if before != head(dir, None)? {
-        a.problem = Some(Problem::Changed);
-        a.unresolved = true;
-        a.explicitly_closed = false;
-    }
-    Ok(a)
-}
-/// Read-only; unavailable storage is an error, never a healthy empty inventory.
-pub fn diagnose(host: &HostContext) -> Result<Vec<Attempt>> {
-    let Some(dir) = PrivateDir::open(&root(host), false)? else {
-        return Ok(vec![]);
-    };
-    let mut out = vec![];
-    for id in names(&dir, MAX_ATTEMPTS)? {
+        let id = String::from_utf8(raw.to_bytes().to_vec()).map_err(|_| {
+            invalid("Tools state names must be UTF-8; explicit manual repair required")
+        })?;
         if !journal::valid_id(&id) {
             return Err(invalid(
                 "unexpected Tools state entry; explicit manual repair required",
             ));
         }
-        out.push(scan(&directory(host, &id)?, &id)?);
-    }
-    Ok(out)
-}
-pub(super) fn ensure_clear(host: &HostContext) -> Result<()> {
-    let attempts = diagnose(host)?;
-    if attempts.iter().any(|a| a.unresolved) {
-        return Err(invalid(
-            "unresolved Tools attempt; inspect and close it before another installation",
-        ));
-    }
-    if attempts.len() >= MAX_ATTEMPTS {
-        return Err(invalid(
-            "Tools attempt storage limit reached; no automatic history deletion",
-        ));
+        let attempt_dir = root.child(std::ffi::OsStr::new(&id))?;
+        let files = names(&attempt_dir, LEGACY_LIMIT)?;
+        let damaged = files.iter().any(|n| {
+            !["intent.json", "outcome.json"].contains(&n.as_str()) && closure_index(n).is_none()
+        });
+        let intent = files
+            .iter()
+            .any(|n| n == "intent.json")
+            .then(|| read_bytes(&attempt_dir, "intent.json").unwrap_or_default());
+        let outcome = files
+            .iter()
+            .any(|n| n == "outcome.json")
+            .then(|| read_bytes(&attempt_dir, "outcome.json").unwrap_or_default());
+        let mut closure_files: Vec<(usize, String)> = files
+            .iter()
+            .filter_map(|name| closure_index(name).map(|i| (i, name.clone())))
+            .collect();
+        closure_files.sort_by_key(|(i, _)| *i);
+        if closure_files.len() > MAX_CLOSURES {
+            return Err(invalid("Tools closure record limit reached"));
+        }
+        let mut closures: Vec<ClosureRow> = closure_files
+            .iter()
+            .enumerate()
+            .map(|(index, (_, name))| ClosureRow {
+                ordinal: index as i64,
+                record: read_bytes(&attempt_dir, name).unwrap_or_default(),
+            })
+            .collect();
+        let started_ms = legacy_started_ms(&attempt_dir)?;
+        if let Some((_, last_name)) = closure_files.last() {
+            let old_head = legacy_directory_fingerprint(&attempt_dir, Some(last_name.as_str()))?;
+            let last = closures.len() - 1;
+            if let Ok(mut closure) = decode_envelope::<Closure>(&closures[last].record)
+                && closure.schema == closure.scope.schema()
+                && closure.id == id
+                && closure.head == old_head
+                && closure.scope.preview().is_ok()
+                && closure.observed_records <= super::planning::MAX_VERSION_CLAIMS
+            {
+                closure.head = head_of(
+                    &id,
+                    started_ms,
+                    damaged,
+                    intent.as_deref(),
+                    outcome.as_deref(),
+                    &closures[..last],
+                )?;
+                closures[last].record = encode(&closure)?;
+            }
+        }
+        let head = head_of(
+            &id,
+            started_ms,
+            damaged,
+            intent.as_deref(),
+            outcome.as_deref(),
+            &closures,
+        )?;
+        state_db::sql(
+            path,
+            insert_attempt.execute(params![
+                id,
+                started_ms,
+                intent,
+                outcome,
+                i64::from(damaged),
+                head
+            ]),
+        )?;
+        for closure in &closures {
+            state_db::sql(
+                path,
+                insert_closure.execute(params![id, closure.ordinal, closure.record.as_slice()]),
+            )?;
+        }
     }
     Ok(())
+}
+/// Read-only; unavailable storage is an error, never a healthy empty inventory.
+pub fn diagnose(host: &HostContext) -> Result<Vec<Attempt>> {
+    let Some(store) = Store::open(host, false)? else {
+        return Ok(vec![]);
+    };
+    store.list()?.iter().map(Stored::attempt).collect()
 }
 pub(super) fn begin(
     host: &HostContext,
@@ -432,7 +918,6 @@ pub(super) fn begin(
     sources: Sources,
 ) -> Result<Handle> {
     lock.check_context(host)?;
-    ensure_clear(host)?;
     if !valid_scope(&scope) {
         return Err(invalid("invalid Tools installation scope"));
     }
@@ -443,20 +928,12 @@ pub(super) fn begin(
         scope,
         sources,
     })?;
-    let parent = PrivateDir::open(&root(host), true)?.expect("created Tools state");
-    fs::mkdirat(&parent.file, id.as_str(), Mode::from_raw_mode(0o700))
-        .map_err(|e| io_error("allocate Tools attempt", &parent.path, e))?;
-    parent.sync()?;
-    let dir = directory(host, &id)?;
-    dir.create("intent.json", &bytes)?;
-    Ok(Handle {
-        id,
-        head: head(&dir, None)?,
-    })
+    let mut store =
+        Store::open(host, true)?.ok_or_else(|| invalid("Tools attempt storage unavailable"))?;
+    store.insert_begin(&id, now_ms(), &bytes)
 }
-pub(super) fn verify_pending(host: &HostContext, handle: &Handle) -> Result<()> {
-    let dir = directory(host, &handle.id)?;
-    let a = scan(&dir, &handle.id)?;
+fn verify_stored(stored: &Stored, handle: &Handle) -> Result<()> {
+    let a = stored.attempt()?;
     if a.head != handle.head
         || a.problem.is_some()
         || !a.unresolved
@@ -467,6 +944,13 @@ pub(super) fn verify_pending(host: &HostContext, handle: &Handle) -> Result<()> 
     }
     Ok(())
 }
+pub(super) fn verify_pending(host: &HostContext, handle: &Handle) -> Result<()> {
+    let store = Store::open(host, false)?.ok_or_else(|| invalid("Tools attempt not found"))?;
+    let stored = store
+        .load(&handle.id)?
+        .ok_or_else(|| invalid("Tools attempt not found"))?;
+    verify_stored(&stored, handle)
+}
 pub(super) fn finish(
     host: &HostContext,
     lock: &WriterLock,
@@ -475,19 +959,37 @@ pub(super) fn finish(
     observed_versions: Vec<String>,
 ) -> Result<()> {
     lock.check_context(host)?;
-    verify_pending(host, handle)?;
-    let dir = directory(host, &handle.id)?;
+    let mut store = Store::open(host, true)?.ok_or_else(|| invalid("Tools attempt not found"))?;
+    let stored = store
+        .load(&handle.id)?
+        .ok_or_else(|| invalid("Tools attempt not found"))?;
+    verify_stored(&stored, handle)?;
+    let intent_bytes = stored
+        .intent
+        .as_deref()
+        .ok_or_else(|| invalid("invalid Tools attempt scope"))?;
+    let intent = validate_intent(decode_envelope::<Intent>(intent_bytes)?, &handle.id)?;
     let completed = Completed {
-        schema: intent(&dir, &handle.id)?.schema,
+        schema: intent.schema,
         id: handle.id.clone(),
-        intent_sha256: journal::digest(&read_bytes(&dir, "intent.json")?),
+        intent_sha256: journal::digest(intent_bytes),
         outcome,
         observed_versions,
     };
-    dir.create("outcome.json", &encode(&completed)?)
+    let bytes = encode(&completed)?;
+    store.update_outcome(&stored, &bytes)
 }
 pub(super) fn get(host: &HostContext, id: &str) -> Result<Attempt> {
-    scan(&directory(host, id)?, id)
+    if !journal::valid_id(id) {
+        return Err(invalid("invalid Tools attempt identifier"));
+    }
+    let Some(store) = Store::open(host, false)? else {
+        return Err(invalid("Tools attempt not found"));
+    };
+    let stored = store
+        .load(id)?
+        .ok_or_else(|| invalid("Tools attempt not found"))?;
+    stored.attempt()
 }
 pub(super) fn close(
     host: &HostContext,
@@ -498,12 +1000,22 @@ pub(super) fn close(
     records: usize,
 ) -> Result<Attempt> {
     lock.check_context(host)?;
-    let dir = directory(host, id)?;
-    let a = scan(&dir, id)?;
+    if !journal::valid_id(id) {
+        return Err(invalid("invalid Tools attempt identifier"));
+    }
+    let mut store = Store::open(host, true)?.ok_or_else(|| invalid("Tools attempt not found"))?;
+    let stored = store
+        .load(id)?
+        .ok_or_else(|| invalid("Tools attempt not found"))?;
+    let a = stored.attempt()?;
     if a.head != expected_head || !a.unresolved {
         return Err(invalid(
             "Tools closure scope changed; request a fresh review",
         ));
+    }
+    let next = stored.closures.last().map_or(0, |c| c.ordinal + 1);
+    if next >= MAX_CLOSURES as i64 {
+        return Err(invalid("Tools closure record limit reached"));
     }
     let c = Closure {
         schema: scope.schema(),
@@ -512,16 +1024,122 @@ pub(super) fn close(
         scope,
         observed_records: records,
     };
-    // A later explicit closure binds every earlier artifact, including damaged
-    // closure records. Nothing is overwritten or called a successful install.
-    let next = names(&dir, 32)?
-        .iter()
-        .filter_map(|n| closure_index(n))
-        .max()
-        .map_or(0, |i| i + 1);
-    if next >= 32 {
-        return Err(invalid("Tools closure record limit reached"));
+    let record = encode(&c)?;
+    let mut closures = stored.closures.clone();
+    closures.push(ClosureRow {
+        ordinal: next,
+        record: record.clone(),
+    });
+    let head = head_of(
+        &stored.id,
+        stored.started_ms,
+        stored.damaged,
+        stored.intent.as_deref(),
+        stored.outcome.as_deref(),
+        &closures,
+    )?;
+    store.add_closure(id, next, &record, &head)?;
+    let updated = store
+        .load(id)?
+        .ok_or_else(|| invalid("Tools attempt not found"))?;
+    updated.attempt()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        context::HostContext,
+        platform::{Architecture, Platform},
+    };
+    use std::{ffi::OsStr, os::unix::fs::PermissionsExt};
+
+    fn setup() -> (tempfile::TempDir, HostContext, String, PrivateDir) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let home = root.join("home");
+        std::fs::create_dir(&home).unwrap();
+        let host =
+            HostContext::new(home, None, None, Platform::Linux, Architecture::X86_64).unwrap();
+        let legacy = PrivateDir::open(&host.state_dir.join(LEGACY_DIR), true)
+            .unwrap()
+            .unwrap();
+        let id = "a".repeat(64);
+        fs::mkdirat(&legacy.file, id.as_str(), Mode::from_raw_mode(0o700)).unwrap();
+        legacy.sync().unwrap();
+        let attempt = legacy.child(OsStr::new(&id)).unwrap();
+        (temp, host, id, attempt)
     }
-    dir.create(&format!("close-{next:04}.json"), &encode(&c)?)?;
-    scan(&dir, id)
+
+    fn probe(attempt: &PrivateDir) -> ProbeScope {
+        let root = attempt.path.parent().unwrap().parent().unwrap();
+        ProbeScope {
+            executable: root.join("prefix/Homebrew/bin/brew"),
+            home: root.to_owned(),
+            search_dirs: vec![root.join("bin")],
+            npm_binding: None,
+            brew_prefix: Some(root.join("prefix")),
+        }
+    }
+
+    #[test]
+    fn legacy_closed_record_import_remaps_its_head_and_stays_closed() {
+        let (_temp, host, id, attempt) = setup();
+        let scope = probe(&attempt);
+        let old_head = legacy_directory_fingerprint(&attempt, None).unwrap();
+        attempt
+            .create(
+                "close-0000.json",
+                &encode(&Closure {
+                    schema: scope.schema(),
+                    id: id.clone(),
+                    head: old_head,
+                    scope,
+                    observed_records: 0,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        let imported = diagnose(&host).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].id, id);
+        assert!(imported[0].explicitly_closed && !imported[0].unresolved);
+        assert_eq!(imported[0].problem, Some(Problem::MissingIntent));
+        assert!(attempt.path.join("close-0000.json").exists());
+        let other = "b".repeat(64);
+        let legacy = PrivateDir::open(&host.state_dir.join(LEGACY_DIR), false)
+            .unwrap()
+            .unwrap();
+        fs::mkdirat(&legacy.file, other.as_str(), Mode::from_raw_mode(0o700)).unwrap();
+        assert_eq!(diagnose(&host).unwrap().len(), 1);
+        let db = rusqlite::Connection::open(host.state_dir.join(NAME)).unwrap();
+        let complete: i64 = db
+            .query_row("SELECT complete FROM attempt_import", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(complete, 1);
+        assert_eq!(
+            std::fs::metadata(host.state_dir.join(NAME))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn legacy_malformed_latest_closure_is_preserved_as_malformed() {
+        let (_temp, host, id, attempt) = setup();
+        attempt
+            .create("close-0000.json", b"PRIVATE_BAD_CLOSURE")
+            .unwrap();
+        let imported = diagnose(&host).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert!(imported[0].unresolved);
+        assert_eq!(imported[0].problem, Some(Problem::Malformed));
+        let scope = probe(&attempt);
+        let lock = crate::state::WriterLock::acquire(&host).unwrap();
+        let closed = close(&host, &lock, &id, &imported[0].head, scope, 0).unwrap();
+        assert!(closed.explicitly_closed && !closed.unresolved);
+    }
 }

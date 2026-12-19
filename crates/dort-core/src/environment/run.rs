@@ -218,7 +218,7 @@ impl AbandonPreview {
 
     pub fn human(&self) -> String {
         format!(
-            "Repository: {:?}\n\n{}\n\nKeep the old record at {:?} and mark this run abandoned.\nKeep completed effects in place. No file or package is changed.\nBefore retrying an uncertain install, close any unresolved record in Tools History, run Environment check, then review a new plan.",
+            "Repository: {:?}\n\n{}\n\nKeep the old record at {:?} and mark this run abandoned.\nKeep completed effects in place. No file or package is changed.\nBefore retrying an uncertain install, run Environment check, then review a new plan.",
             self.repository,
             self.run.human(),
             self.archive

@@ -26,7 +26,7 @@ The result needs no repository or tool declaration. Query approval is separate f
 
 ## Installation history
 
-`3` lists install records. `Enter` opens details. `x` prepares closure of an unresolved record. `F5` refreshes the records. **Close record** runs a fresh query and acknowledges the record without retrying the install. Retry and repair stay manual.
+`3` lists install records. `Enter` opens details. `x` prepares closure of an unresolved record. `F5` refreshes the records. **Close record** runs a fresh query and acknowledges the record without retrying the install. An unresolved record does not block a later install. Records older than 90 days are removed. Retry and repair stay manual.
 
 ## Tool settings
 

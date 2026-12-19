@@ -108,7 +108,7 @@ fn brew_cli_dry_run_does_not_execute_provider_or_create_attempts() {
         1
     );
     assert!(f.calls().is_empty());
-    assert!(!f.host.state_dir.join("tools-attempts").exists());
+    assert!(!f.host.state_dir.join("tools-attempts.sqlite3").exists());
 }
 #[test]
 fn brew_cli_native_install_uses_current_outcome_and_explicit_expected_prefix() {

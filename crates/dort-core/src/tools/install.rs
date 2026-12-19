@@ -555,7 +555,6 @@ pub fn execute(
 ) -> Result<Report> {
     lock.check_context(host)?;
     journal::ensure_writable(host)?;
-    attempts::ensure_clear(host)?;
     let mut old = approval.0;
     observer(Event::FreshValidation);
     let (manifest, scope, mut fresh) = revalidate(host, &old)?;
@@ -608,7 +607,7 @@ pub fn execute(
     let ready = evaluate_catalogs(host, &manifest, &scope, &before_refs)?;
     if ready.action != planning::PackageAction::ReviewMissingPackage || !ready.blockers.is_empty() {
         return Err(invalid(
-            "binary or prerequisite scope changed before installation; inspect and close the pending attempt",
+            "binary or prerequisite scope changed before installation; inspect the current scope and review again",
         ));
     }
     if let Some(bound) = &old.sources.npm {
@@ -624,7 +623,7 @@ pub fn execute(
     let ready = evaluate_catalogs(host, &manifest, &scope, &before_refs)?;
     if ready.action != planning::PackageAction::ReviewMissingPackage || !ready.blockers.is_empty() {
         return Err(invalid(
-            "binary or prerequisite scope changed before spawn; inspect the pending attempt",
+            "binary or prerequisite scope changed before spawn; inspect the current scope and review again",
         ));
     }
     let process = process::run(&scope, std::time::Duration::from_secs(TIMEOUT_SECONDS));
@@ -677,7 +676,7 @@ pub fn execute(
         binary,
     };
     attempts::finish(host, lock, &attempt, outcome, observed_versions.clone()).map_err(|_| crate::Error::Invalid(format!(
-        "Tools attempt {} has no durable outcome; inspect and close it before retrying (possible partial effects)", attempt.id
+        "Tools attempt {} has no durable outcome; check the tool state before retrying (possible partial effects)", attempt.id
     )))?;
     observer(Event::OutcomeDurable);
     Ok(Report {

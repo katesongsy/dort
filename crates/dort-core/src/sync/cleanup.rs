@@ -343,14 +343,6 @@ fn ensure_writable(host: &HostContext) -> Result<()> {
             "A generated file conversion did not finish. Open Recovery before cleaning up.",
         ));
     }
-    if crate::tools::install::diagnose(host)?
-        .iter()
-        .any(|attempt| attempt.unresolved)
-    {
-        return Err(invalid(
-            "A tool installation did not finish. Open Tools History before cleaning up.",
-        ));
-    }
     for (id, record) in LocalConfig::load_bound(host)?.0.repositories {
         if crate::environment::Run::for_repository(host, &id)?
             .is_some_and(|run| !run.complete() && !run.abandoned())
