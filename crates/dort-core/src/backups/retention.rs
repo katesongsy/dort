@@ -102,7 +102,7 @@ fn complete(slot: &PrivateDir, content: Content, sha256: String) -> bool {
         content,
         sha256,
     };
-    serde_json::to_vec(&record).is_ok_and(|bytes| slot.create(RECORD, &bytes).is_ok())
+    serde_json::to_vec(&record).is_ok_and(|bytes| slot.create_backup(RECORD, &bytes).is_ok())
 }
 
 pub(crate) fn complete_template(
@@ -129,78 +129,6 @@ fn read_completion(slot: &PrivateDir) -> Option<Completion> {
         serde_json::from_slice(&read(slot, RECORD, &stamp, METADATA_LIMIT).ok()?).ok()?;
     (record.schema == 1 && valid_timestamp(record.saved) && journal::valid_id(&record.sha256))
         .then_some(record)
-}
-
-fn completion_saved(slot: &PrivateDir) -> Option<Timestamp> {
-    read_completion(slot).map(|record| record.saved)
-}
-
-fn publish_slot(host: &HostContext, record: SlotRecord) {
-    let result = super::Store::write(host).and_then(|mut store| store.publish_slot(&record));
-    if result.is_err() {
-        crate::state::flag_backup_index(host);
-    }
-}
-
-pub(crate) fn record_template_slot(
-    host: &HostContext,
-    slot: &PrivateDir,
-    repository: &str,
-    path: &Path,
-) {
-    let Some(saved) = completion_saved(slot) else {
-        crate::state::flag_backup_index(host);
-        return;
-    };
-    publish_slot(
-        host,
-        SlotRecord {
-            key: VersionKey::Template {
-                repository: repository.to_owned(),
-                path: path.to_owned(),
-            },
-            saved,
-            slot: slot.path.clone(),
-        },
-    );
-}
-
-pub(crate) fn record_secret_slot(host: &HostContext, slot: &PrivateDir, origin: &SecretOrigin) {
-    let Some(saved) = completion_saved(slot) else {
-        crate::state::flag_backup_index(host);
-        return;
-    };
-    publish_slot(
-        host,
-        SlotRecord {
-            key: VersionKey::Secret(origin.clone()),
-            saved,
-            slot: slot.path.clone(),
-        },
-    );
-}
-
-pub(crate) fn record_manifest_slot(host: &HostContext, slot: &PrivateDir, repository: &str) {
-    let mut saved: Option<Timestamp> = None;
-    for name in ["before.toml", "previous-entry.toml"] {
-        let Ok(stamp) = file_stamp(slot, name, super::LIMIT) else {
-            crate::state::flag_backup_index(host);
-            return;
-        };
-        saved = saved.max(Some(stamp.modified));
-    }
-    let Some(saved) = saved.filter(|saved| valid_timestamp(*saved)) else {
-        crate::state::flag_backup_index(host);
-        return;
-    };
-    publish_slot(
-        host,
-        SlotRecord {
-            key: VersionKey::Manifest(repository.to_owned()),
-            saved,
-            slot: slot.path.clone(),
-        },
-    );
 }
 
 #[derive(Clone, Copy)]
@@ -559,27 +487,24 @@ fn retire(
 }
 
 fn retire_version(host: &HostContext, state: &PrivateDir, root: &PrivateDir, version: &Version) {
-    let _ = retire(root, state, &version.unit, || {
-        let updated = super::Store::open(host, true).and_then(|store| {
-            store.map_or(Ok(()), |mut store| {
-                store.retire(&version.unit.slot, version.unit.files.keys().copied())
-            })
-        });
-        if updated.is_err() {
-            crate::state::flag_backup_index(host);
-        }
-        Ok(())
-    });
+    let work = super::work::Work::slot(&version.unit.slot);
+    if work.reserve(host).is_ok() {
+        let _ = retire(root, state, &version.unit, || work.finish(host).map(|_| ()));
+    }
 }
 
 fn sweep(host: &HostContext, lock: &WriterLock, state: &PrivateDir, now: Timestamp) -> Result<()> {
     let local = LocalConfig::load(host)?;
-    if lock.backup_index_stale(host)? {
+    if crate::state::backup_index_pending(host)? {
         return Ok(());
     }
     let mut index = super::Store::write(host)?;
+    super::work::drain(host, &mut index)?;
+    if index.has_work()? {
+        return Ok(());
+    }
     if index.summary()?.is_none() {
-        super::rebuild_store(host, &mut index)?;
+        super::rebuild_store(host, &mut index, false)?;
         lock.backup_index_repaired(host)?;
     }
     let cutoff = (now.0.saturating_sub(KEEP_DAYS * DAY), now.1);

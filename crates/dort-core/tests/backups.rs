@@ -249,8 +249,11 @@ fn catalog_keeps_direct_copies_when_another_config_repairs_shared_state() {
     fs::write(&marker, "repair").unwrap();
     fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
     assert_copies(&other, "stale catalog");
+    assert!(Index::open(&other).unwrap().is_stale().unwrap());
+    assert!(marker.exists());
+    assert!(!backups::rebuild(&other).unwrap().stale);
     assert!(!marker.exists());
-    assert_copies(&f.host, "original config after stale repair");
+    assert_copies(&f.host, "original config after explicit repair");
 
     support::reset_backup_catalog(&f.host);
     assert_copies(&other, "missing catalog");
@@ -301,7 +304,7 @@ fn catalog_imports_a_backup_folder_past_the_old_listing_limit() {
 }
 
 #[test]
-fn catalog_repairs_an_interrupted_write_on_open() {
+fn catalog_marks_legacy_interrupted_writes_stale_until_explicit_repair() {
     let f = support::TestHome::new();
     drop(WriterLock::acquire(&f.host).unwrap());
     assert!(backups::catalog(&f.host).unwrap().rows.is_empty());
@@ -318,7 +321,12 @@ fn catalog_repairs_an_interrupted_write_on_open() {
     fs::write(&marker, b"writing").unwrap();
     fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
 
-    let catalog = backups::catalog(&f.host).unwrap();
+    let warm = backups::catalog(&f.host).unwrap();
+    assert!(warm.stale);
+    assert!(warm.rows.is_empty());
+    assert!(marker.exists());
+    let catalog = backups::rebuild(&f.host).unwrap();
+    assert!(!catalog.stale);
     assert_eq!(catalog.rows.len(), 1);
     assert_eq!(catalog.rows[0].source(), saved);
     assert!(!marker.exists());

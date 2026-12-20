@@ -26,6 +26,7 @@ use zeroize::Zeroizing;
 pub(crate) mod retention;
 mod review;
 mod store;
+pub(crate) mod work;
 
 pub use review::{
     RestoreApproval, RestoredVersion, VersionDestination, VersionReview, restore_version,
@@ -97,34 +98,16 @@ impl Reference {
 }
 
 pub(crate) fn record_saved_copy(host: &HostContext, kind: Kind, path: &Path, context: String) {
-    if let Some(row) = publish_copy(host, kind, path, context, None) {
+    if let Ok(Some(row)) = Backup::observe(host, kind, path, context, None) {
+        let _ = Store::write(host).and_then(|store| store.publish_copy(&row));
         crate::history::backup(row.reference);
     }
-}
-
-pub(crate) fn publish_copy(
-    host: &HostContext,
-    kind: Kind,
-    path: &Path,
-    context: String,
-    superseded: Option<&Path>,
-) -> Option<Backup> {
-    let row = Backup::observe(host, kind, path, context, None).ok()??;
-    let _ = publish_index(host, std::slice::from_ref(&row), superseded);
-    Some(row)
-}
-
-fn publish_index(host: &HostContext, rows: &[Backup], superseded: Option<&Path>) -> Result<()> {
-    let result = Store::write(host).and_then(|mut store| store.publish(rows, superseded));
-    if result.is_err() {
-        crate::state::flag_backup_index(host);
-    }
-    result
 }
 
 pub struct Catalog {
     pub rows: Vec<Backup>,
     pub skipped: usize,
+    pub stale: bool,
     /// Always `Capacity::Normal`. Catalogs no longer limit the number of folder entries.
     pub capacity: Capacity,
     pub next: Option<Cursor>,
@@ -206,6 +189,7 @@ impl Catalog {
         Self {
             rows: Vec::new(),
             skipped: 0,
+            stale: false,
             capacity: Capacity::Normal,
             next: None,
         }
@@ -254,7 +238,9 @@ impl<'a> Index<'a> {
         {
             ready = Some(store);
         }
-        if ready.is_some() && !crate::state::backup_index_pending(host)? {
+        if let Some(store) = &ready
+            && !store.has_work()?
+        {
             return Ok(Self { host, store: ready });
         }
         if crate::state_db::directory(host, false)?.is_none() {
@@ -266,14 +252,25 @@ impl<'a> Index<'a> {
             Err(error) => return Err(error),
         };
         let mut store = Store::write(host)?;
-        if store.summary()?.is_none() || crate::state::backup_index_pending(host)? {
-            rebuild_store(host, &mut store)?;
+        if store.summary()?.is_none() {
+            rebuild_store(host, &mut store, false)?;
             lock.backup_index_repaired(host)?;
         }
+        work::drain(host, &mut store)?;
         Ok(Self {
             host,
             store: Some(store),
         })
+    }
+
+    pub fn is_stale(&self) -> Result<bool> {
+        Ok(crate::state::backup_index_pending(self.host)?
+            || self
+                .store
+                .as_ref()
+                .map(Store::has_work)
+                .transpose()?
+                .unwrap_or(false))
     }
 
     pub fn journal_references(&self, key: &crate::history::JournalRef) -> Result<Vec<Reference>> {
@@ -334,28 +331,36 @@ impl<'a> Index<'a> {
 }
 
 pub fn catalog(host: &HostContext) -> Result<Catalog> {
-    Index::open(host)?
+    let index = Index::open(host)?;
+    let mut catalog = index
         .store
-        .map_or_else(|| Ok(Catalog::empty()), |store| store.catalog(host))
+        .as_ref()
+        .map_or_else(|| Ok(Catalog::empty()), |store| store.catalog(host))?;
+    catalog.stale = index.is_stale()?;
+    Ok(catalog)
 }
 
 pub fn page(host: &HostContext, after: Option<&Cursor>) -> Result<Catalog> {
-    Index::open(host)?
+    let index = Index::open(host)?;
+    let mut catalog = index
         .store
-        .map_or_else(|| Ok(Catalog::empty()), |store| store.page(host, after))
+        .as_ref()
+        .map_or_else(|| Ok(Catalog::empty()), |store| store.page(host, after))?;
+    catalog.stale = index.is_stale()?;
+    Ok(catalog)
 }
 
 pub fn rebuild(host: &HostContext) -> Result<Catalog> {
     let lock = WriterLock::for_backup_index(host)?;
     let mut store = Store::write(host)?;
-    rebuild_store(host, &mut store)?;
+    rebuild_store(host, &mut store, true)?;
     lock.backup_index_repaired(host)?;
     store.catalog(host)
 }
 
-fn rebuild_store(host: &HostContext, store: &mut Store) -> Result<()> {
+fn rebuild_store(host: &HostContext, store: &mut Store, repair: bool) -> Result<()> {
     let (scan, slots) = scan(host)?;
-    store.replace(&scan, &slots)
+    store.replace(&scan, &slots, repair)
 }
 
 fn mark(host: &HostContext, backup: &Backup, status: Availability) {
@@ -534,29 +539,7 @@ fn scan(host: &HostContext) -> Result<(Catalog, Vec<retention::SlotRecord>)> {
         &mut catalog,
         &host.state_dir.join("secret-backups"),
         |catalog, dir, name| {
-            let path = dir.path.join(name);
-            let found = if let Some(id) = secret_slot_id(name) {
-                slots.extend(retention::index_slot(
-                    dir,
-                    name,
-                    retention::Store::Secrets(&local),
-                ));
-                Some((id, path.join(retention::CIPHERTEXT)))
-            } else {
-                name.to_str()
-                    .and_then(|n| n.strip_suffix(".age"))
-                    .and_then(|n| secret_slot_id(n.as_ref()))
-                    .map(|id| (id, path))
-            };
-            if let Some((id, source)) = found {
-                catalog.note(
-                    host,
-                    source,
-                    Kind::EncryptedSecret,
-                    format!("Secret {id}"),
-                    None,
-                );
-            }
+            slots.extend(scan_secret_slot(catalog, host, dir, name, &local));
         },
     );
     let (before_journals, skipped_before_journals) = (catalog.rows.len(), catalog.skipped);
@@ -595,38 +578,99 @@ fn scan_repository(
         catalog,
         &state.join("manifest-edits"),
         |catalog, dir, name| {
-            if checkout.is_some() {
-                slots.extend(retention::index_slot(
-                    dir,
-                    name,
-                    retention::Store::Manifests(id),
-                ));
-            }
-            let context = checkout.map_or_else(
-                || format!("dort.toml (repository {id})"),
-                |root| root.join("dort.toml").display().to_string(),
-            );
-            catalog.note(
+            slots.extend(scan_repo_slot(
+                catalog,
                 host,
-                dir.path.join(name).join("before.toml"),
-                Kind::Manifest,
-                context,
-                None,
-            );
+                dir,
+                name,
+                retention::Store::Manifests(id),
+                checkout,
+            ));
         },
     );
     folders(
         catalog,
         &state.join("template-edits"),
         |catalog, dir, name| {
-            if checkout.is_some() {
-                slots.extend(retention::index_slot(
-                    dir,
-                    name,
-                    retention::Store::Templates(id),
-                ));
+            slots.extend(scan_repo_slot(
+                catalog,
+                host,
+                dir,
+                name,
+                retention::Store::Templates(id),
+                checkout,
+            ));
+        },
+    );
+    match crate::generated::retained_copies(host, id, checkout) {
+        Ok((copies, skipped)) => {
+            catalog.skipped += skipped;
+            for (source, target) in copies {
+                catalog.note(
+                    host,
+                    source,
+                    Kind::Generated,
+                    target.display().to_string(),
+                    None,
+                );
             }
-            let slot = dir.path.join(name);
+        }
+        Err(_) => catalog.skipped += 1,
+    }
+}
+
+fn scan_secret_slot(
+    catalog: &mut Catalog,
+    host: &HostContext,
+    root: &PrivateDir,
+    name: &OsStr,
+    local: &LocalConfig,
+) -> Option<retention::SlotRecord> {
+    let path = root.path.join(name);
+    let (source, id, slot) = if let Some(id) = secret_slot_id(name) {
+        (
+            path.join(retention::CIPHERTEXT),
+            id,
+            retention::index_slot(root, name, retention::Store::Secrets(local)),
+        )
+    } else {
+        let id = secret_slot_id(name.to_str()?.strip_suffix(".age")?.as_ref())?;
+        (path, id, None)
+    };
+    catalog.note(
+        host,
+        source,
+        Kind::EncryptedSecret,
+        format!("Secret {id}"),
+        None,
+    );
+    slot
+}
+
+fn scan_repo_slot(
+    catalog: &mut Catalog,
+    host: &HostContext,
+    root: &PrivateDir,
+    name: &OsStr,
+    store: retention::Store<'_>,
+    checkout: Option<&Path>,
+) -> Option<retention::SlotRecord> {
+    let slot = root.path.join(name);
+    match store {
+        retention::Store::Manifests(id) => {
+            let context = checkout.map_or_else(
+                || format!("dort.toml (repository {id})"),
+                |root| root.join("dort.toml").display().to_string(),
+            );
+            catalog.note(
+                host,
+                slot.join("before.toml"),
+                Kind::Manifest,
+                context,
+                None,
+            );
+        }
+        retention::Store::Templates(id) => {
             let origin = template_origin(&slot);
             let context = match (checkout, &origin) {
                 (Some(root), Some(path)) => root.join(path).display().to_string(),
@@ -662,23 +706,10 @@ fn scan_repository(
             if catalog.rows.len() == count {
                 catalog.note(host, before, Kind::Template, context, None);
             }
-        },
-    );
-    match crate::generated::retained_copies(host, id, checkout) {
-        Ok((copies, skipped)) => {
-            catalog.skipped += skipped;
-            for (source, target) in copies {
-                catalog.note(
-                    host,
-                    source,
-                    Kind::Generated,
-                    target.display().to_string(),
-                    None,
-                );
-            }
         }
-        Err(_) => catalog.skipped += 1,
+        retention::Store::Secrets(_) => return None,
     }
+    checkout.and_then(|_| retention::index_slot(root, name, store))
 }
 
 fn journal_copies(
@@ -820,11 +851,7 @@ fn journal_copies(
 }
 
 pub(crate) fn publish_transaction(host: &HostContext, id: &str, tx: &str, schema: u32) {
-    let mut catalog = Catalog::empty();
-    if journal_copies(&mut catalog, host, id, tx, Some(schema)).is_ok() && !catalog.rows.is_empty()
-    {
-        let _ = publish_index(host, &catalog.rows, None);
-    }
+    let _ = work::Work::publish_journal(host, id, tx, schema);
 }
 
 pub(crate) fn transaction_copies(

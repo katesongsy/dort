@@ -158,6 +158,7 @@ impl App {
                 if let Some(catalog) = &mut self.history.backups.catalog {
                     catalog.rows.extend(page.rows);
                     catalog.skipped = page.skipped;
+                    catalog.stale |= page.stale;
                     catalog.next = page.next;
                     self.history.backups.clamp_selection();
                     self.status = "Older saved copies loaded.".into();

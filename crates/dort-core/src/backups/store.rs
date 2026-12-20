@@ -16,7 +16,13 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 
 const COMPONENT: &str = "backups";
-const VERSION: i32 = 3;
+const VERSION: i32 = 4;
+const WORK_SCHEMA: &str = "
+    CREATE TABLE backup_work (
+        id TEXT PRIMARY KEY, item TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX backup_work_order ON backup_work(attempts, id);
+";
 const SCHEMA: &str = "
     CREATE TABLE backups (
         path TEXT PRIMARY KEY,
@@ -138,7 +144,12 @@ impl Store {
         .transpose()
     }
 
-    pub(super) fn replace(&mut self, scan: &Catalog, slots: &[SlotRecord]) -> Result<()> {
+    pub(super) fn replace(
+        &mut self,
+        scan: &Catalog,
+        slots: &[SlotRecord],
+        repair: bool,
+    ) -> Result<()> {
         let path = &self.path;
         let tx = state_db::sql(
             path,
@@ -147,6 +158,9 @@ impl Store {
         )?;
         state_db::sql(path, tx.execute("DELETE FROM backups", []))?;
         state_db::sql(path, tx.execute("DELETE FROM retention_slots", []))?;
+        if repair {
+            state_db::sql(path, tx.execute("DELETE FROM backup_work", []))?;
+        }
         for backup in &scan.rows {
             upsert(&tx, path, backup)?;
         }
@@ -163,8 +177,82 @@ impl Store {
         state_db::sql(path, tx.commit())
     }
 
-    pub(super) fn publish_slot(&mut self, slot: &SlotRecord) -> Result<()> {
-        upsert_slot(&self.db, &self.path, slot)
+    pub(super) fn reserve(&self, id: &str, item: &str) -> Result<()> {
+        self.sql(self.db.execute(
+            "INSERT OR REPLACE INTO backup_work (id, item) VALUES (?1, ?2)",
+            params![id, item],
+        ))?;
+        Ok(())
+    }
+
+    pub(super) fn has_work(&self) -> Result<bool> {
+        self.sql(
+            self.db
+                .query_row("SELECT EXISTS(SELECT 1 FROM backup_work)", [], |row| {
+                    row.get(0)
+                }),
+        )
+    }
+
+    pub(super) fn work(&self, limit: u32) -> Result<Vec<(String, String)>> {
+        let mut query = self.sql(
+            self.db
+                .prepare("SELECT id, item FROM backup_work ORDER BY attempts, id LIMIT ?1"),
+        )?;
+        let rows = self.sql(query.query_map([limit], |row| Ok((row.get(0)?, row.get(1)?))))?;
+        self.sql(rows.collect())
+    }
+
+    pub(super) fn defer_work(&self, id: &str) -> Result<()> {
+        self.sql(self.db.execute(
+            "UPDATE backup_work SET attempts = attempts + 1 WHERE id = ?1",
+            [id],
+        ))?;
+        Ok(())
+    }
+
+    pub(super) fn finish_work(
+        &mut self,
+        id: &str,
+        rows: &[Backup],
+        slot: Option<&SlotRecord>,
+        replaced: Option<&Path>,
+    ) -> Result<()> {
+        let path = &self.path;
+        let tx = state_db::sql(
+            path,
+            self.db
+                .transaction_with_behavior(TransactionBehavior::Immediate),
+        )?;
+        if let Some(replaced) = replaced {
+            for name in [
+                "before.toml",
+                "reviewed-before",
+                "previous-entry",
+                "removed",
+                super::retention::CIPHERTEXT,
+            ] {
+                remove(&tx, path, &replaced.join(name))?;
+            }
+            state_db::sql(
+                path,
+                tx.execute(
+                    "DELETE FROM retention_slots WHERE slot = ?1",
+                    [replaced.to_str()],
+                ),
+            )?;
+        }
+        for row in rows {
+            upsert(&tx, path, row)?;
+        }
+        if let Some(slot) = slot {
+            upsert_slot(&tx, path, slot)?;
+        }
+        state_db::sql(
+            path,
+            tx.execute("DELETE FROM backup_work WHERE id = ?1", [id]),
+        )?;
+        state_db::sql(path, tx.commit())
     }
 
     #[cfg(test)]
@@ -255,44 +343,8 @@ impl Store {
         self.sql(rows.collect())
     }
 
-    pub(super) fn publish(&mut self, rows: &[Backup], superseded: Option<&Path>) -> Result<()> {
-        let path = &self.path;
-        let tx = state_db::sql(
-            path,
-            self.db
-                .transaction_with_behavior(TransactionBehavior::Immediate),
-        )?;
-        for row in rows {
-            upsert(&tx, path, row)?;
-        }
-        if let Some(source) = superseded {
-            remove(&tx, path, source)?;
-        }
-        state_db::sql(path, tx.commit())
-    }
-
-    pub(super) fn retire(
-        &mut self,
-        slot: &Path,
-        names: impl Iterator<Item = &'static str>,
-    ) -> Result<()> {
-        let path = &self.path;
-        let tx = state_db::sql(
-            path,
-            self.db
-                .transaction_with_behavior(TransactionBehavior::Immediate),
-        )?;
-        for name in names {
-            remove(&tx, path, &slot.join(name))?;
-        }
-        state_db::sql(
-            path,
-            tx.execute(
-                "DELETE FROM retention_slots WHERE slot = ?1",
-                [slot.to_str()],
-            ),
-        )?;
-        state_db::sql(path, tx.commit())
+    pub(super) fn publish_copy(&self, row: &Backup) -> Result<()> {
+        upsert(&self.db, &self.path, row)
     }
 
     pub(super) fn mark(&self, backup: &Backup, availability: Availability) -> Result<()> {
@@ -678,7 +730,7 @@ fn schema_state(db: &Connection, path: &Path) -> Result<SchemaState> {
     let version = state_db::component_version(db, path, COMPONENT)?;
     match version {
         0 => Ok(SchemaState::Init),
-        1 | 2 => Ok(SchemaState::Migrate(version)),
+        1..=3 => Ok(SchemaState::Migrate(version)),
         version if version == VERSION => Ok(SchemaState::Ready),
         _ => Err(invalid(path)),
     }
@@ -687,6 +739,7 @@ fn create_schema(db: &Connection, path: &Path) -> Result<()> {
     state_db::sql(path, db.execute_batch(SCHEMA))?;
     state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
     state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
+    state_db::sql(path, db.execute_batch(WORK_SCHEMA))?;
     state_db::set_component_version(db, path, COMPONENT, VERSION)
 }
 fn migrate_schema(db: &Connection, path: &Path, version: i32) -> Result<()> {
@@ -694,7 +747,10 @@ fn migrate_schema(db: &Connection, path: &Path, version: i32) -> Result<()> {
         state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
         invalidate_summary(db, path)?;
     }
-    state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
+    if version <= 2 {
+        state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
+    }
+    state_db::sql(path, db.execute_batch(WORK_SCHEMA))?;
     state_db::set_component_version(db, path, COMPONENT, VERSION)
 }
 fn invalidate_summary(db: &Connection, path: &Path) -> Result<()> {

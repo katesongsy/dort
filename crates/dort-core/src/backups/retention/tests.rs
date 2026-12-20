@@ -259,14 +259,19 @@ fn secret_retention_requires_the_registered_repository_target_and_variant() {
 
 #[test]
 fn changed_slots_are_preserved_and_interrupted_detach_keeps_the_entire_unit() {
-    let (_temp, host, _id) = setup();
-    let root = dir(&host.state_dir.join("fixtures"));
+    let (_temp, host, id) = setup();
+    let root = dir(&repository_state_path(&host, &id)
+        .unwrap()
+        .join("manifest-edits"));
     let state = dir(&host.state_dir.join("retired-backups"));
     let path = manifest(&root.path, 1, (10, 0), "previous-entry.toml");
+    assert_eq!(crate::backups::page(&host, None).unwrap().rows.len(), 1);
+    let unrelated = manifest(&root.path, 2, (20, 0), "previous-entry.toml");
+    let lock = WriterLock::acquire(&host).unwrap();
     let open = || root.child(path.file_name().unwrap()).unwrap();
     let inspect_live = || {
         let mut budget = READ_BUDGET;
-        verified_version(&open(), Store::Manifests("test"), &mut budget).unwrap()
+        verified_version(&open(), Store::Manifests(&id), &mut budget).unwrap()
     };
     let version = inspect_live();
     let outside = host.home.join("keep");
@@ -279,8 +284,16 @@ fn changed_slots_are_preserved_and_interrupted_detach_keeps_the_entire_unit() {
     stdfs::remove_file(path.join("previous-entry.toml")).unwrap();
     open().create("previous-entry.toml", b"schema=1\n").unwrap();
     let version = inspect_live();
+    super::super::work::Work::slot(&path)
+        .reserve(&host)
+        .unwrap();
     assert!(retire(&root, &state, &version.unit, || Err(unsafe_slot())).is_err());
     assert!(!path.exists());
+    drop(lock);
+    let page = crate::backups::page(&host, None).unwrap();
+    assert!(page.rows.is_empty());
+    assert!(!page.stale);
+    assert!(unrelated.is_dir());
     let retired = stdfs::read_dir(&state.path)
         .unwrap()
         .next()
@@ -391,7 +404,7 @@ fn index_sweep_keeps_slot_whose_saved_timestamp_changed() {
 }
 
 #[test]
-fn retention_waits_for_backups_to_repair_a_stale_catalog() {
+fn retention_waits_for_explicit_repair_of_legacy_dirty_catalog() {
     let (_temp, host, id) = setup();
     let root = repository_state_path(&host, &id)
         .unwrap()
@@ -406,14 +419,22 @@ fn retention_waits_for_backups_to_repair_a_stale_catalog() {
         set_time(&recent.join(name), today);
     }
     let orphan = manifest(&root, 8, (50 * DAY, 0), "previous-entry.toml");
-    crate::state::flag_backup_index(&host);
+    dir(&host.state_dir)
+        .create("backup-index-pending", b"repair")
+        .unwrap();
     let state = dir(&host.state_dir.join("retired-backups"));
     let lock = WriterLock::acquire(&host).unwrap();
     sweep(&host, &lock, &state, today).unwrap();
     assert!(orphan.is_dir());
     assert!(paths.iter().all(|path| path.is_dir()));
     drop(lock);
-    crate::backups::page(&host, None).unwrap();
+    let warm = crate::backups::page(&host, None).unwrap();
+    assert!(warm.stale);
+    assert_eq!(warm.rows.len(), paths.len());
+    let repaired = crate::backups::rebuild(&host).unwrap();
+    assert!(!repaired.stale);
+    assert_eq!(repaired.rows.len(), paths.len() + 1);
+    assert!(orphan.is_dir());
     let lock = WriterLock::acquire(&host).unwrap();
     sweep(&host, &lock, &state, today).unwrap();
     assert!(recent.is_dir());
@@ -441,7 +462,7 @@ fn interrupted_backup_write_defers_cleanup() {
         .unwrap();
     let state = dir(&host.state_dir.join("retired-backups"));
     let lock = WriterLock::acquire(&host).unwrap();
-    assert!(lock.backup_index_stale(&host).unwrap());
+    assert!(crate::backups::page(&host, None).unwrap().stale);
     sweep(&host, &lock, &state, today).unwrap();
     assert!(orphan.is_dir());
 }
@@ -600,9 +621,31 @@ fn v1_catalog_migrates_and_rebuild_indexes_retention_slots() {
 }
 
 #[test]
+fn upgrading_a_warm_v3_catalog_keeps_indexed_copies_without_scanning() {
+    let (_temp, host, id) = setup();
+    let root = repository_state_path(&host, &id)
+        .unwrap()
+        .join("manifest-edits");
+    let indexed = manifest(&root, 1, (1, 0), "previous-entry.toml");
+    let page = crate::backups::page(&host, None).unwrap();
+    let reference = page.rows[0].reference();
+    let (db, _) = crate::state_db::shared(&host, true).unwrap().unwrap();
+    db.execute_batch("DROP TABLE backup_work; UPDATE state_components SET version = 3 WHERE component = 'backups'").unwrap();
+    drop(db);
+    let unindexed = manifest(&root, 2, (2, 0), "previous-entry.toml");
+
+    let upgraded = crate::backups::page(&host, None).unwrap();
+    assert!(!upgraded.stale);
+    assert_eq!(upgraded.rows.len(), 1);
+    assert_eq!(upgraded.rows[0].reference(), reference);
+    assert!(indexed.is_dir());
+    assert!(unindexed.is_dir());
+}
+
+#[test]
 fn unsupported_catalog_version_is_invalid() {
     let (_temp, host, _id) = setup();
-    write_catalog_version(&host, 4, None);
+    write_catalog_version(&host, 99, None);
     assert!(CatalogStore::open(&host, false).is_err());
     assert!(CatalogStore::open(&host, true).is_err());
 }

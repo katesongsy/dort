@@ -175,10 +175,24 @@ impl PrivateDir {
         self.replace_checked(name, content, || Ok(()))
     }
 
+    pub(crate) fn create_backup(&self, name: &str, content: &[u8]) -> Result<()> {
+        self.publish(name, content, fs::RenameFlags::NOREPLACE, || Ok(()))
+    }
+
     pub(crate) fn replace_checked(
         &self,
         name: &str,
         content: &str,
+        check: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.publish(name, content.as_bytes(), fs::RenameFlags::empty(), check)
+    }
+
+    fn publish(
+        &self,
+        name: &str,
+        content: &[u8],
+        flags: fs::RenameFlags,
         check: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -212,13 +226,17 @@ impl PrivateDir {
         let (temporary, mut file) = created
             .ok_or_else(|| Error::Invalid("could not allocate state replacement file".into()))?;
         let result = (|| {
-            file.write_all(content.as_bytes())
+            file.write_all(content)
                 .map_err(|e| io_error("write state replacement", self.path.join(name), e))?;
             file.sync_all()
                 .map_err(|e| io_error("sync state replacement", self.path.join(name), e))?;
             check()?;
-            fs::renameat(&self.file, temporary.as_str(), &self.file, name)
-                .map_err(|e| io_error("replace state file", self.path.join(name), e))?;
+            if flags.is_empty() {
+                fs::renameat(&self.file, temporary.as_str(), &self.file, name)
+            } else {
+                fs::renameat_with(&self.file, temporary.as_str(), &self.file, name, flags)
+            }
+            .map_err(|e| io_error("publish state file", self.path.join(name), e))?;
             self.file
                 .sync_all()
                 .map_err(|e| io_error("sync state directory", &self.path, e))?;
@@ -239,12 +257,6 @@ pub(crate) fn backup_index_pending(host: &HostContext) -> Result<bool> {
     })
 }
 
-pub(crate) fn flag_backup_index(host: &HostContext) {
-    if let Ok(Some(dir)) = PrivateDir::open(&host.state_dir, false) {
-        let _ = dir.replace(BACKUP_WRITE, "repair");
-    }
-}
-
 fn clear_backup_index_pending(dir: &PrivateDir) -> Result<()> {
     match fs::unlinkat(&dir.file, BACKUP_WRITE, AtFlags::empty()) {
         Err(rustix::io::Errno::NOENT) => Ok(()),
@@ -262,7 +274,6 @@ pub struct WriterLock {
     file: File,
     config_dir: PathBuf,
     state_dir: PathBuf,
-    pending_backup_index: Option<PrivateDir>,
     recovery_host: Option<HostContext>,
 }
 
@@ -270,13 +281,6 @@ impl Drop for WriterLock {
     fn drop(&mut self) {
         if let Some(host) = &self.recovery_host {
             let _ = crate::recovery_index::settle(host);
-        }
-        if let Some(dir) = &self.pending_backup_index
-            && dir
-                .read_bounded(BACKUP_WRITE, 16)
-                .is_ok_and(|value| value.as_deref() == Some("writing"))
-        {
-            let _ = clear_backup_index_pending(dir);
         }
         // A child can inherit the descriptor until exec closes it.
         let _ = self.file.unlock();
@@ -296,10 +300,6 @@ impl WriterLock {
         crate::state_db::ensure_shared(&directory)?;
         crate::recovery_index::settle(host)?;
         lock.recovery_host = Some(host.clone());
-        if directory.read_bounded(BACKUP_WRITE, 16)?.is_none() {
-            directory.create(BACKUP_WRITE, b"writing")?;
-            lock.pending_backup_index = Some(directory);
-        }
         Ok(lock)
     }
 
@@ -308,18 +308,6 @@ impl WriterLock {
         let lock = Self::acquire_in(host, &directory)?;
         crate::state_db::ensure_shared(&directory)?;
         Ok(lock)
-    }
-
-    pub(crate) fn backup_index_stale(&self, host: &HostContext) -> Result<bool> {
-        self.check_context(host)?;
-        let Some(dir) = PrivateDir::open(&host.state_dir, false)? else {
-            return Ok(false);
-        };
-        Ok(match dir.read_bounded(BACKUP_WRITE, 16)?.as_deref() {
-            None => false,
-            Some("writing") => self.pending_backup_index.is_none(),
-            Some(_) => true,
-        })
     }
 
     pub(crate) fn backup_index_repaired(&self, host: &HostContext) -> Result<()> {
@@ -345,7 +333,6 @@ impl WriterLock {
                 file,
                 config_dir: host.config_dir.clone(),
                 state_dir: host.state_dir.clone(),
-                pending_backup_index: None,
                 recovery_host: None,
             }),
             Err(TryLockError::WouldBlock) => Err(Error::Locked),

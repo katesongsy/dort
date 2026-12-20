@@ -900,6 +900,9 @@ fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
                 1 => "1 saved copy shown".into(),
                 count => format!("{count} saved copies shown"),
             };
+            if catalog.stale {
+                summary = format!("List may be incomplete. Run dort backups repair. | {summary}");
+            }
             if catalog.skipped != 0 {
                 summary.push_str(&format!(" | {} unavailable", catalog.skipped));
             }

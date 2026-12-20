@@ -374,7 +374,6 @@ pub struct Folder {
 
 pub struct Preview {
     root: PathBuf,
-    repository_id: String,
     home: PathBuf,
     state_dir: PathBuf,
     config: Entry,
@@ -473,7 +472,6 @@ impl Preview {
         let mappings = repo.references(path);
         Ok(Self {
             root: root.to_owned(),
-            repository_id: id.to_owned(),
             home: host.home.clone(),
             state_dir: host.state_dir.clone(),
             config: binding.stable_parents(),
@@ -746,15 +744,10 @@ impl Approval {
             Change::Edit(old) => Some(old),
             _ => None,
         };
+        let work = crate::backups::work::Work::slot(&state.path);
         if let Some(old) = old {
-            state.create(BEFORE, old.text.as_bytes())?;
-            crate::backups::publish_copy(
-                host,
-                crate::backups::Kind::Template,
-                &state.path.join(BEFORE),
-                absolute.display().to_string(),
-                None,
-            );
+            work.reserve(host)?;
+            state.create_backup(BEFORE, old.text.as_bytes())?;
         }
         let mut file = File::from(
             fs::openat(
@@ -849,29 +842,10 @@ impl Approval {
                 });
         let retained = old.map(|_| p.retained());
         if let Some(old) = old {
-            let reviewed = state.path.join(BEFORE);
-            if !competing_change
-                && !durability_unknown
-                && retention::complete_template(&state, p.change.path(), false, old.text.as_bytes())
-            {
-                retention::record_template_slot(host, &state, &p.repository_id, p.change.path());
-                if let Some(row) = crate::backups::publish_copy(
-                    host,
-                    crate::backups::Kind::Template,
-                    &state.path.join(DISPLACED),
-                    absolute.display().to_string(),
-                    Some(&reviewed),
-                ) {
-                    crate::history::backup(row.reference());
-                }
-            } else {
-                crate::backups::record_saved_copy(
-                    host,
-                    crate::backups::Kind::Template,
-                    &reviewed,
-                    absolute.display().to_string(),
-                );
+            if !competing_change && !durability_unknown {
+                retention::complete_template(&state, p.change.path(), false, old.text.as_bytes());
             }
+            work.finish_with_history(host);
         }
         if competing_change || durability_unknown {
             Ok(Outcome::NeedsAttention {
@@ -899,6 +873,8 @@ fn delete(
 ) -> Result<Outcome> {
     let state = stage_dir(host, &p.backup, handle, p.change.path())?;
     let kept = state.path.join(REMOVED);
+    let work = crate::backups::work::Work::slot(&state.path);
+    work.reserve(host)?;
     before_publish();
     if !matches_file(
         &handle.directory,
@@ -940,20 +916,14 @@ fn delete(
     let destination_synced = handle.directory.sync_all().is_ok();
     let stage_synced = state.sync().is_ok();
     let durability_unknown = durability_unknown || !destination_synced || !stage_synced;
-    if moved && stage_synced {
-        crate::backups::record_saved_copy(
-            host,
-            crate::backups::Kind::Template,
-            &kept,
-            absolute.display().to_string(),
-        );
-    }
     let removed = Removed { path: kept };
     if moved && gone && !durability_unknown {
-        if retention::complete_template(&state, p.change.path(), true, source.text.as_bytes()) {
-            retention::record_template_slot(host, &state, &p.repository_id, p.change.path());
-        }
+        retention::complete_template(&state, p.change.path(), true, source.text.as_bytes());
+        work.finish_with_history(host);
         return Ok(Outcome::Deleted(removed));
+    }
+    if moved && stage_synced {
+        work.finish_with_history(host);
     }
     Ok(Outcome::NeedsAttention {
         retained: None,

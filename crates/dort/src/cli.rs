@@ -81,7 +81,7 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
-    /// Compare or restore a saved version.
+    /// Compare or restore a saved version, or rebuild the saved copies list.
     Backups {
         #[command(subcommand)]
         command: BackupsCommand,
@@ -229,6 +229,8 @@ enum BackupsCommand {
     Diff { id: String },
     /// Preview or approve restoring a saved copy.
     Restore { id: String },
+    /// Rebuild the saved copies list without changing any saved files.
+    Repair,
 }
 
 #[derive(Subcommand)]
@@ -548,6 +550,31 @@ enum RemovalMode {
     Remove,
 }
 
+fn repair_backups(cli: &Cli, host: &HostContext) -> dort_core::Result<ExitCode> {
+    if cli.repo.is_some() || cli.dry_run {
+        return Err(Error::Invalid(
+            "Run `dort backups repair` without --repo or --dry-run.".into(),
+        ));
+    }
+    let catalog = dort_core::backups::rebuild(host)?;
+    if cli.json {
+        print_ascii_json(
+            &serde_json::json!({"schema": 1, "saved_copies": catalog.rows.len(), "unavailable": catalog.skipped, "stale": catalog.stale}),
+            "could not encode saved copies report",
+        )?;
+    } else {
+        println!(
+            "Rebuilt the saved copies list. {} saved copies, {} unavailable.",
+            catalog.rows.len(),
+            catalog.skipped
+        );
+        if catalog.stale {
+            println!("Some updates to the saved copies list are still pending.");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 pub fn run() -> ExitCode {
     let cli = Cli::parse();
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -634,6 +661,9 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
             repository_id,
             transaction_id,
         } => recovery::rollback(cli, &host, repository_id, transaction_id),
+        Command::Backups {
+            command: BackupsCommand::Repair,
+        } => repair_backups(cli, &host),
         Command::Backups { command } => history::backup_version(cli, &host, command),
         Command::History {
             id,

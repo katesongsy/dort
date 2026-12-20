@@ -24,6 +24,7 @@ pub(super) fn backup_version(
     let (id, restore) = match command {
         BackupsCommand::Diff { id } => (id, false),
         BackupsCommand::Restore { id } => (id, !cli.dry_run),
+        BackupsCommand::Repair => unreachable!(),
     };
     let index = backups::Index::open(host)?;
     let references = index.references_by_id(id)?;
@@ -31,7 +32,11 @@ pub(super) fn backup_version(
         [reference] => reference,
         [] => {
             return Err(Error::Invalid(
-                "Saved copy not found. Use an ID from `dort history`.".into(),
+                if index.is_stale()? {
+                    "Saved copy not found. Run `dort backups repair` to refresh the saved copies list."
+                } else {
+                    "Saved copy not found. Use an ID from `dort history`."
+                }.into(),
             ));
         }
         _ => {

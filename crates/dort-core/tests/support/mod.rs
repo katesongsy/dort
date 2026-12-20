@@ -107,6 +107,7 @@ pub fn reset_backup_catalog(host: &HostContext) -> PathBuf {
             "catalog_meta",
             "retention_slots",
             "backup_counts",
+            "backup_work",
         ],
     )
 }

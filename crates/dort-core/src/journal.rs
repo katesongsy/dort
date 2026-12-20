@@ -270,6 +270,7 @@ pub(crate) fn allocate_transaction(
         .ok_or_else(|| Error::Invalid("transaction folder is missing".into()))?;
     let path = root.join(transaction_id);
     recovery_index::reserve(host, repository_id, transaction_id)?;
+    crate::backups::work::Work::journal(repository_id, transaction_id).reserve(host)?;
     fs::mkdirat(
         &parent.file,
         transaction_id,

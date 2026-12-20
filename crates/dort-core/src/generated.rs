@@ -39,7 +39,7 @@ pub use update::{
 use template::OUTPUT_LIMIT;
 pub use template::{SOURCE_LIMIT as TEMPLATE_LIMIT, VALUE_LIMIT};
 
-pub(crate) use record::{retained_artifact, retained_copies};
+pub(crate) use record::{has_retained_receipt, retained_artifact, retained_copies};
 
 pub(crate) fn ensure_writable(host: &HostContext) -> Result<()> {
     update::ensure_no_pending_update(host)?;

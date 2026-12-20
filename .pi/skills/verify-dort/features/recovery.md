@@ -26,6 +26,7 @@ dort --json history --search editor
 dort --json history --backup COPY_ID
 dort backups diff COPY_ID
 dort backups restore COPY_ID --dry-run
+dort backups repair
 dort --json recovery list
 dort rollback REPOSITORY_ID OPERATION_ID --dry-run
 dort recovery resume REPOSITORY_ID OPERATION_ID --dry-run
@@ -71,6 +72,12 @@ cargo test -p dort-core --test backups catalog_imports_a_backup_folder_past_the_
 ```
 
 The CLI fixture shows that history and a template preview keep all old backups. An approved template write keeps the five newest verified manifest backups and leaves the unfinished copy and adoption history intact. A second write that day does not repeat cleanup.
+
+## Repair an incomplete saved copies list
+
+In a disposable run, warm Backups and create a private `manifest-repairs/<64-digit ID>/before.toml` under `$XDG_STATE_HOME/dort`. Write `writing` to `backup-index-pending` in that state folder. Reopen Backups and check for **List may be incomplete**. Run `dort --json backups repair`, then reopen Backups and check that **Manifest repaired** appears. Compare the saved file before and after repair; its bytes must stay the same.
+
+Run `cargo test -p dort-core --lib backups::work` to exercise killed writers and bounded replay.
 
 ## Observable end state
 

@@ -111,22 +111,13 @@ impl Slot {
     }
 
     pub(super) fn load(&self) -> Result<Option<DeploymentRecord>> {
-        let Some(dir) = PrivateDir::open(&self.folder, false)? else {
+        self.load_receipt(&self.folder, &self.name)
+    }
+
+    fn load_receipt(&self, directory: &Path, name: &str) -> Result<Option<DeploymentRecord>> {
+        let Some(receipt) = read_receipt(directory, name.as_ref())? else {
             return Ok(None);
         };
-        let name = OsStr::new(&self.name);
-        let path = self.folder.join(name);
-        let stat = match fs::statat(&dir.file, name, fs::AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(stat) => stat,
-            Err(Errno::NOENT) => return Ok(None),
-            Err(error) => return Err(io_error("inspect generated deployment record", path, error)),
-        };
-        let fp = Fingerprint::from_stat(&stat);
-        if !owned_regular(&stat, &fp) || fp.mode & 0o7077 != 0 {
-            return Err(invalid());
-        }
-        let bytes = observation::read_at_checked(&dir.file, name, &path, &fp, LIMIT)?;
-        let receipt: Receipt = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
         let deployment = DeploymentRecord {
             deployed: receipt.deployed,
             retained: receipt.retained,
@@ -151,9 +142,13 @@ impl Slot {
         let retained = deployment.retained.clone();
         let text = self.encode(deployment)?;
         let dir = PrivateDir::open(&self.folder, true)?.expect("created deployment records folder");
-        dir.create(&self.name, text.as_bytes())?;
-        if let Some(source) = retained {
-            self.note_retained(&source);
+        let work = retained.as_deref().map(|source| self.retained_work(source));
+        if let Some(work) = &work {
+            work.reserve(&self.host)?;
+        }
+        dir.create_backup(&self.name, text.as_bytes())?;
+        if let Some(work) = work {
+            work.finish_with_history(&self.host);
         }
         Ok(())
     }
@@ -164,9 +159,13 @@ impl Slot {
         if let Ok(Some(previous)) = self.load() {
             self.archive(&previous);
         }
+        let work = retained.as_deref().map(|source| self.retained_work(source));
+        if let Some(work) = &work {
+            work.reserve(&self.host)?;
+        }
         self.directory()?.replace(&self.name, &text)?;
-        if let Some(source) = retained {
-            self.note_retained(&source);
+        if let Some(work) = work {
+            work.finish_with_history(&self.host);
         }
         Ok(())
     }
@@ -190,13 +189,15 @@ impl Slot {
     }
 
     pub(super) fn note_retained(&self, path: &Path) {
-        if retained_artifact(path, Path::new(&self.identity.destination)).is_some() {
-            crate::backups::record_saved_copy(
-                &self.host,
-                crate::backups::Kind::Generated,
-                path,
-                self.identity.destination.clone(),
-            );
+        self.retained_work(path).finish_with_history(&self.host);
+    }
+
+    fn retained_work(&self, source: &Path) -> crate::backups::work::Work {
+        crate::backups::work::Work::Generated {
+            repository: self.identity.repository_id.clone(),
+            mapping: self.identity.mapping_id.clone(),
+            destination: self.identity.destination.clone().into(),
+            source: source.into(),
         }
     }
 
@@ -222,6 +223,53 @@ impl Slot {
         }
         Ok(text)
     }
+}
+
+fn read_receipt(directory: &Path, name: &OsStr) -> Result<Option<Receipt>> {
+    let Some(dir) = PrivateDir::open(directory, false)? else {
+        return Ok(None);
+    };
+    read_receipt_at(&dir, name)
+}
+
+fn read_receipt_at(dir: &PrivateDir, name: &OsStr) -> Result<Option<Receipt>> {
+    let path = dir.path.join(name);
+    let stat = match fs::statat(&dir.file, name, fs::AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(stat) => stat,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(error) => return Err(io_error("inspect generated deployment record", path, error)),
+    };
+    let fp = Fingerprint::from_stat(&stat);
+    if !owned_regular(&stat, &fp) || fp.mode & 0o7077 != 0 {
+        return Err(invalid());
+    }
+    let bytes = observation::read_at_checked(&dir.file, name, &path, &fp, LIMIT)?;
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| invalid())
+}
+
+pub(crate) fn has_retained_receipt(
+    host: &HostContext,
+    repository: &str,
+    mapping: &str,
+    destination: &Path,
+    source: &Path,
+) -> Result<bool> {
+    let Some(id) = retained_artifact(source, destination) else {
+        return Ok(false);
+    };
+    let slot = Slot::new(host, repository, mapping, destination)?;
+    if slot
+        .load()?
+        .is_some_and(|receipt| receipt.retained.as_deref() == Some(source))
+    {
+        return Ok(true);
+    }
+    let directory = slot.folder.with_file_name("generated-copies");
+    Ok(slot
+        .load_receipt(&directory, &format!("{id}.json"))?
+        .is_some_and(|receipt| receipt.retained.as_deref() == Some(source)))
 }
 
 pub(crate) fn retained_copies(
@@ -257,15 +305,7 @@ pub(crate) fn retained_copies(
                 continue;
             }
             let entry = (|| {
-                let path = folder.join(&name);
-                let stat = fs::statat(&dir.file, &name, fs::AtFlags::SYMLINK_NOFOLLOW).ok()?;
-                let fp = Fingerprint::from_stat(&stat);
-                if !owned_regular(&stat, &fp) || fp.mode & 0o7077 != 0 {
-                    return None;
-                }
-                let bytes =
-                    observation::read_at_checked(&dir.file, &name, &path, &fp, LIMIT).ok()?;
-                let receipt: Receipt = serde_json::from_slice(&bytes).ok()?;
+                let receipt = read_receipt_at(&dir, &name).ok()??;
                 let target = host
                     .target_path(Path::new(&receipt.identity.destination), checkout)
                     .ok()?;

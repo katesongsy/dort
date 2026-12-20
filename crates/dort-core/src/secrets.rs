@@ -722,12 +722,15 @@ struct SavedBackup {
 
 impl SavedBackup {
     fn finish(self, host: &HostContext, completed: bool) -> PathBuf {
-        if completed
-            && let Some((slot, origin, sha256)) = self.record
-            && retention::complete_secret(&slot, origin.clone(), sha256)
-        {
-            retention::record_secret_slot(host, &slot, &origin);
-        }
+        let slot = if let Some((slot, origin, sha256)) = self.record {
+            if completed {
+                retention::complete_secret(&slot, origin, sha256);
+            }
+            slot.path
+        } else {
+            self.path.clone()
+        };
+        let _ = crate::backups::work::Work::slot(&slot).finish(host);
         self.path
     }
 }
@@ -765,6 +768,10 @@ fn save_backup(
     if slot.snapshot.file.is_some() {
         return Err(invalid("Could not allocate an encrypted backup file."));
     }
+    let work_path = record
+        .as_ref()
+        .map_or(path.as_path(), |(dir, _, _)| &dir.path);
+    crate::backups::work::Work::slot(work_path).reserve(host)?;
     if !slot.publish(&path, bytes, || Ok(()))? {
         return Err(invalid(
             "Could not sync the encrypted backup. The secret was not replaced.",

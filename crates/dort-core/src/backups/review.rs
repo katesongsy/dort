@@ -1,6 +1,4 @@
-use super::{
-    Backup, Kind, canonical_copies, current_source, direct_location, invalid, publish_index,
-};
+use super::{Backup, Kind, canonical_copies, current_source, direct_location, invalid, work::Work};
 use crate::{
     Result, adoption,
     context::HostContext,
@@ -474,7 +472,9 @@ impl RestoreApproval {
         .map_err(|e| io_error("create private restore folder", &parent.path, e))?;
         parent.sync()?;
         let slot = parent.child(OsStr::new(&id))?;
-        slot.create(BEFORE, &current)?;
+        let work = Work::slot(&slot.path);
+        work.reserve(host)?;
+        slot.create_backup(BEFORE, &current)?;
         slot.create(DISPLACED, &saved)?;
         let stage = File::from(
             fs::openat(
@@ -504,7 +504,7 @@ impl RestoreApproval {
             Some(binding) => Origin::Linked(home.to_owned(), Box::new(binding.clone())),
             None => Origin::Ordinary(home.to_owned()),
         };
-        slot.create(
+        slot.create_backup(
             RECEIPT,
             &serde_json::to_vec(&Receipt {
                 schema: if linked.is_some() { 2 } else { 1 },
@@ -521,7 +521,7 @@ impl RestoreApproval {
         {
             return Err(changed());
         }
-        publish_index(host, std::slice::from_ref(&prior), None)?;
+        work.finish(host)?;
         history::backup(prior.reference());
 
         if origin(host, &self.backup)? != self.origin

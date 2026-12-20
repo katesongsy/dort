@@ -229,7 +229,6 @@ impl RepairDraft {
             description: diff,
             generated: None,
             removal: None,
-            repository_id: None,
         }))
     }
 }
