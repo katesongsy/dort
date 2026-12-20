@@ -180,6 +180,53 @@ fn dry_run_and_nonterminal_refusal_never_query_and_exact_install_has_private_att
     assert!(!String::from_utf8(record).unwrap().contains("PRIVATE"));
 }
 #[test]
+fn attempt_pages_and_exact_lookup_ignore_unrelated_older_records() {
+    let f = Fixture::new("ok");
+    f.install().arg("--yes").assert().success();
+    let first = f.attempts();
+    let live_id = first[0]["id"].as_str().unwrap();
+    let mut db = f.db();
+    let tx = db.transaction().unwrap();
+    for number in 0..101 {
+        let id = format!("{number:064x}");
+        tx.execute(
+            "INSERT INTO attempts VALUES (?1, 1, NULL, NULL, 0, ?1)",
+            [&id],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+
+    let first = f.attempts();
+    let rows = first.as_array().unwrap();
+    assert_eq!(rows.len(), 100);
+    assert_eq!(rows[0]["id"], live_id);
+    let before = rows.last().unwrap()["id"].as_str().unwrap();
+    let older = f
+        .cmd()
+        .args(["--json", "tools", "attempts", "--before", before])
+        .assert()
+        .success();
+    let older: serde_json::Value = serde_json::from_slice(&older.get_output().stdout).unwrap();
+    assert_eq!(older.as_array().unwrap().len(), 2);
+    assert_eq!(older[0]["id"], format!("{:064x}", 1));
+
+    db.execute(
+        "INSERT INTO attempts VALUES ('broken', 0, NULL, NULL, 0, 'broken')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(f.attempts(), first);
+    let record = f
+        .cmd()
+        .args(["--json", "tools", "attempts", "--id", live_id])
+        .assert()
+        .success();
+    let record: serde_json::Value = serde_json::from_slice(&record.get_output().stdout).unwrap();
+    assert_eq!(record["id"], live_id);
+}
+
+#[test]
 fn unregistered_install_scope_refuses_before_collecting_any_inventory() {
     let f = Fixture::new("ok");
     fs::remove_file(f.host.local_config_path()).unwrap();

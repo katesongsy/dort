@@ -392,27 +392,33 @@ pub(super) fn tools_command(
             "Tools uses its explicit scope; omit --repo/--confirm-remove".into(),
         ));
     }
-    if let ToolsCommand::Attempts { id } = command {
-        let attempts = dort_core::tools::install::diagnose(host)?;
+    if let ToolsCommand::Attempts { id, before, all } = command {
+        use dort_core::tools::install;
         if let Some(id) = id {
-            let attempt = attempts
-                .iter()
-                .find(|a| &a.id == id)
-                .ok_or_else(|| Error::Invalid("installation record not found".into()))?;
+            let attempt = install::attempt(host, id)?;
             if cli.json {
-                print_git_json(attempt)?;
+                print_git_json(&attempt)?;
             } else {
+                print!("{}", crate::services::presentation::attempt(&attempt));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        let (attempts, next) = if *all {
+            (install::diagnose(host)?, None)
+        } else {
+            let page = install::attempt_page(host, before.as_deref())?;
+            (page.rows, page.next)
+        };
+        if cli.json {
+            print_git_json(&attempts)?;
+        } else if attempts.is_empty() {
+            println!("No installation records.");
+        } else {
+            for attempt in &attempts {
                 print!("{}", crate::services::presentation::attempt(attempt));
             }
-        } else {
-            if cli.json {
-                print_git_json(&attempts)?;
-            } else if attempts.is_empty() {
-                println!("No installation history.");
-            } else {
-                for attempt in &attempts {
-                    print!("{}", crate::services::presentation::attempt(attempt));
-                }
+            if let Some(id) = next {
+                println!("Older records: dort tools attempts --before {id}");
             }
         }
         return Ok(ExitCode::SUCCESS);

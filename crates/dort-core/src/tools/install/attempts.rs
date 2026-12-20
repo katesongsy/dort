@@ -9,7 +9,7 @@ use crate::{
     state::{PrivateDir, WriterLock},
     state_db,
 };
-use rusqlite::{Connection, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use rustix::fs::{self, AtFlags, Dir, Mode, OFlags};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -21,7 +21,8 @@ use std::{
 
 const COMPONENT: &str = "tool_attempts";
 const LEGACY_DIR: &str = "tools-attempts";
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
+const PAGE_SIZE: usize = 100;
 const PRUNE_BATCH_SIZE: i64 = 100;
 const MAX_CLOSURES: usize = 32;
 const MAX_FILE: usize = 64 * 1024;
@@ -46,6 +47,7 @@ const SCHEMA: &str = "
         complete INTEGER PRIMARY KEY CHECK(complete = 1)
     ) STRICT;
 ";
+const PAGE_SCHEMA: &str = "CREATE INDEX attempts_page ON attempts(started_ms DESC, id DESC)";
 const INSERT_ATTEMPT: &str = "INSERT INTO attempts (id, started_ms, intent, outcome, damaged, head)
      VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
 const INSERT_CLOSURE: &str =
@@ -60,6 +62,11 @@ pub enum Problem {
     Malformed,
     Changed,
 }
+pub struct AttemptPage {
+    pub rows: Vec<Attempt>,
+    pub next: Option<String>,
+}
+
 pub struct Attempt {
     pub id: String,
     pub scope: Option<Scope>,
@@ -412,36 +419,33 @@ struct Store {
 }
 impl Store {
     fn open(host: &HostContext, write: bool) -> Result<Option<Self>> {
-        let directory = state_db::directory(host, false)?;
-        let legacy = !write
-            && directory
-                .as_ref()
-                .is_some_and(|dir| has_legacy_entries(dir).unwrap_or(false));
-        let Some((db, path)) = state_db::shared(host, write || legacy)? else {
-            return Ok(None);
-        };
-        let mut store = Self { db, path };
-        if version(&store.db, &store.path)? != VERSION {
-            if !write && !legacy {
+        let open = state_db::shared(host, write)?;
+        let current = open
+            .as_ref()
+            .map(|(db, path)| version(db, path))
+            .transpose()?
+            .unwrap_or(0);
+        let (db, path) = if current == VERSION {
+            open.expect("version requires open database")
+        } else {
+            let Some(dir) = state_db::directory(host, false)? else {
+                return Ok(None);
+            };
+            if !write && current == 0 && !has_legacy_entries(&dir)? {
                 return Ok(None);
             }
-            let dir = directory
-                .ok_or_else(|| Error::Invalid("Dort's state directory is missing.".into()))?;
+            drop(open);
+            let missing = || invalid("Dort's state database is missing.");
+            let (mut db, path) = state_db::shared(host, true)?.ok_or_else(missing)?;
+            initialize(&mut db, &dir, &path)?;
             if write {
-                let mut db = store.db;
-                initialize(&mut db, &dir, &store.path)?;
-                store.db = db;
+                (db, path)
             } else {
-                drop(store);
-                let (mut db, path) = state_db::shared(host, true)?
-                    .ok_or_else(|| Error::Invalid("Dort's state database is missing.".into()))?;
-                initialize(&mut db, &dir, &path)?;
                 drop(db);
-                let (db, path) = state_db::shared(host, false)?
-                    .ok_or_else(|| Error::Invalid("Dort's state database is missing.".into()))?;
-                store = Self { db, path };
+                state_db::shared(host, false)?.ok_or_else(missing)?
             }
-        }
+        };
+        let mut store = Self { db, path };
         if write {
             store.prune()?;
         }
@@ -474,12 +478,36 @@ impl Store {
         state_db::sql(path, tx.commit())
     }
 
-    fn list(&self) -> Result<Vec<Stored>> {
-        let mut statement = self.sql(
-            self.db
-                .prepare(&format!("{SELECT_ROWS} ORDER BY a.id, c.ordinal")),
-        )?;
-        let mut rows = self.sql(statement.query([]))?;
+    fn list(&self, before: Option<&str>, limit: i64) -> Result<Vec<Stored>> {
+        let key = before
+            .map(|id| {
+                self.sql(
+                    self.db
+                        .query_row(
+                            "SELECT started_ms FROM attempts WHERE id = ?1",
+                            [id],
+                            |row| row.get::<_, i64>(0),
+                        )
+                        .optional(),
+                )?
+                .map(|started| (started, id))
+                .ok_or_else(|| invalid("Installation record not found. Refresh the list."))
+            })
+            .transpose()?;
+        let range = key.map_or("", |_| "WHERE (started_ms, id) < (?2, ?3)");
+        let sql = format!(
+            "WITH page AS MATERIALIZED (
+                 SELECT * FROM attempts {range} ORDER BY started_ms DESC, id DESC LIMIT ?1
+             )
+             {} ORDER BY a.started_ms DESC, a.id DESC, c.ordinal",
+            SELECT_ROWS.replace("FROM attempts a", "FROM page a"),
+        );
+        let mut statement = self.sql(self.db.prepare(&sql))?;
+        let mut rows = if let Some((started, id)) = key {
+            self.sql(statement.query(params![limit, started, id]))?
+        } else {
+            self.sql(statement.query([limit]))?
+        };
         let mut out: Vec<Stored> = Vec::new();
         while let Some(row) = self.sql(rows.next())? {
             let mut stored = self.decode_row(row)?;
@@ -648,8 +676,7 @@ fn db_invalid(path: &Path) -> Error {
 fn version(db: &Connection, path: &Path) -> Result<i32> {
     let version = state_db::component_version(db, path, COMPONENT)?;
     match version {
-        0 => Ok(0),
-        version if version == VERSION => Ok(version),
+        0..=VERSION => Ok(version),
         _ => Err(Error::Invalid(format!(
             "Unsupported tool attempts database version {version}: {}",
             path.display()
@@ -669,6 +696,9 @@ fn initialize(db: &mut Connection, dir: &PrivateDir, path: &Path) -> Result<()> 
             path,
             tx.execute("INSERT INTO attempt_import VALUES (1)", []),
         )?;
+    }
+    if current < VERSION {
+        state_db::sql(path, tx.execute(PAGE_SCHEMA, []))?;
         state_db::set_component_version(&tx, path, COMPONENT, VERSION)?;
     }
     state_db::sql(path, tx.commit())
@@ -896,8 +926,30 @@ pub fn diagnose(host: &HostContext) -> Result<Vec<Attempt>> {
     let Some(store) = Store::open(host, false)? else {
         return Ok(vec![]);
     };
-    store.list()?.iter().map(Stored::attempt).collect()
+    store.list(None, -1)?.iter().map(Stored::attempt).collect()
 }
+
+pub fn page(host: &HostContext, before: Option<&str>) -> Result<AttemptPage> {
+    if before.is_some_and(|id| !journal::valid_id(id)) {
+        return Err(invalid("Invalid installation record ID."));
+    }
+    let Some(store) = Store::open(host, false)? else {
+        return Ok(AttemptPage {
+            rows: vec![],
+            next: None,
+        });
+    };
+    let mut saved = store.list(before, PAGE_SIZE as i64 + 1)?;
+    let next = if saved.len() > PAGE_SIZE {
+        saved.pop();
+        saved.last().map(|attempt| attempt.id.clone())
+    } else {
+        None
+    };
+    let rows = saved.iter().map(Stored::attempt).collect::<Result<_>>()?;
+    Ok(AttemptPage { rows, next })
+}
+
 pub(super) fn begin(
     host: &HostContext,
     lock: &WriterLock,
@@ -966,7 +1018,7 @@ pub(super) fn finish(
     let bytes = encode(&completed)?;
     store.update_outcome(&stored, &bytes)
 }
-pub(super) fn get(host: &HostContext, id: &str) -> Result<Attempt> {
+pub fn get(host: &HostContext, id: &str) -> Result<Attempt> {
     if !journal::valid_id(id) {
         return Err(invalid("invalid Tools attempt identifier"));
     }

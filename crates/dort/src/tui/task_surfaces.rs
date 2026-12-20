@@ -236,7 +236,7 @@ impl Activity {
                 crate::services::sync::FileAction::Repair => "Review pin repair",
                 crate::services::sync::FileAction::SwitchToLive => "Review switch to live",
             },
-            Task::ToolAttempts => "Read install records (no execution)",
+            Task::ToolAttempts(_) => "Read install records",
             Task::ToolClosePrepare(_) => "Review fresh check and record close",
             Task::ToolClose(_) => "Check package manager and close an unchanged record",
             Task::ToolDeclaration(_) => "Preview declaration change (manifest only)",
@@ -320,7 +320,7 @@ impl Activity {
                 "Manifest",
                 checked.reconciliation.scope.manifest.display().to_string(),
             )),
-            Task::ToolAttempts => scope.push(("Scope", "All install records on this host".into())),
+            Task::ToolAttempts(_) => scope.push(("Scope", "Install records on this host".into())),
             Task::ToolClosePrepare(request) => scope.push(("Record", request.id.clone())),
             Task::ToolClose(_) => scope.push((
                 "Scope",

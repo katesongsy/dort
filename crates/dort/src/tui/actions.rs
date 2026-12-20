@@ -1411,7 +1411,7 @@ pub enum Task {
     ToolsInstallMissingPrepare(std::sync::Arc<crate::services::declared_tools::Checked>),
     ToolsInstallMissing(crate::services::declared_tools::InstallApproval),
 
-    ToolAttempts,
+    ToolAttempts(Option<String>),
     ToolClosePrepare(dort_core::tools::install::CloseRequest),
     ToolClose(Box<dort_core::tools::install::CloseApproval>),
     ToolDeclaration(crate::services::declaration::Request),
@@ -1531,7 +1531,10 @@ pub enum Output {
     ToolsMissingPreview(crate::services::declared_tools::InstallPreview),
     ToolsMissingInstalled(crate::services::declared_tools::Installed),
 
-    ToolAttempts(std::result::Result<Vec<dort_core::tools::install::Attempt>, String>),
+    ToolAttempts(
+        std::result::Result<dort_core::tools::install::AttemptPage, String>,
+        bool,
+    ),
     ToolClosePreview(Box<dort_core::tools::install::ClosePreview>),
     ToolClosed(std::result::Result<dort_core::tools::install::Attempt, String>),
     IgnoredPaths(Vec<PathBuf>),
@@ -1828,10 +1831,12 @@ pub fn perform_scoped_with_install_progress(
             )
         }
 
-        Task::ToolAttempts => {
+        Task::ToolAttempts(before) => {
             work_observer("Reading install records", None);
             Ok(Output::ToolAttempts(
-                dort_core::tools::install::diagnose(host).map_err(|e| diagnostic(&e)),
+                dort_core::tools::install::attempt_page(host, before.as_deref())
+                    .map_err(|e| diagnostic(&e)),
+                before.is_some(),
             ))
         }
         Task::ToolClosePrepare(request) => {

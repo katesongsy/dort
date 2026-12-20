@@ -255,7 +255,7 @@ impl App {
             }
             Ok(Output::Diagnostics(report)) => self.accept_diagnostics(report, activity),
             Ok(Output::HostValues(values)) => self.accept_host_values(values),
-            Ok(Output::ToolAttempts(result)) => self.accept_tool_attempts(result),
+            Ok(Output::ToolAttempts(result, append)) => self.accept_tool_attempts(result, append),
             Ok(Output::ToolClosePreview(preview)) => self.accept_tool_close_preview(preview),
             Ok(Output::ToolClosed(result)) => self.accept_tool_closed(result, activity),
             Ok(Output::ToolsSettingsDetected(editor)) => {
@@ -600,11 +600,16 @@ impl App {
 
     pub(super) fn accept_tool_attempts(
         &mut self,
-        result: std::result::Result<Vec<dort_core::tools::install::Attempt>, String>,
+        result: std::result::Result<dort_core::tools::install::AttemptPage, String>,
+        append: bool,
     ) -> Option<Task> {
         if self.tab == Tab::Tools && self.tools_view.install_open && !self.should_quit() {
-            self.tools_view.installation.attempts_ready(result);
-            self.status = "Install records · read-only. An unresolved record needs a fresh check before it can close.".into();
+            self.status = match &result {
+                Err(error) => error.clone().into(),
+                Ok(_) if append => "Older install records loaded.".into(),
+                Ok(_) => "Install records loaded.".into(),
+            };
+            self.tools_view.installation.attempts_ready(result, append);
         }
 
         None

@@ -23,6 +23,7 @@ pub struct State {
     pub close_preview: Option<install::ClosePreview>,
     pub close_request: Option<install::CloseRequest>,
     pub attempts: Vec<install::Attempt>,
+    next: Option<String>,
     pub error: Option<String>,
     pub selected: usize,
     viewport: super::navigation::ListViewport,
@@ -55,13 +56,17 @@ impl State {
         self.mode = Mode::Attempts;
         self.details = false;
         self.error = None;
-        Task::ToolAttempts
+        Task::ToolAttempts(None)
     }
-    pub fn attempts_ready(&mut self, result: Result<Vec<install::Attempt>, String>) {
-        self.attempts.clear();
+    pub fn attempts_ready(&mut self, result: Result<install::AttemptPage, String>, append: bool) {
+        if !append {
+            self.attempts.clear();
+            self.next = None;
+        }
         match result {
-            Ok(attempts) => {
-                self.attempts = attempts;
+            Ok(page) => {
+                self.attempts.extend(page.rows);
+                self.next = page.next;
                 self.error = None;
             }
             Err(e) => self.error = Some(e),
@@ -239,6 +244,11 @@ impl State {
             KeyCode::Enter if !self.attempts.is_empty() => {
                 self.details = true;
                 self.scroll = 0;
+            }
+            KeyCode::F(3) if self.next.is_some() => {
+                return Some(Outcome::Task(Box::new(Task::ToolAttempts(
+                    self.next.clone(),
+                ))));
             }
             KeyCode::F(5) => return Some(Outcome::Task(Box::new(self.open_attempts()))),
             KeyCode::Char('x') => return self.prepare_close().map(|t| Outcome::Task(Box::new(t))),
@@ -499,6 +509,9 @@ impl State {
             if selected.is_some_and(|a| a.unresolved) {
                 action("Close record", "x", KeyCode::Char('x'));
             }
+        }
+        if active == Region::Queue && self.next.is_some() {
+            action("Load older", "F3", KeyCode::F(3));
         }
         action("Refresh history", "F5", KeyCode::F(5));
         action("Back", "Esc", KeyCode::Esc);

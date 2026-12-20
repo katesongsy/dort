@@ -56,6 +56,8 @@ dort tools remove rg
 
 dort tools attempts
 dort tools attempts --id RECORD_ID
+dort tools attempts --before RECORD_ID
+dort tools attempts --all
 dort tools close-attempt RECORD_ID --dry-run
 dort tools close-attempt RECORD_ID --provider brew \
   --executable /opt/homebrew/bin/brew \

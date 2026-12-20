@@ -504,10 +504,16 @@ enum ToolsCommand {
         #[arg(long = "profile")]
         profiles: Vec<String>,
     },
-    /// List installation records; show one full record with --id.
+    /// List recent installation records or show one record with --id.
     Attempts {
-        #[arg(long)]
+        #[arg(long, conflicts_with_all = ["before", "all"])]
         id: Option<String>,
+        /// List records older than this record ID.
+        #[arg(long, conflicts_with = "all")]
+        before: Option<String>,
+        /// List all installation records.
+        #[arg(long)]
+        all: bool,
     },
     /// Check current package-manager settings and close an unchanged record. Does not retry or roll back.
     CloseAttempt {

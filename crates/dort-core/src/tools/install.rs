@@ -18,7 +18,7 @@ mod closure;
 pub mod npm;
 mod outcomes;
 mod process;
-pub use attempts::{Attempt, Problem, diagnose};
+pub use attempts::{Attempt, AttemptPage, Problem, diagnose, get as attempt, page as attempt_page};
 pub use closure::{CloseApproval, ClosePreview, CloseRequest, CloseReview, close, prepare_close};
 pub use outcomes::{NextStep, Status, Summary};
 

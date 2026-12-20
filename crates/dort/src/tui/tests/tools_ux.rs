@@ -192,7 +192,7 @@ fn tools_collections_share_numbered_tabs_clicks_and_guarded_keyboard_navigation(
         assert!(app.tools_view.installed_open);
         key(&mut app, KeyCode::Esc);
         let history = key(&mut app, KeyCode::Char('3')).unwrap();
-        assert!(matches!(history, Task::ToolAttempts));
+        assert!(matches!(history, Task::ToolAttempts(None)));
         run(&f, &mut app, history);
         assert!(super::navigation::local_available(&app));
         assert!(render(&app, width, height).contains("3 History"));

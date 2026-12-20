@@ -314,30 +314,50 @@ fn unavailable_history_is_not_a_healthy_empty_list_and_closure_navigation_clears
 
 #[test]
 fn install_history_pages_records_without_starting_closure() {
-    use super::{actions::Output, input::Target, navigation_tests::assert_review_list_navigation};
+    use super::{input::Target, navigation_tests::assert_review_list_navigation};
     let f = Fixture::new();
+    seed_attempts(&f, 80);
+    let mut app = app(&f, false);
+    let first = key(&mut app, KeyCode::Char('3')).unwrap();
+    run(&f, &mut app, first);
+    let rows = &app.tools_view.installation.attempts;
+    let before_last = rows[78].id.clone();
+    let last = rows[79].id.clone();
+    assert_review_list_navigation(
+        &mut app,
+        |t, i| matches!(t, Target::ToolAttemptRow(n) if i == n),
+        &before_last,
+        &last,
+    );
+    assert!(app.tools_view.installation.mode == Mode::Attempts);
+    assert!(f.calls().is_empty());
+}
+
+#[test]
+fn load_older_install_records_on_demand() {
+    let f = Fixture::new();
+    seed_attempts(&f, 103);
+    let mut app = app(&f, false);
+    let first = key(&mut app, KeyCode::Char('3')).unwrap();
+    assert!(matches!(first, Task::ToolAttempts(None)));
+    run(&f, &mut app, first);
+    assert_eq!(app.tools_view.installation.attempts.len(), 100);
+    assert!(render(&app, 100, 30).contains("Load older"));
+    let older = key(&mut app, KeyCode::F(3)).unwrap();
+    assert!(matches!(older, Task::ToolAttempts(Some(_))));
+    run(&f, &mut app, older);
+    assert_eq!(app.tools_view.installation.attempts.len(), 103);
+    assert!(!render(&app, 100, 30).contains("Load older"));
+    assert!(f.calls().is_empty());
+}
+
+fn seed_attempts(f: &Fixture, count: usize) {
     let root = f.host.state_dir.join("tools-attempts");
     fs::create_dir(&root).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-    for i in 0..80 {
+    for i in 0..count {
         let record = root.join(format!("{i:064x}"));
         fs::create_dir(&record).unwrap();
         fs::set_permissions(record, fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let mut app = app(&f, false);
-    assert!(matches!(
-        key(&mut app, KeyCode::Char('3')),
-        Some(Task::ToolAttempts)
-    ));
-    app.complete(Ok(Output::ToolAttempts(
-        install::diagnose(&f.host).map_err(|e| e.to_string()),
-    )));
-    assert_review_list_navigation(
-        &mut app,
-        |t, i| matches!(t, Target::ToolAttemptRow(n) if i == n),
-        "4e",
-        "4f",
-    );
-    assert!(app.tools_view.installation.mode == Mode::Attempts);
-    assert!(f.calls().is_empty());
 }
