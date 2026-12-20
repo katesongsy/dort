@@ -536,26 +536,6 @@ fn diagnostics(frame: &mut Frame, area: Rect, app: &App) {
             "No"
         },
     ));
-    start_section(&mut lines, "Limits");
-    lines.push(muted_note(
-        "Files shows live state. Check tools separately.",
-    ));
-    lines.push(note(
-        "Supported: local files, recovery, manifest checks and read-only Git.",
-        Tone::Neutral,
-    ));
-    lines.push(note(
-        "Not supported: templates, secrets, sync, other Git writes and other package managers.",
-        Tone::Neutral,
-    ));
-    lines.push(note(
-        "Git needs a trusted Git executable. Other workflows still work.",
-        Tone::Neutral,
-    ));
-    lines.push(note(
-        "Fix configuration errors, then refresh. Recovery still works.",
-        Tone::Neutral,
-    ));
     app.presented(
         "Refresh Diagnostics",
         "F5",

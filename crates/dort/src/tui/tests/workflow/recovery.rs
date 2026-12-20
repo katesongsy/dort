@@ -150,7 +150,7 @@ fn diagnostics_share_doctor_metadata_and_keep_configuration_failure_content_free
     assert!(!app.result.visible);
     let text = crate::tui::tests::render(&app, 140, 45);
     assert!(text.contains("Diagnostics | Dort") && text.contains("Blocked writes: 0"));
-    assert!(text.contains("Session file root:") && text.contains("Files shows live state"));
+    assert!(text.contains("Session file root:"));
     let task = key(&mut app, KeyCode::F(5)).unwrap();
     assert!(matches!(task, Task::Diagnostics));
     run_task(&mut app, &fixture, task);

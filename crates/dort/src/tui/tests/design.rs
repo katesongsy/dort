@@ -490,13 +490,7 @@ fn diagnostic_cards_independently_render_registry_and_history_availability() {
                 } else {
                     "Blocked writes: Unknown"
                 }));
-                for value in [
-                    "Session file root:",
-                    "Git executable:",
-                    "Limits",
-                    "Files shows live state",
-                    "synthetic/home",
-                ] {
+                for value in ["Session file root:", "Git executable:", "synthetic/home"] {
                     assert!(details.contains(value), "inspectable {value} at {w}x{h}");
                 }
                 if registry_ok {
