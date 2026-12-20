@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 const NAME: &str = "recovery-index.sqlite3";
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORV");
-const VERSION: i32 = 2;
+const VERSION: i32 = 3;
 const SCHEMA: &str = "
     DROP TABLE IF EXISTS verified_transactions;
     CREATE TABLE operations (
@@ -38,6 +38,11 @@ const SCHEMA: &str = "
     CREATE TRIGGER count_operation_delete AFTER DELETE ON operations BEGIN
         UPDATE operation_count SET total = total - 1;
     END;
+";
+
+const PIN_SCHEMA: &str = "
+    CREATE TABLE pin_owners (repository_id TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
+    INSERT INTO pin_owners SELECT DISTINCT repository_id FROM operations WHERE pin_completed = 1;
 ";
 
 struct Pending {
@@ -88,21 +93,23 @@ impl Store {
                     .db
                     .transaction_with_behavior(TransactionBehavior::Immediate),
             )?;
-            match version(&tx, path)? {
-                VERSION => (),
-                0 | 1 => {
-                    state_db::sql(path, tx.execute_batch(SCHEMA))?;
-                    for row in journal::diagnose_with_names(host, |folder| {
-                        observation::names(folder, state_db::IMPORT_ENTRY_LIMIT)
-                    })? {
-                        if !journal::valid_id(&row.transaction_id) {
-                            return Err(journal::write_blocker(host, row));
-                        }
-                        save(&tx, path, host, &row)?;
+            let previous = version(&tx, path)?;
+            if previous != VERSION {
+                match previous {
+                    0 | 1 => {
+                        state_db::sql(path, tx.execute_batch(SCHEMA))?;
+                        journal::visit_diagnoses(host, |row| {
+                            if !journal::valid_id(&row.transaction_id) {
+                                return Err(journal::write_blocker(host, row));
+                            }
+                            save(&tx, path, host, &row)
+                        })?;
                     }
-                    state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
+                    2 => (),
+                    _ => return Err(invalid()),
                 }
-                _ => return Err(invalid()),
+                import_pin_owners(&tx, path, host)?;
+                state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
             }
             state_db::sql(path, tx.commit())?;
         }
@@ -188,6 +195,47 @@ fn save(db: &Connection, path: &Path, host: &HostContext, row: &Diagnosis) -> Re
     Ok(())
 }
 
+fn import_pin_owners(db: &Connection, path: &Path, host: &HostContext) -> Result<()> {
+    state_db::sql(path, db.execute_batch(PIN_SCHEMA))?;
+    let root = host.state_dir.join("repositories");
+    if observation::inspect(&root, false)?.kind != observation::Kind::Missing {
+        for id in observation::all_names(&root)? {
+            let id = id
+                .to_str()
+                .filter(|id| journal::valid_id(id))
+                .ok_or_else(invalid)?;
+            refresh_pin_owner(db, path, host, id)?;
+        }
+    }
+    Ok(())
+}
+
+fn refresh_pin_owner(db: &Connection, path: &Path, host: &HostContext, id: &str) -> Result<()> {
+    use crate::pins::PinClaim;
+    let sql = match crate::pins::observed_claim(host, id) {
+        Ok(PinClaim::Released) => "DELETE FROM pin_owners WHERE repository_id = ?1",
+        Ok(PinClaim::Missing) => {
+            "INSERT OR IGNORE INTO pin_owners SELECT ?1 WHERE EXISTS (
+                SELECT 1 FROM operations WHERE repository_id = ?1 AND pin_completed = 1)"
+        }
+        Ok(PinClaim::Active) | Err(_) => "INSERT OR IGNORE INTO pin_owners VALUES (?1)",
+    };
+    state_db::sql(path, db.execute(sql, [id]))?;
+    Ok(())
+}
+
+pub(crate) fn pin_candidates(host: &HostContext) -> Result<Vec<String>> {
+    let Some(store) = Store::open(host, false)? else {
+        return Ok(Vec::new());
+    };
+    let mut query = store.sql(store.db.prepare(
+        "SELECT repository_id FROM pin_owners UNION
+         SELECT repository_id FROM operations WHERE state != 0",
+    ))?;
+    let rows = store.sql(query.query_map([], |row| row.get(0)))?;
+    store.sql(rows.collect())
+}
+
 pub(crate) fn reserve(host: &HostContext, repository: &str, id: &str) -> Result<()> {
     track_state(host, repository, id, 2)
 }
@@ -210,7 +258,7 @@ fn track_state(host: &HostContext, repository: &str, id: &str, state: i32) -> Re
 }
 
 pub(crate) fn settle(host: &HostContext) -> Result<()> {
-    let Some(store) = Store::open(host, false)? else {
+    let Some(mut store) = Store::open(host, false)? else {
         return Ok(());
     };
     for Pending {
@@ -222,7 +270,16 @@ pub(crate) fn settle(host: &HostContext) -> Result<()> {
         match diagnosis {
             Some(row) if !row.blocks_writes() => {
                 journal::sync_terminal(host, &row)?;
-                save(&store.db, &store.path, host, &row)?;
+                let path = &store.path;
+                let tx = state_db::sql(path, store.db.transaction())?;
+                save(&tx, path, host, &row)?;
+                if matches!(
+                    row.journal_schema,
+                    Some(crate::pin_journal::SCHEMA | crate::handoff_journal::SCHEMA)
+                ) {
+                    refresh_pin_owner(&tx, path, host, &repository)?;
+                }
+                state_db::sql(path, tx.commit())?;
             }
             None => {
                 store.sql(store.db.execute(
@@ -366,14 +423,24 @@ pub(crate) fn operation_ids(
     Ok(ids)
 }
 
-pub(crate) fn pin_was_completed(host: &HostContext, repository: &str) -> Result<bool> {
+pub(crate) fn pin_record_expected(host: &HostContext, repository: &str) -> Result<bool> {
     let Some(store) = Store::open(host, false)? else {
         return Ok(false);
     };
-    if store.sql(store.db.query_row(
-        "SELECT 1 FROM operations WHERE repository_id = ?1 AND pin_completed = 1 LIMIT 1",
-        [repository], |_| Ok(()),
-    ).optional())?.is_some() {
+    if store
+        .sql(
+            store
+                .db
+                .query_row(
+                    "SELECT 1 FROM pin_owners WHERE repository_id = ?1 UNION ALL
+         SELECT 1 FROM operations WHERE repository_id = ?1 AND pin_completed = 1 LIMIT 1",
+                    [repository],
+                    |_| Ok(()),
+                )
+                .optional(),
+        )?
+        .is_some()
+    {
         return Ok(true);
     }
     for Pending {

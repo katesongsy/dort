@@ -184,8 +184,8 @@ fn catalog_imports_a_backup_folder_past_the_old_listing_limit() {
     let repairs = f.host.state_dir.join("manifest-repairs");
     fs::create_dir(&repairs).unwrap();
     fs::set_permissions(&repairs, fs::Permissions::from_mode(0o700)).unwrap();
-    for n in 0..4096 {
-        fs::write(repairs.join(format!("unrecognized-{n}")), b"keep").unwrap();
+    for n in 0..65_536 {
+        fs::File::create(repairs.join(format!("unrecognized-{n}"))).unwrap();
     }
     let slot = repairs.join("a".repeat(64));
     fs::create_dir(&slot).unwrap();

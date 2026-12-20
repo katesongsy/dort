@@ -45,9 +45,8 @@ pub(crate) fn retained_copies(
     host: &HostContext,
     id: &str,
     root: &Path,
-    list: impl FnMut(&Path) -> Result<Vec<std::ffi::OsString>>,
 ) -> Result<(Vec<(PathBuf, PathBuf)>, usize)> {
-    record::retained_copies(host, id, root, list)
+    record::retained_copies(host, id, root)
 }
 
 pub(crate) fn ensure_writable(host: &HostContext) -> Result<()> {

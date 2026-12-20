@@ -889,7 +889,6 @@ fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
     let summary = backups.catalog.as_ref().map_or_else(
         || "Saved copies not loaded.".into(),
         |catalog| {
-            use backups::Capacity;
             if catalog.next.is_some() && !backups.search.editing {
                 app.presented(
                     "Load older",
@@ -906,11 +905,6 @@ fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
             }
             if catalog.next.is_some() {
                 summary.push_str(" | Older copies available");
-            }
-            match catalog.capacity {
-                Capacity::Normal => (),
-                Capacity::NearLimit => summary.push_str(" | Backup folder near capacity"),
-                Capacity::AtLimit => summary.push_str(" | Some copies may be hidden"),
             }
             summary
         },

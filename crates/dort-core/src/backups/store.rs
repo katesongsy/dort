@@ -1,7 +1,7 @@
 #[cfg(test)]
 use super::retention::SlotKind;
 use super::{
-    Availability, Backup, Capacity, Catalog, Kind, Reference,
+    Availability, Backup, Catalog, Kind, Reference,
     retention::{SecretOrigin, SecretVariant, SlotRecord, Timestamp, VersionKey, valid_timestamp},
 };
 use crate::{
@@ -134,28 +134,17 @@ impl Store {
         Self::open(host, true)?.ok_or_else(|| Error::Invalid("Backup catalog is missing.".into()))
     }
 
-    pub(super) fn summary(&self) -> Result<Option<(usize, Capacity)>> {
+    pub(super) fn summary(&self) -> Result<Option<usize>> {
         self.sql(
             self.db
                 .query_row(
-                    "SELECT skipped, capacity FROM catalog_meta WHERE singleton = 1",
+                    "SELECT skipped FROM catalog_meta WHERE singleton = 1",
                     [],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                    |row| row.get::<_, i64>(0),
                 )
                 .optional(),
         )?
-        .map(|(skipped, capacity)| {
-            let capacity = match capacity {
-                0 => Capacity::Normal,
-                1 => Capacity::NearLimit,
-                2 => Capacity::AtLimit,
-                _ => return Err(invalid(&self.path)),
-            };
-            Ok((
-                usize::try_from(skipped).map_err(|_| invalid(&self.path))?,
-                capacity,
-            ))
-        })
+        .map(|skipped| usize::try_from(skipped).map_err(|_| invalid(&self.path)))
         .transpose()
     }
 
@@ -177,11 +166,8 @@ impl Store {
         state_db::sql(
             path,
             tx.execute(
-                "INSERT OR REPLACE INTO catalog_meta VALUES (1, ?1, ?2)",
-                params![
-                    i64::try_from(scan.skipped).map_err(|_| invalid(path))?,
-                    scan.capacity as i64
-                ],
+                "INSERT OR REPLACE INTO catalog_meta VALUES (1, ?1, 0)",
+                [i64::try_from(scan.skipped).map_err(|_| invalid(path))?],
             ),
         )?;
         state_db::sql(path, tx.commit())
@@ -346,7 +332,7 @@ impl Store {
         after: Option<&super::Cursor>,
         limit: Option<usize>,
     ) -> Result<Catalog> {
-        let (skipped, capacity) = self.summary()?.ok_or_else(|| invalid(&self.path))?;
+        let skipped = self.summary()?.ok_or_else(|| invalid(&self.path))?;
         let detached: i64 = self.sql(self.db.query_row(
             "SELECT detached FROM backup_counts",
             [],
@@ -355,7 +341,6 @@ impl Store {
         let mut out = Catalog::empty();
         out.skipped =
             skipped.saturating_add(usize::try_from(detached).map_err(|_| invalid(&self.path))?);
-        out.capacity = capacity;
         let predicate = if after.is_some() {
             "AND (modified_seconds, modified_nanos, path) < (?2, ?3, ?4)"
         } else {

@@ -1398,6 +1398,55 @@ fn mixed_apply_and_marked_apply_leave_the_pin_alone_and_remain_recoverable() {
 }
 
 #[test]
+fn planning_protects_pins_in_shared_state_without_walking_old_repositories() {
+    let Some(f) = Fixture::new() else { return };
+    f.pin().approve().execute().unwrap();
+    let host = &f.home.host;
+    let mut other = host.clone();
+    other.config_dir = host.home.join("other-dort-config");
+    let repositories = host.state_dir.join("repositories");
+    for n in 0..4096 {
+        fs::create_dir(repositories.join(format!("{n:064x}"))).unwrap();
+    }
+    let observe = |host| planner::observe(host, &f.repo, &[], Request::Apply);
+    assert!(!planner::plan(observe(host).unwrap()).has_blockers());
+    let other_snapshot = observe(&other).unwrap();
+    assert!(
+        other_snapshot
+            .files
+            .iter()
+            .flat_map(|file| &file.blockers)
+            .any(|reason| reason.contains("reserved by a pin"))
+    );
+    assert!(planner::plan(other_snapshot).has_blockers());
+    fs::remove_file(f.pin_record()).unwrap();
+    let Err(error) = observe(&other) else {
+        panic!("Missing owner record did not block planning");
+    };
+    assert!(error.to_string().contains("active pin record is missing"));
+}
+
+#[test]
+fn opening_the_previous_index_restores_shared_pin_protection() {
+    let Some(f) = Fixture::new() else { return };
+    f.pin().approve().execute().unwrap();
+    let host = &f.home.host;
+    let mut other = host.clone();
+    other.config_dir = host.home.join("other-dort-config");
+    let database = host.state_dir.join("recovery-index.sqlite3");
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .execute_batch("DROP TABLE pin_owners; PRAGMA user_version = 2;")
+        .unwrap();
+    let apply = || planner::observe(&other, &f.repo, &[], Request::Apply).map(planner::plan);
+    assert!(apply().unwrap().has_blockers());
+    f.unpin().unwrap().approve().execute().unwrap();
+    assert!(!apply().unwrap().has_blockers());
+    fs::remove_file(f.pin_record()).unwrap();
+    assert!(!apply().unwrap().has_blockers());
+}
+
+#[test]
 fn apply_checks_active_pins_with_or_without_the_index() {
     let Some(f) = Fixture::new() else { return };
     f.pin().approve().execute().unwrap();

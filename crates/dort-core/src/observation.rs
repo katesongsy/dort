@@ -822,11 +822,23 @@ pub(crate) fn names_in(
     limit: usize,
     snapshot: Option<&PrivateDirectorySnapshot>,
 ) -> Result<Vec<OsString>> {
+    list_names(path, Some(limit), snapshot)
+}
+
+pub(crate) fn all_names(path: &Path) -> Result<Vec<OsString>> {
+    list_names(path, None, None)
+}
+
+fn list_names(
+    path: &Path,
+    limit: Option<usize>,
+    snapshot: Option<&PrivateDirectorySnapshot>,
+) -> Result<Vec<OsString>> {
     with_entry_parent(path, snapshot, |directory, name, _| {
         let Some(directory) = directory else {
             return Ok(vec![]);
         };
-        directory_names(
+        list_directory(
             &open_discovery_directory(directory, name, path)?,
             path,
             limit,
@@ -847,6 +859,14 @@ pub(crate) fn directory_names(
     path: &Path,
     limit: usize,
 ) -> Result<Vec<OsString>> {
+    list_directory(directory, path, Some(limit))
+}
+
+pub(crate) fn all_directory_names(directory: &File, path: &Path) -> Result<Vec<OsString>> {
+    list_directory(directory, path, None)
+}
+
+fn list_directory(directory: &File, path: &Path, limit: Option<usize>) -> Result<Vec<OsString>> {
     let mut names = vec![];
     let dir =
         fs::Dir::read_from(directory).map_err(|e| io_error("read discovery directory", path, e))?;
@@ -856,7 +876,7 @@ pub(crate) fn directory_names(
         if name == b"." || name == b".." {
             continue;
         }
-        if names.len() >= limit {
+        if limit == Some(names.len()) {
             return Err(Error::Invalid(ENTRY_LIMIT_ERROR.into()));
         }
         names.push(OsString::from_vec(name.to_vec()));

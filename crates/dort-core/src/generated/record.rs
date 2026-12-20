@@ -228,7 +228,6 @@ pub(super) fn retained_copies(
     host: &HostContext,
     id: &str,
     root: &Path,
-    mut list: impl FnMut(&Path) -> Result<Vec<std::ffi::OsString>>,
 ) -> Result<(Vec<(PathBuf, PathBuf)>, usize)> {
     let repository_state = repository_state_path(host, id)?;
     let mut copies = vec![];
@@ -243,7 +242,7 @@ pub(super) fn retained_copies(
                 continue;
             }
         };
-        let names = match list(&folder) {
+        let names = match observation::all_directory_names(&dir.file, &folder) {
             Ok(names) => names,
             Err(_) => {
                 skipped += 1;

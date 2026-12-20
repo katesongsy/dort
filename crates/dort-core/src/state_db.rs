@@ -6,7 +6,6 @@ use rustix::{
 };
 use std::{path::Path, time::Duration};
 
-pub(crate) const IMPORT_ENTRY_LIMIT: usize = 65_536;
 pub(crate) const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 pub(crate) const KEEP_DAYS: i64 = 90;
 

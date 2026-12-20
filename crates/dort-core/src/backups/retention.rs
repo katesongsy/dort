@@ -204,7 +204,7 @@ pub(crate) fn record_manifest_slot(host: &HostContext, slot: &PrivateDir, reposi
 }
 
 #[derive(Clone, Copy)]
-enum Store<'a> {
+pub(super) enum Store<'a> {
     Manifests(&'a str),
     Templates(&'a str),
     Secrets(&'a LocalConfig),
@@ -482,56 +482,14 @@ fn slot_metadata(slot: &PrivateDir, store: Store<'_>) -> Option<(VersionKey, Tim
     }
 }
 
-pub(super) fn scan_slots(host: &HostContext) -> Result<Vec<SlotRecord>> {
-    let local = LocalConfig::load(host)?;
-    let mut records = vec![];
-    for id in local.repositories.keys() {
-        let root = repository_state_path(host, id)?;
-        collect_slots(
-            &root.join("manifest-edits"),
-            Store::Manifests(id),
-            &mut records,
-        );
-        collect_slots(
-            &root.join("template-edits"),
-            Store::Templates(id),
-            &mut records,
-        );
-    }
-    collect_slots(
-        &host.state_dir.join("secret-backups"),
-        Store::Secrets(&local),
-        &mut records,
-    );
-    Ok(records)
-}
-
-fn collect_slots(root_path: &Path, store: Store<'_>, records: &mut Vec<SlotRecord>) {
-    let Ok(Some(root)) = PrivateDir::open(root_path, false) else {
-        return;
-    };
-    let Ok(names) = observation::directory_names(&root.file, &root.path, super::LIST_LIMIT) else {
-        return;
-    };
-    for name in names {
-        let known = match store {
-            Store::Secrets(_) => super::secret_slot_id(&name).is_some(),
-            _ => name.to_str().is_some_and(journal::valid_id),
-        };
-        if !known {
-            continue;
-        }
-        let Ok(slot) = root.child(&name) else {
-            continue;
-        };
-        if let Some((key, saved)) = slot_metadata(&slot, store) {
-            records.push(SlotRecord {
-                key,
-                saved,
-                slot: slot.path.clone(),
-            });
-        }
-    }
+pub(super) fn index_slot(root: &PrivateDir, name: &OsStr, store: Store<'_>) -> Option<SlotRecord> {
+    let slot = root.child(name).ok()?;
+    let (key, saved) = slot_metadata(&slot, store)?;
+    Some(SlotRecord {
+        key,
+        saved,
+        slot: slot.path,
+    })
 }
 
 fn still_named(dir: &PrivateDir) -> Result<()> {

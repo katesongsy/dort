@@ -312,6 +312,16 @@ fn verify_backups(dir: &PrivateDir, h: &Header) -> Result<()> {
     Ok(())
 }
 
+fn valid_source_removal<'a>(op: &Operation, mut sharing: impl Iterator<Item = &'a Entry>) -> bool {
+    let before = op.before.clone().stable_parents();
+    let matches = |entry: &Entry| before == entry.clone().stable_parents();
+    op.before.kind == Kind::Regular
+        && op.staged.kind == Kind::Missing
+        && op.staged.fingerprint.is_none()
+        && sharing.next().is_some_and(matches)
+        && sharing.all(matches)
+}
+
 fn structure(r: &Record, dir: &Path) -> Result<()> {
     let h = &r.header;
     if !journal::valid_id(&h.approved_plan_sha256)
@@ -378,18 +388,12 @@ fn structure(r: &Record, dir: &Path) -> Result<()> {
                     && op.staged.kind == Kind::Regular
                     && op.staged.sha256 == h.new_manifest_sha256 => {}
             Role::Source if mutation == Mutation::Withdraw => {
-                let sharing: Vec<_> = h
+                let sharing = h
                     .watches
                     .iter()
                     .flat_map(Watch::source_entries)
-                    .filter(|e| e.path == path)
-                    .collect();
-                if sharing.is_empty()
-                    || sharing.iter().any(|e| op.before != **e)
-                    || op.before.kind != Kind::Regular
-                    || op.staged.kind != Kind::Missing
-                    || op.staged.fingerprint.is_some()
-                {
+                    .filter(|e| e.path == path);
+                if !valid_source_removal(op, sharing) {
                     return Err(Error::Invalid("invalid source removal binding".into()));
                 }
             }
@@ -603,4 +607,53 @@ pub(crate) fn scan(
         d.problem = Some(e.to_string());
     }
     (d, latest, hash)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, time::UNIX_EPOCH};
+
+    #[test]
+    fn shared_source_removal_ignores_only_ancestor_churn() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let source = dir.join("source");
+        fs::write(&source, b"repository copy\n").unwrap();
+        let capture = || observation::inspect_link_file(&source, true).unwrap();
+        let op = Operation {
+            id: 0,
+            role: Role::Source,
+            mutation: Mutation::Withdraw,
+            before: capture(),
+            staged: observation::inspect_link_file(&dir.join("op-0000"), true).unwrap(),
+            after: None,
+            progress: Progress::Pending,
+        };
+
+        fs::File::open(&dir)
+            .unwrap()
+            .set_modified(UNIX_EPOCH)
+            .unwrap();
+        let later = capture();
+        assert_ne!(op.before.parents, later.parents);
+        assert!(valid_source_removal(&op, [&op.before, &later].into_iter()));
+
+        let mut replaced_parent = later.clone();
+        let parent = replaced_parent.parents.last_mut().unwrap();
+        parent.fingerprint.inode ^= 1;
+        assert!(!valid_source_removal(
+            &op,
+            [&op.before, &replaced_parent].into_iter()
+        ));
+
+        fs::File::open(&source)
+            .unwrap()
+            .set_modified(UNIX_EPOCH)
+            .unwrap();
+        assert!(!valid_source_removal(
+            &op,
+            [&op.before, &capture()].into_iter()
+        ));
+    }
 }

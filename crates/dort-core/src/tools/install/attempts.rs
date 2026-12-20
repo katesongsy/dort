@@ -23,6 +23,7 @@ const NAME: &str = "tools-attempts.sqlite3";
 const LEGACY_DIR: &str = "tools-attempts";
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DOTA");
 const VERSION: i32 = 1;
+const PRUNE_BATCH_SIZE: i64 = 100;
 const MAX_CLOSURES: usize = 32;
 const MAX_FILE: usize = 64 * 1024;
 const LEGACY_LIMIT: usize = 64;
@@ -446,6 +447,8 @@ impl Store {
     fn prune(&mut self) -> Result<()> {
         let path = &self.path;
         let cutoff = now_ms().saturating_sub(state_db::KEEP_DAYS * state_db::DAY_MILLIS);
+        let expired_batch = "SELECT id FROM attempts INDEXED BY attempts_started
+                             WHERE started_ms < ?1 ORDER BY started_ms, rowid LIMIT ?2";
         let tx = state_db::sql(
             path,
             self.db
@@ -454,14 +457,16 @@ impl Store {
         state_db::sql(
             path,
             tx.execute(
-                "DELETE FROM closures WHERE attempt_id IN
-                 (SELECT id FROM attempts WHERE started_ms < ?1)",
-                [cutoff],
+                &format!("DELETE FROM closures WHERE attempt_id IN ({expired_batch})"),
+                params![cutoff, PRUNE_BATCH_SIZE],
             ),
         )?;
         state_db::sql(
             path,
-            tx.execute("DELETE FROM attempts WHERE started_ms < ?1", [cutoff]),
+            tx.execute(
+                &format!("DELETE FROM attempts WHERE id IN ({expired_batch})"),
+                params![cutoff, PRUNE_BATCH_SIZE],
+            ),
         )?;
         state_db::sql(path, tx.commit())
     }
@@ -1125,6 +1130,77 @@ mod tests {
                 & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn writable_open_prunes_one_oldest_batch_with_its_closures() {
+        let (_temp, host, live_id, legacy) = setup();
+        let mut db = Store::open(&host, true).unwrap().unwrap().db;
+        let now = now_ms();
+        let days_ago = |days| now - days * state_db::DAY_MILLIS;
+        let ids: Vec<_> = (0..204).rev().map(|i| format!("{i:064x}")).collect();
+        let tx = db.transaction().unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            let started = match i {
+                0..201 => days_ago(91),
+                201..203 => days_ago(92),
+                _ => days_ago(89),
+            };
+            tx.execute(
+                INSERT_ATTEMPT,
+                params![id, started, None::<&[u8]>, None::<&[u8]>, 0, id],
+            )
+            .unwrap();
+            for ordinal in 0..2 {
+                tx.execute(INSERT_CLOSURE, params![id, ordinal, &b"closure"[..]])
+                    .unwrap();
+            }
+        }
+        tx.commit().unwrap();
+
+        let retained = |sql| {
+            db.prepare(sql)
+                .unwrap()
+                .query_map([&live_id], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap()
+        };
+        let assert_retained = |expected: &[String]| {
+            let attempts = retained("SELECT id FROM attempts WHERE id <> ?1 ORDER BY id DESC");
+            assert_eq!(attempts.len(), expected.len());
+            assert_eq!(attempts, expected);
+            assert_eq!(
+                retained(
+                    "SELECT attempt_id FROM closures WHERE attempt_id <> ?1 ORDER BY attempt_id DESC, ordinal"
+                ),
+                expected
+                    .iter()
+                    .flat_map(|id| [id.clone(), id.clone()])
+                    .collect::<Vec<_>>()
+            );
+        };
+        db.execute_batch(
+            "CREATE TRIGGER reject_prune BEFORE DELETE ON attempts BEGIN
+                SELECT RAISE(ABORT, 'reject prune');
+             END;",
+        )
+        .unwrap();
+        assert!(Store::open(&host, true).is_err());
+        assert_retained(&ids);
+        db.execute_batch("DROP TRIGGER reject_prune").unwrap();
+
+        let pending = get(&host, &live_id).unwrap();
+        let lock = WriterLock::acquire(&host).unwrap();
+        let closed = close(&host, &lock, &live_id, &pending.head, probe(&legacy), 0).unwrap();
+        assert!(closed.explicitly_closed && !closed.unresolved);
+        assert_retained(&[&ids[98..201], &ids[203..]].concat());
+
+        for first in [198, 201] {
+            Store::open(&host, true).unwrap().unwrap();
+            assert_retained(&[&ids[first..201], &ids[203..]].concat());
+            assert!(get(&host, &live_id).unwrap().explicitly_closed);
+        }
     }
 
     #[test]
