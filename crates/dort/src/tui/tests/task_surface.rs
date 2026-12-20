@@ -141,6 +141,12 @@ fn read_failure_done_keeps_draft_without_retrying() {
     app.complete(Err("sanitized failure\nsecond diagnostic line".into()));
     let screen = render(&app, 48, 14);
     assert!(screen.contains("Could not finish") && screen.contains("sanitized failure"));
+    super::design_tests::assert_style(
+        &super::design_tests::buffer(&app, 80, 24),
+        "sanitized failure",
+        BLOCKER,
+        Modifier::BOLD,
+    );
     assert_done_footer(&screen);
     assert!(key(&mut app, KeyCode::F(5)).is_none());
     assert!(app.error.is_some());

@@ -1112,7 +1112,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         lines.extend(
             super::views::safe(cause)
                 .lines()
-                .map(|l| Line::raw(l.to_owned())),
+                .map(|l| Line::styled(l.to_owned(), ui::danger())),
         );
         lines.push(Line::raw(""));
         scope(&mut lines, activity);
