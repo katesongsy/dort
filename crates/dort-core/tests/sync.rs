@@ -1427,6 +1427,26 @@ fn planning_protects_pins_in_shared_state_without_walking_old_repositories() {
 }
 
 #[test]
+fn opening_the_previous_index_restores_shared_pin_protection() {
+    let Some(f) = Fixture::new() else { return };
+    f.pin().approve().execute().unwrap();
+    let host = &f.home.host;
+    let mut other = host.clone();
+    other.config_dir = host.home.join("other-dort-config");
+    let database = host.state_dir.join("recovery-index.sqlite3");
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .execute_batch("DROP TABLE pin_owners; PRAGMA user_version = 2;")
+        .unwrap();
+    let apply = || planner::observe(&other, &f.repo, &[], Request::Apply).map(planner::plan);
+    assert!(apply().unwrap().has_blockers());
+    f.unpin().unwrap().approve().execute().unwrap();
+    assert!(!apply().unwrap().has_blockers());
+    fs::remove_file(f.pin_record()).unwrap();
+    assert!(!apply().unwrap().has_blockers());
+}
+
+#[test]
 fn apply_checks_active_pins_with_or_without_the_index() {
     let Some(f) = Fixture::new() else { return };
     f.pin().approve().execute().unwrap();

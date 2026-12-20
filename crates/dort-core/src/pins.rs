@@ -12,7 +12,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -214,14 +214,37 @@ fn load_record(
     id: &str,
     index: Option<&mut Index<'_>>,
 ) -> Result<(Option<PinGroup>, Entry)> {
+    let (group, entry) = observe_record(host, id, index)?;
+    if group.is_none() && crate::recovery_index::pin_record_expected(host, id)? {
+        return Err(invalid(
+            "The active pin record is missing. Restore it before writing.",
+        ));
+    }
+    Ok((group, entry))
+}
+
+pub(crate) enum PinClaim {
+    Missing,
+    Released,
+    Active,
+}
+
+pub(crate) fn observed_claim(host: &HostContext, id: &str) -> Result<PinClaim> {
+    Ok(match observe_record(host, id, None)?.0 {
+        None => PinClaim::Missing,
+        Some(group) if group.pins.is_empty() => PinClaim::Released,
+        Some(_) => PinClaim::Active,
+    })
+}
+
+fn observe_record(
+    host: &HostContext,
+    id: &str,
+    index: Option<&mut Index<'_>>,
+) -> Result<(Option<PinGroup>, Entry)> {
     let path = active_path(host, id)?;
     let before = observation::inspect(&path, false)?.stable_parents();
     if before.kind == Kind::Missing {
-        if crate::recovery_index::pin_was_completed(host, id)? {
-            return Err(invalid(
-                "The active pin record is missing. Restore it before writing.",
-            ));
-        }
         return Ok((None, before));
     }
     let directory = PrivateDir::open(path.parent().unwrap(), false)?
@@ -268,24 +291,18 @@ pub(crate) struct Inventory(BTreeMap<String, PinGroup>);
 
 impl Inventory {
     pub(crate) fn load(host: &HostContext) -> Result<Self> {
-        let root = host.state_dir.join("repositories");
-        if observation::inspect(&root, false)?.kind == Kind::Missing {
-            return Ok(Self::default());
-        }
+        let mut ids = BTreeSet::from_iter(LocalConfig::load(host)?.repositories.into_keys());
+        ids.extend(crate::recovery_index::pin_candidates(host)?);
         let mut inventory = Self::default();
         let mut index = Index::open(host);
-        for id in observation::names(&root, 4096)? {
-            let id = id
-                .to_str()
-                .filter(|id| journal::valid_id(id))
-                .ok_or_else(|| invalid("Invalid repository state folder"))?;
-            if let (Some(group), _) = load_record(host, id, Some(&mut index))?
+        for id in ids {
+            if let (Some(group), _) = load_record(host, &id, Some(&mut index))?
                 && !group.pins.is_empty()
             {
                 for pin in group.pins.values() {
                     inventory.guard_target(&pin.target)?;
                 }
-                inventory.0.insert(id.into(), group);
+                inventory.0.insert(id, group);
             }
         }
         index.flush();
