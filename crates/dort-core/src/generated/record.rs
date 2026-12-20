@@ -224,10 +224,10 @@ impl Slot {
     }
 }
 
-pub(super) fn retained_copies(
+pub(crate) fn retained_copies(
     host: &HostContext,
     id: &str,
-    root: &Path,
+    checkout: Option<&Path>,
 ) -> Result<(Vec<(PathBuf, PathBuf)>, usize)> {
     let repository_state = repository_state_path(host, id)?;
     let mut copies = vec![];
@@ -267,7 +267,7 @@ pub(super) fn retained_copies(
                     observation::read_at_checked(&dir.file, &name, &path, &fp, LIMIT).ok()?;
                 let receipt: Receipt = serde_json::from_slice(&bytes).ok()?;
                 let target = host
-                    .target_path(Path::new(&receipt.identity.destination), Some(root))
+                    .target_path(Path::new(&receipt.identity.destination), checkout)
                     .ok()?;
                 let slot = Slot::new(host, id, &receipt.identity.mapping_id, &target).ok()?;
                 if receipt.schema != SCHEMA

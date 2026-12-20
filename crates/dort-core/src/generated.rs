@@ -39,15 +39,7 @@ pub use update::{
 use template::OUTPUT_LIMIT;
 pub use template::{SOURCE_LIMIT as TEMPLATE_LIMIT, VALUE_LIMIT};
 
-pub(crate) use record::retained_artifact;
-
-pub(crate) fn retained_copies(
-    host: &HostContext,
-    id: &str,
-    root: &Path,
-) -> Result<(Vec<(PathBuf, PathBuf)>, usize)> {
-    record::retained_copies(host, id, root)
-}
+pub(crate) use record::{retained_artifact, retained_copies};
 
 pub(crate) fn ensure_writable(host: &HostContext) -> Result<()> {
     update::ensure_no_pending_update(host)?;

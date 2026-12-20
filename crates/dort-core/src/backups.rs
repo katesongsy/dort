@@ -4,7 +4,7 @@ use crate::{
     context::HostContext,
     error::io_error,
     journal, lifecycle_journal,
-    local::{LocalConfig, repository_state_path},
+    local::LocalConfig,
     model::FileMode,
     observation::{self, Fingerprint, Parent, ParentHandle},
     state::{PrivateDir, WriterLock},
@@ -495,87 +495,19 @@ fn scan(host: &HostContext) -> Result<(Catalog, Vec<retention::SlotRecord>)> {
     let mut catalog = Catalog::empty();
     let mut slots = vec![];
     let local = LocalConfig::load(host)?;
-    for (id, repo) in &local.repositories {
-        let root = repository_state_path(host, id)?;
-        folders(
-            &mut catalog,
-            &root.join("manifest-edits"),
-            |catalog, dir, name| {
-                slots.extend(retention::index_slot(
-                    dir,
-                    name,
-                    retention::Store::Manifests(id),
-                ));
-                catalog.note(
-                    host,
-                    dir.path.join(name).join("before.toml"),
-                    Kind::Manifest,
-                    repo.root.join("dort.toml").display().to_string(),
-                    None,
-                );
-            },
-        );
-        folders(
-            &mut catalog,
-            &root.join("template-edits"),
-            |catalog, dir, name| {
-                slots.extend(retention::index_slot(
-                    dir,
-                    name,
-                    retention::Store::Templates(id),
-                ));
-                let slot = dir.path.join(name);
-                let origin = template_origin(&slot);
-                let context = origin.as_ref().map_or_else(
-                    || format!("Templates in {}", repo.root.display()),
-                    |path| repo.root.join(path).display().to_string(),
-                );
-                let expected = origin
-                    .as_deref()
-                    .and_then(|path| retention::completed_template_edit(&slot, path));
-                let before = slot.join("reviewed-before");
-                let legacy = observation::inspect(&before, false)
-                    .is_ok_and(|entry| entry.kind == observation::Kind::Missing);
-                let count = catalog.rows.len();
-                if expected.is_some() || legacy {
-                    catalog.note(
-                        host,
-                        slot.join("previous-entry"),
-                        Kind::Template,
-                        context.clone(),
-                        expected,
-                    );
-                }
-                if catalog.rows.len() == count {
-                    catalog.note(
-                        host,
-                        slot.join("removed"),
-                        Kind::Template,
-                        context.clone(),
-                        None,
-                    );
-                }
-                if catalog.rows.len() == count {
-                    catalog.note(host, before, Kind::Template, context, None);
-                }
-            },
-        );
-        match crate::generated::retained_copies(host, id, &repo.root) {
-            Ok((copies, skipped)) => {
-                catalog.skipped += skipped;
-                for (source, target) in copies {
-                    catalog.note(
-                        host,
-                        source,
-                        Kind::Generated,
-                        target.display().to_string(),
-                        None,
-                    );
-                }
-            }
-            Err(_) => catalog.skipped += 1,
-        }
-    }
+    folders(
+        &mut catalog,
+        &host.state_dir.join("repositories"),
+        |catalog, dir, name| {
+            let id = name.to_str().expect("validated repository state ID");
+            let Ok(state) = dir.child(name) else {
+                catalog.skipped += 1;
+                return;
+            };
+            let checkout = local.repositories.get(id).map(|repo| repo.root.as_path());
+            scan_repository(catalog, &mut slots, host, id, &state.path, checkout);
+        },
+    );
     folders(
         &mut catalog,
         &host.state_dir.join("manifest-repairs"),
@@ -649,6 +581,104 @@ fn scan(host: &HostContext) -> Result<(Catalog, Vec<retention::SlotRecord>)> {
         catalog.skipped = skipped_before_journals + 1;
     }
     Ok((catalog, slots))
+}
+
+fn scan_repository(
+    catalog: &mut Catalog,
+    slots: &mut Vec<retention::SlotRecord>,
+    host: &HostContext,
+    id: &str,
+    state: &Path,
+    checkout: Option<&Path>,
+) {
+    folders(
+        catalog,
+        &state.join("manifest-edits"),
+        |catalog, dir, name| {
+            if checkout.is_some() {
+                slots.extend(retention::index_slot(
+                    dir,
+                    name,
+                    retention::Store::Manifests(id),
+                ));
+            }
+            let context = checkout.map_or_else(
+                || format!("dort.toml (repository {id})"),
+                |root| root.join("dort.toml").display().to_string(),
+            );
+            catalog.note(
+                host,
+                dir.path.join(name).join("before.toml"),
+                Kind::Manifest,
+                context,
+                None,
+            );
+        },
+    );
+    folders(
+        catalog,
+        &state.join("template-edits"),
+        |catalog, dir, name| {
+            if checkout.is_some() {
+                slots.extend(retention::index_slot(
+                    dir,
+                    name,
+                    retention::Store::Templates(id),
+                ));
+            }
+            let slot = dir.path.join(name);
+            let origin = template_origin(&slot);
+            let context = match (checkout, &origin) {
+                (Some(root), Some(path)) => root.join(path).display().to_string(),
+                (Some(root), None) => format!("Templates in {}", root.display()),
+                (None, Some(path)) => format!("{} (repository {id})", path.display()),
+                (None, None) => format!("Templates (repository {id})"),
+            };
+            let expected = origin
+                .as_deref()
+                .and_then(|path| retention::completed_template_edit(&slot, path));
+            let before = slot.join("reviewed-before");
+            let legacy = observation::inspect(&before, false)
+                .is_ok_and(|entry| entry.kind == observation::Kind::Missing);
+            let count = catalog.rows.len();
+            if expected.is_some() || legacy {
+                catalog.note(
+                    host,
+                    slot.join("previous-entry"),
+                    Kind::Template,
+                    context.clone(),
+                    expected,
+                );
+            }
+            if catalog.rows.len() == count {
+                catalog.note(
+                    host,
+                    slot.join("removed"),
+                    Kind::Template,
+                    context.clone(),
+                    None,
+                );
+            }
+            if catalog.rows.len() == count {
+                catalog.note(host, before, Kind::Template, context, None);
+            }
+        },
+    );
+    match crate::generated::retained_copies(host, id, checkout) {
+        Ok((copies, skipped)) => {
+            catalog.skipped += skipped;
+            for (source, target) in copies {
+                catalog.note(
+                    host,
+                    source,
+                    Kind::Generated,
+                    target.display().to_string(),
+                    None,
+                );
+            }
+        }
+        Err(_) => catalog.skipped += 1,
+    }
 }
 
 fn journal_copies(
