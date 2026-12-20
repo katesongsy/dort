@@ -2,7 +2,7 @@ mod support;
 use dort_core::{
     Manifest,
     adoption::Boundary,
-    batch,
+    backups, batch,
     local::{RepositoryRegistry, repository_state_path},
     planner::{self, DriftPolicy, Request, UnmanageMode},
     state::WriterLock,
@@ -141,6 +141,28 @@ impl Fixture {
 
 fn is_link(path: &std::path::Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+#[test]
+fn removed_source_backup_explains_it_has_no_home_file_to_compare() {
+    let f = Fixture::new(MANIFEST);
+    f.run(Keep, Refuse);
+    let Fixture { home, lock, .. } = f;
+    drop(lock);
+    let backup = backups::catalog(&home.host)
+        .unwrap()
+        .rows
+        .into_iter()
+        .find(|row| row.kind() == backups::Kind::OriginalFile)
+        .unwrap();
+    let error = backups::review_version(&home.host, backup).err().unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("repository file that Dort removed when you unmanaged"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("Copy to new path"), "{error}");
 }
 
 #[test]

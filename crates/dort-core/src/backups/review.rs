@@ -161,16 +161,54 @@ fn ordinary_only() -> crate::Error {
     invalid("The original must be an owned regular file with one link and ordinary permissions.")
 }
 
+fn missing_origin(
+    host: &HostContext,
+    key: &crate::history::JournalRef,
+    path: &Path,
+) -> crate::Error {
+    let removed = (|| -> Result<bool> {
+        let row = journal::diagnose_transaction(host, &key.repository_id, &key.transaction_id)?;
+        if row.journal_schema != Some(4) {
+            return Ok(false);
+        }
+        let record =
+            crate::batch_journal::Journal::open(host, &key.repository_id, &key.transaction_id)?;
+        Ok(record
+            .record
+            .header
+            .removed_sources
+            .contains(&path.to_path_buf()))
+    })()
+    .unwrap_or(false);
+    if removed {
+        invalid(
+            "This saved copy came from a repository file that Dort removed when you unmanaged the file. There is no Home file to compare or restore. Use Copy to new path to export it.",
+        )
+    } else {
+        invalid(
+            "Dort did not record a Home file for this saved copy, so it cannot compare or restore it. Use Copy to new path to export it.",
+        )
+    }
+}
+
 fn origin(host: &HostContext, backup: &Backup) -> Result<Origin> {
     let row = match backup.journal() {
-        Some(key) => canonical_copies(host, key)?
-            .into_iter()
-            .find(|row| row.reference == backup.reference && row.expected == backup.expected)
-            .ok_or_else(changed)?,
+        Some(key) => {
+            let row = canonical_copies(host, key)?
+                .into_iter()
+                .find(|row| row.reference == backup.reference && row.expected == backup.expected)
+                .ok_or_else(changed)?;
+            if row.original.is_none() {
+                return Err(missing_origin(host, key, Path::new(backup.context())));
+            }
+            row
+        }
         None => verified_receipt_backup(host, backup)?,
     };
     row.original.ok_or_else(|| {
-        invalid("The original file was not recorded as ordinary, non-sensitive content.")
+        invalid(
+            "Dort did not record a Home file for this saved copy, so it cannot compare or restore it. Use Copy to new path to export it.",
+        )
     })
 }
 
