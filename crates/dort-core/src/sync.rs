@@ -606,7 +606,8 @@ impl Preview {
                 if &current.active == candidate {
                     return Ok(None);
                 }
-                let history = pin_journal::completed_history(host, &scope.id, repository)?;
+                let history =
+                    pin_journal::completed_history(host, &scope.id, repository, Some(candidate))?;
                 let records: Vec<_> = history
                     .iter()
                     .filter(|record| &record.group.active == candidate)
@@ -881,7 +882,7 @@ pub fn versions(host: &HostContext, repository: &Path) -> Result<Versions> {
     pin_journal::guard_pending(host)?;
     let scope = scope(host, repository)?;
     let (current, _) = pins::active(host, &scope.id)?;
-    let history = pin_journal::completed_history(host, &scope.id, repository)?;
+    let history = pin_journal::completed_history(host, &scope.id, repository, None)?;
     let problem = current.as_ref().map_or_else(
         || Some("No pinned files to restore.".into()),
         |current| {

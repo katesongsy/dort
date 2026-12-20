@@ -451,7 +451,16 @@ fn automatic_recovery_refresh_skips_action_checks_while_history_loads_them() {
         automatic.actions.undo,
         dort_core::recovery::Eligibility::NotChecked
     ));
-    let saved = data.operation_history.as_ref().unwrap();
+    assert!(data.operation_history.is_none());
+    let Output::OperationHistory(saved) = actions::perform(
+        Task::OperationHistory,
+        &fixture.host,
+        Some(fixture.root.clone()),
+        |_| Ok(()),
+    )
+    .unwrap() else {
+        panic!("expected operation history output");
+    };
     assert!(!saved.events_unavailable);
     assert!(saved.entries.iter().any(|entry| {
         entry.journals.iter().any(|key| {
@@ -474,7 +483,7 @@ fn automatic_recovery_refresh_skips_action_checks_while_history_loads_them() {
 }
 
 #[test]
-fn malformed_journal_tail_is_a_global_blocker_not_a_recovery_permission() {
+fn malformed_completed_journal_is_rejected_by_verification_and_rollback() {
     let fixture = Fixture::new(true);
     let mut app = App::new(false);
     app.repository = Some(fixture.root.clone());
@@ -496,8 +505,17 @@ fn malformed_journal_tail_is_a_global_blocker_not_a_recovery_permission() {
     .unwrap();
     app.tab = crate::tui::app::Tab::Recovery;
     run_task(&mut app, &fixture, Task::History);
-    assert!(app.history_selection().unwrap().problem.is_some());
-    assert!(app.history_selection().unwrap().blocks_writes());
+    assert!(app.history_selection().is_none());
+    let checked = dort_core::journal::diagnose(&fixture.host).unwrap();
+    assert!(checked[0].problem.is_some() && checked[0].blocks_writes());
+    assert!(
+        dort_core::recovery::preview(
+            &fixture.host,
+            &rows[0].repository_id,
+            &rows[0].transaction_id
+        )
+        .is_err()
+    );
     for c in ['b', 's', 'x'] {
         assert!(key(&mut app, KeyCode::Char(c)).is_none());
     }
@@ -543,6 +561,8 @@ fn history_details_select_and_review_exact_copies_without_changing_event() {
     type_text(&mut app, ".history-proof");
     key(&mut app, KeyCode::Enter);
     let id = app.event_selection().unwrap().id.clone();
+    app.data.as_mut().unwrap().history.clear();
+    assert!(app.history_selection().is_none());
     for (width, height) in [(80, 24), (110, 14)] {
         app.resize(width, height);
         render(&app, width, height);
@@ -561,6 +581,7 @@ fn history_details_select_and_review_exact_copies_without_changing_event() {
         .next_event_copies()
         .expect("Wide History reads copies before Enter");
     run_copy_read(&mut app, read);
+    assert!(app.history_selection().unwrap().actions.undo.available());
     let screen = render(&app, 110, 24);
     assert!(screen.contains("History [Active]"), "{screen}");
     assert!(

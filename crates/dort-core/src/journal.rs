@@ -9,16 +9,10 @@ use crate::{
     recovery_index,
     state::PrivateDir,
 };
-use rustix::fs::{self, AtFlags, FileType, Mode};
+use rustix::fs::{self, Mode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::BTreeMap,
-    fs::File,
-    io::Read,
-    path::Path,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::{fs::File, io::Read, path::Path};
 
 pub(crate) const LIMIT: u64 = 16 * 1024 * 1024;
 
@@ -131,7 +125,7 @@ struct Envelope {
 }
 
 /// Content-free diagnostics; malformed records never appear verbatim in errors/reports.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Diagnosis {
     pub repository_id: String,
     pub transaction_id: String,
@@ -275,6 +269,7 @@ pub(crate) fn allocate_transaction(
     let parent = PrivateDir::open(&root, true)?
         .ok_or_else(|| Error::Invalid("transaction folder is missing".into()))?;
     let path = root.join(transaction_id);
+    recovery_index::reserve(host, repository_id, transaction_id)?;
     fs::mkdirat(
         &parent.file,
         transaction_id,
@@ -282,6 +277,7 @@ pub(crate) fn allocate_transaction(
     )
     .map_err(|e| io_error("create transaction folder", &path, e))?;
     parent.sync()?;
+    recovery_index::track(host, repository_id, transaction_id)?;
     crate::history::journal_created(host, repository_id, transaction_id);
     PrivateDir::open(&path, false)?
         .ok_or_else(|| Error::Invalid(format!("transaction folder is missing: {}", path.display())))
@@ -689,154 +685,17 @@ fn scan(
 
 /// Does not create state, lock, repair, read live file contents or replay anything.
 pub fn diagnose(host: &HostContext) -> Result<Vec<Diagnosis>> {
-    diagnose_with_names(host, |path| observation::names(path, 4096))
-}
-
-struct GateEntry {
-    name: std::ffi::OsString,
-    modified: Option<(i64, i64)>,
-    directory: bool,
-}
-
-struct GateRepository {
-    id: String,
-    path: std::path::PathBuf,
-    entries: Vec<GateEntry>,
+    diagnose_with_names(host, |path| {
+        observation::names(path, crate::state_db::IMPORT_ENTRY_LIMIT)
+    })
 }
 
 pub fn diagnose_gate(host: &HostContext) -> Result<Vec<Diagnosis>> {
-    let root = host.state_dir.join("repositories");
-    if PrivateDir::open(&host.state_dir, false)?.is_none() {
-        return Ok(vec![]);
-    }
-    if observation::inspect(&root, false)?.kind == observation::Kind::Missing {
-        return Ok(vec![]);
-    }
-    let mut repositories = Vec::new();
-    let mut any_transaction_directory = false;
-    for repository in observation::names(&root, 4096)? {
-        let id = repository
-            .to_str()
-            .filter(|id| valid_id(id))
-            .ok_or_else(|| Error::Invalid("invalid repository state directory".into()))?;
-        let path = transactions(host, id)?;
-        if observation::inspect(&path, false)?.kind == observation::Kind::Missing {
-            continue;
-        }
-        let directory = PrivateDir::open(&path, false)?
-            .ok_or_else(|| Error::Invalid("missing transactions directory".into()))?;
-        let mut entries = Vec::new();
-        for name in observation::directory_names(&directory.file, &path, 4096)? {
-            let stat = fs::statat(&directory.file, &name, AtFlags::SYMLINK_NOFOLLOW).ok();
-            let directory = stat
-                .as_ref()
-                .is_some_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Directory);
-            let modified = stat
-                .as_ref()
-                .map(|stat| observation::Fingerprint::from_stat(stat).modified);
-            if directory && name.to_str().is_some_and(valid_id) {
-                any_transaction_directory = true;
-            }
-            entries.push(GateEntry {
-                name,
-                modified,
-                directory,
-            });
-        }
-        repositories.push(GateRepository {
-            id: id.to_owned(),
-            path,
-            entries,
-        });
-    }
-    let mut store = if any_transaction_directory {
-        recovery_index::Store::open(host, true).ok().flatten()
-    } else {
-        None
-    };
-    let now = now_millis();
-    let mut reports = Vec::new();
-    let mut upserts = Vec::new();
-    let mut removals = Vec::new();
-    for repository in repositories {
-        let indexed = match store
-            .as_ref()
-            .map(|store| store.read_repository(&repository.id))
-        {
-            Some(Ok(rows)) => rows,
-            Some(Err(_)) => {
-                store = None;
-                Vec::new()
-            }
-            None => Vec::new(),
-        };
-        let mut indexed: BTreeMap<String, recovery_index::Row> = indexed
-            .into_iter()
-            .map(|row| (row.transaction_id.clone(), row))
-            .collect();
-        for entry in &repository.entries {
-            let txid = entry.name.to_str().filter(|id| valid_id(id));
-            let cached = txid.and_then(|id| indexed.remove(id));
-            if let Some(row) = cached {
-                if entry.directory && entry.modified == Some(row.modified) {
-                    reports.push(Diagnosis {
-                        repository_id: repository.id.clone(),
-                        transaction_id: row.transaction_id,
-                        phase: Some(row.phase),
-                        journal_schema: Some(row.schema),
-                        valid_checkpoints: row.valid_checkpoints,
-                        problem: None,
-                        summary: None,
-                        actions: Default::default(),
-                    });
-                    continue;
-                }
-                removals.push(recovery_index::Key {
-                    repository_id: repository.id.clone(),
-                    transaction_id: row.transaction_id,
-                });
-            }
-            let diagnosis = diagnose_one(&repository.path, &repository.id, &entry.name);
-            if diagnosis.problem.is_none()
-                && let Some(phase) = diagnosis.phase
-                && phase.terminal()
-                && let Some(schema) = diagnosis.journal_schema
-                && diagnosis.valid_checkpoints > 0
-                && entry.directory
-                && let Some(txid) = txid
-                && let Some(modified) = entry.modified
-            {
-                upserts.push(recovery_index::Row {
-                    repository_id: repository.id.clone(),
-                    transaction_id: txid.to_owned(),
-                    modified,
-                    verified_at_ms: now,
-                    schema,
-                    phase,
-                    valid_checkpoints: diagnosis.valid_checkpoints,
-                });
-            }
-            reports.push(diagnosis);
-        }
-        for row in indexed.into_values() {
-            removals.push(recovery_index::Key {
-                repository_id: row.repository_id,
-                transaction_id: row.transaction_id,
-            });
-        }
-    }
-    if let Some(store) = &mut store {
-        let _ = store.write_changes(&upserts, &removals);
-    }
-    Ok(reports)
+    recovery_index::diagnoses(host, recovery_index::Selection::Recent)
 }
 
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|duration| i64::try_from(duration.as_millis()).ok())
-        .unwrap_or(0)
+pub(crate) fn write_blockers(host: &HostContext) -> Result<Vec<Diagnosis>> {
+    recovery_index::blockers(host)
 }
 
 pub(crate) fn diagnose_with_names(
@@ -899,17 +758,15 @@ pub fn diagnose_id(host: &HostContext, id: &str) -> Result<Vec<Diagnosis>> {
     if !valid_id(id) {
         return Ok(Vec::new());
     }
-    let root = host.state_dir.join("repositories");
-    diagnose_with_names(host, |path| {
-        if path == root {
-            return observation::names(path, 4096);
-        }
-        if observation::inspect(&path.join(id), false)?.kind == observation::Kind::Missing {
-            Ok(Vec::new())
-        } else {
-            Ok(vec![id.into()])
-        }
-    })
+    recovery_index::diagnoses(host, recovery_index::Selection::Id(id))
+}
+
+pub fn operation_counts(host: &HostContext) -> Result<(usize, usize)> {
+    recovery_index::counts(host)
+}
+
+pub fn indexed_diagnoses(host: &HostContext) -> Result<Vec<Diagnosis>> {
+    recovery_index::diagnoses(host, recovery_index::Selection::All)
 }
 
 pub fn diagnose_transaction(
@@ -919,6 +776,46 @@ pub fn diagnose_transaction(
 ) -> Result<Diagnosis> {
     let path = transactions(host, repository_id)?;
     Ok(diagnose_one(&path, repository_id, transaction_id.as_ref()))
+}
+
+pub(crate) fn sync_terminal(host: &HostContext, row: &Diagnosis) -> Result<()> {
+    let root = transactions(host, &row.repository_id)?;
+    let path = root.join(&row.transaction_id);
+    let directory = PrivateDir::open(&path, false)?
+        .ok_or_else(|| Error::Invalid("The operation folder is missing.".into()))?;
+    let rolled_back = row.phase == Some(Phase::RolledBack);
+    let checkpoint;
+    let name = match row.journal_schema {
+        Some(crate::pin_journal::SCHEMA) => crate::pin_journal::terminal_marker(rolled_back),
+        Some(crate::handoff_journal::SCHEMA) => {
+            crate::handoff_journal::terminal_marker(rolled_back)
+        }
+        _ => {
+            let sequence = row
+                .valid_checkpoints
+                .checked_sub(1)
+                .ok_or_else(|| Error::Invalid("The operation record is missing.".into()))?;
+            checkpoint = format!("{sequence:06}.json");
+            &checkpoint
+        }
+    };
+    // A terminal marker can be visible after an interrupted sync.
+    let file = File::from(
+        fs::openat(
+            &directory.file,
+            name,
+            fs::OFlags::RDONLY | fs::OFlags::NOFOLLOW | fs::OFlags::NONBLOCK | fs::OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|e| io_error("open operation record", path.join(name), e))?,
+    );
+    directory.check_file(&file, name)?;
+    file.sync_all()
+        .map_err(|e| io_error("sync operation record", path.join(name), e))?;
+    directory.sync()?;
+    PrivateDir::open(&root, false)?
+        .ok_or_else(|| Error::Invalid("The operations folder is missing.".into()))?
+        .sync()
 }
 
 fn diagnose_one(path: &Path, id: &str, name: &std::ffi::OsStr) -> Diagnosis {
@@ -1039,28 +936,33 @@ fn diagnose_one(path: &Path, id: &str, name: &std::ffi::OsStr) -> Diagnosis {
 }
 
 pub(crate) fn ensure_writable(host: &HostContext) -> Result<()> {
-    writable_history(host).map(drop)
+    crate::generated::ensure_writable(host)?;
+    check_blockers(host, write_blockers(host)?).map(drop)
 }
 
 pub(crate) fn writable_history(host: &HostContext) -> Result<Vec<Diagnosis>> {
     crate::generated::ensure_writable(host)?;
-    let mut history = diagnose_gate(host)?;
+    check_blockers(host, diagnose_gate(host)?)
+}
+
+fn check_blockers(host: &HostContext, mut history: Vec<Diagnosis>) -> Result<Vec<Diagnosis>> {
     if let Some(index) = history.iter().position(Diagnosis::blocks_writes) {
-        let transaction = history.swap_remove(index);
-        let repository_root = crate::local::LocalConfig::load(host)
-            .ok()
-            .and_then(|config| {
-                config
-                    .repositories
-                    .get(&transaction.repository_id)
-                    .map(|r| r.root.clone())
-            });
-        return Err(Error::RecoveryRequired(Box::new(WriteBlocker {
-            transaction,
-            repository_root,
-        })));
+        return Err(write_blocker(host, history.swap_remove(index)));
     }
     Ok(history)
+}
+
+pub(crate) fn write_blocker(host: &HostContext, transaction: Diagnosis) -> Error {
+    let repository_root = LocalConfig::load(host).ok().and_then(|config| {
+        config
+            .repositories
+            .get(&transaction.repository_id)
+            .map(|r| r.root.clone())
+    });
+    Error::RecoveryRequired(Box::new(WriteBlocker {
+        transaction,
+        repository_root,
+    }))
 }
 
 pub(crate) fn registered_root(host: &HostContext, id: &str, root: &Path) -> Result<()> {

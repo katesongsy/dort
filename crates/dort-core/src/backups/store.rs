@@ -1,8 +1,8 @@
+#[cfg(test)]
+use super::retention::SlotKind;
 use super::{
     Availability, Backup, Capacity, Catalog, Kind, Reference,
-    retention::{
-        SecretOrigin, SecretVariant, SlotKind, SlotRecord, Timestamp, VersionKey, valid_timestamp,
-    },
+    retention::{SecretOrigin, SecretVariant, SlotRecord, Timestamp, VersionKey, valid_timestamp},
 };
 use crate::{
     Error, Result,
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 const NAME: &str = "backup-catalog.sqlite3";
 const APPLICATION_ID: i32 = 0x444f_424b;
-const VERSION: i32 = 2;
+const VERSION: i32 = 3;
 const SCHEMA: &str = "
     CREATE TABLE backups (
         path TEXT PRIMARY KEY,
@@ -71,6 +71,22 @@ const RETENTION_SCHEMA: &str = "
         saved_seconds DESC, saved_nanos DESC, slot
     );
 ";
+const PAGE_SCHEMA: &str = "
+    DROP INDEX backups_order;
+    CREATE INDEX backups_order ON backups(modified_seconds DESC, modified_nanos DESC, path DESC) WHERE availability = 0;
+    CREATE INDEX retention_by_age ON retention_slots(saved_seconds, saved_nanos, slot);
+    CREATE TABLE backup_counts (detached INTEGER NOT NULL CHECK(detached >= 0)) STRICT;
+    INSERT INTO backup_counts SELECT count(*) FROM backups WHERE availability != 0;
+    CREATE TRIGGER count_backup_insert AFTER INSERT ON backups WHEN NEW.availability != 0 BEGIN
+        UPDATE backup_counts SET detached = detached + 1;
+    END;
+    CREATE TRIGGER count_backup_update AFTER UPDATE ON backups WHEN OLD.availability != NEW.availability BEGIN
+        UPDATE backup_counts SET detached = detached + (NEW.availability != 0) - (OLD.availability != 0);
+    END;
+    CREATE TRIGGER count_backup_delete AFTER DELETE ON backups WHEN OLD.availability != 0 BEGIN
+        UPDATE backup_counts SET detached = detached - 1;
+    END;
+";
 const COLUMNS: &str = "path, id, kind, context, modified_seconds, modified_nanos, fingerprint, parents, expected, repository_id, transaction_id, availability";
 
 pub(super) struct Store {
@@ -107,7 +123,7 @@ impl Store {
             match schema_state(&tx, path)? {
                 SchemaState::Ready => {}
                 SchemaState::Init => create_schema(&tx, path)?,
-                SchemaState::Migrate => migrate_schema(&tx, path)?,
+                SchemaState::Migrate(version) => migrate_schema(&tx, path, version)?,
             }
             state_db::sql(path, tx.commit())?;
         }
@@ -175,34 +191,92 @@ impl Store {
         upsert_slot(&self.db, &self.path, slot)
     }
 
+    #[cfg(test)]
     pub(super) fn slots(
         &self,
         kind: SlotKind,
         repository: Option<&str>,
     ) -> Result<Vec<SlotRecord>> {
-        let mut select = self.sql(self.db.prepare(
+        let mut statement = self.sql(self.db.prepare(
             "SELECT slot, kind, repository_id, template_path, secret_id, secret_target,
                     secret_variant, saved_seconds, saved_nanos
-             FROM retention_slots
-             WHERE kind = ?1 AND (?2 IS NULL OR repository_id = ?2)
-             ORDER BY kind, repository_id, template_path, secret_id, secret_target,
-                      secret_variant, saved_seconds DESC, saved_nanos DESC, slot",
+             FROM retention_slots WHERE kind = ?1 AND (?2 IS NULL OR repository_id = ?2)
+             ORDER BY repository_id, template_path, secret_id, secret_target, secret_variant,
+                      saved_seconds DESC, saved_nanos DESC, slot",
         ))?;
-        let mut rows = self.sql(select.query(params![kind as i64, repository]))?;
-        let mut slots = vec![];
+        let mut rows = self.sql(statement.query(params![kind as i64, repository]))?;
+        let mut result = Vec::new();
         while let Some(row) = self.sql(rows.next())? {
-            slots.push(self.decode_slot(row)?);
+            result.push(self.decode_slot(row)?);
         }
-        Ok(slots)
+        Ok(result)
     }
 
+    #[cfg(test)]
     pub(super) fn retention_empty(&self) -> Result<bool> {
-        let filled: i64 = self.sql(self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM retention_slots)",
+        self.sql(self.db.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM retention_slots)",
             [],
             |row| row.get(0),
+        ))
+    }
+
+    pub(super) fn due_slots(
+        &self,
+        cutoff: super::retention::Timestamp,
+        after: Option<&(i64, i64, PathBuf)>,
+    ) -> Result<Vec<SlotRecord>> {
+        let range = after.map_or(
+            "",
+            |_| "AND (saved_seconds, saved_nanos, slot) > (?3, ?4, ?5)",
+        );
+        let limit = super::retention::SWEEP_BATCH;
+        let mut statement = self.sql(self.db.prepare(&format!(
+            "SELECT slot, kind, repository_id, template_path, secret_id, secret_target,
+                    secret_variant, saved_seconds, saved_nanos
+             FROM retention_slots WHERE (saved_seconds, saved_nanos) < (?1, ?2) {range}
+             ORDER BY saved_seconds, saved_nanos, slot LIMIT {limit}",
+        )))?;
+        let mut rows = if let Some((seconds, nanos, slot)) = after {
+            self.sql(statement.query(params![cutoff.0, cutoff.1, seconds, nanos, slot.to_str()]))?
+        } else {
+            self.sql(statement.query(params![cutoff.0, cutoff.1]))?
+        };
+        let mut records = Vec::new();
+        while let Some(row) = self.sql(rows.next())? {
+            records.push(self.decode_slot(row)?);
+        }
+        Ok(records)
+    }
+
+    pub(super) fn newest_slots(
+        &self,
+        key: &VersionKey,
+        now: super::retention::Timestamp,
+    ) -> Result<Vec<PathBuf>> {
+        let fields = slot_fields(key);
+        let mut query = self.sql(self.db.prepare(
+            "SELECT slot FROM retention_slots
+             WHERE kind = ?1 AND repository_id = ?2 AND template_path IS ?3
+                  AND secret_id IS ?4 AND secret_target IS ?5 AND secret_variant IS ?6
+                  AND (saved_seconds, saved_nanos) <= (?7, ?8)
+             ORDER BY saved_seconds DESC, saved_nanos DESC, slot LIMIT ?9",
         ))?;
-        Ok(filled == 0)
+        let rows = self.sql(query.query_map(
+            params![
+                fields.kind,
+                fields.repository,
+                fields.template.and_then(Path::to_str),
+                fields.secret_id,
+                fields.secret_target.and_then(Path::to_str),
+                fields.secret_variant,
+                now.0,
+                now.1,
+                16,
+            ],
+            |row| row.get::<_, String>(0).map(PathBuf::from),
+        ))?;
+        self.sql(rows.collect())
     }
 
     pub(super) fn publish(&mut self, rows: &[Backup], superseded: Option<&Path>) -> Result<()> {
@@ -255,9 +329,26 @@ impl Store {
     }
 
     pub(super) fn catalog(&self, host: &HostContext) -> Result<Catalog> {
+        self.catalog_rows(host, None, None)
+    }
+
+    pub(super) fn page(
+        &self,
+        host: &HostContext,
+        after: Option<&super::Cursor>,
+    ) -> Result<Catalog> {
+        self.catalog_rows(host, after, Some(100))
+    }
+
+    fn catalog_rows(
+        &self,
+        host: &HostContext,
+        after: Option<&super::Cursor>,
+        limit: Option<usize>,
+    ) -> Result<Catalog> {
         let (skipped, capacity) = self.summary()?.ok_or_else(|| invalid(&self.path))?;
         let detached: i64 = self.sql(self.db.query_row(
-            "SELECT count(*) FROM backups WHERE availability != 0",
+            "SELECT detached FROM backup_counts",
             [],
             |row| row.get(0),
         ))?;
@@ -265,13 +356,36 @@ impl Store {
         out.skipped =
             skipped.saturating_add(usize::try_from(detached).map_err(|_| invalid(&self.path))?);
         out.capacity = capacity;
+        let predicate = if after.is_some() {
+            "AND (modified_seconds, modified_nanos, path) < (?2, ?3, ?4)"
+        } else {
+            ""
+        };
         let mut select = self.sql(self.db.prepare(&format!(
-            "SELECT {COLUMNS} FROM backups WHERE availability = 0
-             ORDER BY modified_seconds DESC, modified_nanos DESC, path",
+            "SELECT {COLUMNS} FROM backups WHERE availability = 0 {predicate}
+             ORDER BY modified_seconds DESC, modified_nanos DESC, path DESC LIMIT ?1",
         )))?;
-        let mut rows = self.sql(select.query([]))?;
+        let requested = limit.map_or(-1_i64, |n| n as i64 + 1);
+        let mut rows = if let Some(after) = after {
+            self.sql(select.query(params![
+                requested,
+                after.modified.0,
+                after.modified.1,
+                after.path.to_str()
+            ]))?
+        } else {
+            self.sql(select.query([requested]))?
+        };
         while let Some(row) = self.sql(rows.next())? {
-            out.rows.push(self.decode(host, row)?.0);
+            let backup = self.decode(host, row)?.0;
+            if limit == Some(out.rows.len()) {
+                out.next = out.rows.last().map(|row| super::Cursor {
+                    modified: row.fingerprint.modified,
+                    path: row.source().to_owned(),
+                });
+                break;
+            }
+            out.rows.push(backup);
         }
         Ok(out)
     }
@@ -489,9 +603,14 @@ fn upsert(db: &Connection, path: &Path, row: &Backup) -> Result<()> {
     let fingerprint = serde_json::to_string(&row.fingerprint).map_err(|_| invalid(path))?;
     let parents = serde_json::to_string(&row.parents).map_err(|_| invalid(path))?;
     state_db::sql(path, db.execute(
-        "INSERT OR REPLACE INTO backups (path, id, kind, context, modified_seconds, modified_nanos,
+        "INSERT INTO backups (path, id, kind, context, modified_seconds, modified_nanos,
          fingerprint, parents, expected, repository_id, transaction_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+         ON CONFLICT(path) DO UPDATE SET id = excluded.id, kind = excluded.kind,
+         context = excluded.context, modified_seconds = excluded.modified_seconds,
+         modified_nanos = excluded.modified_nanos, fingerprint = excluded.fingerprint,
+         parents = excluded.parents, expected = excluded.expected, repository_id = excluded.repository_id,
+         transaction_id = excluded.transaction_id, availability = 0",
         params![row.source().to_str(), &row.reference.id, row.kind() as i64, &row.context,
             row.fingerprint.modified.0, row.fingerprint.modified.1, fingerprint, parents,
             &row.expected, repository, transaction],
@@ -576,7 +695,7 @@ fn upsert_slot(db: &Connection, path: &Path, record: &SlotRecord) -> Result<()> 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum SchemaState {
     Init,
-    Migrate,
+    Migrate(i32),
     Ready,
 }
 
@@ -594,7 +713,7 @@ fn schema_state(db: &Connection, path: &Path) -> Result<SchemaState> {
     }
     match version {
         0 => Ok(SchemaState::Init),
-        1 => Ok(SchemaState::Migrate),
+        1 | 2 => Ok(SchemaState::Migrate(version)),
         version if version == VERSION => Ok(SchemaState::Ready),
         _ => Err(invalid(path)),
     }
@@ -603,12 +722,16 @@ fn schema_state(db: &Connection, path: &Path) -> Result<SchemaState> {
 fn create_schema(db: &Connection, path: &Path) -> Result<()> {
     state_db::sql(path, db.execute_batch(SCHEMA))?;
     state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
+    state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
     state_db::sql(path, db.pragma_update(None, "user_version", VERSION))
 }
 
-fn migrate_schema(db: &Connection, path: &Path) -> Result<()> {
-    state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
-    invalidate_summary(db, path)?;
+fn migrate_schema(db: &Connection, path: &Path, version: i32) -> Result<()> {
+    if version == 1 {
+        state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
+        invalidate_summary(db, path)?;
+    }
+    state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
     state_db::sql(path, db.pragma_update(None, "user_version", VERSION))
 }
 

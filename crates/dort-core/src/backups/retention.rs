@@ -22,7 +22,8 @@ use zeroize::Zeroizing;
 mod tests;
 
 const DAY: i64 = 24 * 60 * 60;
-const KEEP_VERSIONS: usize = 5;
+pub(super) const KEEP_VERSIONS: usize = 5;
+pub(super) const SWEEP_BATCH: usize = 64;
 const RECORD: &str = "complete.json";
 const ORIGIN: &str = "origin.json";
 pub(crate) const CIPHERTEXT: &str = "ciphertext.age";
@@ -31,6 +32,7 @@ const READ_BUDGET: u64 = 128 * 1024 * 1024;
 
 pub(super) type Timestamp = (i64, i64);
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SlotKind {
     Manifest = 0,
@@ -206,23 +208,6 @@ enum Store<'a> {
     Manifests(&'a str),
     Templates(&'a str),
     Secrets(&'a LocalConfig),
-}
-
-impl<'a> Store<'a> {
-    fn slot_kind(self) -> SlotKind {
-        match self {
-            Self::Manifests(_) => SlotKind::Manifest,
-            Self::Templates(_) => SlotKind::Template,
-            Self::Secrets(_) => SlotKind::Secret,
-        }
-    }
-
-    fn slot_repository(self) -> Option<&'a str> {
-        match self {
-            Self::Manifests(repository) | Self::Templates(repository) => Some(repository),
-            Self::Secrets(_) => None,
-        }
-    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -423,81 +408,6 @@ fn same_files(slot: &PrivateDir, files: &BTreeMap<&str, Fingerprint>) -> bool {
         })
 }
 
-trait SelectionEntry {
-    fn key(&self) -> &VersionKey;
-    fn saved(&self) -> Timestamp;
-    fn slot(&self) -> &Path;
-}
-
-impl SelectionEntry for Version {
-    fn key(&self) -> &VersionKey {
-        &self.key
-    }
-
-    fn saved(&self) -> Timestamp {
-        self.saved
-    }
-
-    fn slot(&self) -> &Path {
-        &self.unit.slot
-    }
-}
-
-impl SelectionEntry for SlotRecord {
-    fn key(&self) -> &VersionKey {
-        &self.key
-    }
-
-    fn saved(&self) -> Timestamp {
-        self.saved
-    }
-
-    fn slot(&self) -> &Path {
-        &self.slot
-    }
-}
-
-fn select<T: SelectionEntry>(
-    items: &mut Vec<T>,
-    now: Timestamp,
-) -> impl Iterator<Item = (&[T], &[T])> {
-    items.retain(|v| v.saved() <= now);
-    items.sort_unstable_by(|a, b| {
-        a.key()
-            .cmp(b.key())
-            .then_with(|| b.saved().cmp(&a.saved()))
-            .then_with(|| a.slot().cmp(b.slot()))
-    });
-    let cutoff = (now.0.saturating_sub(KEEP_DAYS * DAY), now.1);
-    items
-        .chunk_by(|a, b| a.key() == b.key())
-        .filter_map(move |group| {
-            let first_expired = group
-                .partition_point(|v| v.saved() >= cutoff)
-                .max(KEEP_VERSIONS);
-            (first_expired < group.len())
-                .then(|| (&group[..KEEP_VERSIONS], &group[first_expired..]))
-        })
-}
-
-fn scan(root: &PrivateDir, store: Store<'_>, budget: &mut u64) -> Result<Vec<Version>> {
-    let names = observation::directory_names(&root.file, &root.path, super::LIST_LIMIT)?;
-    Ok(names
-        .into_iter()
-        .filter_map(|name| {
-            let known = match store {
-                Store::Secrets(_) => super::secret_slot_id(&name).is_some(),
-                _ => name.to_str().is_some_and(journal::valid_id),
-            };
-            if !known || *budget == 0 {
-                return None;
-            }
-            let dir = root.child(&name).ok()?;
-            verified_version(&dir, store, budget).ok()
-        })
-        .collect())
-}
-
 fn slot_metadata(slot: &PrivateDir, store: Store<'_>) -> Option<(VersionKey, Timestamp)> {
     let names = observation::directory_names(&slot.file, &slot.path, 4).ok()?;
     let listed = |expected: &[&str]| {
@@ -690,18 +600,6 @@ fn retire(
     quarantine.sync()
 }
 
-fn index_store(host: &HostContext, lock: &WriterLock) -> Option<super::Store> {
-    if lock.backup_index_stale(host).unwrap_or(true) {
-        return None;
-    }
-    let store = super::Store::open(host, false).ok().flatten()?;
-    (!store.retention_empty().unwrap_or(true)).then_some(store)
-}
-
-fn slot_present(path: &Path) -> bool {
-    matches!(PrivateDir::open(path, false), Ok(Some(_)))
-}
-
 fn retire_version(host: &HostContext, state: &PrivateDir, root: &PrivateDir, version: &Version) {
     let _ = retire(root, state, &version.unit, || {
         let updated = super::Store::open(host, true).and_then(|store| {
@@ -716,87 +614,97 @@ fn retire_version(host: &HostContext, state: &PrivateDir, root: &PrivateDir, ver
     });
 }
 
-fn sweep_index(
-    host: &HostContext,
-    state: &PrivateDir,
-    root: &PrivateDir,
-    store: Store<'_>,
-    rows: &mut Vec<SlotRecord>,
-    now: Timestamp,
-    budget: &mut u64,
-) -> Result<()> {
-    for (keep, expired) in select(rows, now) {
-        for candidate in expired {
-            if keep.iter().any(|record| !slot_present(&record.slot)) {
-                break;
-            }
-            if *budget == 0 {
-                break;
-            }
-            let Ok(Some(slot)) = PrivateDir::open(&candidate.slot, false) else {
-                continue;
-            };
-            let Ok(version) = verified_version(&slot, store, budget) else {
-                continue;
-            };
-            if version.key != candidate.key || version.saved != candidate.saved {
-                continue;
-            }
-            retire_version(host, state, root, &version);
-        }
-    }
-    Ok(())
-}
-
-fn sweep_scan(
-    host: &HostContext,
-    state: &PrivateDir,
-    root: &PrivateDir,
-    store: Store<'_>,
-    now: Timestamp,
-    budget: &mut u64,
-) -> Result<()> {
-    let mut versions = scan(root, store, budget)?;
-    for (keep, expired) in select(&mut versions, now) {
-        for version in expired {
-            if keep.iter().any(|v| checked_slot(root, &v.unit).is_err()) {
-                break;
-            }
-            retire_version(host, state, root, version);
-        }
-    }
-    Ok(())
-}
-
 fn sweep(host: &HostContext, lock: &WriterLock, state: &PrivateDir, now: Timestamp) -> Result<()> {
     let local = LocalConfig::load(host)?;
-    let mut budget = READ_BUDGET;
-    let index = index_store(host, lock);
-    let mut visit = |path: &Path, store: Store<'_>| -> Result<()> {
-        let Some(root) = PrivateDir::open(path, false)? else {
-            return Ok(());
-        };
-        if let Some(index) = &index {
-            match index.slots(store.slot_kind(), store.slot_repository()) {
-                Ok(mut rows) => {
-                    rows.retain(|record| record.slot.parent() == Some(root.path.as_path()));
-                    return sweep_index(host, state, &root, store, &mut rows, now, &mut budget);
-                }
-                Err(_) => crate::state::flag_backup_index(host),
-            }
-        }
-        sweep_scan(host, state, &root, store, now, &mut budget)
-    };
-    for id in local.repositories.keys() {
-        let root = repository_state_path(host, id)?;
-        let _ = visit(&root.join("manifest-edits"), Store::Manifests(id));
-        let _ = visit(&root.join("template-edits"), Store::Templates(id));
+    if lock.backup_index_stale(host)? {
+        return Ok(());
     }
-    let _ = visit(
-        &host.state_dir.join("secret-backups"),
-        Store::Secrets(&local),
-    );
-    Ok(())
+    let mut index = super::Store::write(host)?;
+    if index.summary()?.is_none() {
+        super::rebuild_store(host, &mut index)?;
+        lock.backup_index_repaired(host)?;
+    }
+    let cutoff = (now.0.saturating_sub(KEEP_DAYS * DAY), now.1);
+    let after = state
+        .read_bounded("retention-cursor", METADATA_LIMIT)?
+        .and_then(|text| serde_json::from_str::<(i64, i64, PathBuf)>(&text).ok());
+    let candidates = index.due_slots(cutoff, after.as_ref())?;
+    let mut resume = None;
+    let mut budget = READ_BUDGET;
+    let mut retained = BTreeMap::<VersionKey, Vec<Version>>::new();
+    for candidate in &candidates {
+        if budget == 0 {
+            break;
+        }
+        resume = Some((candidate.saved.0, candidate.saved.1, &candidate.slot));
+        let (path, store) = match &candidate.key {
+            VersionKey::Manifest(id) if local.repositories.contains_key(id) => (
+                repository_state_path(host, id)?.join("manifest-edits"),
+                Store::Manifests(id),
+            ),
+            VersionKey::Template { repository, .. }
+                if local.repositories.contains_key(repository) =>
+            {
+                (
+                    repository_state_path(host, repository)?.join("template-edits"),
+                    Store::Templates(repository),
+                )
+            }
+            VersionKey::Secret(_) => (
+                host.state_dir.join("secret-backups"),
+                Store::Secrets(&local),
+            ),
+            _ => continue,
+        };
+        if candidate.slot.parent() != Some(path.as_path()) {
+            continue;
+        }
+        let Some(root) = PrivateDir::open(&path, false)? else {
+            continue;
+        };
+        if !retained.contains_key(&candidate.key) {
+            let mut keep = Vec::new();
+            for slot in index.newest_slots(&candidate.key, now)? {
+                if slot.parent() != Some(path.as_path()) || budget == 0 {
+                    continue;
+                }
+                if let Ok(Some(slot)) = PrivateDir::open(&slot, false)
+                    && let Ok(version) = verified_version(&slot, store, &mut budget)
+                    && version.key == candidate.key
+                    && version.saved <= now
+                {
+                    keep.push(version);
+                    if keep.len() == KEEP_VERSIONS {
+                        break;
+                    }
+                }
+            }
+            retained.insert(candidate.key.clone(), keep);
+        }
+        let keep = &retained[&candidate.key];
+        if keep.len() < KEEP_VERSIONS
+            || keep.iter().any(|version| {
+                (version.saved < candidate.saved
+                    || (version.saved == candidate.saved && version.unit.slot >= candidate.slot))
+                    || checked_slot(&root, &version.unit).is_err()
+            })
+        {
+            continue;
+        }
+        let Ok(Some(slot)) = PrivateDir::open(&candidate.slot, false) else {
+            continue;
+        };
+        let Ok(version) = verified_version(&slot, store, &mut budget) else {
+            continue;
+        };
+        if version.key == candidate.key && version.saved == candidate.saved {
+            retire_version(host, state, &root, &version);
+        }
+    }
+    if candidates.len() < SWEEP_BATCH && budget != 0 {
+        resume = None;
+    }
+    state.replace("retention-cursor", &journal::encode(&resume)?)
 }
 
 pub(crate) fn after_write(host: &HostContext, lock: &WriterLock) {

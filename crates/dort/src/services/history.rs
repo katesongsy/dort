@@ -139,20 +139,31 @@ pub struct Snapshot {
     pub skipped: usize,
     pub events_unavailable: bool,
     pub legacy_unavailable: bool,
+    pub next: Option<history::Cursor>,
 }
 
 impl Snapshot {
-    pub fn read(host: &HostContext, journals: Option<&[Diagnosis]>) -> Self {
-        let journals = journals.map(Self::project_journals);
-        Self::project(history::read(host), journals.as_deref())
+    pub fn read_page(host: &HostContext, after: Option<&history::Cursor>) -> Self {
+        match history::page(host, after) {
+            Ok(page) => {
+                let mut snapshot = Self::project(Ok(page.log), Some(&page.archive));
+                snapshot.next = page.next;
+                snapshot
+            }
+            Err(error) if after.is_none() => {
+                let recent = dort_core::journal::diagnose_gate(host)
+                    .map(|rows| Self::project_journals(&rows));
+                Self::project(Err(error), recent.as_deref().ok())
+            }
+            Err(error) => Self::project(Err(error), None),
+        }
     }
-
     pub fn read_saved(host: &HostContext) -> Self {
         let log = history::read(host);
         let journals = if log.is_ok() {
             history::archive(host)
         } else {
-            dort_core::journal::diagnose(host).map(|rows| Self::project_journals(&rows))
+            dort_core::journal::indexed_diagnoses(host).map(|rows| Self::project_journals(&rows))
         };
         Self::project(log, journals.as_deref().ok())
     }
@@ -181,8 +192,8 @@ impl Snapshot {
                 .map(|row| vec![row])
             }
             None => match history::archived_id(host, id)? {
-                Some(archive) => Some(archive),
-                None => dort_core::journal::diagnose_id(host, id)
+                Some(archive) if !archive.is_empty() => Some(archive),
+                _ => dort_core::journal::diagnose_id(host, id)
                     .ok()
                     .map(|rows| Self::project_journals(&rows)),
             },
@@ -299,6 +310,7 @@ impl Snapshot {
             skipped,
             events_unavailable,
             legacy_unavailable,
+            next: None,
         }
     }
 }

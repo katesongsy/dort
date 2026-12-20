@@ -52,6 +52,45 @@ fn manifest(root: &Path, n: usize, saved: Timestamp, displaced: &str) -> PathBuf
 }
 
 #[test]
+fn older_pages_and_retention_use_bounded_batches() {
+    let (_temp, host, id) = setup();
+    let root = repository_state_path(&host, &id)
+        .unwrap()
+        .join("manifest-edits");
+    let today = (1000 * DAY, 0);
+    let slots: Vec<_> = (1..=112)
+        .map(|i| manifest(&root, i, (800 * DAY + i as i64, 0), "previous-entry.toml"))
+        .collect();
+    let full = crate::backups::rebuild(&host).unwrap();
+    let first = crate::backups::page(&host, None).unwrap();
+    let second = crate::backups::page(&host, first.next.as_ref()).unwrap();
+    assert_eq!(first.rows.len(), 100);
+    assert_eq!(second.rows.len(), 12);
+    assert!(second.next.is_none());
+    assert_eq!(
+        first
+            .rows
+            .iter()
+            .chain(&second.rows)
+            .map(|row| row.reference())
+            .collect::<Vec<_>>(),
+        full.rows
+            .iter()
+            .map(|row| row.reference())
+            .collect::<Vec<_>>()
+    );
+
+    let state = dir(&host.state_dir.join("retired-backups"));
+    let lock = WriterLock::acquire(&host).unwrap();
+    sweep(&host, &lock, &state, today).unwrap();
+    assert!(slots[..64].iter().all(|slot| !slot.exists()));
+    assert!(slots[64..].iter().all(|slot| slot.exists()));
+    sweep(&host, &lock, &state, today).unwrap();
+    assert!(slots[..107].iter().all(|slot| !slot.exists()));
+    assert!(slots[107..].iter().all(|slot| slot.exists()));
+}
+
+#[test]
 fn sweep_keeps_five_and_inclusive_age_boundary_without_counting_damaged_slots() {
     let (_temp, host, id) = setup();
     let root = repository_state_path(&host, &id)
@@ -352,7 +391,7 @@ fn index_sweep_keeps_slot_whose_saved_timestamp_changed() {
 }
 
 #[test]
-fn repair_flag_falls_back_to_full_scan_without_trusting_stale_rows() {
+fn retention_waits_for_backups_to_repair_a_stale_catalog() {
     let (_temp, host, id) = setup();
     let root = repository_state_path(&host, &id)
         .unwrap()
@@ -371,6 +410,12 @@ fn repair_flag_falls_back_to_full_scan_without_trusting_stale_rows() {
     let state = dir(&host.state_dir.join("retired-backups"));
     let lock = WriterLock::acquire(&host).unwrap();
     sweep(&host, &lock, &state, today).unwrap();
+    assert!(orphan.is_dir());
+    assert!(paths.iter().all(|path| path.is_dir()));
+    drop(lock);
+    crate::backups::page(&host, None).unwrap();
+    let lock = WriterLock::acquire(&host).unwrap();
+    sweep(&host, &lock, &state, today).unwrap();
     assert!(recent.is_dir());
     assert!(!orphan.exists());
     assert!(!paths[0].exists());
@@ -379,7 +424,7 @@ fn repair_flag_falls_back_to_full_scan_without_trusting_stale_rows() {
 }
 
 #[test]
-fn stale_writing_marker_falls_back_to_full_scan() {
+fn interrupted_backup_write_defers_cleanup() {
     let (_temp, host, id) = setup();
     let root = repository_state_path(&host, &id)
         .unwrap()
@@ -398,7 +443,7 @@ fn stale_writing_marker_falls_back_to_full_scan() {
     let lock = WriterLock::acquire(&host).unwrap();
     assert!(lock.backup_index_stale(&host).unwrap());
     sweep(&host, &lock, &state, today).unwrap();
-    assert!(!orphan.exists());
+    assert!(orphan.is_dir());
 }
 
 #[test]
@@ -548,7 +593,7 @@ fn v1_catalog_migrates_and_rebuild_indexes_retention_slots() {
 #[test]
 fn unsupported_catalog_version_is_invalid() {
     let (_temp, host, _id) = setup();
-    write_catalog_version(&host, 3, None);
+    write_catalog_version(&host, 4, None);
     assert!(CatalogStore::open(&host, false).is_err());
     assert!(CatalogStore::open(&host, true).is_err());
 }

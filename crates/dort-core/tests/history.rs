@@ -66,6 +66,37 @@ fn record(host: &HostContext, item: &str) -> Recorder {
 }
 
 #[test]
+fn history_pages_are_bounded_and_continue_after_the_last_seen_event() {
+    let f = support::TestHome::new();
+    for _ in 0..205 {
+        record(&f.host, "test").finish(Outcome::Succeeded);
+    }
+    let expected = history::read(&f.host)
+        .unwrap()
+        .events
+        .into_iter()
+        .map(|event| event.id)
+        .collect::<Vec<_>>();
+    let first = history::page(&f.host, None).unwrap();
+    assert_eq!(first.log.events.len(), 100);
+    record(&f.host, "another").finish(Outcome::Succeeded);
+    let second = history::page(&f.host, first.next.as_ref()).unwrap();
+    let third = history::page(&f.host, second.next.as_ref()).unwrap();
+    assert_eq!(second.log.events.len(), 100);
+    assert_eq!(third.log.events.len(), 5);
+    assert!(third.next.is_none());
+    let ids = first
+        .log
+        .events
+        .into_iter()
+        .chain(second.log.events)
+        .chain(third.log.events)
+        .map(|event| event.id)
+        .collect::<Vec<_>>();
+    assert_eq!(ids, expected);
+}
+
+#[test]
 fn empty_reads_create_no_state_or_database() {
     let f = support::TestHome::new();
     assert!(history::read(&f.host).unwrap().events.is_empty());

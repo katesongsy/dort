@@ -61,6 +61,7 @@ pub(super) enum CopyRead {
 pub(super) struct EventCopies {
     pub(super) id: String,
     pub(super) read: SavedCopies,
+    pub(super) diagnosis: Option<Box<Diagnosis>>,
     pub(super) selected: usize,
     pub(super) viewport: super::navigation::ListViewport,
 }
@@ -485,6 +486,16 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             if history.skipped != 0 {
                 status.push_str(&format!(" | {} unreadable", history.skipped));
             }
+            if history.next.is_some() {
+                status.push_str(" | Older events available");
+                if !app.history.search.editing && app.history.region == Region::Queue {
+                    app.presented(
+                        "Load older",
+                        "F6",
+                        Target::Key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE)),
+                    );
+                }
+            }
             if history.events_unavailable || history.legacy_unavailable {
                 status.push_str(" | Some history unavailable");
             }
@@ -879,12 +890,22 @@ fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
         || "Saved copies not loaded.".into(),
         |catalog| {
             use backups::Capacity;
+            if catalog.next.is_some() && !backups.search.editing {
+                app.presented(
+                    "Load older",
+                    "F6",
+                    Target::Key(KeyEvent::new(KeyCode::F(6), KeyModifiers::NONE)),
+                );
+            }
             let mut summary = match visible.len() {
                 1 => "1 saved copy shown".into(),
                 count => format!("{count} saved copies shown"),
             };
             if catalog.skipped != 0 {
                 summary.push_str(&format!(" | {} unavailable", catalog.skipped));
+            }
+            if catalog.next.is_some() {
+                summary.push_str(" | Older copies available");
             }
             match catalog.capacity {
                 Capacity::Normal => (),

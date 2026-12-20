@@ -6,11 +6,7 @@ use dort_core::{
     recovery,
     state::WriterLock,
 };
-use std::{
-    fs,
-    os::unix::fs::{MetadataExt, PermissionsExt},
-    path::PathBuf,
-};
+use std::{fs, os::unix::fs::MetadataExt, path::PathBuf};
 
 #[test]
 fn rollback_previews_are_readonly_tamper_checked_and_head_bound() {
@@ -147,74 +143,65 @@ fn apply_transaction(t: &support::TestHome) -> (PathBuf, String, String) {
     (path, id, tid)
 }
 
-fn set_directory_mtime(path: &std::path::Path, seconds: u64) {
-    let directory = fs::File::open(path).unwrap();
-    directory
-        .set_times(
-            fs::FileTimes::new()
-                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds)),
-        )
-        .unwrap();
-}
-
 #[test]
-fn gate_caches_terminal_transactions_and_full_scan_catches_later_tampering() {
+fn indexed_completed_operation_needs_no_directory_listing() {
     let t = support::TestHome::new();
-    let (tx, _id, _tid) = apply_transaction(&t);
+    let (tx, id, tid) = apply_transaction(&t);
     let index = t.host.state_dir.join("recovery-index.sqlite3");
-    assert!(!index.exists());
-    let rows = journal::diagnose_gate(&t.host).unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].phase, Some(journal::Phase::Completed));
-    assert!(rows[0].problem.is_none() && !rows[0].blocks_writes());
     assert!(index.exists());
     fs::remove_file(&index).unwrap();
     let rows = journal::diagnose_gate(&t.host).unwrap();
     assert_eq!(rows.len(), 1);
-    assert!(rows[0].problem.is_none() && !rows[0].blocks_writes());
+    assert_eq!(rows[0].phase, Some(journal::Phase::Completed));
     assert!(index.exists());
-    let dir_mtime = fs::metadata(&tx).unwrap().modified().unwrap();
+
+    fs::create_dir(tx.parent().unwrap().join("unindexed-operation")).unwrap();
     fs::write(tx.join("000000.json"), b"changed after verification").unwrap();
-    assert_eq!(fs::metadata(&tx).unwrap().modified().unwrap(), dir_mtime);
     let rows = journal::diagnose_gate(&t.host).unwrap();
-    assert_eq!(rows[0].phase, Some(journal::Phase::Completed));
-    assert!(rows[0].problem.is_none() && !rows[0].blocks_writes());
-    let full = journal::diagnose(&t.host).unwrap();
-    assert!(full[0].problem.is_some() && full[0].blocks_writes());
-    fs::remove_file(&index).unwrap();
-    let rows = journal::diagnose_gate(&t.host).unwrap();
-    assert!(rows[0].problem.is_some() && rows[0].blocks_writes());
-    let rows = journal::diagnose_gate(&t.host).unwrap();
-    assert!(rows[0].problem.is_some() && rows[0].blocks_writes());
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].blocks_writes());
+    assert!(
+        journal::diagnose_transaction(&t.host, &id, &tid)
+            .unwrap()
+            .blocks_writes()
+    );
+    assert!(
+        journal::diagnose(&t.host)
+            .unwrap()
+            .iter()
+            .all(|row| row.blocks_writes())
+    );
 }
 
 #[test]
-fn gate_revalidates_changed_transaction_directories() {
+fn interrupted_undo_reopens_the_indexed_operation_until_it_finishes() {
     let t = support::TestHome::new();
-    let (tx, _id, _tid) = apply_transaction(&t);
+    let (_, repo, tx) = apply_transaction(&t);
+    let lock = WriterLock::acquire(&t.host).unwrap();
     assert!(
-        journal::diagnose_gate(&t.host).unwrap()[0]
-            .problem
-            .is_none()
+        lifecycle::rollback(&t.host, &lock, &repo, &tx, |_| Err(Error::Invalid(
+            "interrupt undo".into()
+        )))
+        .is_err()
     );
-    fs::write(tx.join("unexpected"), b"changed").unwrap();
-    set_directory_mtime(&tx, 1_700_000_001);
+    drop(lock);
+
     let rows = journal::diagnose_gate(&t.host).unwrap();
-    assert!(rows[0].problem.is_some() && rows[0].blocks_writes());
-    fs::remove_file(tx.join("unexpected")).unwrap();
-    set_directory_mtime(&tx, 1_700_000_002);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].transaction_id, tx);
+    assert_eq!(rows[0].phase, Some(journal::Phase::RollingBack));
+    assert!(rows[0].blocks_writes());
+
+    let lock = WriterLock::acquire(&t.host).unwrap();
+    lifecycle::rollback(&t.host, &lock, &repo, &tx, |_| Ok(())).unwrap();
+    drop(lock);
     let rows = journal::diagnose_gate(&t.host).unwrap();
-    assert!(rows[0].problem.is_none() && !rows[0].blocks_writes());
-    let checkpoint = fs::read(tx.join("000000.json")).unwrap();
-    fs::remove_file(tx.join("000000.json")).unwrap();
-    set_directory_mtime(&tx, 1_700_000_003);
-    let rows = journal::diagnose_gate(&t.host).unwrap();
-    assert!(rows[0].problem.is_some() && rows[0].blocks_writes());
-    fs::write(tx.join("000000.json"), checkpoint).unwrap();
-    fs::set_permissions(tx.join("000000.json"), fs::Permissions::from_mode(0o600)).unwrap();
-    set_directory_mtime(&tx, 1_700_000_004);
-    let rows = journal::diagnose_gate(&t.host).unwrap();
-    assert!(rows[0].problem.is_none() && !rows[0].blocks_writes());
+    assert_eq!(rows[0].phase, Some(journal::Phase::RolledBack));
+    assert!(!rows[0].blocks_writes());
+    assert_eq!(
+        fs::read_to_string(t.host.home.join(".a")).unwrap(),
+        "original\n"
+    );
 }
 
 #[test]
@@ -250,6 +237,7 @@ fn gate_never_caches_non_terminal_or_damaged_transactions() {
     let damaged = support::TestHome::new();
     let (tx, _id, _tid) = apply_transaction(&damaged);
     fs::write(tx.join("000000.json"), b"damaged before verification").unwrap();
+    fs::remove_file(damaged.host.state_dir.join("recovery-index.sqlite3")).unwrap();
     for _ in 0..2 {
         let rows = journal::diagnose_gate(&damaged.host).unwrap();
         assert_eq!(rows.len(), 1);
@@ -258,22 +246,15 @@ fn gate_never_caches_non_terminal_or_damaged_transactions() {
 }
 
 #[test]
-fn gate_falls_back_to_full_scan_when_the_index_is_unreadable() {
+fn unreadable_index_blocks_writes_but_full_verification_still_works() {
     let t = support::TestHome::new();
     let (tx, _id, _tid) = apply_transaction(&t);
-    assert!(
-        journal::diagnose_gate(&t.host).unwrap()[0]
-            .problem
-            .is_none()
-    );
     let index = t.host.state_dir.join("recovery-index.sqlite3");
     fs::write(&index, b"not a database").unwrap();
-    let rows = journal::diagnose_gate(&t.host).unwrap();
-    assert_eq!(rows.len(), 1);
-    assert!(rows[0].problem.is_none() && !rows[0].blocks_writes());
+    assert!(journal::diagnose_gate(&t.host).is_err());
+    assert!(!journal::diagnose(&t.host).unwrap()[0].blocks_writes());
     fs::write(tx.join("000000.json"), b"damaged").unwrap();
-    let rows = journal::diagnose_gate(&t.host).unwrap();
-    assert!(rows[0].problem.is_some() && rows[0].blocks_writes());
+    assert!(journal::diagnose(&t.host).unwrap()[0].blocks_writes());
 }
 
 #[test]

@@ -217,7 +217,7 @@ fn load_record(
     let path = active_path(host, id)?;
     let before = observation::inspect(&path, false)?.stable_parents();
     if before.kind == Kind::Missing {
-        if super::pin_journal::has_completion_marker(host, id)? {
+        if crate::recovery_index::pin_was_completed(host, id)? {
             return Err(invalid(
                 "The active pin record is missing. Restore it before writing.",
             ));

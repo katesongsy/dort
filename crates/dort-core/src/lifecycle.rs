@@ -969,6 +969,7 @@ pub fn rollback(
     crate::pin_journal::guard_pending(host)?;
     let mut j = Journal::open(host, repository_id, transaction_id)?;
     validate_scope(host, &j)?;
+    crate::recovery_index::track(host, repository_id, transaction_id)?;
     if j.record.phase == Phase::RolledBack {
         return Ok(());
     }

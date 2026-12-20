@@ -159,6 +159,12 @@ impl App {
                 let [key] = entry.journals.as_slice() else {
                     return None;
                 };
+                if let Some(row) = self
+                    .event_copies()
+                    .and_then(|details| details.diagnosis.as_deref())
+                {
+                    return Some(row);
+                }
                 data.history.iter().find(|r| {
                     r.repository_id == key.repository_id && r.transaction_id == key.transaction_id
                 })
@@ -198,7 +204,7 @@ impl App {
         }
         let entry = self
             .event_selection()
-            .filter(|entry| entry.may_have_copies())?
+            .filter(|entry| entry.may_have_copies() || entry.journals.len() == 1)?
             .clone();
         self.history.copy_read = CopyRead::Reading(entry.id.clone());
         Some(Task::EventCopies(Box::new(entry)))
@@ -208,6 +214,7 @@ impl App {
         &mut self,
         id: String,
         read: crate::services::history::SavedCopies,
+        diagnosis: Option<Box<dort_core::journal::Diagnosis>>,
     ) {
         if matches!(&self.history.copy_read, CopyRead::Reading(pending) if pending == &id) {
             self.history.copy_read = if self.event_copies_visible()
@@ -216,6 +223,7 @@ impl App {
                 CopyRead::Loaded(EventCopies {
                     id,
                     read,
+                    diagnosis,
                     selected: 0,
                     viewport: Default::default(),
                 })

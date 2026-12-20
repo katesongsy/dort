@@ -423,6 +423,15 @@ pub struct PastJournal {
 }
 
 impl PastJournal {
+    fn started(&self) -> u64 {
+        self.summary
+            .as_ref()
+            .and_then(|summary| summary.updated)
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .and_then(|time| u64::try_from(time.as_millis()).ok())
+            .unwrap_or(0)
+    }
+
     pub fn from_diagnosis(row: &journal::Diagnosis) -> Option<Self> {
         if row.problem.is_some() {
             return None;
@@ -455,9 +464,7 @@ pub fn archive(host: &HostContext) -> Result<Vec<PastJournal>> {
     } else {
         false
     };
-    let journals = journal::diagnose_with_names(host, |path| {
-        crate::observation::names(path, crate::state_db::IMPORT_ENTRY_LIMIT)
-    })?;
+    let journals = journal::indexed_diagnoses(host)?;
     let entries = journals
         .iter()
         .filter_map(PastJournal::from_diagnosis)
@@ -468,6 +475,39 @@ pub fn archive(host: &HostContext) -> Result<Vec<PastJournal>> {
         store.save_archive(&entries)?;
     }
     Ok(entries)
+}
+
+#[derive(Clone, Debug)]
+pub struct Cursor {
+    started: [u8; 8],
+    id: String,
+    repository: String,
+}
+
+pub struct Page {
+    pub log: Log,
+    pub archive: Vec<PastJournal>,
+    pub next: Option<Cursor>,
+}
+
+pub fn page(host: &HostContext, after: Option<&Cursor>) -> Result<Page> {
+    if match store::Store::open(host, false)? {
+        Some(store) => !store.archive_ready()?,
+        None => true,
+    } {
+        archive(host)?;
+    }
+    match store::Store::open(host, false)? {
+        Some(store) => store.page(after),
+        None => Ok(Page {
+            log: Log {
+                events: Vec::new(),
+                skipped: 0,
+            },
+            archive: Vec::new(),
+            next: None,
+        }),
+    }
 }
 
 /// Read events newest first. The first read of legacy history imports it into private state.

@@ -154,6 +154,31 @@ impl App {
                 self.status = "".into();
                 None
             }
+            Ok(Output::OlderBackups(page)) => {
+                if let Some(catalog) = &mut self.history.backups.catalog {
+                    catalog.rows.extend(page.rows);
+                    catalog.skipped = page.skipped;
+                    catalog.next = page.next;
+                    self.history.backups.clamp_selection();
+                    self.status = "Older saved copies loaded.".into();
+                }
+                None
+            }
+            Ok(Output::OlderHistory(page)) => {
+                if page.events_unavailable || page.legacy_unavailable {
+                    self.status = "Older history could not be read.".into();
+                } else if let Some(history) = self
+                    .data
+                    .as_mut()
+                    .and_then(|data| data.operation_history.as_mut())
+                {
+                    history.entries.extend(page.entries);
+                    history.skipped = page.skipped;
+                    history.next = page.next;
+                    self.status = "Older history loaded.".into();
+                }
+                None
+            }
             Ok(Output::OperationHistory(history)) => {
                 let selected = self.event_selection().map(|entry| entry.id.clone());
                 let incomplete = history.events_unavailable || history.legacy_unavailable;
@@ -219,7 +244,9 @@ impl App {
             }) => {
                 let selected_event = self.event_selection().map(|entry| entry.id.clone());
                 let data = self.data.get_or_insert_with(Default::default);
-                data.operation_history = operation_history;
+                if operation_history.is_some() {
+                    data.operation_history = operation_history;
+                }
                 data.environments = environments;
                 let task =
                     self.accept_history(rows, error, generated_recovery, conversion_recovery);

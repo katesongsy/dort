@@ -728,6 +728,32 @@ impl App {
                 }
             }
         }
+        if self.tab == Tab::Recovery
+            && key.code == KeyCode::F(6)
+            && key.modifiers.is_empty()
+            && !self.text_entry()
+        {
+            use crate::tui::recovery::Page;
+            return match self.history.page {
+                Page::History => self
+                    .data
+                    .as_ref()?
+                    .operation_history
+                    .as_ref()?
+                    .next
+                    .clone()
+                    .map(Task::OlderHistory),
+                Page::Backups => self
+                    .history
+                    .backups
+                    .catalog
+                    .as_ref()?
+                    .next
+                    .clone()
+                    .map(Task::OlderBackups),
+                Page::Interruptions => None,
+            };
+        }
         if self.tab == Tab::Recovery && self.history.page == crate::tui::recovery::Page::Backups {
             if key.code == KeyCode::Char('d')
                 && key.modifiers.is_empty()

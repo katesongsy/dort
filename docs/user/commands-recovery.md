@@ -6,11 +6,11 @@
 
 Press `h` or select **History** in the sidebar. History shows changes Dort made on this machine across all repositories, newest first. It also shows failed and unfinished attempts. Previews and checks stay out of the list.
 
-Press `/` to filter by action, outcome, repository, path, tool name, or event ID. Select an event to see its details on the right. On a narrow screen, press Enter to open the details.
+Press `/` to filter loaded events by action, outcome, repository, path, tool name, or event ID. When older events are available, press `F6` to load more. Select an event to see its details on the right. On a narrow screen, press Enter to open the details.
 
 Outcomes say what happened when Dort ran the action. **Partial** means some effects may remain. **Unfinished** means Dort has no final result. History includes earlier recovery records without listing the same action twice. It shows paths and names, not file contents, secret values, or command output.
 
-An event's **Saved copies** list shows the copies Dort recorded. Press `2` for **Backups** to find copies by file or path. Dort keeps the list up to date and checks each file when you review it.
+An event's **Saved copies** list shows the copies Dort recorded. Press `2` for **Backups**, then `F6` to load older copies. Dort checks each copy when you review it.
 
 ## Recover or undo an operation
 
@@ -52,6 +52,7 @@ Use **Copy to new path** to keep a version outside automatic cleanup.
 
 ```sh
 dort history
+dort history --all
 dort history --search editor
 dort history EVENT_ID
 dort --json history --backup COPY_ID
@@ -59,9 +60,10 @@ dort backups diff COPY_ID
 dort backups restore COPY_ID --dry-run
 dort backups restore COPY_ID
 dort --json recovery list
+dort recovery list --verify
 ```
 
-`history` lists local events and their outcomes. Add an event ID for its saved copy IDs and locations. `--backup` lists events for a saved copy ID, even when the copy is unavailable. `--json` includes event IDs, outcomes, and saved copy availability. `backups diff` shows the differences without changing files. `backups restore` requires approval. `recovery list` shows recovery records and whether writes are blocked.
+`history` lists recent local events and their outcomes. Use `--all` to list all saved events. Add an event ID for its saved copy IDs and locations. `--backup` lists events for a saved copy ID, even when the copy is unavailable. `--json` includes event IDs, outcomes, and saved copy availability. `backups diff` shows the differences without changing files. `backups restore` requires approval. `recovery list` shows recent recovery records and whether writes are blocked. Use `--all` to include earlier records or `--verify` to check every saved record against the files on disk.
 
 ```sh
 dort rollback REPOSITORY_ID OPERATION_ID --dry-run
@@ -85,3 +87,5 @@ dort recovery recover-update
 The new file may already be at the destination. Recovery checks the destination, private path and deployment record before closing the action. It never publishes a staged file. After a successful recreation the private file is absent. If recovery stops, keep any files and check the reported paths. If the destination folder moved, use the reported private folder device and inode to identify it. Dort blocks other writes across all repositories until recovery finishes.
 
 Recovery checks current files and refuses changed state. It never runs automatically. An unresolved or damaged record can block new writes until you inspect it.
+
+Upgrade every Dort binary that shares this machine's state before making changes. Use the upgraded version for recovery too.

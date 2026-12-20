@@ -16,11 +16,17 @@ pub struct Status {
 }
 
 impl Status {
-    pub fn read(host: &HostContext) -> Self {
+    pub fn read(host: &HostContext, all: bool, verify: bool) -> Self {
         Self {
             operation_history: None,
             environments: BTreeMap::new(),
-            transactions: journal::diagnose(host),
+            transactions: if verify {
+                journal::diagnose(host)
+            } else if all {
+                journal::indexed_diagnoses(host)
+            } else {
+                journal::diagnose_gate(host)
+            },
             update: pending_update(host),
             conversion: pending_conversion(host),
         }
@@ -35,16 +41,17 @@ impl Status {
         mut progress: impl FnMut(&'static str),
     ) -> Self {
         progress("Checking operation history");
-        let mut status = Self {
+        Self::read_environments(host, Self::recent(host), &mut progress)
+    }
+
+    fn recent(host: &HostContext) -> Self {
+        Self {
             operation_history: None,
             environments: BTreeMap::new(),
             transactions: journal::diagnose_gate(host),
             update: pending_update(host),
             conversion: pending_conversion(host),
-        };
-        progress("Reading action history");
-        status.operation_history = Some(super::history::Snapshot::read_saved(host));
-        Self::read_environments(host, status, &mut progress)
+        }
     }
 
     pub fn read_for_recovery_with_progress(
@@ -52,16 +59,13 @@ impl Status {
         mut progress: impl FnMut(&'static str),
     ) -> Self {
         progress("Checking operation history");
-        let mut status = Self::read(host);
+        let mut status = Self::recent(host);
         if let Ok(rows) = &mut status.transactions {
             progress("Checking recovery actions");
             dort_core::recovery::check_actions(host, rows);
         }
         progress("Reading action history");
-        status.operation_history = Some(super::history::Snapshot::read(
-            host,
-            status.transactions.as_deref().ok(),
-        ));
+        status.operation_history = Some(super::history::Snapshot::read_page(host, None));
         Self::read_environments(host, status, &mut progress)
     }
 

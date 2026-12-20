@@ -80,11 +80,13 @@ pub(super) fn list(
     id: Option<&str>,
     search: Option<&str>,
     backup_id: Option<&str>,
+    all: bool,
 ) -> Result<ExitCode> {
     require_host_scope(cli)?;
     let history = match id {
         Some(id) => Snapshot::read_id(host, id)?,
-        None => Snapshot::read_saved(host),
+        None if all || search.is_some() || backup_id.is_some() => Snapshot::read_saved(host),
+        None => Snapshot::read_page(host, None),
     };
     let mut index = None;
     let search = search.map(str::to_lowercase);
@@ -110,7 +112,13 @@ pub(super) fn list(
         }
         let index = if !entry.backups.is_empty() || !entry.journals.is_empty() {
             index
-                .get_or_insert_with(|| backups::Index::open(host).ok())
+                .get_or_insert_with(|| {
+                    if backup_id.is_some() {
+                        backups::Index::open(host).ok()
+                    } else {
+                        backups::Index::open_existing(host).ok().flatten()
+                    }
+                })
                 .as_ref()
         } else {
             None
@@ -170,11 +178,16 @@ pub(super) fn list(
     }
     if cli.json {
         print_ascii_json(
-            &serde_json::json!({"schema": 1, "read_only": true, "events": entries, "skipped": history.skipped, "events_unavailable":history.events_unavailable, "legacy_unavailable":history.legacy_unavailable}),
+            &serde_json::json!({"schema": 1, "read_only": true, "events": entries, "skipped": history.skipped, "events_unavailable":history.events_unavailable, "legacy_unavailable":history.legacy_unavailable,"older_available":history.next.is_some()}),
             "could not encode history",
         )?;
-    } else if history.skipped != 0 || history.events_unavailable || history.legacy_unavailable {
-        eprintln!("Some history entries could not be read.");
+    } else {
+        if history.next.is_some() {
+            eprintln!("Older events are available. Run `dort history --all` to list them.");
+        }
+        if history.skipped != 0 || history.events_unavailable || history.legacy_unavailable {
+            eprintln!("Some history entries could not be read.");
+        }
     }
     Ok(
         if history.events_unavailable && history.legacy_unavailable {

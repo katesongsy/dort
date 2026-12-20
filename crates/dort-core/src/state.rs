@@ -263,10 +263,14 @@ pub struct WriterLock {
     config_dir: PathBuf,
     state_dir: PathBuf,
     pending_backup_index: Option<PrivateDir>,
+    recovery_host: Option<HostContext>,
 }
 
 impl Drop for WriterLock {
     fn drop(&mut self) {
+        if let Some(host) = &self.recovery_host {
+            let _ = crate::recovery_index::settle(host);
+        }
         if let Some(dir) = &self.pending_backup_index
             && dir
                 .read_bounded(BACKUP_WRITE, 16)
@@ -289,6 +293,8 @@ impl WriterLock {
     pub(crate) fn acquire_for_generated_recovery(host: &HostContext) -> Result<Self> {
         let directory = PrivateDir::open(&host.state_dir, true)?.expect("created state directory");
         let mut lock = Self::acquire_in(host, &directory)?;
+        crate::recovery_index::settle(host)?;
+        lock.recovery_host = Some(host.clone());
         if directory.read_bounded(BACKUP_WRITE, 16)?.is_none() {
             directory.create(BACKUP_WRITE, b"writing")?;
             lock.pending_backup_index = Some(directory);
@@ -337,6 +343,7 @@ impl WriterLock {
                 config_dir: host.config_dir.clone(),
                 state_dir: host.state_dir.clone(),
                 pending_backup_index: None,
+                recovery_host: None,
             }),
             Err(TryLockError::WouldBlock) => Err(Error::Locked),
             Err(TryLockError::Error(e)) => Err(io_error(

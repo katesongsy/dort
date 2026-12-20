@@ -486,8 +486,8 @@ impl App {
             self.content.accept(report);
             return None;
         }
-        if let Ok(Output::EventCopies(id, read)) = result {
-            self.accept_event_copies(id, read);
+        if let Ok(Output::EventCopies(id, read, diagnosis)) = result {
+            self.accept_event_copies(id, read, diagnosis);
             return None;
         }
         if let Ok(Output::DriftDiff(report)) = result {

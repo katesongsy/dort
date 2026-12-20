@@ -989,17 +989,7 @@ pub fn execute(
         return Err(invalid("initialization approval is stale"));
     }
     let tid = adoption::transaction_id();
-    let txroot = journal::transactions(host, &fresh.repository_id)?;
-    let parent = PrivateDir::open(&txroot, true)?.expect("created transaction root");
-    fs::mkdirat(
-        &parent.file,
-        tid.as_str(),
-        Mode::RUSR | Mode::WUSR | Mode::XUSR,
-    )
-    .map_err(|e| io_error("allocate bootstrap transaction", &txroot, e))?;
-    parent.sync()?;
-    crate::history::journal_created(host, &fresh.repository_id, &tid);
-    let directory = PrivateDir::open(&txroot.join(&tid), false)?.expect("allocated bootstrap");
+    let directory = journal::allocate_transaction(host, &fresh.repository_id, &tid)?;
     let mut j = Journal {
         directory,
         record: Record {
@@ -1173,6 +1163,7 @@ pub fn recover(
         return Err(invalid("bootstrap recovery approval stale"));
     }
     let mut j = Journal::open(host, &p.repository_id, &p.transaction_id)?;
+    crate::recovery_index::track(host, &p.repository_id, &p.transaction_id)?;
     crate::history::repository(j.record.repository());
     if p.action == RecoveryAction::Abandon {
         j.record.step = Step::Abandoned;

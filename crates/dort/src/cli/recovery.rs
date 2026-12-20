@@ -46,7 +46,7 @@ pub(super) fn run(
         ),
         RecoveryCommand::RecoverUpdate => recover_generated_update(cli, host),
         RecoveryCommand::RecoverConversion => recover_generated_conversion(cli, host),
-        RecoveryCommand::List => list(cli, host),
+        RecoveryCommand::List { all, verify } => list(cli, host, *all, *verify),
     }
 }
 
@@ -107,13 +107,18 @@ fn recovery_bootstrap(
     Ok(ExitCode::SUCCESS)
 }
 
-pub(super) fn list(cli: &Cli, host: &HostContext) -> dort_core::Result<ExitCode> {
+pub(super) fn list(
+    cli: &Cli,
+    host: &HostContext,
+    all: bool,
+    verify: bool,
+) -> dort_core::Result<ExitCode> {
     if cli.repo.is_some() {
         return Err(Error::Invalid(
             "recovery list inspects all local repositories; omit --repo".into(),
         ));
     }
-    let status = Status::read(host);
+    let status = Status::read(host, all, verify);
     let write_blocked = status.blocks_writes();
     let transactions = status.transactions?;
     let (generated, generated_error) = pending_status(status.update);

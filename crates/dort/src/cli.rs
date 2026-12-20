@@ -77,6 +77,9 @@ enum Command {
         /// Show events linked to a saved copy ID.
         #[arg(long)]
         backup: Option<String>,
+        /// Show all saved events.
+        #[arg(long)]
+        all: bool,
     },
     /// Compare or restore a saved version.
     Backups {
@@ -246,7 +249,14 @@ enum RecoveryCommand {
     /// Finish an interrupted conversion of a link mapping into a generated file.
     RecoverConversion,
     /// List operation records and write blockers.
-    List,
+    List {
+        /// Show all saved operation records.
+        #[arg(long)]
+        all: bool,
+        /// Verify all saved operation records against the files on disk.
+        #[arg(long)]
+        verify: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -615,12 +625,18 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
             transaction_id,
         } => recovery::rollback(cli, &host, repository_id, transaction_id),
         Command::Backups { command } => history::backup_version(cli, &host, command),
-        Command::History { id, search, backup } => history::list(
+        Command::History {
+            id,
+            search,
+            backup,
+            all,
+        } => history::list(
             cli,
             &host,
             id.as_deref(),
             search.as_deref(),
             backup.as_deref(),
+            *all,
         ),
         Command::Recovery { command } => recovery::run(cli, &host, command),
         Command::Git { command } => git::run(cli, &host, &local, command),

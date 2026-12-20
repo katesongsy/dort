@@ -1339,15 +1339,14 @@ impl Approved {
                     action_history::record(host, HistoryAction::BackupCopy, None, vec![], || {
                         dort_core::backups::copy(host, *approval)
                     })?;
-                let journals = journal::diagnose(host);
-                let history = action_history::Snapshot::read(host, journals.as_deref().ok());
+                let history = action_history::Snapshot::read_page(host, None);
                 return Ok(Output::BackupCopied(copy, Box::new(history)));
             }
             Self::BackupRestore(approval) => {
                 work_observer("Restoring saved version", None);
                 let restored = dort_core::backups::restore_version(host, *approval)?;
-                let history = action_history::Snapshot::read_saved(host);
-                let catalog = dort_core::backups::catalog(host).ok();
+                let history = action_history::Snapshot::read_page(host, None);
+                let catalog = dort_core::backups::page(host, None).ok();
                 return Ok(Output::BackupRestored(restored, Box::new(history), catalog));
             }
             Self::Rollback(approval, tid) => {
@@ -1439,8 +1438,10 @@ pub enum Task {
     DriftDiff(super::compare::Read),
     History,
     OperationHistory,
+    OlderHistory(dort_core::history::Cursor),
     EventCopies(Box<action_history::Entry>),
     Backups,
+    OlderBackups(dort_core::backups::Cursor),
     ReviewBackup(Box<dort_core::backups::Backup>, PathBuf),
     ReviewBackupVersion(Box<dort_core::backups::Backup>),
     Diagnostics,
@@ -1559,8 +1560,14 @@ pub enum Output {
     DiscoverContent(super::discover_content::Report),
     DriftDiff(super::compare::Report),
     Backups(dort_core::backups::Catalog),
+    OlderBackups(dort_core::backups::Catalog),
     OperationHistory(Box<action_history::Snapshot>),
-    EventCopies(String, action_history::SavedCopies),
+    OlderHistory(Box<action_history::Snapshot>),
+    EventCopies(
+        String,
+        action_history::SavedCopies,
+        Option<Box<journal::Diagnosis>>,
+    ),
     BackupCopied(PathBuf, Box<action_history::Snapshot>),
     BackupRestored(
         dort_core::backups::RestoredVersion,
@@ -2033,16 +2040,32 @@ pub fn perform_scoped_with_install_progress(
         Task::DriftDiff(read) => Ok(Output::DriftDiff(read.perform(host))),
         Task::Backups => {
             work_observer("Reading saved copies", None);
-            dort_core::backups::catalog(host).map(Output::Backups)
+            dort_core::backups::page(host, None).map(Output::Backups)
+        }
+        Task::OlderBackups(after) => {
+            work_observer("Reading older saved copies", None);
+            dort_core::backups::page(host, Some(&after)).map(Output::OlderBackups)
         }
         Task::EventCopies(entry) => {
             let copies = entry.read_copies(host);
-            Ok(Output::EventCopies(entry.id, copies))
+            let diagnosis = match entry.journals.as_slice() {
+                [key] => recovery::details(host, &key.repository_id, &key.transaction_id)
+                    .ok()
+                    .map(Box::new),
+                _ => None,
+            };
+            Ok(Output::EventCopies(entry.id, copies, diagnosis))
         }
         Task::OperationHistory => {
             work_observer("Reading action history", None);
             Ok(Output::OperationHistory(Box::new(
-                action_history::Snapshot::read_saved(host),
+                action_history::Snapshot::read_page(host, None),
+            )))
+        }
+        Task::OlderHistory(after) => {
+            work_observer("Reading older history", None);
+            Ok(Output::OlderHistory(Box::new(
+                action_history::Snapshot::read_page(host, Some(&after)),
             )))
         }
         Task::ReviewBackupVersion(backup) => {
@@ -2075,14 +2098,7 @@ pub fn perform_scoped_with_install_progress(
                 .map(|local| crate::services::doctor(host, &local))
                 .map_err(|e| diagnostic(&e));
             work_observer("Checking operation history", None);
-            let history = journal::diagnose(host)
-                .map(|rows| {
-                    (
-                        rows.len(),
-                        rows.iter().filter(|r| r.blocks_writes()).count(),
-                    )
-                })
-                .map_err(|e| diagnostic(&e));
+            let history = journal::operation_counts(host).map_err(|e| diagnostic(&e));
             Ok(Output::Diagnostics(Diagnostics {
                 host: host.clone(),
                 registry,

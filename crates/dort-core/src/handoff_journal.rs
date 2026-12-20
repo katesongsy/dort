@@ -163,21 +163,24 @@ pub(crate) fn diagnose(dir: &PrivateDir, id: &str, tx: &str) -> Diagnosis {
     }
 }
 
+pub(crate) fn terminal_marker(rolled_back: bool) -> &'static str {
+    if rolled_back { RESTORED } else { DONE }
+}
+
 pub(crate) fn retain_pins(host: &HostContext, id: &str) -> Result<Vec<PinGroup>> {
     let Some(root) = PrivateDir::open(&journal::transactions(host, id)?, false)? else {
         return Ok(Vec::new());
     };
     let mut index = Index::open(host);
     let mut groups = Vec::new();
-    for tx in observation::directory_names(&root.file, &root.path, 4096)? {
-        let dir = root.child(&tx)?;
-        if !is_handoff(&dir) {
-            continue;
+    for id_from_index in crate::recovery_index::operation_ids(host, id, SCHEMA, None)? {
+        let tx = id_from_index.as_str();
+        if !journal::valid_id(tx) {
+            return Err(invalid("Invalid handoff folder."));
         }
-        let tx = tx
-            .to_str()
-            .filter(|id| journal::valid_id(id))
-            .ok_or_else(|| invalid("Invalid handoff folder."))?;
+        let Some(dir) = PrivateDir::open(&root.path.join(tx), false)? else {
+            continue;
+        };
         let key = pin_index::Record::Handoff(id, tx);
         let fingerprint = pin_index::fingerprints(&dir, RECORD_FILES);
         if let Some(cached) = fingerprint
@@ -651,6 +654,7 @@ pub(crate) fn execute(
     staging.create(INTENT, content.as_bytes())?;
     staging.sync()?;
     let source = observation::checked_parent(temporary.path())?;
+    crate::recovery_index::reserve(host, &record.old.id, &tx)?;
     fs::renameat_with(
         &source.directory,
         &source.name,
@@ -660,6 +664,7 @@ pub(crate) fn execute(
     )
     .map_err(|e| io_error("publish handoff intent", &path, e))?;
     parent.sync()?;
+    crate::recovery_index::track(host, &record.old.id, &tx)?;
     crate::history::journal_created(host, &record.old.id, &tx);
     source
         .directory
@@ -782,6 +787,7 @@ pub(crate) fn rollback(
     {
         return Err(invalid("Handoff placement has changed."));
     }
+    crate::recovery_index::track(host, id, tx)?;
     dir.replace(UNDO, &digest)?;
     let total = record.placements().count();
     let remaining: Vec<_> = record.placements().enumerate().take(count).collect();

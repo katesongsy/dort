@@ -73,7 +73,33 @@ pub struct Actions {
     pub abandon: Eligibility,
 }
 
+fn handoff_blocker(rows: &[journal::Diagnosis]) -> Option<(String, String)> {
+    rows.iter()
+        .find(|r| r.journal_schema == Some(crate::handoff_journal::SCHEMA) && r.blocks_writes())
+        .map(|r| (r.repository_id.clone(), r.transaction_id.clone()))
+}
+
+pub fn details(
+    host: &HostContext,
+    repository: &str,
+    transaction: &str,
+) -> Result<journal::Diagnosis> {
+    let mut row = journal::diagnose_transaction(host, repository, transaction)?;
+    let guard = handoff_blocker(&journal::write_blockers(host)?);
+    check_actions_with_guard(host, std::slice::from_mut(&mut row), guard);
+    Ok(row)
+}
+
 pub fn check_actions(host: &HostContext, rows: &mut [journal::Diagnosis]) {
+    let guard = handoff_blocker(rows);
+    check_actions_with_guard(host, rows, guard);
+}
+
+fn check_actions_with_guard(
+    host: &HostContext,
+    rows: &mut [journal::Diagnosis],
+    handoff_guard: Option<(String, String)>,
+) {
     fn effects<T: ToString>(result: Result<Vec<T>>) -> Eligibility {
         match result {
             Ok(effects) => Eligibility::Available {
@@ -86,10 +112,6 @@ pub fn check_actions(host: &HostContext, rows: &mut [journal::Diagnosis]) {
         }
     }
     let mut pin_guard = None;
-    let handoff_guard = rows
-        .iter()
-        .find(|r| r.journal_schema == Some(crate::handoff_journal::SCHEMA) && r.blocks_writes())
-        .map(|r| (r.repository_id.clone(), r.transaction_id.clone()));
     for row in rows {
         if row.problem.is_some() || row.phase == Some(journal::Phase::RolledBack) {
             continue;
@@ -217,12 +239,9 @@ impl Approval {
 }
 
 pub fn preview(host: &HostContext, repository_id: &str, transaction_id: &str) -> Result<Preview> {
-    let history = journal::diagnose(host)?;
-    let diagnosis = history
-        .iter()
-        .find(|d| d.repository_id == repository_id && d.transaction_id == transaction_id)
-        .ok_or_else(|| Error::Invalid("unknown transaction".into()))?;
-    if let Some(blocking) = history.iter().find(|row| {
+    let diagnosis = journal::diagnose_transaction(host, repository_id, transaction_id)?;
+    let blockers = journal::write_blockers(host)?;
+    if let Some(blocking) = blockers.iter().find(|row| {
         row.journal_schema == Some(crate::handoff_journal::SCHEMA) && row.blocks_writes()
     }) && (diagnosis.journal_schema != Some(crate::handoff_journal::SCHEMA)
         || diagnosis.repository_id != blocking.repository_id
@@ -235,7 +254,7 @@ pub fn preview(host: &HostContext, repository_id: &str, transaction_id: &str) ->
     if diagnosis.problem.is_none() && diagnosis.journal_schema != Some(7) {
         crate::pin_journal::guard_pending(host)?;
     }
-    preview_row(host, diagnosis)
+    preview_row(host, &diagnosis)
 }
 
 fn preview_row(host: &HostContext, diagnosis: &journal::Diagnosis) -> Result<Preview> {

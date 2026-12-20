@@ -248,18 +248,13 @@ pub(crate) fn switched_links(
     Ok(links)
 }
 
-pub(crate) fn has_completion_marker(host: &HostContext, id: &str) -> Result<bool> {
-    let path = journal::transactions(host, id)?;
-    if observation::inspect(&path, false)?.kind == Kind::Missing {
-        return Ok(false);
-    }
-    for name in observation::names(&path, 4096)? {
-        let dir = path.join(name);
-        if observation::inspect(&dir.join(COMPLETED), false)?.kind != Kind::Missing {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+pub(crate) fn terminal_marker(rolled_back: bool) -> &'static str {
+    if rolled_back { RESTORED } else { COMPLETED }
+}
+
+pub(crate) fn completion_exists(host: &HostContext, id: &str, tx: &str) -> Result<bool> {
+    let marker = journal::transactions(host, id)?.join(tx).join(COMPLETED);
+    Ok(observation::inspect(&marker, false)?.kind != Kind::Missing)
 }
 
 fn validate_record(host: &HostContext, directory: &PrivateDir, r: &Record) -> Result<()> {
@@ -456,12 +451,23 @@ struct HistoryRecord {
     pins: HistoricalPins,
 }
 
+pub(crate) fn historical_commit(
+    host: &HostContext,
+    id: &str,
+    tx: &str,
+) -> Result<Option<pins::CommitOid>> {
+    let dir = owned_directory(&journal::transactions(host, id)?.join(tx))?;
+    let (record, _, _) = load(&dir, id, tx)?;
+    Ok((!record.next.pins.is_empty()).then_some(record.next.active))
+}
+
 pub(crate) fn completed_history(
     host: &HostContext,
     id: &str,
     repository: &Path,
+    commit: Option<&pins::CommitOid>,
 ) -> Result<Vec<HistoricalPins>> {
-    history(host, id, repository, false)
+    indexed_history(host, id, repository, false, commit)
 }
 
 pub(crate) fn history(
@@ -470,6 +476,16 @@ pub(crate) fn history(
     repository: &Path,
     include_rolled_back: bool,
 ) -> Result<Vec<HistoricalPins>> {
+    indexed_history(host, id, repository, include_rolled_back, None)
+}
+
+fn indexed_history(
+    host: &HostContext,
+    id: &str,
+    repository: &Path,
+    include_rolled_back: bool,
+    commit: Option<&pins::CommitOid>,
+) -> Result<Vec<HistoricalPins>> {
     let path = journal::transactions(host, id)?;
     let Some(root) = PrivateDir::open(&path, false)? else {
         return Ok(vec![]);
@@ -477,15 +493,14 @@ pub(crate) fn history(
     journal::registered_root(host, id, repository)?;
     let mut index = Index::open(host);
     let mut records = Vec::new();
-    for name in observation::directory_names(&root.file, &root.path, 4096)? {
-        let directory = root.child(&name)?;
-        if !is_pin(&directory) {
-            continue;
+    for id_from_index in crate::recovery_index::operation_ids(host, id, SCHEMA, commit)? {
+        let txid = id_from_index.as_str();
+        if !journal::valid_id(txid) {
+            return Err(invalid("Invalid pin operation folder. Open Recovery."));
         }
-        let txid = name
-            .to_str()
-            .filter(|name| journal::valid_id(name))
-            .ok_or_else(|| invalid("Invalid pin operation folder. Open Recovery."))?;
+        let Some(directory) = PrivateDir::open(&root.path.join(txid), false)? else {
+            continue;
+        };
         let key = pin_index::Record::Pin(id, txid);
         let fingerprint = pin_index::fingerprints(&directory, RECORD_FILES);
         if let Some(cached) = fingerprint
@@ -755,6 +770,7 @@ pub(crate) fn execute(
     }
     staging.create(INTENT, intent.as_bytes())?;
     let source = observation::checked_parent(temporary.path())?;
+    crate::recovery_index::reserve(host, &record.repository_id, &txid)?;
     fs::renameat_with(
         &source.directory,
         &source.name,
@@ -765,6 +781,7 @@ pub(crate) fn execute(
     .map_err(|e| io_error("publish pin operation intent", &path, e))?;
     staging.sync()?;
     parent.sync()?;
+    crate::recovery_index::track(host, &record.repository_id, &txid)?;
     crate::history::journal_created(host, &record.repository_id, &txid);
     source
         .directory
@@ -870,6 +887,7 @@ pub(crate) fn rollback(
         return Ok(());
     }
     let count = applied_prefix(&directory, &record)?;
+    crate::recovery_index::track(host, repo, txid)?;
     if phase == Phase::Running {
         directory.replace(REVERSING, &digest)?;
     }
@@ -918,58 +936,13 @@ pub(crate) fn rollback(
 }
 
 pub(crate) fn guard_pending(host: &HostContext) -> Result<()> {
-    let root = host.state_dir.join("repositories");
-    if observation::inspect(&root, false)?.kind == Kind::Missing {
-        return Ok(());
+    if journal::write_blockers(host)?
+        .iter()
+        .any(|row| row.journal_schema == Some(SCHEMA))
+    {
+        return Err(invalid(
+            "A pinned version change did not finish. Open Recovery before using these links.",
+        ));
     }
-    let mut index = Index::open(host);
-    for id in observation::names(&root, 4096)? {
-        let id = id
-            .to_str()
-            .filter(|id| journal::valid_id(id))
-            .ok_or_else(|| invalid("Invalid repository state folder"))?;
-        let Some(root) = PrivateDir::open(&journal::transactions(host, id)?, false)? else {
-            continue;
-        };
-        for name in observation::directory_names(&root.file, &root.path, 4096)? {
-            let directory = root.child(&name)?;
-            if !is_pin(&directory) {
-                continue;
-            }
-            let Some(txid) = name.to_str().filter(|id| journal::valid_id(id)) else {
-                return Err(invalid("Invalid pin operation folder. Open Recovery."));
-            };
-            let key = pin_index::Record::Pin(id, txid);
-            let fingerprint = pin_index::fingerprints(&directory, RECORD_FILES);
-            if fingerprint
-                .as_deref()
-                .and_then(|fp| index.get::<IndexedPin<serde::de::IgnoredAny>>(key, fp))
-                .is_some_and(|cached| cached.phase.terminal())
-            {
-                continue;
-            }
-            let phase = match load(&directory, id, txid) {
-                Ok((_, _, phase)) if phase.terminal() => phase,
-                _ => {
-                    return Err(invalid(
-                        "A pinned version change did not finish. Open Recovery before using these links.",
-                    ));
-                }
-            };
-            if let Some(fingerprint) = fingerprint.as_deref() {
-                index.remember(
-                    key,
-                    &directory,
-                    RECORD_FILES,
-                    fingerprint,
-                    &IndexedPin::<HistoryRecord> {
-                        phase,
-                        history: None,
-                    },
-                );
-            }
-        }
-    }
-    index.flush();
     Ok(())
 }

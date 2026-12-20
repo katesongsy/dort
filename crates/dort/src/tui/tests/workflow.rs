@@ -334,7 +334,7 @@ fn startup_publishes_tools_and_file_names_before_status_and_history() {
     key(&mut app, KeyCode::Char('r'));
     assert!(render(&app, 140, 40).contains("Loading recovery history"));
     app.accept_startup(Update::History(Box::new(
-        crate::services::recovery::Status::read(&f.host),
+        crate::services::recovery::Status::read(&f.host, false, false),
     )));
     let history = render(&app, 140, 40);
     assert!(!history.contains("Loading recovery history"));
@@ -1746,7 +1746,6 @@ fn repository_load_history_and_diagnostics_stream_phases() {
             "Reading declarations",
             "Checking files",
             "Checking operation history",
-            "Reading action history",
             "Reading environment runs"
         ]
     );
@@ -1788,7 +1787,6 @@ fn repository_load_history_and_diagnostics_stream_phases() {
             "Reading declarations",
             "Checking files",
             "Checking operation history",
-            "Reading action history",
             "Reading environment runs"
         ]
     );

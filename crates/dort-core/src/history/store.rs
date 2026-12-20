@@ -9,7 +9,7 @@ use std::{
 
 const NAME: &str = "history.sqlite3";
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORT");
-const VERSION: i32 = 2;
+const VERSION: i32 = 3;
 const SCHEMA: &str = "
     CREATE TABLE events (
         id TEXT PRIMARY KEY,
@@ -31,6 +31,28 @@ const ARCHIVE_SCHEMA: &str = "
     ) STRICT, WITHOUT ROWID;
     CREATE INDEX past_journals_transaction ON past_journals(transaction_id);
     CREATE TABLE journal_import (complete INTEGER PRIMARY KEY CHECK(complete = 1)) STRICT;
+";
+const PAGE_SCHEMA: &str = "
+    CREATE TABLE timeline (
+        started BLOB NOT NULL CHECK(length(started) = 8),
+        id TEXT NOT NULL,
+        repository TEXT NOT NULL,
+        PRIMARY KEY(started, id, repository)
+    ) STRICT, WITHOUT ROWID;
+    CREATE UNIQUE INDEX timeline_id ON timeline(repository, id);
+    INSERT INTO timeline SELECT started, id, '' FROM events;
+    CREATE TRIGGER timeline_insert AFTER INSERT ON events BEGIN
+        INSERT INTO timeline VALUES (NEW.started, NEW.id, '');
+    END;
+    CREATE TRIGGER timeline_update AFTER UPDATE OF event ON events BEGIN
+        DELETE FROM timeline WHERE (repository, id) IN (
+            SELECT j.value ->> 'repository_id', j.value ->> 'transaction_id'
+            FROM json_each(NEW.event, '$.journals') j
+        );
+    END;
+    CREATE TRIGGER timeline_delete AFTER DELETE ON events BEGIN
+        DELETE FROM timeline WHERE repository = '' AND id = OLD.id;
+    END;
 ";
 const INSERT: &str = "INSERT INTO events (id, started, event) VALUES (?1, ?2, ?3)";
 
@@ -112,14 +134,68 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn read(&self) -> Result<Log> {
-        let skipped: i64 = self.sql(self.db.query_row(
+    fn skipped(&self) -> Result<usize> {
+        let value: i64 = self.sql(self.db.query_row(
             "SELECT skipped FROM history_meta WHERE singleton = 1",
             [],
             |row| row.get(0),
         ))?;
-        let skipped = usize::try_from(skipped)
-            .map_err(|_| Error::Invalid("Invalid skipped count in history database".into()))?;
+        usize::try_from(value)
+            .map_err(|_| Error::Invalid("Invalid skipped count in history database".into()))
+    }
+
+    pub(super) fn archive_ready(&self) -> Result<bool> {
+        archive_ready(&self.db, &self.path)
+    }
+
+    pub(super) fn page(&self, after: Option<&super::Cursor>) -> Result<super::Page> {
+        let predicate = after.map_or(
+            "",
+            |_| "WHERE (t.started, t.id, t.repository) < (?1, ?2, ?3)",
+        );
+        let mut select = self.sql(self.db.prepare(&format!(
+            "SELECT t.id, t.started, e.event, t.repository, p.entry FROM timeline t
+             LEFT JOIN events e ON t.repository = '' AND e.id = t.id
+             LEFT JOIN past_journals p ON p.repository_id = t.repository AND p.transaction_id = t.id
+             {predicate} ORDER BY t.started DESC, t.id DESC, t.repository DESC LIMIT 101",
+        )))?;
+        let mut rows = if let Some(after) = after {
+            self.sql(select.query(params![&after.started[..], after.id, after.repository]))?
+        } else {
+            self.sql(select.query([]))?
+        };
+        let mut page = super::Page {
+            log: Log {
+                events: Vec::new(),
+                skipped: self.skipped()?,
+            },
+            archive: Vec::new(),
+            next: None,
+        };
+        let mut prior = None;
+        while let Some(row) = self.sql(rows.next())? {
+            if page.log.events.len() + page.archive.len() == 100 {
+                page.next = prior;
+                break;
+            }
+            let repository: String = self.sql(row.get(3))?;
+            if repository.is_empty() {
+                page.log.events.push(self.decode(row)?);
+            } else {
+                let entry: String = self.sql(row.get(4))?;
+                page.archive.push(decode_past(&entry)?);
+            }
+            prior = Some(super::Cursor {
+                id: self.sql(row.get(0))?,
+                started: self.sql(row.get(1))?,
+                repository,
+            });
+        }
+        Ok(page)
+    }
+
+    pub(super) fn read(&self) -> Result<Log> {
+        let skipped = self.skipped()?;
         let mut statement = self.sql(
             self.db
                 .prepare("SELECT id, started, event FROM events ORDER BY started DESC, id DESC"),
@@ -161,16 +237,7 @@ impl Store {
         while let Some(row) = self.sql(rows.next())? {
             let value = self.sql(row.get_ref(0))?;
             let text = self.sql(value.as_str().map_err(Into::into))?;
-            let journal: PastJournal = serde_json::from_str(text)
-                .map_err(|_| Error::Invalid("Could not read earlier operation history.".into()))?;
-            if !crate::journal::valid_id(&journal.key.repository_id)
-                || !crate::journal::valid_id(&journal.key.transaction_id)
-            {
-                return Err(Error::Invalid(
-                    "Could not read earlier operation history.".into(),
-                ));
-            }
-            archive.push(journal);
+            archive.push(decode_past(text)?);
         }
         Ok(Some(archive))
     }
@@ -202,6 +269,7 @@ impl Store {
                     )?;
                 }
             }
+            index_archive(&tx, path, entries)?;
             state_db::sql(
                 path,
                 tx.execute("INSERT INTO journal_import VALUES (1)", []),
@@ -286,11 +354,66 @@ fn initialize(db: &mut Connection, dir: &PrivateDir, path: &Path) -> Result<()> 
             tx.execute("INSERT INTO history_meta VALUES (1, ?1)", [skipped]),
         )?;
     }
-    if current < VERSION {
+    if current < 2 {
         state_db::sql(path, tx.execute_batch(ARCHIVE_SCHEMA))?;
+    }
+    if current < VERSION {
+        state_db::sql(path, tx.execute_batch(PAGE_SCHEMA))?;
+        let mut statement = state_db::sql(path, tx.prepare("SELECT entry FROM past_journals"))?;
+        let entries = state_db::sql(path, statement.query_map([], |row| row.get::<_, String>(0)))?;
+        let archived = entries
+            .map(|row| decode_past(&state_db::sql(path, row)?))
+            .collect::<Result<Vec<_>>>()?;
+        index_archive(&tx, path, &archived)?;
         state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
     }
     state_db::sql(path, tx.commit())
+}
+
+fn decode_past(text: &str) -> Result<PastJournal> {
+    let invalid = || Error::Invalid("Could not read earlier operation history.".into());
+    let row: PastJournal = serde_json::from_str(text).map_err(|_| invalid())?;
+    if !crate::journal::valid_id(&row.key.repository_id)
+        || !crate::journal::valid_id(&row.key.transaction_id)
+    {
+        return Err(invalid());
+    }
+    Ok(row)
+}
+
+fn index_archive(db: &Connection, path: &Path, entries: &[PastJournal]) -> Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let mut query = state_db::sql(
+        path,
+        db.prepare(
+            "SELECT j.value ->> 'repository_id', j.value ->> 'transaction_id'
+         FROM events, json_each(events.event, '$.journals') j",
+        ),
+    )?;
+    let rows = state_db::sql(
+        path,
+        query.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        }),
+    )?;
+    let claimed = state_db::sql(
+        path,
+        rows.collect::<rusqlite::Result<std::collections::HashSet<_>>>(),
+    )?;
+    let mut insert = state_db::sql(path, db.prepare("INSERT INTO timeline VALUES (?1, ?2, ?3)"))?;
+    for row in entries {
+        let repo = &row.key.repository_id;
+        let id = &row.key.transaction_id;
+        if !claimed.contains(&(repo.clone(), id.clone())) {
+            state_db::sql(
+                path,
+                insert.execute(params![&row.started().to_be_bytes()[..], id, repo]),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn encode(event: &Event) -> Result<String> {

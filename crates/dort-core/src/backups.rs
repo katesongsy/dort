@@ -147,7 +147,14 @@ pub struct Catalog {
     pub rows: Vec<Backup>,
     pub skipped: usize,
     pub capacity: Capacity,
+    pub next: Option<Cursor>,
     truncated: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Cursor {
+    modified: (i64, i64),
+    path: PathBuf,
 }
 
 #[derive(Clone, Debug)]
@@ -221,6 +228,7 @@ impl Catalog {
             rows: Vec::new(),
             skipped: 0,
             capacity: Capacity::Normal,
+            next: None,
             truncated: false,
         }
     }
@@ -351,6 +359,12 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
     Index::open(host)?
         .store
         .map_or_else(|| Ok(Catalog::empty()), |store| store.catalog(host))
+}
+
+pub fn page(host: &HostContext, after: Option<&Cursor>) -> Result<Catalog> {
+    Index::open(host)?
+        .store
+        .map_or_else(|| Ok(Catalog::empty()), |store| store.page(host, after))
 }
 
 pub fn rebuild(host: &HostContext) -> Result<Catalog> {
