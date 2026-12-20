@@ -99,6 +99,21 @@ pub struct FetchPreview {
 
 pub struct FetchApproval(FetchPreview);
 
+const FETCH_SEED: &str = "inbox-fetch-seed";
+
+fn fetch_seed(state: &PrivateDir, key: &str, inbox: &PrivateDir, git: &Git) -> Option<CommitOid> {
+    let value = state.read_bounded(FETCH_SEED, 130).ok()??;
+    let (saved_key, commit) = value.strip_suffix('\n')?.split_once(' ')?;
+    if saved_key != key {
+        return None;
+    }
+    let commit = CommitOid::parse(commit).ok()?;
+    cleanup::validate_fetch_seed(inbox, &commit).ok()?;
+    git.verify_inbox(&inbox.path.join(commit.as_str()), &commit)
+        .ok()?;
+    Some(commit)
+}
+
 impl FetchPreview {
     pub fn prepare(
         host: &HostContext,
@@ -166,23 +181,39 @@ impl FetchApproval {
         let git = Git::new(p.git.path.clone())?;
         let root = inbox(&p.host, &p.id)?;
         let parent = PrivateDir::open(&root, true)?.expect("created inbox");
+        let state = PrivateDir::open(root.parent().expect("inbox parent"), false)
+            .ok()
+            .flatten();
+        let seed_record = state.as_ref().zip(p.endpoint.seed_key().ok());
+        let seed = seed_record
+            .as_ref()
+            .and_then(|(state, key)| fetch_seed(state, key, &parent, &git));
         let stage = tempfile::Builder::new()
             .permissions(std::fs::Permissions::from_mode(0o700))
             .prefix(".fetch-")
             .tempdir_in(&root)
             .map_err(|e| io_error("stage Git fetch", &root, e))?;
-        let oid = git.fetch_inbox(&p.host, stage.path(), &p.endpoint)?;
-        let source = observation::checked_parent(stage.path())?;
-        match fs::renameat_with(
-            &source.directory,
-            &source.name,
-            &parent.file,
-            oid.as_str(),
-            RenameFlags::NOREPLACE,
-        ) {
-            Ok(()) => parent.sync()?,
-            Err(rustix::io::Errno::EXIST) => git.verify_inbox(&root.join(oid.as_str()), &oid)?,
-            Err(e) => return Err(io_error("retain exact fetched commit", &root, e)),
+        let oid = git.fetch_inbox(&p.host, stage.path(), &p.endpoint, seed.as_ref())?;
+        if seed.as_ref() == Some(&oid) {
+            git.verify_inbox(&root.join(oid.as_str()), &oid)?;
+        } else {
+            let source = observation::checked_parent(stage.path())?;
+            match fs::renameat_with(
+                &source.directory,
+                &source.name,
+                &parent.file,
+                oid.as_str(),
+                RenameFlags::NOREPLACE,
+            ) {
+                Ok(()) => parent.sync()?,
+                Err(rustix::io::Errno::EXIST) => {
+                    git.verify_inbox(&root.join(oid.as_str()), &oid)?
+                }
+                Err(e) => return Err(io_error("retain exact fetched commit", &root, e)),
+            }
+            if let Some((state, key)) = seed_record {
+                let _ = state.replace(FETCH_SEED, &format!("{key} {oid}\n"));
+            }
         }
         incoming(&p.host, &p.repository, &p.git.path, oid)
     }

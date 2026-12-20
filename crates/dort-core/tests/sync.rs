@@ -300,6 +300,124 @@ fn exact_commit_changes_only_the_pin_and_fetch_never_touches_checkout_or_home() 
 }
 
 #[test]
+fn repeated_fetch_negotiates_with_previous_tip_and_keeps_independent_copies() {
+    let Some(mut f) = Fixture::new() else { return };
+    f.pin().approve().execute().unwrap();
+    for n in 0..8 {
+        f.change(&format!("revision {n}\n"));
+    }
+    let legacy = f.inbox(&CommitOid::parse(&f.head(&f.remote)).unwrap());
+    fs::create_dir_all(&legacy).unwrap();
+    for path in [legacy.parent().unwrap(), &legacy] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    f.run(&legacy, &["init", "--bare", "--template="]);
+    f.run(
+        &legacy,
+        &[
+            "fetch",
+            "--no-tags",
+            "--no-auto-maintenance",
+            "--no-write-fetch-head",
+            f.remote.to_str().unwrap(),
+            "+refs/heads/main:refs/dort/incoming",
+        ],
+    );
+    let legacy_inode = fs::metadata(&legacy).unwrap().ino();
+    let trace = f.repo.with_file_name("pack.trace");
+    let packets = f.repo.with_file_name("packets.trace");
+    let traced_git = f.repo.with_file_name("git-with-trace");
+    let quote = |path: &Path| format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"));
+    fs::write(
+        &traced_git,
+        format!(
+            "#!/bin/sh\nfor arg do\n  if [ \"$arg\" = fetch ]; then\n    export GIT_TRACE_PACKFILE={} GIT_TRACE_PACKET={}\n    break\n  fi\ndone\nexec {} \"$@\"\n",
+            quote(&trace),
+            quote(&packets),
+            quote(&f.git)
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&traced_git, fs::Permissions::from_mode(0o700)).unwrap();
+    f.git = traced_git;
+    let fetch = |branch| {
+        for path in [&trace, &packets] {
+            if path.exists() {
+                fs::remove_file(path).unwrap();
+            }
+        }
+        let result = FetchPreview::prepare(&f.home.host, &f.repo, &f.git, None, branch)
+            .unwrap()
+            .approve()
+            .execute()
+            .unwrap();
+        let Incoming::Available { review } = result else {
+            panic!("expected a fast-forward update: {}", result.human());
+        };
+        let sent = if trace.exists() {
+            let pack = fs::read(&trace).unwrap();
+            assert_eq!(&pack[..4], b"PACK");
+            u32::from_be_bytes(pack[8..12].try_into().unwrap())
+        } else {
+            0
+        };
+        let packets = fs::read_to_string(&packets).unwrap();
+        assert!(
+            packets.contains("refs/heads/"),
+            "fetch did not reach the remote"
+        );
+        (review.review().candidate.clone(), sent, packets)
+    };
+
+    let (previous, cold, _) = fetch(None);
+    assert_eq!(previous.as_str(), f.head(&f.remote));
+    assert!(cold > 3);
+    let (unchanged, sent, _) = fetch(None);
+    assert_eq!(unchanged, previous);
+    assert_eq!(sent, 0, "unchanged fetch received an object pack");
+    assert_eq!(fs::metadata(&legacy).unwrap().ino(), legacy_inode);
+
+    f.change("new tip\n");
+    let (next, warm, negotiation) = fetch(None);
+    assert_eq!(next.as_str(), f.head(&f.remote));
+    assert!(negotiation.contains(&format!("fetch> have {previous}")));
+    assert!(
+        warm > 0 && warm < cold,
+        "changed fetch sent {warm} objects, cold sent {cold}"
+    );
+    f.run(&f.remote, &["branch", "other"]);
+    let (other, other_cold, negotiation) = fetch(Some("other"));
+    assert_eq!(other, next);
+    assert!(
+        other_cold > cold,
+        "a different branch must not reuse the main branch seed"
+    );
+    assert!(!negotiation.contains("fetch> have "));
+    eprintln!(
+        "Objects sent: cold {cold}, unchanged {sent}, changed {warm}, same changed tip cold {other_cold}"
+    );
+
+    for (commit, contents) in [(&previous, "revision 7\n"), (&next, "new tip\n")] {
+        let inbox = f.inbox(commit);
+        assert!(!inbox.join("objects/info/alternates").exists());
+        f.run(&inbox, &["fsck", "--full", "--no-reflogs"]);
+        assert_eq!(
+            f.run(&inbox, &["cat-file", "blob", "refs/dort/incoming:settings"]),
+            contents.as_bytes()
+        );
+    }
+    assert_eq!(fs::read(f.target("pin")).unwrap(), b"first\n");
+
+    let cleanup = f.cleanup().unwrap().approve().unwrap().execute().unwrap();
+    assert!(cleanup.failure.is_none());
+    assert!(!f.inbox(&next).exists());
+    let (after_cleanup, sent, negotiation) = fetch(Some("other"));
+    assert_eq!(after_cleanup, next);
+    assert_eq!(sent, other_cold);
+    assert!(!negotiation.contains("fetch> have "));
+}
+
+#[test]
 fn restores_a_completed_version_offline_without_changing_membership_or_checkout() {
     let Some(f) = Fixture::new() else { return };
     let host = &f.home.host;

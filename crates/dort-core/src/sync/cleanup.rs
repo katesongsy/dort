@@ -648,6 +648,13 @@ impl InboxPart {
     }
 }
 
+pub(super) fn validate_fetch_seed(inbox: &PrivateDir, commit: &CommitOid) -> Result<()> {
+    let path = inbox.path.join(commit.as_str());
+    let (file, _) = open(&inbox.file, &path, true, true)?;
+    let mut left = MAX_ENTRIES;
+    fetched(&file, &path, commit, &mut left).map(|_| ())
+}
+
 fn fetched(
     file: &File,
     path: &Path,

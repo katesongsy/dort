@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     context::HostContext,
+    journal,
     observation::{self, Entry, Kind},
     pins::CommitOid,
     state::PrivateDir,
@@ -32,6 +33,29 @@ pub(crate) struct Endpoint {
 impl Endpoint {
     pub(crate) fn source(&self) -> &str {
         &self.source
+    }
+
+    pub(crate) fn seed_key(&self) -> Result<String> {
+        let trust = match &self.transport {
+            Transport::Https => None,
+            Transport::Local(local) => {
+                let (root, config) = local.as_ref();
+                let identity = root
+                    .fingerprint
+                    .as_ref()
+                    .map(|fp| (fp.device, fp.inode, fp.uid, fp.gid, fp.mode));
+                Some(journal::encode(&(identity, config))?)
+            }
+            Transport::Ssh(trust) => Some(trust.seed_key()?),
+        };
+        let key = journal::encode(&(
+            &self.remote,
+            &self.source,
+            &self.branch,
+            &self.format,
+            trust,
+        ))?;
+        Ok(journal::digest(key.as_bytes()))
     }
 }
 
@@ -252,6 +276,7 @@ impl Git {
         host: &HostContext,
         stage: &Path,
         endpoint: &Endpoint,
+        seed: Option<&CommitOid>,
     ) -> Result<CommitOid> {
         let format = format!("--object-format={}", endpoint.format);
         self.checked(
@@ -282,9 +307,15 @@ impl Git {
             }
             Transport::Https => (self.transport(stage, &endpoint.source), None),
         };
+        let alternate = seed.map(|oid| format!("../{oid}/objects"));
+        if let Some(objects) = &alternate {
+            command.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects);
+        }
         command.args([
             "-c",
             "fetch.fsckObjects=true",
+            "-c",
+            "fetch.unpackLimit=1",
             "-c",
             "core.fsync=all",
             "-c",
@@ -317,8 +348,40 @@ impl Git {
         }
         let bytes = self.checked(stage, &["rev-parse", "--verify", "refs/dort/incoming"])?;
         let oid = CommitOid::parse(text(&bytes)?.strip_suffix('\n').unwrap_or_default())?;
+        if seed == Some(&oid) {
+            return Ok(oid);
+        }
+        if let Some(objects) = &alternate {
+            self.detach_inbox(stage, objects, &oid)?;
+        }
         self.verify_commit(stage, &oid)?;
         Ok(oid)
+    }
+
+    fn detach_inbox(&self, stage: &Path, objects: &str, oid: &CommitOid) -> Result<()> {
+        let mut repack = self.command(stage);
+        repack
+            .env_remove("GIT_EXEC_PATH")
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", objects)
+            .args([
+                "-c",
+                "core.fsync=all",
+                "repack",
+                "-a",
+                "-d",
+                "-n",
+                "--no-write-bitmap-index",
+            ]);
+        let mut connectivity = self.command(stage);
+        connectivity.args(["rev-list", "--objects", "--quiet", oid.as_str(), "--"]);
+        if run_bounded(repack, LIMIT, Duration::from_secs(120))?.code != Some(0)
+            || run_bounded(connectivity, LIMIT, Duration::from_secs(120))?.code != Some(0)
+        {
+            return Err(failure(
+                "Could not save an independent copy of the fetched commit.",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn verify_inbox(&self, path: &Path, candidate: &CommitOid) -> Result<()> {

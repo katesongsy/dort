@@ -90,6 +90,16 @@ pub(super) struct Trust {
 }
 
 impl Trust {
+    pub(super) fn seed_key(&self) -> Result<String> {
+        let keys = crate::journal::encode(&(
+            &self.agent,
+            &self.ssh,
+            &self.host_keys,
+            crate::journal::digest(&self.host_keys_bytes),
+        ))?;
+        Ok(crate::journal::digest(keys.as_bytes()))
+    }
+
     pub(super) fn capture(host: &HostContext) -> Result<Self> {
         let agent = std::env::var_os("SSH_AUTH_SOCK")
             .and_then(|socket| observe_socket(Path::new(&socket)).ok())
