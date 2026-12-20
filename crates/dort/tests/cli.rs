@@ -335,6 +335,52 @@ fn blocked_preview_uses_exit_four_with_complete_json_on_stdout() {
 }
 
 #[test]
+fn apply_preview_reports_one_actionable_tool_prerequisite_blocker() {
+    let sandbox = Sandbox::new();
+    let manifest_text = "schema=1
+[[tools]]
+id='git'
+binary='git'
+install={provider='brew', package='git'}
+[[files]]
+id='gitconfig'
+source='gitconfig'
+target='~/.gitconfig'
+mode='link'
+requires=['git']
+";
+    let manifest = sandbox.manifest(manifest_text);
+    let root = manifest.parent().unwrap();
+    let source = root.join("gitconfig");
+    let source_text = "[core]\n\teditor = vim\n";
+    fs::write(&source, source_text).unwrap();
+
+    let assertion = sandbox
+        .command()
+        .arg("--repo")
+        .arg(root)
+        .args(["--json", "files", "plan", "apply"])
+        .assert()
+        .code(4);
+    let output = assertion.get_output();
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let file = &json["files"][0];
+    assert_eq!(file["outcome"], "blocked");
+    assert_eq!(
+        file["blockers"],
+        serde_json::json!([
+            "Requires git. Choose Review environment in Files, or run dort environment plan."
+        ])
+    );
+    assert_eq!(file["effects"], serde_json::json!([]));
+    assert!(output.stderr.is_empty());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), manifest_text);
+    assert_eq!(fs::read_to_string(source).unwrap(), source_text);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+    sandbox.assert_readonly();
+}
+
+#[test]
 fn inventory_apply_noop_and_both_unmanage_modes_are_readonly() {
     let sandbox = Sandbox::new();
     let manifest = sandbox.manifest(

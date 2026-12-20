@@ -302,7 +302,8 @@ fn observe_inner(
         }
         for file in files.iter_mut().filter(|file| file.pinned.is_none()) {
             file.sources = declared_sources(&manifest, &file.mapping, repository, survives);
-            let hash = file.blockers.is_empty();
+            let hash = file.blockers.is_empty()
+                && !requires_environment_review(&file.mapping, environment);
             for source in &mut file.sources {
                 source.linked_by = links
                     .iter()
@@ -424,6 +425,10 @@ pub(crate) fn guard_adoption_target(
     Ok(())
 }
 
+fn requires_environment_review(mapping: &ManagedFile, environment: bool) -> bool {
+    !environment && !mapping.requires.is_empty()
+}
+
 pub(crate) struct FileObserver<'a> {
     host: &'a HostContext,
     repository: &'a Path,
@@ -509,13 +514,7 @@ impl<'a> FileObserver<'a> {
         let source_path = mapping
             .source_for(self.host.platform)
             .map(|p| self.repository.join(p));
-        if !environment && !mapping.requires.is_empty() {
-            blockers.push(format!(
-                "Requires {}. Choose Review environment in Files, or run dort environment plan.",
-                mapping.requires.join(", ")
-            ));
-        }
-        let hash = blockers.is_empty();
+        let hash = blockers.is_empty() && !requires_environment_review(&mapping, environment);
         let mut capture = |path: &Path| match self.capture(path, hash) {
             Ok(entry) => Some(entry),
             Err(error) => {
@@ -696,6 +695,16 @@ pub struct Plan {
 }
 
 pub(crate) fn regular(entry: &Entry, label: &str, user_id: u32, blockers: &mut Vec<String>) {
+    check_regular(entry, label, user_id, true, blockers);
+}
+
+fn check_regular(
+    entry: &Entry,
+    label: &str,
+    user_id: u32,
+    require_content_fingerprint: bool,
+    blockers: &mut Vec<String>,
+) {
     if entry.kind != Kind::Regular {
         blockers.push(format!(
             "{label} must be a regular file (found {:?})",
@@ -715,7 +724,7 @@ pub(crate) fn regular(entry: &Entry, label: &str, user_id: u32, blockers: &mut V
     if entry.sha256.is_none() {
         if entry.sensitive {
             blockers.push(format!("{label} appears sensitive; use Secrets in Files"));
-        } else {
+        } else if require_content_fingerprint {
             blockers.push(format!("{label} has no safe content fingerprint"));
         }
     }
@@ -776,11 +785,22 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
             files.push(result);
             continue;
         }
-        if !environment && !file.mapping.requires.is_empty() {
-            result
-                .blockers
-                .push("tool prerequisite verification is unsupported".into());
+        let prerequisites_blocked = requires_environment_review(&file.mapping, environment);
+        if prerequisites_blocked {
+            result.blockers.push(format!(
+                "Requires {}. Choose Review environment in Files, or run dort environment plan.",
+                file.mapping.requires.join(", ")
+            ));
         }
+        let regular = |entry: &Entry, label: &str, blockers: &mut Vec<String>| {
+            check_regular(
+                entry,
+                label,
+                snapshot.user_id,
+                !prerequisites_blocked,
+                blockers,
+            );
+        };
         if let (Some(source_path), Some(source), Some(destination)) =
             (&file.source_path, &file.source, &file.destination)
         {
@@ -804,12 +824,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                             .blockers
                             .push("adoption source must not exist".into());
                     }
-                    regular(
-                        destination,
-                        "destination",
-                        snapshot.user_id,
-                        &mut result.blockers,
-                    );
+                    regular(destination, "destination", &mut result.blockers);
                     if observation::sensitive_path(source_path) {
                         result
                             .blockers
@@ -844,7 +859,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                     ];
                 }
                 Request::Apply => {
-                    regular(source, "source", snapshot.user_id, &mut result.blockers);
+                    regular(source, "source", &mut result.blockers);
                     if destination.kind == Kind::Symlink
                         && observation::link_path(destination).as_ref() == Some(source_path)
                     {
@@ -853,7 +868,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                         match destination.kind {
                             Kind::Missing => {},
                             Kind::Regular => {
-                                regular(destination, "destination", snapshot.user_id, &mut result.blockers);
+                                regular(destination, "destination", &mut result.blockers);
                                 result.effects.push(Effect::Backup { path: file.target_path.clone() });
                                 result.destructive = true;
                             }
@@ -882,7 +897,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                             source_path.display()
                         ));
                     } else {
-                        regular(source, "source", snapshot.user_id, &mut source_problems);
+                        regular(source, "source", &mut source_problems);
                     }
                     let source_ok = source_problems.is_empty();
                     let source_usable = source_ok || (source_missing && !keep);
@@ -899,12 +914,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                         Kind::Regular | Kind::Symlink => {
                             let mut problems = vec![];
                             if destination.kind == Kind::Regular {
-                                regular(
-                                    destination,
-                                    "destination",
-                                    snapshot.user_id,
-                                    &mut problems,
-                                );
+                                regular(destination, "destination", &mut problems);
                             }
                             let mut choices = vec![];
                             if clean && problems.is_empty() {
@@ -990,7 +1000,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                         }
                         let mut problems = vec![];
                         let label = format!("Repository file {}", declared.path.display());
-                        regular(entry, &label, snapshot.user_id, &mut problems);
+                        regular(entry, &label, &mut problems);
                         if problems.is_empty() {
                             other_sources.push(&declared.path);
                         } else {
