@@ -1,3 +1,5 @@
+#[path = "support/attempts.rs"]
+mod attempts;
 use assert_cmd::Command;
 use dort_core::{
     context::HostContext,
@@ -108,7 +110,7 @@ fn brew_cli_dry_run_does_not_execute_provider_or_create_attempts() {
         1
     );
     assert!(f.calls().is_empty());
-    assert!(!f.host.state_dir.join("tools-attempts.sqlite3").exists());
+    assert!(attempts::empty(&f.host));
 }
 #[test]
 fn brew_cli_native_install_uses_current_outcome_and_explicit_expected_prefix() {

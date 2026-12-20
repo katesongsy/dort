@@ -182,7 +182,7 @@ fn unmanage_copies_active_pinned_bytes_and_inactive_links_and_can_undo_without_c
         );
     };
     protects_pins();
-    let db = rusqlite::Connection::open(host.state_dir.join("pin-index.sqlite3")).unwrap();
+    let db = rusqlite::Connection::open(host.state_dir.join("state.db")).unwrap();
     let changed = db.execute(
         "UPDATE records SET fingerprint = '[]', payload = 'null', checksum = ?1 WHERE transaction_id = ?2",
         [format!("{:x}", Sha256::digest(b"null")), tx.clone()],
@@ -374,7 +374,7 @@ fn completed_handoff_cannot_be_undone_while_a_newer_handoff_is_pending() {
             .create(transactions.join(format!("{n:064x}")))
             .unwrap();
     }
-    fs::remove_file(host.state_dir.join("recovery-index.sqlite3")).unwrap();
+    support::reset_recovery_index(host);
     let mut rows = journal::diagnose_gate(host).unwrap();
     assert!(rows.iter().all(|row| row.transaction_id != interrupted));
     assert!(recovery::preview(host, &f.old_id, &first).is_err());

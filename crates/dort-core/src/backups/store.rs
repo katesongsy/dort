@@ -15,8 +15,7 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 
-const NAME: &str = "backup-catalog.sqlite3";
-const APPLICATION_ID: i32 = 0x444f_424b;
+const COMPONENT: &str = "backups";
 const VERSION: i32 = 3;
 const SCHEMA: &str = "
     CREATE TABLE backups (
@@ -90,23 +89,14 @@ const PAGE_SCHEMA: &str = "
 const COLUMNS: &str = "path, id, kind, context, modified_seconds, modified_nanos, fingerprint, parents, expected, repository_id, transaction_id, availability";
 
 pub(super) struct Store {
-    db: Connection,
+    db: state_db::Database,
     path: PathBuf,
 }
 
 impl Store {
     pub(super) fn open(host: &HostContext, write: bool) -> Result<Option<Self>> {
-        let Some(dir) = state_db::directory(host, write)? else {
+        let Some((db, path)) = state_db::shared(host, write)? else {
             return Ok(None);
-        };
-        let path = dir.path.join(NAME);
-        let db = match state_db::open(&dir, NAME, write)? {
-            Some(db) => db,
-            None if write => {
-                state_db::seed(&dir, NAME, APPLICATION_ID)?;
-                state_db::open(&dir, NAME, true)?.ok_or_else(|| invalid(&path))?
-            }
-            None => return Ok(None),
         };
         let mut store = Self { db, path };
         if schema_state(&store.db, &store.path)? != SchemaState::Ready {
@@ -685,17 +675,7 @@ enum SchemaState {
 }
 
 fn schema_state(db: &Connection, path: &Path) -> Result<SchemaState> {
-    let application_id: i32 = state_db::sql(
-        path,
-        db.pragma_query_value(None, "application_id", |row| row.get(0)),
-    )?;
-    let version: i32 = state_db::sql(
-        path,
-        db.pragma_query_value(None, "user_version", |row| row.get(0)),
-    )?;
-    if application_id != APPLICATION_ID {
-        return Err(invalid(path));
-    }
+    let version = state_db::component_version(db, path, COMPONENT)?;
     match version {
         0 => Ok(SchemaState::Init),
         1 | 2 => Ok(SchemaState::Migrate(version)),
@@ -703,28 +683,24 @@ fn schema_state(db: &Connection, path: &Path) -> Result<SchemaState> {
         _ => Err(invalid(path)),
     }
 }
-
 fn create_schema(db: &Connection, path: &Path) -> Result<()> {
     state_db::sql(path, db.execute_batch(SCHEMA))?;
     state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
     state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
-    state_db::sql(path, db.pragma_update(None, "user_version", VERSION))
+    state_db::set_component_version(db, path, COMPONENT, VERSION)
 }
-
 fn migrate_schema(db: &Connection, path: &Path, version: i32) -> Result<()> {
     if version == 1 {
         state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
         invalidate_summary(db, path)?;
     }
     state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
-    state_db::sql(path, db.pragma_update(None, "user_version", VERSION))
+    state_db::set_component_version(db, path, COMPONENT, VERSION)
 }
-
 fn invalidate_summary(db: &Connection, path: &Path) -> Result<()> {
     state_db::sql(path, db.execute("DELETE FROM catalog_meta", []))?;
     Ok(())
 }
-
 fn invalid(path: &Path) -> Error {
     Error::Invalid(format!("Invalid backup catalog: {}", path.display()))
 }

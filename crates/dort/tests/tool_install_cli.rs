@@ -1,3 +1,5 @@
+#[path = "support/attempts.rs"]
+mod attempts;
 #[path = "support/tool_outcomes.rs"]
 mod outcomes;
 use assert_cmd::Command;
@@ -116,7 +118,7 @@ printf PRIVATE_OUTPUT; printf PRIVATE_ERROR >&2
         .unwrap()
     }
     fn db(&self) -> rusqlite::Connection {
-        rusqlite::Connection::open(self.host.state_dir.join("tools-attempts.sqlite3")).unwrap()
+        rusqlite::Connection::open(self.host.state_dir.join("state.db")).unwrap()
     }
 }
 #[test]
@@ -136,7 +138,7 @@ fn dry_run_and_nonterminal_refusal_never_query_and_exact_install_has_private_att
             .contains("install_missing")
     );
     assert_eq!(f.calls(), "");
-    assert!(!f.host.state_dir.join("tools-attempts.sqlite3").exists());
+    assert!(attempts::empty(&f.host));
     f.install().assert().code(2);
     assert_eq!(f.calls(), "");
     let out = f

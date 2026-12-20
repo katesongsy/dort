@@ -158,10 +158,30 @@ impl Fixture {
         fs::read_to_string(self.home.host.home.join("calls")).unwrap_or_default()
     }
     fn db_path(&self) -> PathBuf {
-        self.home.host.state_dir.join("tools-attempts.sqlite3")
+        self.home.host.state_dir.join("state.db")
     }
     fn db(&self) -> rusqlite::Connection {
         rusqlite::Connection::open(self.db_path()).unwrap()
+    }
+    fn attempts_empty(&self) -> bool {
+        if !self.db_path().exists() {
+            return true;
+        }
+        let db = self.db();
+        let table: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'attempts')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        !table
+            || db
+                .query_row("SELECT count(*) FROM attempts", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap()
+                == 0
     }
     fn intent(&self, id: &str) -> Vec<u8> {
         self.db()
@@ -256,12 +276,12 @@ fn a_binary_appearing_after_durable_intent_refuses_spawn_and_retains_unresolved_
 fn process_free_prepare_and_fixed_install_have_private_durable_metadata_only() {
     let f = Fixture::new();
     assert!(install::diagnose(&f.home.host).unwrap().is_empty());
-    assert!(!f.db_path().exists());
+    assert!(f.attempts_empty());
     assert!(!f.home.host.state_dir.join("tools-attempts").exists());
     let before = f.inspect();
     let p = prepare(&f.home.host, f.request(), &before).unwrap();
     assert_eq!(f.calls(), "q");
-    assert!(!f.db_path().exists());
+    assert!(f.attempts_empty());
     assert!(!f.home.host.state_dir.join("tools-attempts").exists());
     assert_eq!(p.review().timeout_seconds, 600);
     assert_eq!(p.review().arguments.last().unwrap(), "demo@1.2.3");
@@ -362,7 +382,7 @@ fn fresh_satisfaction_is_noop_and_fresh_conflict_or_unmanaged_binary_refuses() {
             assert!(result.is_err());
         }
         assert_eq!(f.calls(), "qq");
-        assert!(!f.db_path().exists());
+        assert!(f.attempts_empty());
         assert!(!f.home.host.state_dir.join("tools-attempts").exists());
     }
 }
@@ -590,6 +610,7 @@ fn intent_guard_and_outcome_failure_never_claim_unpersisted_success() {
     fs::create_dir(&outside).unwrap();
     let result = install::execute(&f.home.host, &f.lock, p.approve(), |event| {
         if event == Event::FreshInspection {
+            fs::remove_file(f.db_path()).unwrap();
             symlink(&outside, f.db_path()).unwrap();
         }
     });
@@ -662,7 +683,7 @@ fn malformed_file_journals_block_installs_before_a_provider_query() {
     }
     assert!(install::execute(&f.home.host, &f.lock, p.approve(), |_| {}).is_err());
     assert_eq!(f.calls(), "q");
-    assert!(!f.db_path().exists());
+    assert!(f.attempts_empty());
     assert!(!f.home.host.state_dir.join("tools-attempts").exists());
 }
 

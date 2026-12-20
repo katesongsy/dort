@@ -224,7 +224,7 @@ fn shared_state_recovers_current_and_archived_generated_copies() {
     let lock = WriterLock::acquire(&other).unwrap();
     RepositoryRegistry::register(&other, &lock, &root).unwrap();
     drop(lock);
-    fs::remove_file(other.state_dir.join("backup-catalog.sqlite3")).unwrap();
+    support::reset_backup_catalog(&other);
     let index = Index::open(&other).unwrap();
     for (i, (reference, expected)) in copies.iter().enumerate() {
         assert_eq!(index.status(reference).unwrap(), Availability::Available);

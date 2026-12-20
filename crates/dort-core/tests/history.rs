@@ -279,7 +279,15 @@ fn concurrent_import_and_recording_keep_all_events() {
         );
     });
     let log = history::read(host).unwrap();
-    assert_eq!(log.events.len(), workers + 1);
+    assert_eq!(
+        log.events.len(),
+        workers + 1,
+        "{:?}",
+        log.events
+            .iter()
+            .map(|event| (&event.id, &event.items))
+            .collect::<Vec<_>>()
+    );
     assert_eq!(log.skipped, 0);
     for index in 0..workers {
         assert!(
@@ -295,7 +303,7 @@ fn concurrent_import_and_recording_keep_all_events() {
 fn bad_database_is_not_overwritten_or_hidden_by_legacy_history() {
     let f = support::TestHome::new();
     legacy_event(&legacy(&f.host), OLD_ID, recent(1000));
-    let db = f.host.state_dir.join("history.sqlite3");
+    let db = f.host.state_dir.join("state.db");
     for contents in ["not a database", ""] {
         fs::write(&db, contents).unwrap();
         mode(&db, 0o600);

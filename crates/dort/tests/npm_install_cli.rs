@@ -1,3 +1,5 @@
+#[path = "support/attempts.rs"]
+mod attempts;
 use assert_cmd::Command;
 use dort_core::{
     context::HostContext,
@@ -109,7 +111,7 @@ printf installed > "$HOME/installed"
         .unwrap()
     }
     fn db(&self) -> rusqlite::Connection {
-        rusqlite::Connection::open(self.host.state_dir.join("tools-attempts.sqlite3")).unwrap()
+        rusqlite::Connection::open(self.host.state_dir.join("state.db")).unwrap()
     }
 }
 #[test]
@@ -118,7 +120,7 @@ fn npm_dry_run_is_process_free_and_exact_install_uses_independent_runtime_catalo
     f.install().args(["--dry-run", "--yes"]).assert().success();
     assert_eq!(f.calls(), "");
     assert!(!f.host.home.join("installed").exists());
-    assert!(!f.host.state_dir.join("tools-attempts.sqlite3").exists());
+    assert!(attempts::empty(&f.host));
     f.install().assert().code(2);
     assert_eq!(f.calls(), "");
     let output = f

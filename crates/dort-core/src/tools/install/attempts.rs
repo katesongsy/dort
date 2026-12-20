@@ -19,9 +19,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const NAME: &str = "tools-attempts.sqlite3";
+const COMPONENT: &str = "tool_attempts";
 const LEGACY_DIR: &str = "tools-attempts";
-const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DOTA");
 const VERSION: i32 = 1;
 const PRUNE_BATCH_SIZE: i64 = 100;
 const MAX_CLOSURES: usize = 32;
@@ -408,42 +407,46 @@ fn validate_intent(i: Intent, id: &str) -> Result<Intent> {
     Ok(i)
 }
 struct Store {
-    db: Connection,
+    db: state_db::Database,
     path: PathBuf,
 }
 impl Store {
     fn open(host: &HostContext, write: bool) -> Result<Option<Self>> {
-        let Some(dir) = state_db::directory(host, write)? else {
+        let directory = state_db::directory(host, false)?;
+        let legacy = !write
+            && directory
+                .as_ref()
+                .is_some_and(|dir| has_legacy_entries(dir).unwrap_or(false));
+        let Some((db, path)) = state_db::shared(host, write || legacy)? else {
             return Ok(None);
         };
-        let path = dir.path.join(NAME);
-        if let Some(db) = state_db::open(&dir, NAME, write)? {
-            if version(&db, &path)? == VERSION {
-                let mut store = Self { db, path };
-                if write {
-                    store.prune()?;
-                }
-                return Ok(Some(store));
-            }
-        } else {
-            if !write && !has_legacy_entries(&dir)? {
+        let mut store = Self { db, path };
+        if version(&store.db, &store.path)? != VERSION {
+            if !write && !legacy {
                 return Ok(None);
             }
-            state_db::seed(&dir, NAME, APPLICATION_ID)?;
+            let dir = directory
+                .ok_or_else(|| Error::Invalid("Dort's state directory is missing.".into()))?;
+            if write {
+                let mut db = store.db;
+                initialize(&mut db, &dir, &store.path)?;
+                store.db = db;
+            } else {
+                drop(store);
+                let (mut db, path) = state_db::shared(host, true)?
+                    .ok_or_else(|| Error::Invalid("Dort's state database is missing.".into()))?;
+                initialize(&mut db, &dir, &path)?;
+                drop(db);
+                let (db, path) = state_db::shared(host, false)?
+                    .ok_or_else(|| Error::Invalid("Dort's state database is missing.".into()))?;
+                store = Self { db, path };
+            }
         }
-        let mut db = require_db(&dir, true)?;
-        initialize(&mut db, &dir, &path)?;
-        if !write {
-            drop(db);
-            db = require_db(&dir, false)?;
-        }
-        let mut store = Self { db, path };
         if write {
             store.prune()?;
         }
         Ok(Some(store))
     }
-
     fn prune(&mut self) -> Result<()> {
         let path = &self.path;
         let cutoff = now_ms().saturating_sub(state_db::KEEP_DAYS * state_db::DAY_MILLIS);
@@ -642,29 +645,8 @@ fn db_invalid(path: &Path) -> Error {
         path.display()
     ))
 }
-fn require_db(dir: &PrivateDir, write: bool) -> Result<Connection> {
-    state_db::open(dir, NAME, write)?.ok_or_else(|| {
-        Error::Invalid(format!(
-            "Tool attempts database is missing: {}",
-            dir.path.join(NAME).display()
-        ))
-    })
-}
 fn version(db: &Connection, path: &Path) -> Result<i32> {
-    let application_id: i32 = state_db::sql(
-        path,
-        db.pragma_query_value(None, "application_id", |row| row.get(0)),
-    )?;
-    if application_id != APPLICATION_ID {
-        return Err(Error::Invalid(format!(
-            "Not a Dort tool attempts database: {}",
-            path.display()
-        )));
-    }
-    let version: i32 = state_db::sql(
-        path,
-        db.pragma_query_value(None, "user_version", |row| row.get(0)),
-    )?;
+    let version = state_db::component_version(db, path, COMPONENT)?;
     match version {
         0 => Ok(0),
         version if version == VERSION => Ok(version),
@@ -687,7 +669,7 @@ fn initialize(db: &mut Connection, dir: &PrivateDir, path: &Path) -> Result<()> 
             path,
             tx.execute("INSERT INTO attempt_import VALUES (1)", []),
         )?;
-        state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
+        state_db::set_component_version(&tx, path, COMPONENT, VERSION)?;
     }
     state_db::sql(path, tx.commit())
 }
@@ -1117,13 +1099,13 @@ mod tests {
             .unwrap();
         fs::mkdirat(&legacy.file, other.as_str(), Mode::from_raw_mode(0o700)).unwrap();
         assert_eq!(diagnose(&host).unwrap().len(), 1);
-        let db = rusqlite::Connection::open(host.state_dir.join(NAME)).unwrap();
+        let db = rusqlite::Connection::open(host.state_dir.join(state_db::NAME)).unwrap();
         let complete: i64 = db
             .query_row("SELECT complete FROM attempt_import", [], |row| row.get(0))
             .unwrap();
         assert_eq!(complete, 1);
         assert_eq!(
-            std::fs::metadata(host.state_dir.join(NAME))
+            std::fs::metadata(host.state_dir.join(state_db::NAME))
                 .unwrap()
                 .permissions()
                 .mode()

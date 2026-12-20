@@ -1,6 +1,6 @@
 use super::{Event, JournalRef, Log, PastJournal};
 use crate::{Error, Result, context::HostContext, error::io_error, state::PrivateDir, state_db};
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use rustix::fs::Dir;
 use std::{
     path::{Path, PathBuf},
@@ -8,7 +8,6 @@ use std::{
 };
 
 const COMPONENT: &str = "history";
-const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORT");
 const VERSION: i32 = 4;
 const PRUNE_BATCH_SIZE: i64 = 100;
 const SCHEMA: &str = "
@@ -125,18 +124,25 @@ impl Store {
             .unwrap_or(0);
         let cutoff = now.saturating_sub(state_db::KEEP_DAYS * state_db::DAY_MILLIS);
         let cutoff = u64::try_from(cutoff).unwrap_or(0).to_be_bytes();
-        self.sql(self.db.execute(
+        let tx = self.sql(Transaction::new_unchecked(
+            &self.db,
+            TransactionBehavior::Immediate,
+        ))?;
+        self.sql(tx.execute(
             "DELETE FROM events WHERE id IN (
                 SELECT id FROM events INDEXED BY events_started_id
                 WHERE started < ?1 ORDER BY started, id LIMIT ?2
             )",
             params![&cutoff[..], PRUNE_BATCH_SIZE],
         ))?;
-        Ok(())
+        self.sql(tx.commit())
     }
 
     pub(super) fn insert(&self, event: &Event) -> Result<()> {
-        let tx = self.sql(self.db.unchecked_transaction())?;
+        let tx = self.sql(Transaction::new_unchecked(
+            &self.db,
+            TransactionBehavior::Immediate,
+        ))?;
         self.sql(tx.execute(
             INSERT,
             params![
@@ -150,7 +156,10 @@ impl Store {
     }
 
     pub(super) fn update(&self, event: &Event) -> Result<()> {
-        let tx = self.sql(self.db.unchecked_transaction())?;
+        let tx = self.sql(Transaction::new_unchecked(
+            &self.db,
+            TransactionBehavior::Immediate,
+        ))?;
         let updated = self.sql(tx.execute(
             "UPDATE events SET event = ?2 WHERE id = ?1",
             params![event.id, encode(event)?],
@@ -167,8 +176,12 @@ impl Store {
     }
 
     pub(super) fn remove(&self, id: &str) -> Result<()> {
-        self.sql(self.db.execute("DELETE FROM events WHERE id = ?1", [id]))?;
-        Ok(())
+        let tx = self.sql(Transaction::new_unchecked(
+            &self.db,
+            TransactionBehavior::Immediate,
+        ))?;
+        self.sql(tx.execute("DELETE FROM events WHERE id = ?1", [id]))?;
+        self.sql(tx.commit())
     }
 
     fn skipped(&self) -> Result<usize> {
@@ -389,31 +402,6 @@ fn version(db: &Connection, path: &Path) -> Result<i32> {
     }
 }
 
-pub(crate) fn migrate_sqlite(
-    legacy: &state_db::Legacy<'_>,
-    db: &Connection,
-    path: &Path,
-) -> Result<()> {
-    let version = legacy.version(APPLICATION_ID, 3)?;
-    if version == 0 {
-        return Ok(());
-    }
-    state_db::sql(path, db.execute_batch(SCHEMA))?;
-    legacy.copy(db, "events", "id, started, event")?;
-    legacy.copy(db, "history_meta", "singleton, skipped")?;
-    if version >= 2 {
-        state_db::sql(path, db.execute_batch(ARCHIVE_SCHEMA))?;
-        legacy.copy(db, "past_journals", "repository_id, transaction_id, entry")?;
-        legacy.copy(db, "journal_import", "complete")?;
-    }
-    if version >= 3 {
-        state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
-        state_db::sql(path, db.execute("DELETE FROM timeline", []))?;
-        legacy.copy(db, "timeline", "started, id, repository")?;
-    }
-    state_db::set_component_version(db, path, COMPONENT, version)
-}
-
 fn initialize(db: &mut Connection, host: &HostContext, path: &Path) -> Result<()> {
     let tx = state_db::sql(
         path,
@@ -600,101 +588,9 @@ fn import_legacy(db: &Connection, dir: &PrivateDir, path: &Path) -> Result<i64> 
 mod tests {
     use super::*;
     use crate::{
-        history::{self, Action, Outcome, Recorder},
+        history::{Action, Outcome, Recorder},
         platform::{Architecture, Platform},
     };
-
-    #[test]
-    fn shared_state_imports_the_previous_history_and_its_timeline() {
-        use std::{fs, os::unix::fs::PermissionsExt};
-
-        let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().canonicalize().unwrap();
-        let host =
-            HostContext::new(home, None, None, Platform::Linux, Architecture::X86_64).unwrap();
-        let dir = state_db::directory(&host, true).unwrap().unwrap();
-        let path = dir.path.join("history.sqlite3");
-        let old = Connection::open(&path).unwrap();
-        old.pragma_update(None, "application_id", APPLICATION_ID)
-            .unwrap();
-        old.pragma_update(None, "user_version", 3).unwrap();
-        old.execute_batch(SCHEMA).unwrap();
-        old.execute_batch(ARCHIVE_SCHEMA).unwrap();
-        old.execute_batch(PAGE_SCHEMA).unwrap();
-        old.execute_batch(
-            "INSERT INTO history_meta VALUES (1, 2); INSERT INTO journal_import VALUES (1);",
-        )
-        .unwrap();
-        let reference = crate::backups::Reference {
-            kind: crate::backups::Kind::OriginalFile,
-            path: dir.path.join("saved-copy"),
-            id: "e".repeat(64),
-        };
-        let event = Event {
-            schema: 1,
-            id: "a".repeat(64),
-            started_unix_millis: 10,
-            action: Action::FileChange,
-            operation: None,
-            outcome: Outcome::Succeeded,
-            repository: None,
-            items: vec![],
-            backups: vec![reference.clone()],
-            journals: vec![],
-        };
-        old.execute(
-            INSERT,
-            params![
-                event.id,
-                event.started_unix_millis.to_be_bytes(),
-                encode(&event).unwrap()
-            ],
-        )
-        .unwrap();
-        let entries = ["b".repeat(64), "c".repeat(64)].map(|id| PastJournal {
-            key: JournalRef {
-                repository_id: "d".repeat(64),
-                transaction_id: id,
-            },
-            phase: Some(crate::journal::Phase::Completed),
-            summary: None,
-            schema: Some(1),
-        });
-        for entry in &entries {
-            old.execute(
-                "INSERT INTO past_journals VALUES (?1, ?2, ?3)",
-                params![
-                    entry.key.repository_id,
-                    entry.key.transaction_id,
-                    serde_json::to_string(entry).unwrap()
-                ],
-            )
-            .unwrap();
-        }
-        let shown = &entries[0].key;
-        old.execute(
-            "INSERT INTO timeline VALUES (?1, ?2, ?3)",
-            params![[0u8; 8], shown.transaction_id, shown.repository_id],
-        )
-        .unwrap();
-        drop(old);
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        let before = fs::read(&path).unwrap();
-
-        let exact = history::read_backup(&host, &reference.id, None).unwrap();
-        assert_eq!(exact.log.events[0].id, event.id);
-        let page = history::page(&host, None).unwrap();
-        assert_eq!(page.log.events.len(), 1);
-        assert_eq!(page.log.skipped, 2);
-        assert_eq!(page.archive.len(), 1);
-        assert_eq!(page.archive[0].key, *shown);
-        assert_eq!(history::archive(&host).unwrap().len(), 2);
-        assert!(!path.exists());
-        assert_eq!(
-            fs::read(dir.path.join("previous-databases/history.sqlite3")).unwrap(),
-            before
-        );
-    }
 
     #[test]
     fn recorder_prunes_one_oldest_batch_per_write() {

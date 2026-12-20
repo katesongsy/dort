@@ -173,7 +173,7 @@ impl Fixture {
         fs::write(self.home.host.home.join(name), "fixture").unwrap();
     }
     fn db_path(&self) -> PathBuf {
-        self.home.host.state_dir.join("tools-attempts.sqlite3")
+        self.home.host.state_dir.join("state.db")
     }
     fn db(&self) -> rusqlite::Connection {
         rusqlite::Connection::open(self.db_path()).unwrap()

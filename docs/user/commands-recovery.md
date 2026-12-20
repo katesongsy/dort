@@ -48,6 +48,8 @@ Cleanup covers verified previous manifests in registered repositories and templa
 
 Use **Copy to new path** to keep a version outside automatic cleanup.
 
+History records and tool install records older than 90 days are removed in batches on later writes. Forgetting a registration leaves its repository state folder, operation records, and backups in place. Unmanaging a file leaves its operation record and saved copies available for Undo and retention.
+
 ## Command reference
 
 ```sh
@@ -88,4 +90,4 @@ The new file may already be at the destination. Recovery checks the destination,
 
 Recovery checks current files and refuses changed state. It never runs automatically. An unresolved or damaged record can block new writes until you inspect it.
 
-Upgrade every Dort binary that shares this machine's state before making changes. Use the upgraded version for recovery too.
+This version stores local records in one `state.db` and does not migrate earlier SQLite files. Finish Recovery and switch pinned links back to live sources before moving the old state directory aside. Use only upgraded binaries with the new state directory.

@@ -1,17 +1,11 @@
-use crate::{
-    Error, Result,
-    context::HostContext,
-    error::io_error,
-    state::{PrivateDir, WriterLock},
-};
+use crate::{Error, Result, context::HostContext, error::io_error, state::PrivateDir};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, config::DbConfig};
 use rustix::{
-    fs::{self, AtFlags, FileType, Mode, OFlags, RenameFlags},
+    fs::{self, AtFlags, FileType, Mode, RenameFlags},
     io::Errno,
 };
 use std::{
-    fs::{File, TryLockError},
-    ops::{Deref, DerefMut},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -22,24 +16,7 @@ pub(crate) const NAME: &str = "state.db";
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORS");
 const VERSION: i32 = 1;
 
-pub(crate) struct Database {
-    connection: Connection,
-    _access: File,
-}
-
-impl Deref for Database {
-    type Target = Connection;
-
-    fn deref(&self) -> &Self::Target {
-        &self.connection
-    }
-}
-
-impl DerefMut for Database {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.connection
-    }
-}
+pub(crate) type Database = Connection;
 
 pub(crate) fn shared(host: &HostContext, write: bool) -> Result<Option<(Database, PathBuf)>> {
     shared_access(host, write, write)
@@ -57,45 +34,12 @@ pub(crate) fn shared_access(
         if !create {
             return Ok(None);
         }
-        let _lock = WriterLock::for_state_migration(host, &dir)?;
         ensure_shared(&dir)?;
     }
-    let access = lock_access(&dir, false)?;
     let path = dir.path.join(NAME);
     let db = open(&dir, NAME, write)?.ok_or_else(|| invalid_state(&path))?;
     validate_shared(&db, &path)?;
-    Ok(Some((
-        Database {
-            connection: db,
-            _access: access,
-        },
-        path,
-    )))
-}
-
-fn lock_access(dir: &PrivateDir, exclusive: bool) -> Result<File> {
-    let name = "state-db-access";
-    let file = fs::openat(
-        &dir.file,
-        name,
-        OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::RUSR | Mode::WUSR,
-    )
-    .map(File::from)
-    .map_err(|error| io_error("open database lock", dir.path.join(name), error))?;
-    dir.check_file(&file, name)?;
-    let result = if exclusive {
-        file.try_lock()
-    } else {
-        file.try_lock_shared()
-    };
-    match result {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(Error::Locked),
-        Err(TryLockError::Error(error)) => {
-            Err(io_error("lock database", dir.path.join(name), error))
-        }
-    }
+    Ok(Some((db, path)))
 }
 
 pub(crate) fn component_version(db: &Connection, path: &Path, component: &str) -> Result<i32> {
@@ -158,6 +102,8 @@ pub(crate) fn ensure_shared(dir: &PrivateDir) -> Result<()> {
         .prefix(".state-create-")
         .tempdir_in(&dir.path)
         .map_err(|error| io_error("create state setup folder", &dir.path, error))?;
+    std::fs::set_permissions(stage.path(), std::fs::Permissions::from_mode(0o700))
+        .map_err(|error| io_error("secure state setup folder", stage.path(), error))?;
     let staging =
         PrivateDir::open(stage.path(), false)?.ok_or_else(|| invalid_state(stage.path()))?;
     seed(&staging, NAME, APPLICATION_ID)?;
@@ -181,9 +127,15 @@ pub(crate) fn ensure_shared(dir: &PrivateDir) -> Result<()> {
     verify_integrity(&db, &path)?;
     drop(db);
     staging.sync()?;
-    fs::renameat_with(&staging.file, NAME, &dir.file, NAME, RenameFlags::NOREPLACE)
-        .map_err(|error| io_error("publish state database", dir.path.join(NAME), error))?;
-    dir.sync()
+    match fs::renameat_with(&staging.file, NAME, &dir.file, NAME, RenameFlags::NOREPLACE) {
+        Ok(()) => dir.sync(),
+        Err(Errno::EXIST) if private_file(dir, NAME)? => Ok(()),
+        Err(error) => Err(io_error(
+            "publish state database",
+            dir.path.join(NAME),
+            error,
+        )),
+    }
 }
 
 fn verify_integrity(db: &Connection, path: &Path) -> Result<()> {

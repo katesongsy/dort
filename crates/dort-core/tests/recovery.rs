@@ -151,9 +151,9 @@ fn apply_transaction(t: &support::TestHome) -> (PathBuf, String, String) {
 fn indexed_completed_operation_needs_no_directory_listing() {
     let t = support::TestHome::new();
     let (tx, id, tid) = apply_transaction(&t);
-    let index = t.host.state_dir.join("recovery-index.sqlite3");
+    let index = t.host.state_dir.join("state.db");
     assert!(index.exists());
-    fs::remove_file(&index).unwrap();
+    support::reset_recovery_index(&t.host);
     let rows = journal::diagnose_gate(&t.host).unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].phase, Some(journal::Phase::Completed));
@@ -241,7 +241,7 @@ fn gate_keeps_observed_non_terminal_or_damaged_transactions_blocking() {
     let damaged = support::TestHome::new();
     let (tx, _id, _tid) = apply_transaction(&damaged);
     fs::write(tx.join("000000.json"), b"damaged before verification").unwrap();
-    fs::remove_file(damaged.host.state_dir.join("recovery-index.sqlite3")).unwrap();
+    support::reset_recovery_index(&damaged.host);
     for _ in 0..2 {
         let rows = journal::diagnose_gate(&damaged.host).unwrap();
         assert_eq!(rows.len(), 1);
@@ -260,7 +260,7 @@ fn recent_recovery_bounds_known_blockers_without_forgetting_them() {
             .create(transactions.join(format!("{number:064x}")))
             .unwrap();
     }
-    fs::remove_file(t.host.state_dir.join("recovery-index.sqlite3")).unwrap();
+    support::reset_recovery_index(&t.host);
     let recent = journal::diagnose_gate(&t.host).unwrap();
     assert_eq!(recent.iter().filter(|row| row.blocks_writes()).count(), 25);
     assert_eq!(recent.iter().filter(|row| !row.blocks_writes()).count(), 1);
@@ -295,7 +295,7 @@ fn manual_journal_restoration_does_not_clear_a_saved_blocker_on_read() {
     let header = path.join("000000.json");
     let saved = fs::read(&header).unwrap();
     fs::write(&header, b"damaged checkpoint").unwrap();
-    fs::remove_file(t.host.state_dir.join("recovery-index.sqlite3")).unwrap();
+    support::reset_recovery_index(&t.host);
     assert!(journal::diagnose_gate(&t.host).unwrap()[0].blocks_writes());
     fs::write(header, saved).unwrap();
     assert!(
@@ -315,7 +315,7 @@ fn manual_journal_restoration_does_not_clear_a_saved_blocker_on_read() {
 fn lock_settles_a_terminal_journal_left_live_by_a_crash() {
     let t = support::TestHome::new();
     let (path, _, _) = apply_transaction(&t);
-    let db = rusqlite::Connection::open(t.host.state_dir.join("recovery-index.sqlite3")).unwrap();
+    let db = rusqlite::Connection::open(t.host.state_dir.join("state.db")).unwrap();
     db.execute("UPDATE operations SET state = 1, needs_check = 1", [])
         .unwrap();
     assert_eq!(journal::operation_counts(&t.host).unwrap(), (1, 1));
@@ -331,7 +331,7 @@ fn lock_settles_a_terminal_journal_left_live_by_a_crash() {
 fn unreadable_index_blocks_writes_but_full_verification_still_works() {
     let t = support::TestHome::new();
     let (tx, _id, _tid) = apply_transaction(&t);
-    let index = t.host.state_dir.join("recovery-index.sqlite3");
+    let index = t.host.state_dir.join("state.db");
     fs::write(&index, b"not a database").unwrap();
     assert!(journal::diagnose_gate(&t.host).is_err());
     assert!(!journal::diagnose(&t.host).unwrap()[0].blocks_writes());
@@ -348,5 +348,4 @@ fn gate_does_not_create_state_or_index_without_transactions() {
     let lock = WriterLock::acquire(&t.host).unwrap();
     RepositoryRegistry::register(&t.host, &lock, &root).unwrap();
     assert!(journal::diagnose_gate(&t.host).unwrap().is_empty());
-    assert!(!t.host.state_dir.join("recovery-index.sqlite3").exists());
 }

@@ -310,10 +310,6 @@ impl WriterLock {
         Ok(lock)
     }
 
-    pub(crate) fn for_state_migration(host: &HostContext, directory: &PrivateDir) -> Result<Self> {
-        Self::acquire_in(host, directory)
-    }
-
     pub(crate) fn backup_index_stale(&self, host: &HostContext) -> Result<bool> {
         self.check_context(host)?;
         let Some(dir) = PrivateDir::open(&host.state_dir, false)? else {

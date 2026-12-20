@@ -544,18 +544,27 @@ const V1_SCHEMA: &str = "
 ";
 
 fn write_catalog_version(host: &HostContext, version: i32, schema: Option<&str>) {
-    let path = host.state_dir.join("backup-catalog.sqlite3");
+    let path = host.state_dir.join("state.db");
     let db = rusqlite::Connection::open(&path).unwrap();
-    db.pragma_update(None, "application_id", 0x444f_424b_i32)
-        .unwrap();
+    db.execute_batch(
+        "DROP TABLE IF EXISTS backups;
+         DROP TABLE IF EXISTS catalog_meta;
+         DROP TABLE IF EXISTS retention_slots;
+         DROP TABLE IF EXISTS backup_counts;",
+    )
+    .unwrap();
     if let Some(schema) = schema {
         db.execute_batch(schema).unwrap();
         db.execute("INSERT INTO catalog_meta VALUES (1, 0, 0)", [])
             .unwrap();
     }
-    db.pragma_update(None, "user_version", version).unwrap();
+    db.execute(
+        "INSERT INTO state_components VALUES ('backups', ?1)
+         ON CONFLICT(component) DO UPDATE SET version = excluded.version",
+        [version],
+    )
+    .unwrap();
     drop(db);
-    stdfs::set_permissions(&path, stdfs::Permissions::from_mode(0o600)).unwrap();
 }
 
 #[test]

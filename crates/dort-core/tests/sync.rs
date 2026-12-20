@@ -795,8 +795,7 @@ fn versions_recheck_checkpoints_after_the_index_is_warm() {
     let previous = || f.versions().most_recent_usable().unwrap().commit.clone();
     assert_eq!(previous(), expected);
     assert_eq!(previous(), expected);
-    let db = f.home.host.state_dir.join("pin-index.sqlite3");
-    fs::remove_file(&db).unwrap();
+    support::reset_pin_cache(&f.home.host);
     assert_eq!(previous(), expected);
     let completed = f
         .state()
@@ -810,7 +809,9 @@ fn versions_recheck_checkpoints_after_the_index_is_warm() {
     assert!(sync::versions(&f.home.host, &f.repo).is_err());
     assert!(f.cleanup().is_err());
     fs::write(completed, original).unwrap();
-    fs::write(db, b"damaged cache").unwrap();
+    let db = rusqlite::Connection::open(f.home.host.state_dir.join("state.db")).unwrap();
+    db.execute("UPDATE records SET checksum = 'damaged cache'", [])
+        .unwrap();
     assert_eq!(previous(), expected);
 }
 
@@ -1433,11 +1434,7 @@ fn opening_the_previous_index_restores_shared_pin_protection() {
     let host = &f.home.host;
     let mut other = host.clone();
     other.config_dir = host.home.join("other-dort-config");
-    let database = host.state_dir.join("recovery-index.sqlite3");
-    rusqlite::Connection::open(database)
-        .unwrap()
-        .execute_batch("DROP TABLE pin_owners; PRAGMA user_version = 2;")
-        .unwrap();
+    support::reset_recovery_index(host);
     let apply = || planner::observe(&other, &f.repo, &[], Request::Apply).map(planner::plan);
     assert!(apply().unwrap().has_blockers());
     f.unpin().unwrap().approve().execute().unwrap();
@@ -1452,11 +1449,11 @@ fn apply_checks_active_pins_with_or_without_the_index() {
     f.pin().approve().execute().unwrap();
     let host = &f.home.host;
     let apply = || planner::observe(host, &f.repo, &[], Request::Apply).map(planner::plan);
-    let index = host.state_dir.join("pin-index.sqlite3");
+    let index = host.state_dir.join("state.db");
     assert!(!apply().unwrap().has_blockers());
     assert!(index.is_file());
     assert!(!apply().unwrap().has_blockers());
-    fs::remove_file(&index).unwrap();
+    support::reset_recovery_index(host);
     assert!(!apply().unwrap().has_blockers());
 
     let path = f.pin_record();

@@ -65,6 +65,46 @@ pub struct TestHome {
     pub host: HostContext,
 }
 
+pub fn clear_component(host: &HostContext, component: &str, tables: &[&str]) -> PathBuf {
+    let path = host.state_dir.join("state.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    for table in tables {
+        db.execute_batch(&format!("DROP TABLE IF EXISTS {table};"))
+            .unwrap();
+    }
+    db.execute(
+        "DELETE FROM state_components WHERE component = ?1",
+        [component],
+    )
+    .unwrap();
+    path
+}
+
+pub fn reset_recovery_index(host: &HostContext) -> PathBuf {
+    clear_component(
+        host,
+        "recovery",
+        &["operations", "operation_count", "pin_owners"],
+    )
+}
+
+pub fn reset_backup_catalog(host: &HostContext) -> PathBuf {
+    clear_component(
+        host,
+        "backups",
+        &[
+            "backups",
+            "catalog_meta",
+            "retention_slots",
+            "backup_counts",
+        ],
+    )
+}
+
+pub fn reset_pin_cache(host: &HostContext) -> PathBuf {
+    clear_component(host, "pin_cache", &["records"])
+}
+
 impl TestHome {
     pub fn new() -> Self {
         let sandbox = tempfile::tempdir().unwrap();

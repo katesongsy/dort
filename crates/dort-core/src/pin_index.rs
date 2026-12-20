@@ -2,9 +2,9 @@ use crate::{context::HostContext, journal, observation::Fingerprint, state::Priv
 use rusqlite::{Connection, TransactionBehavior, params};
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 use serde::{Serialize, de::DeserializeOwned};
+use std::path::Path;
 
-const NAME: &str = "pin-index.sqlite3";
-const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DOPI");
+const COMPONENT: &str = "pin_cache";
 const VERSION: i32 = 1;
 const SCHEMA: &str = "
     CREATE TABLE records (
@@ -46,7 +46,7 @@ struct Row {
 
 pub(crate) struct Index<'a> {
     host: &'a HostContext,
-    db: Option<Connection>,
+    db: Option<state_db::Database>,
     pending: Vec<Row>,
 }
 
@@ -129,33 +129,19 @@ impl<'a> Index<'a> {
     }
 }
 
-fn open(host: &HostContext, write: bool) -> Option<Connection> {
-    let dir = state_db::directory(host, false).ok()??;
-    let mut db = match state_db::open(&dir, NAME, write).ok()? {
-        Some(db) => db,
-        None if write => {
-            state_db::seed(&dir, NAME, APPLICATION_ID).ok()?;
-            state_db::open(&dir, NAME, true).ok()??
-        }
-        None => return None,
-    };
-    let app: i32 = db
-        .pragma_query_value(None, "application_id", |row| row.get(0))
-        .ok()?;
-    if app != APPLICATION_ID {
-        return None;
-    }
-    match version(&db).ok()? {
+fn open(host: &HostContext, write: bool) -> Option<state_db::Database> {
+    let (mut db, path) = state_db::shared(host, write).ok()??;
+    match version(&db, &path).ok()? {
         VERSION => {}
         0 if write => {
             let tx = db
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .ok()?;
-            match version(&tx).ok()? {
+            match version(&tx, &path).ok()? {
                 VERSION => {}
                 0 => {
                     tx.execute_batch(SCHEMA).ok()?;
-                    tx.pragma_update(None, "user_version", VERSION).ok()?;
+                    state_db::set_component_version(&tx, &path, COMPONENT, VERSION).ok()?;
                 }
                 _ => return None,
             }
@@ -165,11 +151,9 @@ fn open(host: &HostContext, write: bool) -> Option<Connection> {
     }
     Some(db)
 }
-
-fn version(db: &Connection) -> rusqlite::Result<i32> {
-    db.pragma_query_value(None, "user_version", |row| row.get(0))
+fn version(db: &Connection, path: &Path) -> crate::Result<i32> {
+    state_db::component_version(db, path, COMPONENT)
 }
-
 fn write(host: &HostContext, rows: Vec<Row>) -> Option<()> {
     let mut db = open(host, true)?;
     let tx = db

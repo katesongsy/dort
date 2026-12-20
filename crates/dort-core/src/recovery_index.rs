@@ -7,8 +7,7 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 
-const NAME: &str = "recovery-index.sqlite3";
-const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORV");
+const COMPONENT: &str = "recovery";
 const VERSION: i32 = 4;
 const RECENT_LIMIT: i64 = 25;
 const SCHEMA: &str = "
@@ -95,40 +94,34 @@ const LIVE: &str = "(state = 2 OR needs_check = 1)";
 const PENDING: &str = "state = 1 AND needs_check = 0";
 
 struct Store {
-    db: Connection,
+    db: state_db::Database,
     path: PathBuf,
 }
 
 impl Store {
     fn open(host: &HostContext, create: bool) -> Result<Option<Self>> {
-        let Some(dir) = state_db::directory(host, create)? else {
+        let repositories = host.state_dir.join("repositories");
+        let shared = match state_db::shared_access(host, true, create)? {
+            Some(open) => Some(open),
+            None if !create
+                && observation::inspect(&repositories, false)?.kind
+                    != observation::Kind::Missing =>
+            {
+                state_db::shared_access(host, true, true)?
+            }
+            None => None,
+        };
+        let Some((db, path)) = shared else {
             return Ok(None);
         };
-        let path = dir.path.join(NAME);
-        let repositories = host.state_dir.join("repositories");
-        let db = match state_db::open(&dir, NAME, true)? {
-            Some(db) => db,
-            None => {
-                if !create
-                    && observation::inspect(&repositories, false)?.kind
-                        == observation::Kind::Missing
-                {
-                    return Ok(None);
-                }
-                state_db::seed(&dir, NAME, APPLICATION_ID)?;
-                state_db::open(&dir, NAME, true)?.ok_or_else(invalid)?
-            }
-        };
         let mut store = Self { db, path };
-        let application_id: i32 = store.sql(store.db.pragma_query_value(
-            None,
-            "application_id",
-            |row| row.get(0),
-        ))?;
-        if application_id != APPLICATION_ID {
-            return Err(invalid());
-        }
         if version(&store.db, &store.path)? != VERSION {
+            if !create
+                && observation::inspect(&host.state_dir.join("repositories"), false)?.kind
+                    == observation::Kind::Missing
+            {
+                return Ok(None);
+            }
             let path = &store.path;
             let tx = state_db::sql(
                 path,
@@ -139,23 +132,26 @@ impl Store {
             let previous = version(&tx, path)?;
             if previous != VERSION {
                 match previous {
-                    0 | 1 => state_db::sql(path, tx.execute_batch(SCHEMA))?,
-                    2 | 3 => (),
+                    0 => {
+                        state_db::sql(path, tx.execute_batch(SCHEMA))?;
+                        state_db::sql(path, tx.execute_batch(PENDING_SCHEMA))?;
+                        journal::visit_diagnoses(host, |row| {
+                            if !journal::valid_id(&row.transaction_id) {
+                                return Err(journal::write_blocker(host, row));
+                            }
+                            save(&tx, path, host, &row)
+                        })?;
+                        import_pin_owners(&tx, path, host)?;
+                    }
+                    1..=3 => {
+                        state_db::sql(path, tx.execute_batch(PENDING_SCHEMA))?;
+                        if previous < 3 {
+                            import_pin_owners(&tx, path, host)?;
+                        }
+                    }
                     _ => return Err(invalid()),
                 }
-                state_db::sql(path, tx.execute_batch(PENDING_SCHEMA))?;
-                if previous < 2 {
-                    journal::visit_diagnoses(host, |row| {
-                        if !journal::valid_id(&row.transaction_id) {
-                            return Err(journal::write_blocker(host, row));
-                        }
-                        save(&tx, path, host, &row)
-                    })?;
-                }
-                if previous < 3 {
-                    import_pin_owners(&tx, path, host)?;
-                }
-                state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
+                state_db::set_component_version(&tx, path, COMPONENT, VERSION)?;
             }
             state_db::sql(path, tx.commit())?;
         }
@@ -589,10 +585,7 @@ fn unchecked_operations() -> Error {
 }
 
 fn version(db: &Connection, path: &Path) -> Result<i32> {
-    state_db::sql(
-        path,
-        db.pragma_query_value(None, "user_version", |row| row.get(0)),
-    )
+    state_db::component_version(db, path, COMPONENT)
 }
 
 fn invalid() -> Error {

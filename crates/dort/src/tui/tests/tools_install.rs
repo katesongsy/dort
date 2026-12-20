@@ -58,7 +58,7 @@ fn install(f: &Fixture, app: &mut App) {
     run(f, app, task);
 }
 fn attempt_db(f: &Fixture) -> rusqlite::Connection {
-    rusqlite::Connection::open(f.host.state_dir.join("tools-attempts.sqlite3")).unwrap()
+    rusqlite::Connection::open(f.host.state_dir.join("state.db")).unwrap()
 }
 fn install_attempt(f: &Fixture) -> String {
     let checked = checked(f);
@@ -302,7 +302,7 @@ fn damaged_history_asks_only_necessary_scope_values_retains_drafts_and_respects_
 fn unavailable_history_is_not_a_healthy_empty_list_and_closure_navigation_clears_approval() {
     let f = fixture(Provider::Brew);
     let mut app = app(&f, false);
-    let db = f.host.state_dir.join("tools-attempts.sqlite3");
+    let db = f.host.state_dir.join("state.db");
     fs::write(&db, "unavailable").unwrap();
     fs::set_permissions(&db, fs::Permissions::from_mode(0o600)).unwrap();
     let task = key(&mut app, KeyCode::Char('3')).unwrap();

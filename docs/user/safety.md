@@ -53,8 +53,10 @@ Dort stores local configuration and records here:
 
 - Configuration: `${XDG_CONFIG_HOME:-$HOME/.config}/dort/`
 - State: `${XDG_STATE_HOME:-$HOME/.local/state}/dort/`
+- Local records: `state.db` under the state directory. It holds History, Recovery records, tool install records and backup metadata.
 - Repository records: `repositories/<id>/` under the state directory
-- Tool install records: `tools-attempts.sqlite3` under the state directory
+
+This version uses a new `state.db` format. Before upgrading, finish Recovery, switch pinned links back to live sources, and move the old state directory aside. Start with a new state directory; Dort does not migrate previous SQLite database files.
 
 Keep these folders and any backups private. Secret backups are encrypted and use `secret-backups/` under the state directory. Other backups are private but unencrypted. Some file operations keep a backup beside the destination. The result or recovery review names its path.
 

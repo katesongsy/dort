@@ -252,7 +252,7 @@ fn catalog_keeps_direct_copies_when_another_config_repairs_shared_state() {
     assert!(!marker.exists());
     assert_copies(&f.host, "original config after stale repair");
 
-    fs::remove_file(f.host.state_dir.join("backup-catalog.sqlite3")).unwrap();
+    support::reset_backup_catalog(&f.host);
     assert_copies(&other, "missing catalog");
     assert_copies(&f.host, "original config after missing catalog rebuild");
     let index = Index::open(&other).unwrap();
@@ -446,9 +446,14 @@ fn bad_catalog_does_not_stop_adoption_or_recovery() {
     fs::write(repo.join("dort.toml"), "schema = 1\n").unwrap();
     let lock = WriterLock::acquire(&f.host).unwrap();
     RepositoryRegistry::register(&f.host, &lock, &repo).unwrap();
-    let db = f.host.state_dir.join("backup-catalog.sqlite3");
-    fs::write(&db, b"not a database").unwrap();
-    fs::set_permissions(&db, fs::Permissions::from_mode(0o600)).unwrap();
+    drop(lock);
+    backups::rebuild(&f.host).unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    let db = f.host.state_dir.join("state.db");
+    let connection = rusqlite::Connection::open(&db).unwrap();
+    connection
+        .execute_batch("ALTER TABLE backups RENAME TO broken_backups;")
+        .unwrap();
     let target = f.host.home.join(".settings");
     fs::write(&target, "settings retained during catalog failure").unwrap();
     let mapping = Manifest::parse("schema=1\n[[files]]\nid='settings'\nsource='files/settings'\ntarget='~/.settings'\nmode='link'\n").unwrap().files.remove(0);
@@ -463,7 +468,14 @@ fn bad_catalog_does_not_stop_adoption_or_recovery() {
     .unwrap();
     assert!(target.is_symlink());
     assert!(backups::catalog(&f.host).is_err());
-    assert_eq!(fs::read(&db).unwrap(), b"not a database");
+    let preserved: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'broken_backups')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(preserved);
     let records = dort_core::journal::diagnose(&f.host).unwrap();
     assert_eq!(records.len(), 1);
     let record = &records[0];
@@ -534,7 +546,7 @@ fn review_is_read_only_and_restore_retains_the_exact_previous_version() {
     let (f, target, _, backup) = original_file();
     let original = fs::read(&target).unwrap();
     let saved = fs::read(backup.source()).unwrap();
-    let catalog_path = f.host.state_dir.join("backup-catalog.sqlite3");
+    let catalog_path = f.host.state_dir.join("state.db");
     let db = rusqlite::Connection::open(&catalog_path).unwrap();
     let decoy = f.host.home.join("decoy.txt");
     fs::write(&decoy, b"decoy").unwrap();

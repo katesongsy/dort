@@ -1,6 +1,6 @@
 use super::*;
 fn artifacts(state_dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
-    let db = rusqlite::Connection::open(state_dir.join("tools-attempts.sqlite3")).unwrap();
+    let db = rusqlite::Connection::open(state_dir.join("state.db")).unwrap();
     let mut out = vec![];
     let mut attempts = db
         .prepare("SELECT id, intent, outcome, damaged, head FROM attempts ORDER BY id")

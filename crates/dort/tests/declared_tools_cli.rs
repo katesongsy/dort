@@ -1,3 +1,5 @@
+#[path = "support/attempts.rs"]
+mod attempts;
 use assert_cmd::Command;
 use dort_core::{
     context::HostContext,
@@ -248,7 +250,7 @@ fn normal_commands_require_approval_and_dry_run_never_queries_or_installs() {
         assert!(!f.host.home.join("a").exists() && !f.host.home.join("b").exists());
     }
     assert_eq!(fs::read(f.repo.join("dort.toml")).unwrap(), manifest);
-    assert!(!f.host.state_dir.join("tools-attempts.sqlite3").exists());
+    assert!(attempts::empty(&f.host));
 }
 
 #[test]
@@ -262,7 +264,7 @@ fn check_uses_only_declared_providers_and_returns_per_tool_status() {
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|r| r["status"] == "missing"));
     assert_eq!(report["check"]["snapshots"].as_array().unwrap().len(), 1);
-    assert!(!f.host.state_dir.join("tools-attempts.sqlite3").exists());
+    assert!(attempts::empty(&f.host));
 }
 
 #[test]

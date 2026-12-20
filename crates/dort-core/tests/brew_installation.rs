@@ -112,10 +112,30 @@ impl Fixture {
         fs::read_to_string(self.home.host.home.join("calls")).unwrap_or_default()
     }
     fn db_path(&self) -> PathBuf {
-        self.home.host.state_dir.join("tools-attempts.sqlite3")
+        self.home.host.state_dir.join("state.db")
     }
     fn db(&self) -> rusqlite::Connection {
         rusqlite::Connection::open(self.db_path()).unwrap()
+    }
+    fn attempts_empty(&self) -> bool {
+        if !self.db_path().exists() {
+            return true;
+        }
+        let db = self.db();
+        let table: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'attempts')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        !table
+            || db
+                .query_row("SELECT count(*) FROM attempts", [], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .unwrap()
+                == 0
     }
     fn intent(&self, id: &str) -> Vec<u8> {
         self.db()
@@ -201,7 +221,7 @@ fn process_free_review_and_fixed_native_install_record_current_not_exact() {
     let calls = f.calls();
     let p = brew::prepare(&f.home.host, f.request(), f.scope(), &[&r]).unwrap();
     assert_eq!(calls, f.calls());
-    assert!(!f.db_path().exists());
+    assert!(f.attempts_empty());
     assert!(
         p.review()
             .warning
@@ -249,7 +269,7 @@ fn newly_satisfied_is_noop_without_attempt_or_upgrade() {
     let out = f.execute(p).unwrap();
     assert!(out.no_op && out.attempt_id.is_none());
     assert!(!f.calls().contains("install --formula"));
-    assert!(!f.db_path().exists());
+    assert!(f.attempts_empty());
 }
 #[test]
 fn unknown_capabilities_layout_identity_and_catalogs_refuse_without_intent() {
@@ -264,7 +284,7 @@ fn unknown_capabilities_layout_identity_and_catalogs_refuse_without_intent() {
         let p = f.preview();
         f.flag(flag);
         assert!(f.execute(p).is_err(), "{flag}");
-        assert!(!f.db_path().exists());
+        assert!(f.attempts_empty());
         assert!(!f.calls().contains("install --formula"));
     }
 }
@@ -365,7 +385,7 @@ fn unapproved_probe_paths_are_never_observed_or_copied_into_errors() {
     let error = f.execute(p).err().unwrap().to_string();
     assert!(error.contains("layout differs"));
     assert!(!error.contains("PRIVATE_TOKEN") && !error.contains("private-link"));
-    assert!(!f.db_path().exists());
+    assert!(f.attempts_empty());
 }
 #[test]
 fn unsupported_policy_qualified_taps_and_unmanaged_candidates_are_not_installable() {
@@ -615,7 +635,7 @@ fn capability_tokens_and_layout_paths_fail_closed() {
         fs::write(&f.executable, BREW.replace(old, new)).unwrap();
         let p = f.preview();
         assert!(f.execute(p).is_err(), "{old}");
-        assert!(!f.db_path().exists());
+        assert!(f.attempts_empty());
         assert!(!f.calls().contains("install --formula"));
     }
 }
@@ -712,7 +732,7 @@ fn invalid_formula_metadata_refuses_install_with_specific_errors() {
         assert!(error.contains(reason), "expected {reason}, got {error}");
         assert!(!error.contains("PRIVATE"));
         assert!(!f.calls().contains("install --formula"));
-        assert!(!f.db_path().exists());
+        assert!(f.attempts_empty());
     }
 }
 
