@@ -293,6 +293,7 @@ impl WriterLock {
     pub(crate) fn acquire_for_generated_recovery(host: &HostContext) -> Result<Self> {
         let directory = PrivateDir::open(&host.state_dir, true)?.expect("created state directory");
         let mut lock = Self::acquire_in(host, &directory)?;
+        crate::state_db::ensure_shared(&directory)?;
         crate::recovery_index::settle(host)?;
         lock.recovery_host = Some(host.clone());
         if directory.read_bounded(BACKUP_WRITE, 16)?.is_none() {
@@ -304,7 +305,13 @@ impl WriterLock {
 
     pub(crate) fn for_backup_index(host: &HostContext) -> Result<Self> {
         let directory = PrivateDir::open(&host.state_dir, true)?.expect("created state directory");
-        Self::acquire_in(host, &directory)
+        let lock = Self::acquire_in(host, &directory)?;
+        crate::state_db::ensure_shared(&directory)?;
+        Ok(lock)
+    }
+
+    pub(crate) fn for_state_migration(host: &HostContext, directory: &PrivateDir) -> Result<Self> {
+        Self::acquire_in(host, directory)
     }
 
     pub(crate) fn backup_index_stale(&self, host: &HostContext) -> Result<bool> {
