@@ -1416,6 +1416,21 @@ fn action_history_links_exact_backups_without_replaying_or_disclosing_content() 
         std::slice::from_ref(event)
     );
     let event_id = event["id"].as_str().unwrap();
+    let state = s.home.join(".local/state/dort");
+    let db = rusqlite::Connection::open(state.join("history.sqlite3")).unwrap();
+    db.execute(
+        "INSERT INTO events VALUES (?1, ?2, 'unreadable event')",
+        rusqlite::params!["f".repeat(64), [0u8; 8]],
+    )
+    .unwrap();
+    let marker = state.join("backup-index-pending");
+    fs::write(&marker, "repair").unwrap();
+    let exact = history(&["--backup", id]);
+    assert_eq!(exact["events"], reverse["events"]);
+    assert_eq!(exact["events_unavailable"], false);
+    assert_eq!(exact["legacy_unavailable"], false);
+    assert_eq!(fs::read_to_string(marker).unwrap(), "repair");
+
     fs::remove_file(original["reference"]["path"].as_str().unwrap()).unwrap();
     let missing = history(&[event_id]);
     let copy = missing["events"][0]["saved_copies"]
