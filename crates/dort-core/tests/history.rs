@@ -186,7 +186,7 @@ fn records_updates_interruption_no_effect_and_partial_without_taking_writer_lock
                 .any(|row| row.items == [Item::Id(item.into())] && row.outcome == outcome)
         );
     }
-    let db = f.host.state_dir.join("history.sqlite3");
+    let db = f.host.state_dir.join("state.db");
     assert_eq!(
         fs::metadata(&db).unwrap().permissions().mode() & 0o777,
         0o600
@@ -306,8 +306,13 @@ fn bad_database_is_not_overwritten_or_hidden_by_legacy_history() {
     }
     fs::remove_file(&db).unwrap();
     assert_eq!(history::read(&f.host).unwrap().events.len(), 1);
-    let connection = rusqlite::Connection::open(&db).unwrap();
-    connection.pragma_update(None, "user_version", 99).unwrap();
+    let connection = rusqlite::Connection::open(f.host.state_dir.join("state.db")).unwrap();
+    connection
+        .execute(
+            "UPDATE state_components SET version = 99 WHERE component = 'history'",
+            [],
+        )
+        .unwrap();
     drop(connection);
     let Err(error) = history::read(&f.host) else {
         panic!("expected an unsupported-version error")
@@ -325,7 +330,7 @@ fn bad_database_is_not_overwritten_or_hidden_by_legacy_history() {
 fn history_rejects_symlinks_and_nonprivate_database_files() {
     let f = support::TestHome::new();
     record(&f.host, "original").finish(Outcome::Succeeded);
-    let db = f.host.state_dir.join("history.sqlite3");
+    let db = f.host.state_dir.join("state.db");
     mode(&db, 0o644);
     assert!(history::read(&f.host).is_err());
     mode(&db, 0o600);
@@ -339,7 +344,7 @@ fn history_rejects_symlinks_and_nonprivate_database_files() {
     fs::hard_link(&other, &db).unwrap();
     assert!(history::read(&f.host).is_err());
     fs::remove_file(&other).unwrap();
-    let journal = db.with_file_name("history.sqlite3-journal");
+    let journal = db.with_file_name("state.db-journal");
     symlink(&db, &journal).unwrap();
     assert!(history::read(&f.host).is_err());
     fs::remove_file(&journal).unwrap();

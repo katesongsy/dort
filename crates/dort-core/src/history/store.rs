@@ -7,7 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const NAME: &str = "history.sqlite3";
+const COMPONENT: &str = "history";
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORT");
 const VERSION: i32 = 4;
 const PRUNE_BATCH_SIZE: i64 = 100;
@@ -77,36 +77,39 @@ const BACKUP_LOOKUP_SCHEMA: &str = "
 const INSERT: &str = "INSERT INTO events (id, started, event) VALUES (?1, ?2, ?3)";
 
 pub(super) struct Store {
-    db: Connection,
+    db: state_db::Database,
     path: PathBuf,
 }
 
 impl Store {
     pub(super) fn open(host: &HostContext, write: bool) -> Result<Option<Self>> {
-        let Some(dir) = state_db::directory(host, write)? else {
-            return Ok(None);
-        };
-        let path = dir.path.join(NAME);
-        if let Some(db) = state_db::open(&dir, NAME, write)? {
-            if version(&db, &path)? == VERSION {
-                let store = Self { db, path };
-                if write {
-                    store.prune()?;
-                }
-                return Ok(Some(store));
-            }
-        } else {
-            if !write && !has_legacy_entries(&dir)? {
+        let shared = state_db::shared(host, write)?;
+        let current = shared
+            .as_ref()
+            .map(|(db, path)| version(db, path))
+            .transpose()?
+            .unwrap_or(0);
+        if !write && current == 0 {
+            let Some(dir) = state_db::directory(host, false)? else {
+                return Ok(None);
+            };
+            if !has_legacy_entries(&dir)? {
                 return Ok(None);
             }
-            state_db::seed(&dir, NAME, APPLICATION_ID)?;
         }
-        let mut db = require_db(&dir, true)?;
-        initialize(&mut db, &dir, &path)?;
-        if !write {
-            drop(db);
-            db = require_db(&dir, false)?;
-        }
+        let (db, path) = match shared {
+            Some(open) if current == VERSION => open,
+            Some((mut db, path)) if write => {
+                initialize(&mut db, host, &path)?;
+                (db, path)
+            }
+            _ => {
+                let (mut db, path) = require_shared(host, true)?;
+                initialize(&mut db, host, &path)?;
+                drop(db);
+                require_shared(host, write)?
+            }
+        };
         let store = Self { db, path };
         if write {
             store.prune()?;
@@ -361,13 +364,9 @@ impl Store {
     }
 }
 
-fn require_db(dir: &PrivateDir, write: bool) -> Result<Connection> {
-    state_db::open(dir, NAME, write)?.ok_or_else(|| {
-        Error::Invalid(format!(
-            "History database is missing: {}",
-            dir.path.join(NAME).display()
-        ))
-    })
+fn require_shared(host: &HostContext, write: bool) -> Result<(state_db::Database, PathBuf)> {
+    state_db::shared(host, write)?
+        .ok_or_else(|| Error::Invalid("Dort's state database is missing.".into()))
 }
 
 fn archive_ready(db: &Connection, path: &Path) -> Result<bool> {
@@ -380,20 +379,7 @@ fn archive_ready(db: &Connection, path: &Path) -> Result<bool> {
 }
 
 fn version(db: &Connection, path: &Path) -> Result<i32> {
-    let application_id: i32 = state_db::sql(
-        path,
-        db.pragma_query_value(None, "application_id", |row| row.get(0)),
-    )?;
-    if application_id != APPLICATION_ID {
-        return Err(Error::Invalid(format!(
-            "Not a Dort history database: {}",
-            path.display()
-        )));
-    }
-    let version: i32 = state_db::sql(
-        path,
-        db.pragma_query_value(None, "user_version", |row| row.get(0)),
-    )?;
+    let version = state_db::component_version(db, path, COMPONENT)?;
     match version {
         0..=VERSION => Ok(version),
         _ => Err(Error::Invalid(format!(
@@ -403,7 +389,32 @@ fn version(db: &Connection, path: &Path) -> Result<i32> {
     }
 }
 
-fn initialize(db: &mut Connection, dir: &PrivateDir, path: &Path) -> Result<()> {
+pub(crate) fn migrate_sqlite(
+    legacy: &state_db::Legacy<'_>,
+    db: &Connection,
+    path: &Path,
+) -> Result<()> {
+    let version = legacy.version(APPLICATION_ID, 3)?;
+    if version == 0 {
+        return Ok(());
+    }
+    state_db::sql(path, db.execute_batch(SCHEMA))?;
+    legacy.copy(db, "events", "id, started, event")?;
+    legacy.copy(db, "history_meta", "singleton, skipped")?;
+    if version >= 2 {
+        state_db::sql(path, db.execute_batch(ARCHIVE_SCHEMA))?;
+        legacy.copy(db, "past_journals", "repository_id, transaction_id, entry")?;
+        legacy.copy(db, "journal_import", "complete")?;
+    }
+    if version >= 3 {
+        state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
+        state_db::sql(path, db.execute("DELETE FROM timeline", []))?;
+        legacy.copy(db, "timeline", "started, id, repository")?;
+    }
+    state_db::set_component_version(db, path, COMPONENT, version)
+}
+
+fn initialize(db: &mut Connection, host: &HostContext, path: &Path) -> Result<()> {
     let tx = state_db::sql(
         path,
         db.transaction_with_behavior(TransactionBehavior::Immediate),
@@ -411,7 +422,10 @@ fn initialize(db: &mut Connection, dir: &PrivateDir, path: &Path) -> Result<()> 
     let current = version(&tx, path)?;
     if current == 0 {
         state_db::sql(path, tx.execute_batch(SCHEMA))?;
-        let skipped = import_legacy(&tx, dir, path)?;
+        let skipped = match state_db::directory(host, false)? {
+            Some(dir) => import_legacy(&tx, &dir, path)?,
+            None => 0,
+        };
         state_db::sql(
             path,
             tx.execute("INSERT INTO history_meta VALUES (1, ?1)", [skipped]),
@@ -443,7 +457,7 @@ fn initialize(db: &mut Connection, dir: &PrivateDir, path: &Path) -> Result<()> 
         index_archive(&tx, path, &archived)?;
     }
     if current < VERSION {
-        state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
+        state_db::set_component_version(&tx, path, COMPONENT, VERSION)?;
     }
     state_db::sql(path, tx.commit())
 }
@@ -586,9 +600,101 @@ fn import_legacy(db: &Connection, dir: &PrivateDir, path: &Path) -> Result<i64> 
 mod tests {
     use super::*;
     use crate::{
-        history::{Action, Outcome, Recorder},
+        history::{self, Action, Outcome, Recorder},
         platform::{Architecture, Platform},
     };
+
+    #[test]
+    fn shared_state_imports_the_previous_history_and_its_timeline() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let host =
+            HostContext::new(home, None, None, Platform::Linux, Architecture::X86_64).unwrap();
+        let dir = state_db::directory(&host, true).unwrap().unwrap();
+        let path = dir.path.join("history.sqlite3");
+        let old = Connection::open(&path).unwrap();
+        old.pragma_update(None, "application_id", APPLICATION_ID)
+            .unwrap();
+        old.pragma_update(None, "user_version", 3).unwrap();
+        old.execute_batch(SCHEMA).unwrap();
+        old.execute_batch(ARCHIVE_SCHEMA).unwrap();
+        old.execute_batch(PAGE_SCHEMA).unwrap();
+        old.execute_batch(
+            "INSERT INTO history_meta VALUES (1, 2); INSERT INTO journal_import VALUES (1);",
+        )
+        .unwrap();
+        let reference = crate::backups::Reference {
+            kind: crate::backups::Kind::OriginalFile,
+            path: dir.path.join("saved-copy"),
+            id: "e".repeat(64),
+        };
+        let event = Event {
+            schema: 1,
+            id: "a".repeat(64),
+            started_unix_millis: 10,
+            action: Action::FileChange,
+            operation: None,
+            outcome: Outcome::Succeeded,
+            repository: None,
+            items: vec![],
+            backups: vec![reference.clone()],
+            journals: vec![],
+        };
+        old.execute(
+            INSERT,
+            params![
+                event.id,
+                event.started_unix_millis.to_be_bytes(),
+                encode(&event).unwrap()
+            ],
+        )
+        .unwrap();
+        let entries = ["b".repeat(64), "c".repeat(64)].map(|id| PastJournal {
+            key: JournalRef {
+                repository_id: "d".repeat(64),
+                transaction_id: id,
+            },
+            phase: Some(crate::journal::Phase::Completed),
+            summary: None,
+            schema: Some(1),
+        });
+        for entry in &entries {
+            old.execute(
+                "INSERT INTO past_journals VALUES (?1, ?2, ?3)",
+                params![
+                    entry.key.repository_id,
+                    entry.key.transaction_id,
+                    serde_json::to_string(entry).unwrap()
+                ],
+            )
+            .unwrap();
+        }
+        let shown = &entries[0].key;
+        old.execute(
+            "INSERT INTO timeline VALUES (?1, ?2, ?3)",
+            params![[0u8; 8], shown.transaction_id, shown.repository_id],
+        )
+        .unwrap();
+        drop(old);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let exact = history::read_backup(&host, &reference.id, None).unwrap();
+        assert_eq!(exact.log.events[0].id, event.id);
+        let page = history::page(&host, None).unwrap();
+        assert_eq!(page.log.events.len(), 1);
+        assert_eq!(page.log.skipped, 2);
+        assert_eq!(page.archive.len(), 1);
+        assert_eq!(page.archive[0].key, *shown);
+        assert_eq!(history::archive(&host).unwrap().len(), 2);
+        assert!(!path.exists());
+        assert_eq!(
+            fs::read(dir.path.join("previous-databases/history.sqlite3")).unwrap(),
+            before
+        );
+    }
 
     #[test]
     fn recorder_prunes_one_oldest_batch_per_write() {

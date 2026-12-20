@@ -1417,7 +1417,7 @@ fn action_history_links_exact_backups_without_replaying_or_disclosing_content() 
     );
     let event_id = event["id"].as_str().unwrap();
     let state = s.home.join(".local/state/dort");
-    let db = rusqlite::Connection::open(state.join("history.sqlite3")).unwrap();
+    let db = rusqlite::Connection::open(state.join("state.db")).unwrap();
     db.execute(
         "INSERT INTO events VALUES (?1, ?2, 'unreadable event')",
         rusqlite::params!["f".repeat(64), [0u8; 8]],
@@ -1475,12 +1475,12 @@ fn exact_backup_history_migrates_version_three_links() {
     let original_id = original["id"].as_str().unwrap();
     let manifest_id = manifest["id"].as_str().unwrap();
     let state = s.home.join(".local/state/dort");
-    let db = rusqlite::Connection::open(state.join("history.sqlite3")).unwrap();
+    let db = rusqlite::Connection::open(state.join("state.db")).unwrap();
     db.execute_batch(
         "DROP TRIGGER event_links_delete;
          DROP TABLE event_backups;
          DROP TABLE event_journals;
-         PRAGMA user_version = 3;",
+         UPDATE state_components SET version = 3 WHERE component = 'history';",
     )
     .unwrap();
     db.execute(
@@ -1518,22 +1518,25 @@ fn exact_backup_history_migrates_version_three_links() {
         .unwrap();
     assert_eq!(original_copy["available"], false);
     assert_eq!(
-        db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
-            .unwrap(),
+        db.query_row(
+            "SELECT version FROM state_components WHERE component = 'history'",
+            [],
+            |row| row.get::<_, i32>(0)
+        )
+        .unwrap(),
         4
     );
 
-    fs::rename(
-        state.join("backup-catalog.sqlite3"),
-        s.root.join("saved-backup-catalog.sqlite3"),
+    db.execute(
+        "UPDATE events SET event = json_set(event, '$.outcome', 'succeeded') WHERE id = ?1",
+        [event_id],
     )
     .unwrap();
     let matched = exact(manifest_id);
     assert_eq!(
         matched["saved_copies"],
-        serde_json::json!([{"reference": manifest, "available": null}])
+        serde_json::json!([{"reference": manifest, "available": true}])
     );
-    assert!(!state.join("backup-catalog.sqlite3").exists());
 }
 
 #[test]
@@ -1549,9 +1552,16 @@ fn earlier_journal_history_is_imported_once_and_can_be_found_by_id() {
         .find(|copy| copy["reference"]["kind"] == "original_file")
         .unwrap();
     let backup_id = original["reference"]["id"].as_str().unwrap();
-    fs::rename(
-        state.join("history.sqlite3"),
-        s.root.join("new-history.sqlite3"),
+    let db = rusqlite::Connection::open(state.join("state.db")).unwrap();
+    db.execute_batch(
+        "DROP TABLE events;
+         DROP TABLE history_meta;
+         DROP TABLE past_journals;
+         DROP TABLE journal_import;
+         DROP TABLE timeline;
+         DROP TABLE event_backups;
+         DROP TABLE event_journals;
+         DELETE FROM state_components WHERE component = 'history';",
     )
     .unwrap();
     let exact = || {
@@ -1563,7 +1573,14 @@ fn earlier_journal_history_is_imported_once_and_can_be_found_by_id() {
         serde_json::from_slice::<serde_json::Value>(&output.get_output().stdout).unwrap()
     };
     let unarchived = exact();
-    assert!(!state.join("history.sqlite3").exists());
+    assert!(
+        !db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM state_components WHERE component = 'history')",
+            [],
+            |row| row.get::<_, bool>(0)
+        )
+        .unwrap()
+    );
     let before = s.events();
     let adoption = before
         .iter()
@@ -1592,11 +1609,18 @@ fn earlier_journal_history_is_imported_once_and_can_be_found_by_id() {
 fn action_history_leaves_recovery_available_when_the_database_is_unreadable() {
     let s = Sandbox::new();
     s.init();
-    let db = s.home.join(".local/state/dort/history.sqlite3");
-    fs::write(&db, "invalid history database").unwrap();
+    let db = rusqlite::Connection::open(s.home.join(".local/state/dort/state.db")).unwrap();
+    db.execute("DROP TABLE events", []).unwrap();
     s.add();
     assert!(s.home.join(".a").is_symlink());
-    assert_eq!(fs::read_to_string(db).unwrap(), "invalid history database");
+    assert!(
+        !db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'events')",
+            [],
+            |row| row.get::<_, bool>(0)
+        )
+        .unwrap()
+    );
     let output = s.cmd().args(["--json", "history"]).assert().success();
     let report: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
     assert_eq!(report["events_unavailable"], true);

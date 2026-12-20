@@ -1,6 +1,8 @@
 //! Private action history. Recovery journals remain the authority for recovery.
 mod store;
 
+pub(crate) use store::migrate_sqlite;
+
 use crate::{
     Error, Result,
     backups::{Index, Reference},
