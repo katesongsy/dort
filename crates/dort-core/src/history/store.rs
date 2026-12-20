@@ -10,6 +10,7 @@ use std::{
 const NAME: &str = "history.sqlite3";
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORT");
 const VERSION: i32 = 3;
+const PRUNE_BATCH_SIZE: i64 = 100;
 const SCHEMA: &str = "
     CREATE TABLE events (
         id TEXT PRIMARY KEY,
@@ -103,8 +104,11 @@ impl Store {
         let cutoff = now.saturating_sub(state_db::KEEP_DAYS * state_db::DAY_MILLIS);
         let cutoff = u64::try_from(cutoff).unwrap_or(0).to_be_bytes();
         self.sql(self.db.execute(
-            "DELETE FROM events WHERE started < ?1",
-            params![&cutoff[..]],
+            "DELETE FROM events WHERE id IN (
+                SELECT id FROM events INDEXED BY events_started_id
+                WHERE started < ?1 ORDER BY started, id LIMIT ?2
+            )",
+            params![&cutoff[..], PRUNE_BATCH_SIZE],
         ))?;
         Ok(())
     }
@@ -479,4 +483,79 @@ fn import_legacy(db: &Connection, dir: &PrivateDir, path: &Path) -> Result<i64> 
         }
     }
     Ok(skipped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        history::{Action, Outcome, Recorder},
+        platform::{Architecture, Platform},
+    };
+
+    #[test]
+    fn recorder_prunes_one_oldest_batch_per_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let host =
+            HostContext::new(home, None, None, Platform::Linux, Architecture::X86_64).unwrap();
+        let mut store = Store::open(&host, true).unwrap().unwrap();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let days_ago = |days| now - days * state_db::DAY_MILLIS as u64;
+        let ids: Vec<_> = (0..204).map(|i| format!("{i:064x}")).collect();
+        let tx = store.db.transaction().unwrap();
+        for (i, id) in ids.iter().enumerate().rev() {
+            let started = match i {
+                0..201 => days_ago(91),
+                201..203 => days_ago(92),
+                _ => days_ago(89),
+            };
+            let event = Event {
+                schema: 1,
+                id: id.clone(),
+                started_unix_millis: started,
+                action: Action::FileChange,
+                operation: None,
+                outcome: Outcome::Succeeded,
+                repository: None,
+                items: vec![],
+                backups: vec![],
+                journals: vec![],
+            };
+            tx.execute(
+                INSERT,
+                params![id, started.to_be_bytes(), encode(&event).unwrap()],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+
+        for (first, end) in [(98, 201), (198, 201), (201, 201)] {
+            let recorder = Recorder::start(&host, Action::FileChange, None, vec![]);
+            Recorder::start(&host, Action::FileChange, None, vec![]).finish(Outcome::Succeeded);
+            recorder.finish(Outcome::Succeeded);
+
+            let expected = [&ids[first..end], &ids[203..]].concat();
+            for table in ["events", "timeline"] {
+                let retained = store
+                    .db
+                    .prepare(&format!(
+                        "SELECT id FROM {table} WHERE started IN (?1, ?2, ?3) ORDER BY id"
+                    ))
+                    .unwrap()
+                    .query_map(
+                        [89, 91, 92].map(|days| days_ago(days).to_be_bytes()),
+                        |row| row.get::<_, String>(0),
+                    )
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap();
+                assert_eq!(retained.len(), expected.len(), "{table}");
+                assert_eq!(retained, expected, "{table}");
+            }
+        }
+    }
 }
