@@ -23,6 +23,7 @@ dort files repair-pin ID
 dort git incoming --remote REMOTE --branch BRANCH
 dort git activate FULL_COMMIT_ID
 dort git versions
+dort git versions --before FULL_COMMIT_ID
 dort git restore-version FULL_COMMIT_ID
 dort git cleanup-versions
 ```

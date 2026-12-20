@@ -4,11 +4,21 @@ use crate::tui::task_surfaces::Activity;
 use dort_core::{environment, profiles};
 
 impl App {
-    pub(super) fn accept_versions(&mut self, report: dort_core::sync::Versions) -> Option<Task> {
-        self.shell.overlay = Some(Overlay::Versions {
-            report,
-            selected: 0,
-        });
+    pub(super) fn accept_versions(
+        &mut self,
+        page: dort_core::sync::Versions,
+        append: bool,
+    ) -> Option<Task> {
+        if append && let Some(Overlay::Versions { report, .. }) = &mut self.shell.overlay {
+            report.previous.extend(page.previous);
+            report.active = page.active;
+            report.next = page.next;
+        } else {
+            self.shell.overlay = Some(Overlay::Versions {
+                report: page,
+                selected: 0,
+            });
+        }
         None
     }
 

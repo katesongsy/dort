@@ -331,6 +331,7 @@ pub struct Shell {
 pub enum Intent {
     Unignore(std::path::PathBuf),
     RestoreVersion(dort_core::pins::CommitOid),
+    LoadOlderVersions(dort_core::pins::CommitOid),
     OpenGeneratedContent,
     Action(Action),
     Submit(Form),
@@ -692,15 +693,12 @@ impl Shell {
                     }
                     KeyCode::Home => *selected = 0,
                     KeyCode::End => *selected = last,
-                    KeyCode::Enter => {
-                        if let Some(version) = report
-                            .previous
-                            .get(*selected)
-                            .filter(|version| version.problem.is_none())
-                        {
+                    KeyCode::Enter if report.active.is_some() => {
+                        if let Some(version) = report.previous.get(*selected) {
                             return Some(Intent::RestoreVersion(version.commit.clone()));
                         }
                     }
+                    KeyCode::F(4) => return report.next.clone().map(Intent::LoadOlderVersions),
                     _ => (),
                 }
             }

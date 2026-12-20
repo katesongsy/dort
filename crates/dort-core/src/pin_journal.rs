@@ -465,9 +465,9 @@ pub(crate) fn completed_history(
     host: &HostContext,
     id: &str,
     repository: &Path,
-    commit: Option<&pins::CommitOid>,
+    commit: &pins::CommitOid,
 ) -> Result<Vec<HistoricalPins>> {
-    indexed_history(host, id, repository, false, commit)
+    indexed_history(host, id, repository, false, Some(commit))
 }
 
 pub(crate) fn history(

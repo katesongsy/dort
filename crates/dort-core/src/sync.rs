@@ -631,7 +631,7 @@ impl Preview {
                     return Ok(None);
                 }
                 let history =
-                    pin_journal::completed_history(host, &scope.id, repository, Some(candidate))?;
+                    pin_journal::completed_history(host, &scope.id, repository, candidate)?;
                 let records: Vec<_> = history
                     .iter()
                     .filter(|record| &record.group.active == candidate)
@@ -858,29 +858,21 @@ fn restore_group(
 #[derive(Serialize)]
 pub struct PreviousVersion {
     pub commit: CommitOid,
-    pub problem: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct Versions {
     pub active: Option<CommitOid>,
     pub previous: Vec<PreviousVersion>,
+    pub next: Option<CommitOid>,
 }
 
 impl Versions {
-    pub fn most_recent_usable(&self) -> Option<&PreviousVersion> {
-        self.previous
-            .iter()
-            .find(|version| version.problem.is_none())
-    }
-
     pub fn empty_message(&self) -> Option<&'static str> {
         if self.active.is_none() {
             Some("No pinned files to restore.")
         } else if self.previous.is_empty() {
             Some("No previous pinned versions.")
-        } else if self.most_recent_usable().is_none() {
-            Some("No previous pinned versions are available to restore.")
         } else {
             None
         }
@@ -894,97 +886,37 @@ impl Versions {
         if let Some(message) = self.empty_message() {
             lines.push(message.into());
         }
-        lines.extend(self.previous.iter().map(|version| match &version.problem {
-            Some(problem) => format!("{}  Unavailable. {problem}", version.commit),
-            None => format!("{}  Available", version.commit),
-        }));
+        lines.extend(
+            self.previous
+                .iter()
+                .map(|version| version.commit.to_string()),
+        );
+        if let Some(next) = &self.next {
+            lines.push(format!("Older versions: dort git versions --before {next}"));
+        }
         lines.join("\n")
     }
 }
 
-pub fn versions(host: &HostContext, repository: &Path) -> Result<Versions> {
+pub fn versions(
+    host: &HostContext,
+    repository: &Path,
+    before: Option<&CommitOid>,
+) -> Result<Versions> {
     pin_journal::guard_pending(host)?;
     let scope = scope(host, repository)?;
     let (current, _) = pins::active(host, &scope.id)?;
-    let history = pin_journal::completed_history(host, &scope.id, repository, None)?;
-    let problem = current.as_ref().map_or_else(
-        || Some("No pinned files to restore.".into()),
-        |current| {
-            validate_current(host, repository, &scope, current)
-                .err()
-                .map(|error| error.to_string())
-        },
-    );
-    Ok(version_rows(
-        host,
-        &scope.id,
-        current.as_ref(),
-        &history,
-        problem,
-    ))
-}
-
-fn validate_current(
-    host: &HostContext,
-    repository: &Path,
-    scope: &Scope,
-    current: &PinGroup,
-) -> Result<()> {
-    Inventory::load(host)?.verify_manifest(host, repository, Some(&scope.id), &scope.manifest)?;
-    let local = LocalConfig::load(host)?;
-    let protected = ProtectedPaths::load(host, Some(repository))?;
-    for (id, pin) in &current.pins {
-        pins::guard_target_scope(&pin.target, &local, &protected)?;
-        check_pin(host, &scope.id, current, id, pin)?;
-    }
-    Ok(())
-}
-
-fn version_rows(
-    host: &HostContext,
-    repository_id: &str,
-    current: Option<&PinGroup>,
-    history: &[pin_journal::HistoricalPins],
-    problem: Option<String>,
-) -> Versions {
-    let mut indexed = BTreeMap::new();
-    let mut order = Vec::new();
-    for record in history
-        .iter()
-        .filter(|record| record.phase == journal::Phase::Completed)
-    {
-        let commit = &record.group.active;
-        if current.is_some_and(|group| &group.active == commit) {
-            continue;
-        }
-        let records: &mut Vec<_> = indexed.entry(commit.as_str()).or_insert_with(|| {
-            order.push(commit);
-            Vec::new()
-        });
-        records.push(record);
-    }
-    let previous = order
-        .into_iter()
-        .map(|commit| PreviousVersion {
-            commit: commit.clone(),
-            problem: problem.clone().or_else(|| {
-                let current = current.expect("no problem requires current pins");
-                restore_group(
-                    host,
-                    repository_id,
-                    current,
-                    commit,
-                    &indexed[commit.as_str()],
-                )
-                .err()
-                .map(|error| error.to_string())
-            }),
-        })
-        .collect();
-    Versions {
-        active: current.map(|group| group.active.clone()),
-        previous,
-    }
+    let active = current.map(|group| group.active);
+    let (commits, next) =
+        crate::recovery_index::pin_versions(host, &scope.id, active.as_ref(), before)?;
+    Ok(Versions {
+        active,
+        previous: commits
+            .into_iter()
+            .map(|commit| PreviousVersion { commit })
+            .collect(),
+        next,
+    })
 }
 
 fn target_entry(path: &Path) -> Result<Entry> {

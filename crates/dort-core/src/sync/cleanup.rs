@@ -1,4 +1,4 @@
-use super::{inbox, scope, validate_current, version_rows};
+use super::{check_pin, inbox, restore_group, scope};
 use crate::{
     Result,
     context::HostContext,
@@ -7,7 +7,8 @@ use crate::{
     local::LocalConfig,
     observation::{Entry, Fingerprint},
     pin_journal,
-    pins::{self, Blob, CommitOid, invalid},
+    pins::{self, Blob, CommitOid, Inventory, PinGroup, invalid},
+    secrets::protection::ProtectedPaths,
     state::{PrivateDir, WriterLock},
 };
 use rustix::fs::{self, AtFlags, FileType, Mode, OFlags};
@@ -179,14 +180,13 @@ impl CleanupPreview {
         let (group, record) = pins::pin_record(host, &scope.id)?;
         let history = pin_journal::history(host, &scope.id, repository, true)?;
         let current = group.as_ref().filter(|group| !group.pins.is_empty());
-        let versions = if let Some(current) = current {
+        let previous = if let Some(current) = current {
             validate_current(host, repository, &scope, current)?;
-            version_rows(host, &scope.id, Some(current), &history, None)
+            most_recent_restorable(host, &scope.id, current, &history)
         } else {
-            version_rows(host, &scope.id, None, &[], None)
+            None
         };
-        let previous = versions.most_recent_usable().map(|row| row.commit.clone());
-        let active = versions.active;
+        let active = current.map(|group| group.active.clone());
         let handoffs = crate::handoff_journal::retain_pins(host, &scope.id)?;
         let protected: BTreeSet<_> = active
             .iter()
@@ -334,6 +334,49 @@ impl CleanupApproval {
         }
         Ok(outcome)
     }
+}
+
+fn validate_current(
+    host: &HostContext,
+    repository: &Path,
+    scope: &super::Scope,
+    current: &PinGroup,
+) -> Result<()> {
+    Inventory::load(host)?.verify_manifest(host, repository, Some(&scope.id), &scope.manifest)?;
+    let local = LocalConfig::load(host)?;
+    let protected = ProtectedPaths::load(host, Some(repository))?;
+    for (id, pin) in &current.pins {
+        pins::guard_target_scope(&pin.target, &local, &protected)?;
+        check_pin(host, &scope.id, current, id, pin)?;
+    }
+    Ok(())
+}
+
+fn most_recent_restorable(
+    host: &HostContext,
+    repository: &str,
+    current: &PinGroup,
+    history: &[pin_journal::HistoricalPins],
+) -> Option<CommitOid> {
+    let mut versions = BTreeMap::<&CommitOid, Vec<_>>::new();
+    let mut order = Vec::new();
+    for record in history {
+        let commit = &record.group.active;
+        if record.phase != journal::Phase::Completed || commit == &current.active {
+            continue;
+        }
+        versions
+            .entry(commit)
+            .or_insert_with(|| {
+                order.push(commit);
+                Vec::new()
+            })
+            .push(record);
+    }
+    order
+        .into_iter()
+        .find(|commit| restore_group(host, repository, current, commit, &versions[commit]).is_ok())
+        .cloned()
 }
 
 fn ensure_writable(host: &HostContext) -> Result<()> {

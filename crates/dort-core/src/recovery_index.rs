@@ -8,7 +8,8 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 
 const COMPONENT: &str = "recovery";
-const VERSION: i32 = 4;
+const VERSION: i32 = 5;
+const VERSION_PAGE_SIZE: usize = 100;
 const RECENT_LIMIT: i64 = 25;
 const SCHEMA: &str = "
     DROP TABLE IF EXISTS verified_transactions;
@@ -66,6 +67,47 @@ const PENDING_SCHEMA: &str = "
 const PIN_SCHEMA: &str = "
     CREATE TABLE pin_owners (repository_id TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
     INSERT INTO pin_owners SELECT DISTINCT repository_id FROM operations WHERE pin_completed = 1;
+";
+
+const PIN_VERSION_SCHEMA: &str = "
+    CREATE INDEX pin_version_candidates ON operations(repository_id, pin_commit, updated DESC)
+        WHERE state = 0 AND pin_commit IS NOT NULL AND json_extract(diagnosis, '$.phase') = 'completed';
+    CREATE VIEW selectable_pins AS
+        SELECT repository_id, pin_commit, updated FROM operations
+        WHERE state = 0 AND pin_commit IS NOT NULL AND json_extract(diagnosis, '$.phase') = 'completed';
+    CREATE TABLE pin_versions (
+        repository_id TEXT NOT NULL,
+        pin_commit TEXT NOT NULL,
+        updated INTEGER NOT NULL,
+        PRIMARY KEY(repository_id, pin_commit)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX pin_versions_page ON pin_versions(repository_id, updated DESC, pin_commit DESC);
+    INSERT INTO pin_versions SELECT repository_id, pin_commit, max(updated)
+        FROM selectable_pins GROUP BY repository_id, pin_commit;
+    CREATE TRIGGER pin_version_added AFTER INSERT ON operations WHEN new.pin_commit IS NOT NULL BEGIN
+        INSERT INTO pin_versions SELECT repository_id, pin_commit, updated FROM selectable_pins
+            WHERE repository_id = new.repository_id AND pin_commit = new.pin_commit
+            ORDER BY updated DESC LIMIT 1
+            ON CONFLICT(repository_id, pin_commit) DO UPDATE SET updated = excluded.updated;
+    END;
+    CREATE TRIGGER pin_version_changed AFTER UPDATE ON operations
+        WHEN old.pin_commit IS NOT NULL OR new.pin_commit IS NOT NULL BEGIN
+        DELETE FROM pin_versions WHERE repository_id = old.repository_id
+            AND pin_commit IN (old.pin_commit, new.pin_commit);
+        INSERT INTO pin_versions SELECT repository_id, pin_commit, updated FROM selectable_pins
+            WHERE repository_id = old.repository_id AND pin_commit = old.pin_commit
+            ORDER BY updated DESC LIMIT 1;
+        INSERT INTO pin_versions SELECT repository_id, pin_commit, updated FROM selectable_pins
+            WHERE repository_id = new.repository_id AND pin_commit = new.pin_commit
+                AND new.pin_commit IS NOT old.pin_commit
+            ORDER BY updated DESC LIMIT 1;
+    END;
+    CREATE TRIGGER pin_version_removed AFTER DELETE ON operations WHEN old.pin_commit IS NOT NULL BEGIN
+        DELETE FROM pin_versions WHERE repository_id = old.repository_id AND pin_commit = old.pin_commit;
+        INSERT INTO pin_versions SELECT repository_id, pin_commit, updated FROM selectable_pins
+            WHERE repository_id = old.repository_id AND pin_commit = old.pin_commit
+            ORDER BY updated DESC LIMIT 1;
+    END;
 ";
 
 struct Live {
@@ -149,8 +191,10 @@ impl Store {
                             import_pin_owners(&tx, path, host)?;
                         }
                     }
+                    4 => (),
                     _ => return Err(invalid()),
                 }
+                state_db::sql(path, tx.execute_batch(PIN_VERSION_SCHEMA))?;
                 state_db::set_component_version(&tx, path, COMPONENT, VERSION)?;
             }
             state_db::sql(path, tx.commit())?;
@@ -535,6 +579,52 @@ pub(crate) fn operation_ids(
     }
     store.sql(tx.commit())?;
     Ok(ids)
+}
+
+pub(crate) fn pin_versions(
+    host: &HostContext,
+    repository: &str,
+    active: Option<&crate::pins::CommitOid>,
+    before: Option<&crate::pins::CommitOid>,
+) -> Result<(Vec<crate::pins::CommitOid>, Option<crate::pins::CommitOid>)> {
+    let Some(store) = Store::open(host, false)? else {
+        return Ok((vec![], None));
+    };
+    let active = active.map_or("", crate::pins::CommitOid::as_str);
+    let limit = VERSION_PAGE_SIZE as i64 + 1;
+    let key = before
+        .map(|commit| {
+            store.sql(store.db.query_row(
+                "SELECT updated FROM pin_versions WHERE repository_id = ?1 AND pin_commit = ?2",
+                params![repository, commit.as_str()],
+                |row| row.get::<_, i64>(0),
+            ).optional())?
+                .map(|updated| (updated, commit.as_str()))
+                .ok_or_else(|| crate::pins::invalid("Pinned version not found. Reopen the list."))
+        })
+        .transpose()?;
+    let range = key.map_or("", |_| "AND (updated, pin_commit) < (?4, ?5)");
+    let mut statement = store.sql(store.db.prepare(&format!(
+        "SELECT pin_commit FROM pin_versions WHERE repository_id = ?1 AND pin_commit != ?2 {range}
+         ORDER BY updated DESC, pin_commit DESC LIMIT ?3",
+    )))?;
+    let mut rows = if let Some((updated, commit)) = key {
+        store.sql(statement.query(params![repository, active, limit, updated, commit]))?
+    } else {
+        store.sql(statement.query(params![repository, active, limit]))?
+    };
+    let mut versions = Vec::new();
+    while let Some(row) = store.sql(rows.next())? {
+        let commit: String = store.sql(row.get(0))?;
+        versions.push(crate::pins::CommitOid::parse(&commit)?);
+    }
+    let next = if versions.len() > VERSION_PAGE_SIZE {
+        versions.pop();
+        versions.last().cloned()
+    } else {
+        None
+    };
+    Ok((versions, next))
 }
 
 pub(crate) fn pin_record_expected(host: &HostContext, repository: &str) -> Result<bool> {

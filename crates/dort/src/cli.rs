@@ -201,7 +201,11 @@ enum GitCommand {
     /// Review and activate an exact fetched commit.
     Activate { commit: String },
     /// List previously used pinned commits and restore availability.
-    Versions,
+    Versions {
+        /// List versions older than this full commit ID.
+        #[arg(long)]
+        before: Option<String>,
+    },
     /// Review and restore a previously used pinned commit.
     RestoreVersion { full_commit_id: String },
     /// Review and permanently remove unused retained versions and fetched copies.

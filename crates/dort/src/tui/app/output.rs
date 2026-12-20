@@ -270,7 +270,7 @@ impl App {
                 None
             }
             Ok(Output::Git(report)) => self.accept_git(report),
-            Ok(Output::Versions(report)) => self.accept_versions(report),
+            Ok(Output::Versions(report, append)) => self.accept_versions(report, append),
             Ok(Output::Cleanup(outcome)) => self.accept_cleanup(outcome, activity),
             Ok(Output::Incoming(incoming)) => self.accept_incoming(incoming, activity),
             Ok(Output::Data(data)) => self.accept_data(data),

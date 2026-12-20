@@ -164,6 +164,9 @@ impl App {
                     None
                 }
             },
+            Intent::LoadOlderVersions(before) => {
+                Some(Task::Versions(self.git_view.root.clone()?, Some(before)))
+            }
             Intent::RestoreVersion(commit) => Some(Task::ReviewRestoreVersion(
                 self.git_view.root.clone()?,
                 commit,
@@ -590,7 +593,13 @@ impl App {
                 });
             }
             Action::GitRefresh => return self.git_task(),
-            Action::GitVersions => return self.git_view.root.clone().map(Task::Versions),
+            Action::GitVersions => {
+                return self
+                    .git_view
+                    .root
+                    .clone()
+                    .map(|root| Task::Versions(root, None));
+            }
             Action::GitCleanup => return self.git_view.root.clone().map(Task::ReviewCleanup),
             Action::GitIncoming => {
                 self.shell.path_focused = 0;

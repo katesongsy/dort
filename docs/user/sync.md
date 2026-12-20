@@ -43,7 +43,7 @@ Dort uses system OpenSSH and your agent. It stores no credentials and does not a
 
 ## Restore a previous version
 
-Open **Git** and choose **Versions** (`v`). Pick a previous commit, then review and approve **Restore pinned version**. Dort uses its saved copies. The checkout and live links stay unchanged. A version is unavailable if it lacks a saved copy for any of your current pins.
+Open **Git** and choose **Versions** (`v`). Use **Load older** (`F4`) for earlier commits. Choose a commit to check its saved copies and review the restore. Dort needs a saved copy for each current pin. The checkout and live links stay unchanged.
 
 In the CLI, run `dort git versions`, then `dort git restore-version FULL_COMMIT_ID`.
 

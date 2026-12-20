@@ -80,8 +80,12 @@ pub(super) fn run(
                 }
             }
         }
-        GitCommand::Versions => {
-            let versions = dort_core::sync::versions(host, &root)?;
+        GitCommand::Versions { before } => {
+            let before = before
+                .as_deref()
+                .map(dort_core::pins::CommitOid::parse)
+                .transpose()?;
+            let versions = dort_core::sync::versions(host, &root, before.as_ref())?;
             if cli.json {
                 print_git_json(&versions)?;
             } else {

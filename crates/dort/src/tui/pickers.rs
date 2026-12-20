@@ -8,6 +8,7 @@ use super::{
 };
 use ratatui::{
     Frame,
+    crossterm::event::KeyCode,
     layout::{Constraint, Rect},
     text::{Line, Text},
     widgets::Row,
@@ -200,10 +201,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
             )];
             if let Some(version) = report.previous.get(*selected) {
                 lines.push(fact("Selected commit", version.commit.as_str()));
-                if let Some(problem) = &version.problem {
-                    lines.push(Line::styled(ui::inline(problem), Tone::Attention.style()));
-                } else {
-                    lines.push(Line::raw("Available to restore."));
+                if report.active.is_some() {
+                    lines.push(Line::raw(
+                        "Review to check whether this version can be restored.",
+                    ));
                 }
             }
             (Scope::Versions, "Previous versions", Text::from(lines))
@@ -238,15 +239,18 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
                 });
             }
             Overlay::Versions { report, selected } => {
-                if report
-                    .previous
-                    .get(*selected)
-                    .is_some_and(|version| version.problem.is_none())
-                {
+                if report.active.is_some() && report.previous.get(*selected).is_some() {
                     actions.push(ui::ActionButton {
                         label: "Review restore",
                         key: "Enter",
                         target: Target::Picker(*selected, true),
+                    });
+                }
+                if report.next.is_some() {
+                    actions.push(ui::ActionButton {
+                        label: "Load older",
+                        key: "F4",
+                        target: Target::Key(KeyCode::F(4).into()),
                     });
                 }
             }
@@ -382,33 +386,23 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
             );
         }
         Overlay::Versions { report, selected } => {
-            let rows = report.previous.iter().map(|version| {
-                Row::new([
-                    version.commit.as_str()[..12].to_owned(),
-                    if version.problem.is_some() {
-                        "Unavailable"
-                    } else {
-                        "Available"
-                    }
-                    .into(),
-                ])
-            });
-            Collection::new(
-                [Constraint::Length(12), Constraint::Min(11)],
-                Header::Heading(["COMMIT", "RESTORE"]),
-            )
-            .titled(title, active == Region::Queue)
-            .draw(
-                frame,
-                list,
-                rows.enumerate(),
-                Selection::at(Some(*selected)),
-                RowTargets {
-                    hits: &app.hits,
-                    wheel: Some(Wheel::Choices),
-                    target: |index| Target::Picker(index, false),
-                },
-            );
+            let rows = report
+                .previous
+                .iter()
+                .map(|version| Row::new([version.commit.as_str()[..12].to_owned()]));
+            Collection::new([Constraint::Min(12)], Header::Heading(["COMMIT"]))
+                .titled(title, active == Region::Queue)
+                .draw(
+                    frame,
+                    list,
+                    rows.enumerate(),
+                    Selection::at(Some(*selected)),
+                    RowTargets {
+                        hits: &app.hits,
+                        wheel: Some(Wheel::Choices),
+                        target: |index| Target::Picker(index, false),
+                    },
+                );
         }
         _ => unreachable!(),
     }

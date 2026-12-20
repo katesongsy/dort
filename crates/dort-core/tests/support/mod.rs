@@ -81,11 +81,21 @@ pub fn clear_component(host: &HostContext, component: &str, tables: &[&str]) -> 
 }
 
 pub fn reset_recovery_index(host: &HostContext) -> PathBuf {
-    clear_component(
+    let path = clear_component(
         host,
         "recovery",
-        &["operations", "operation_count", "pin_owners"],
-    )
+        &[
+            "operations",
+            "operation_count",
+            "pin_owners",
+            "pin_versions",
+        ],
+    );
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP VIEW IF EXISTS selectable_pins")
+        .unwrap();
+    path
 }
 
 pub fn reset_backup_catalog(host: &HostContext) -> PathBuf {

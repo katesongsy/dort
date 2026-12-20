@@ -1447,7 +1447,7 @@ pub enum Task {
     Diagnostics,
     HostValues,
     Git(super::git::Read),
-    Versions(PathBuf),
+    Versions(PathBuf, Option<dort_core::pins::CommitOid>),
     ReviewCleanup(PathBuf),
     ReviewRestoreVersion(PathBuf, dort_core::pins::CommitOid),
     ReviewIncoming {
@@ -1588,7 +1588,7 @@ pub enum Output {
     Diagnostics(Diagnostics),
     HostValues(Vec<dort_core::generated::HostValue>),
     Git(dort_core::git::Status),
-    Versions(dort_core::sync::Versions),
+    Versions(dort_core::sync::Versions, bool),
     Cleanup(dort_core::sync::CleanupOutcome),
     Incoming(dort_core::sync::Incoming),
     GitPreview(super::git::PreviewReport),
@@ -2118,9 +2118,10 @@ pub fn perform_scoped_with_install_progress(
             work_observer("Reading Git status", None);
             read.perform().map(Output::Git)
         }
-        Task::Versions(root) => {
+        Task::Versions(root, before) => {
             work_observer("Reading pinned versions", None);
-            dort_core::sync::versions(host, &root).map(Output::Versions)
+            dort_core::sync::versions(host, &root, before.as_ref())
+                .map(|page| Output::Versions(page, before.is_some()))
         }
         Task::ReviewCleanup(root) => {
             work_observer("Reviewing old versions", None);

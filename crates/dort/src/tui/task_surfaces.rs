@@ -226,7 +226,7 @@ impl Activity {
             Task::ReviewApplyTakeover { .. } => "Review force take over and apply",
             Task::Bootstrap(..) => "Preview repository setup recovery",
             Task::Git(_) => "Check Git status",
-            Task::Versions(_) => "Read pinned versions",
+            Task::Versions(..) => "Read pinned versions",
             Task::ReviewCleanup(_) => "Review old versions to remove",
             Task::ReviewRestoreVersion(..) => "Review pinned version restore",
             Task::ReviewIncoming { .. } => "Review incoming fetch",
@@ -370,7 +370,7 @@ impl Activity {
                         .unwrap_or_else(|| "Unavailable".into()),
                 ));
             }
-            Task::Versions(root)
+            Task::Versions(root, _)
             | Task::ReviewRestoreVersion(root, _)
             | Task::ReviewCleanup(root) => {
                 scope.push(("Git repository", root.display().to_string()));

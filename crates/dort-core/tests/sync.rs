@@ -161,7 +161,7 @@ mode = "link"
         self.state().join("inbox").join(commit.as_str())
     }
     fn versions(&self) -> sync::Versions {
-        sync::versions(&self.home.host, &self.repo).unwrap()
+        sync::versions(&self.home.host, &self.repo, None).unwrap()
     }
     fn change(&self, content: &str) {
         fs::write(self.remote.join("settings"), content).unwrap();
@@ -345,10 +345,7 @@ fn restores_a_completed_version_offline_without_changing_membership_or_checkout(
             .collect::<Vec<_>>(),
         [&second, &first]
     );
-    assert_eq!(
-        versions.most_recent_usable().map(|row| &row.commit),
-        Some(&second)
-    );
+    assert!(f.restore(&second).is_ok());
     let preview = f.restore(&first).unwrap();
     let review = preview.review();
     assert_eq!(review.action, sync::Action::RestoreVersion);
@@ -441,7 +438,7 @@ fn cleanup_keeps_active_and_latest_usable_prior_and_removes_only_reviewed_copies
     assert_eq!(fs::read(f.target("pin")).unwrap(), b"fourth\n");
     assert_eq!(fs::read(f.target("live")).unwrap(), b"first\n");
     assert!(f.restore(&oldest).is_err());
-    assert_eq!(f.versions().most_recent_usable().unwrap().commit, prior);
+    assert_eq!(f.versions().previous[0].commit, prior);
     f.restore(&prior).unwrap().approve().execute().unwrap();
     assert_eq!(fs::read(f.target("pin")).unwrap(), b"third\n");
     assert!(matches!(
@@ -584,8 +581,8 @@ fn cleanup_skips_a_newer_incompatible_version_when_choosing_what_to_keep() {
     pin_live();
     let versions = f.versions();
     assert_eq!(versions.previous[0].commit, second);
-    assert!(versions.previous[0].problem.is_some());
-    assert_eq!(versions.most_recent_usable().unwrap().commit, first);
+    assert!(f.restore(&second).is_err());
+    assert!(f.restore(&first).is_ok());
     let preview = f.cleanup().unwrap();
     assert_eq!(preview.review().protected, [first.clone(), third].into());
     assert_eq!(
@@ -745,15 +742,7 @@ fn old_version_without_all_current_bindings_is_unavailable() {
         .unwrap();
     let before = fs::read(f.pin_record()).unwrap();
     let versions = f.versions();
-    assert!(versions.most_recent_usable().is_none());
     assert_eq!(versions.previous[0].commit, first);
-    assert!(
-        versions.previous[0]
-            .problem
-            .as_deref()
-            .unwrap()
-            .contains("pinned file live")
-    );
     assert!(
         f.restore(&first)
             .err()
@@ -781,7 +770,8 @@ fn refuses_stale_target_missing_or_changed_bytes_and_removed_history() {
     fs::write(&target, "conflicting Home file\n").unwrap();
     assert!(preview.approve().execute().is_err());
     assert_eq!(fs::read(&target).unwrap(), b"conflicting Home file\n");
-    assert!(f.versions().most_recent_usable().is_none());
+    assert_eq!(&f.versions().previous[0].commit, first_commit);
+    assert!(f.restore(first_commit).is_err());
     fs::remove_file(&target).unwrap();
     std::os::unix::fs::symlink(&current, &target).unwrap();
 
@@ -789,30 +779,90 @@ fn refuses_stale_target_missing_or_changed_bytes_and_removed_history() {
     let saved = old.with_extension("saved");
     fs::rename(&old, &saved).unwrap();
     assert!(preview.approve().execute().is_err());
-    assert!(f.versions().most_recent_usable().is_none());
     assert!(f.restore(first_commit).is_err());
     fs::write(&old, "wrong retained bytes\n").unwrap();
     fs::set_permissions(&old, fs::Permissions::from_mode(0o400)).unwrap();
-    assert!(f.versions().most_recent_usable().is_none());
     assert!(f.restore(first_commit).is_err());
     fs::rename(&saved, &old).unwrap();
 
     let preview = f.restore(first_commit).unwrap();
     let tx = f.state().join("transactions").join(&first.transaction_id);
     fs::rename(&tx, f.state().join("history-away")).unwrap();
-    assert!(f.versions().previous.is_empty());
+    assert_eq!(&f.versions().previous[0].commit, first_commit);
+    assert!(f.restore(first_commit).is_err());
     assert!(preview.approve().execute().is_err());
     assert_eq!(fs::read_link(&target).unwrap(), current);
     assert_eq!(fs::read(f.pin_record()).unwrap(), record);
 }
 
 #[test]
-fn versions_recheck_checkpoints_after_the_index_is_warm() {
+fn version_pages_import_existing_index_rows_and_list_each_commit_once() {
+    let Some(f) = Fixture::new() else { return };
+    let active = f.pin().approve().execute().unwrap().review.candidate;
+    let mut db = rusqlite::Connection::open(f.home.host.state_dir.join("state.db")).unwrap();
+    let tx = db.transaction().unwrap();
+    tx.execute_batch(
+        "DROP TRIGGER pin_version_added; DROP TRIGGER pin_version_changed; DROP TRIGGER pin_version_removed;
+         DROP VIEW selectable_pins; DROP TABLE pin_versions; DROP INDEX pin_version_candidates;
+         UPDATE state_components SET version = 4 WHERE component = 'recovery';",
+    )
+    .unwrap();
+    let completed = r#"{"phase":"completed"}"#;
+    let insert = "INSERT INTO operations (repository_id, transaction_id, state, diagnosis, updated, pin_commit)
+                  VALUES (?1, ?2, 0, ?3, ?4, ?5)";
+    for value in 1..=105 {
+        tx.execute(
+            insert,
+            rusqlite::params![
+                f.repo_id,
+                format!("{value:064x}"),
+                completed,
+                value,
+                format!("{value:040x}")
+            ],
+        )
+        .unwrap();
+    }
+    let repeat_id = format!("{:064x}", 106);
+    let repeat_commit = format!("{:040x}", 1);
+    tx.execute(
+        insert,
+        rusqlite::params![f.repo_id, repeat_id, completed, 106, repeat_commit],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+
+    let page = f.versions();
+    assert_eq!(page.active, Some(active));
+    assert_eq!(page.previous.len(), 100);
+    assert_eq!(page.previous[0].commit.as_str(), repeat_commit);
+    assert_eq!(page.previous[1].commit.as_str(), format!("{:040x}", 105));
+    let older = sync::versions(&f.home.host, &f.repo, page.next.as_ref()).unwrap();
+    assert_eq!(older.previous.len(), 5);
+    assert_eq!(
+        older.previous.last().unwrap().commit.as_str(),
+        format!("{:040x}", 2)
+    );
+    assert!(older.next.is_none());
+
+    db.execute(
+        "UPDATE operations SET diagnosis = ?1 WHERE transaction_id = ?2",
+        rusqlite::params![r#"{"phase":"rolled_back"}"#, repeat_id],
+    )
+    .unwrap();
+    assert_eq!(
+        f.versions().previous[0].commit.as_str(),
+        format!("{:040x}", 105)
+    );
+}
+
+#[test]
+fn version_list_uses_the_index_and_restore_checks_the_selected_journal() {
     let Some(f) = Fixture::new() else { return };
     let first = f.pin().approve().execute().unwrap();
     f.activate("second\n");
     let expected = first.review.candidate;
-    let previous = || f.versions().most_recent_usable().unwrap().commit.clone();
+    let previous = || f.versions().previous[0].commit.clone();
     assert_eq!(previous(), expected);
     assert_eq!(previous(), expected);
     support::reset_pin_cache(&f.home.host);
@@ -826,7 +876,8 @@ fn versions_recheck_checkpoints_after_the_index_is_warm() {
     let mut damaged = original.clone();
     damaged[0] = b'!';
     fs::write(&completed, damaged).unwrap();
-    assert!(sync::versions(&f.home.host, &f.repo).is_err());
+    assert_eq!(previous(), expected);
+    assert!(f.restore(&expected).is_err());
     assert!(f.cleanup().is_err());
     fs::write(completed, original).unwrap();
     let db = rusqlite::Connection::open(f.home.host.state_dir.join("state.db")).unwrap();
@@ -863,7 +914,7 @@ fn interrupted_restore_returns_to_exact_before_state() {
             fs::read_link(&target).unwrap(),
             if stop == 0 { &retained } else { &old_link }.as_path()
         );
-        assert!(sync::versions(host, &f.repo).is_err());
+        assert!(sync::versions(host, &f.repo, None).is_err());
         let pending = journal::diagnose(host)
             .unwrap()
             .into_iter()
@@ -884,7 +935,9 @@ fn interrupted_restore_returns_to_exact_before_state() {
         assert_eq!(fs::read(f.pin_record()).unwrap(), record);
         let versions = f.versions();
         assert_eq!(versions.active, Some(active));
-        assert!(versions.most_recent_usable().is_none());
+        for row in versions.previous {
+            assert!(f.restore(&row.commit).is_err());
+        }
     }
 }
 
@@ -1265,7 +1318,7 @@ fn killed_pin_operation_requires_recovery_with_a_warm_index() {
         status.status.signal(),
         Some(rustix::process::Signal::KILL.as_raw())
     );
-    assert!(sync::versions(host, &f.repo).is_err());
+    assert!(sync::versions(host, &f.repo, None).is_err());
     let pending = journal::diagnose(host)
         .unwrap()
         .into_iter()
