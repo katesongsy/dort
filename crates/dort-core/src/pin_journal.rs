@@ -936,10 +936,7 @@ pub(crate) fn rollback(
 }
 
 pub(crate) fn guard_pending(host: &HostContext) -> Result<()> {
-    if journal::write_blockers(host)?
-        .iter()
-        .any(|row| row.journal_schema == Some(SCHEMA))
-    {
+    if journal::write_blocker_for(host, SCHEMA)?.is_some() {
         return Err(invalid(
             "A pinned version change did not finish. Open Recovery before using these links.",
         ));

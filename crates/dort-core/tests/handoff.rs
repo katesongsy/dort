@@ -14,7 +14,7 @@ use dort_core::{
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
     process::Command,
 };
@@ -360,9 +360,24 @@ fn completed_handoff_cannot_be_undone_while_a_newer_handoff_is_pending() {
         },
     );
     assert!(result.is_err());
+    drop(lock);
     assert_eq!(fs::read_link(f.target("live")).unwrap(), third.join("live"));
+    let transactions = host
+        .state_dir
+        .join("repositories")
+        .join("0".repeat(64))
+        .join("transactions");
+    for n in 0..30 {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(transactions.join(format!("{n:064x}")))
+            .unwrap();
+    }
+    fs::remove_file(host.state_dir.join("recovery-index.sqlite3")).unwrap();
+    let mut rows = journal::diagnose_gate(host).unwrap();
+    assert!(rows.iter().all(|row| row.transaction_id != interrupted));
     assert!(recovery::preview(host, &f.old_id, &first).is_err());
-    let mut rows = journal::diagnose(host).unwrap();
     recovery::check_actions(host, &mut rows);
     let earlier = rows.iter().find(|row| row.transaction_id == first).unwrap();
     assert!(matches!(
@@ -370,6 +385,7 @@ fn completed_handoff_cannot_be_undone_while_a_newer_handoff_is_pending() {
         recovery::Eligibility::Unavailable(_)
     ));
     let pending = recovery::preview(host, &f.new_id, &interrupted).unwrap();
+    let lock = WriterLock::acquire(host).unwrap();
     recovery::execute(
         host,
         &lock,

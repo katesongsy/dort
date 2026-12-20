@@ -697,8 +697,8 @@ pub fn diagnose_gate(host: &HostContext) -> Result<Vec<Diagnosis>> {
     recovery_index::diagnoses(host, recovery_index::Selection::Recent)
 }
 
-pub(crate) fn write_blockers(host: &HostContext) -> Result<Vec<Diagnosis>> {
-    recovery_index::blockers(host)
+pub(crate) fn write_blocker_for(host: &HostContext, schema: u32) -> Result<Option<Diagnosis>> {
+    recovery_index::blocker(host, Some(schema))
 }
 
 pub(crate) fn visit_diagnoses(
@@ -939,7 +939,10 @@ fn diagnose_one(path: &Path, id: &str, name: &std::ffi::OsStr) -> Diagnosis {
 
 pub(crate) fn ensure_writable(host: &HostContext) -> Result<()> {
     crate::generated::ensure_writable(host)?;
-    check_blockers(host, write_blockers(host)?).map(drop)
+    match recovery_index::blocker(host, None)? {
+        Some(blocker) => Err(write_blocker(host, blocker)),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn writable_history(host: &HostContext) -> Result<Vec<Diagnosis>> {

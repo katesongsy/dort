@@ -6,7 +6,11 @@ use dort_core::{
     recovery,
     state::WriterLock,
 };
-use std::{fs, os::unix::fs::MetadataExt, path::PathBuf};
+use std::{
+    fs,
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::PathBuf,
+};
 
 #[test]
 fn rollback_previews_are_readonly_tamper_checked_and_head_bound() {
@@ -205,7 +209,7 @@ fn interrupted_undo_reopens_the_indexed_operation_until_it_finishes() {
 }
 
 #[test]
-fn gate_never_caches_non_terminal_or_damaged_transactions() {
+fn gate_keeps_observed_non_terminal_or_damaged_transactions_blocking() {
     let t = support::TestHome::new();
     let root = t.repository("interrupted");
     fs::write(root.join("source"), "ordinary settings\n").unwrap();
@@ -243,6 +247,84 @@ fn gate_never_caches_non_terminal_or_damaged_transactions() {
         assert_eq!(rows.len(), 1);
         assert!(rows[0].problem.is_some() && rows[0].blocks_writes());
     }
+}
+
+#[test]
+fn recent_recovery_bounds_known_blockers_without_forgetting_them() {
+    let t = support::TestHome::new();
+    let (tx, repository, _) = apply_transaction(&t);
+    let transactions = tx.parent().unwrap();
+    for number in 0..64 {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(transactions.join(format!("{number:064x}")))
+            .unwrap();
+    }
+    fs::remove_file(t.host.state_dir.join("recovery-index.sqlite3")).unwrap();
+    let recent = journal::diagnose_gate(&t.host).unwrap();
+    assert_eq!(recent.iter().filter(|row| row.blocks_writes()).count(), 25);
+    assert_eq!(recent.iter().filter(|row| !row.blocks_writes()).count(), 1);
+    assert_eq!(journal::operation_counts(&t.host).unwrap(), (65, 64));
+    assert_eq!(journal::indexed_diagnoses(&t.host).unwrap().len(), 65);
+
+    let first = &recent[0];
+    assert_eq!(first.transaction_id, format!("{:064x}", 0));
+    fs::remove_dir(transactions.join(&first.transaction_id)).unwrap();
+    let lock = WriterLock::acquire(&t.host).unwrap();
+    assert!(matches!(
+        RepositoryRegistry::register(&t.host, &lock, &t.host.home),
+        Err(Error::RecoveryRequired(blocker)) if blocker.transaction.problem == first.problem
+    ));
+    drop(lock);
+    assert_eq!(journal::operation_counts(&t.host).unwrap(), (65, 64));
+    assert_eq!(
+        journal::diagnose_gate(&t.host).unwrap()[0].problem,
+        first.problem
+    );
+    let current =
+        journal::diagnose_transaction(&t.host, &repository, &first.transaction_id).unwrap();
+    assert!(current.blocks_writes());
+    assert_ne!(current.problem, first.problem);
+    assert_eq!(journal::diagnose(&t.host).unwrap().len(), 64);
+}
+
+#[test]
+fn manual_journal_restoration_does_not_clear_a_saved_blocker_on_read() {
+    let t = support::TestHome::new();
+    let (path, repository, tx) = apply_transaction(&t);
+    let header = path.join("000000.json");
+    let saved = fs::read(&header).unwrap();
+    fs::write(&header, b"damaged checkpoint").unwrap();
+    fs::remove_file(t.host.state_dir.join("recovery-index.sqlite3")).unwrap();
+    assert!(journal::diagnose_gate(&t.host).unwrap()[0].blocks_writes());
+    fs::write(header, saved).unwrap();
+    assert!(
+        !journal::diagnose_transaction(&t.host, &repository, &tx)
+            .unwrap()
+            .blocks_writes()
+    );
+    let lock = WriterLock::acquire(&t.host).unwrap();
+    assert!(matches!(
+        RepositoryRegistry::register(&t.host, &lock, &t.host.home),
+        Err(Error::RecoveryRequired(blocker)) if blocker.transaction.transaction_id == tx
+    ));
+    assert_eq!(journal::operation_counts(&t.host).unwrap(), (1, 1));
+}
+
+#[test]
+fn lock_settles_a_terminal_journal_left_live_by_a_crash() {
+    let t = support::TestHome::new();
+    let (path, _, _) = apply_transaction(&t);
+    let db = rusqlite::Connection::open(t.host.state_dir.join("recovery-index.sqlite3")).unwrap();
+    db.execute("UPDATE operations SET state = 1, needs_check = 1", [])
+        .unwrap();
+    assert_eq!(journal::operation_counts(&t.host).unwrap(), (1, 1));
+    let lock = WriterLock::acquire(&t.host).unwrap();
+    assert_eq!(journal::operation_counts(&t.host).unwrap(), (1, 0));
+    drop(lock);
+    fs::write(path.join("000000.json"), b"damaged after settlement").unwrap();
+    assert!(!journal::diagnose_gate(&t.host).unwrap()[0].blocks_writes());
+    assert!(journal::diagnose(&t.host).unwrap()[0].blocks_writes());
 }
 
 #[test]

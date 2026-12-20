@@ -73,10 +73,12 @@ pub struct Actions {
     pub abandon: Eligibility,
 }
 
-fn handoff_blocker(rows: &[journal::Diagnosis]) -> Option<(String, String)> {
-    rows.iter()
-        .find(|r| r.journal_schema == Some(crate::handoff_journal::SCHEMA) && r.blocks_writes())
-        .map(|r| (r.repository_id.clone(), r.transaction_id.clone()))
+const HANDOFF_REQUIRED: &str = "Finish the interrupted repository handoff first.";
+
+fn handoff_allows(blocker: &journal::Diagnosis, row: &journal::Diagnosis) -> bool {
+    row.journal_schema == Some(crate::handoff_journal::SCHEMA)
+        && row.repository_id == blocker.repository_id
+        && row.transaction_id == blocker.transaction_id
 }
 
 pub fn details(
@@ -85,20 +87,20 @@ pub fn details(
     transaction: &str,
 ) -> Result<journal::Diagnosis> {
     let mut row = journal::diagnose_transaction(host, repository, transaction)?;
-    let guard = handoff_blocker(&journal::write_blockers(host)?);
-    check_actions_with_guard(host, std::slice::from_mut(&mut row), guard);
+    let guard = journal::write_blocker_for(host, crate::handoff_journal::SCHEMA)?;
+    check_actions_with_guard(host, std::slice::from_mut(&mut row), Ok(guard));
     Ok(row)
 }
 
 pub fn check_actions(host: &HostContext, rows: &mut [journal::Diagnosis]) {
-    let guard = handoff_blocker(rows);
+    let guard = journal::write_blocker_for(host, crate::handoff_journal::SCHEMA);
     check_actions_with_guard(host, rows, guard);
 }
 
 fn check_actions_with_guard(
     host: &HostContext,
     rows: &mut [journal::Diagnosis],
-    handoff_guard: Option<(String, String)>,
+    handoff_guard: Result<Option<journal::Diagnosis>>,
 ) {
     fn effects<T: ToString>(result: Result<Vec<T>>) -> Eligibility {
         match result {
@@ -116,14 +118,16 @@ fn check_actions_with_guard(
         if row.problem.is_some() || row.phase == Some(journal::Phase::RolledBack) {
             continue;
         }
-        if let Some((repository, transaction)) = &handoff_guard
-            && (row.journal_schema != Some(crate::handoff_journal::SCHEMA)
-                || row.repository_id != *repository
-                || row.transaction_id != *transaction)
-        {
-            row.actions.undo =
-                Eligibility::Unavailable("Finish the interrupted repository handoff first.".into());
-            continue;
+        match &handoff_guard {
+            Ok(Some(blocker)) if !handoff_allows(blocker, row) => {
+                row.actions.undo = Eligibility::Unavailable(HANDOFF_REQUIRED.into());
+                continue;
+            }
+            Err(error) => {
+                row.actions.undo = Eligibility::Unavailable(error.to_string());
+                continue;
+            }
+            _ => (),
         }
         match row.summary.as_ref().map(|s| &s.operation) {
             Some(Operation::Setup) if row.blocks_writes() => {
@@ -240,16 +244,10 @@ impl Approval {
 
 pub fn preview(host: &HostContext, repository_id: &str, transaction_id: &str) -> Result<Preview> {
     let diagnosis = journal::diagnose_transaction(host, repository_id, transaction_id)?;
-    let blockers = journal::write_blockers(host)?;
-    if let Some(blocking) = blockers.iter().find(|row| {
-        row.journal_schema == Some(crate::handoff_journal::SCHEMA) && row.blocks_writes()
-    }) && (diagnosis.journal_schema != Some(crate::handoff_journal::SCHEMA)
-        || diagnosis.repository_id != blocking.repository_id
-        || diagnosis.transaction_id != blocking.transaction_id)
+    if let Some(blocker) = journal::write_blocker_for(host, crate::handoff_journal::SCHEMA)?
+        && !handoff_allows(&blocker, &diagnosis)
     {
-        return Err(Error::Invalid(
-            "Finish the interrupted repository handoff first.".into(),
-        ));
+        return Err(Error::Invalid(HANDOFF_REQUIRED.into()));
     }
     if diagnosis.problem.is_none() && diagnosis.journal_schema != Some(7) {
         crate::pin_journal::guard_pending(host)?;

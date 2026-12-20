@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 const NAME: &str = "recovery-index.sqlite3";
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORV");
-const VERSION: i32 = 3;
+const VERSION: i32 = 4;
+const RECENT_LIMIT: i64 = 25;
 const SCHEMA: &str = "
     DROP TABLE IF EXISTS verified_transactions;
     CREATE TABLE operations (
@@ -40,16 +41,58 @@ const SCHEMA: &str = "
     END;
 ";
 
+const PENDING_SCHEMA: &str = "
+    ALTER TABLE operations ADD COLUMN needs_check INTEGER NOT NULL DEFAULT 0
+        CHECK(needs_check IN (0, 1) AND (state = 1 OR needs_check = 0));
+    UPDATE operations SET needs_check = 1 WHERE state != 0 AND state = 1
+        AND json_extract(diagnosis, '$.problem') IS NULL;
+    DROP INDEX unfinished_operations;
+    CREATE INDEX pending_operations ON operations(repository_id, transaction_id) WHERE state = 1 AND needs_check = 0;
+    CREATE INDEX pending_by_kind ON operations(kind, repository_id, transaction_id) WHERE state = 1 AND needs_check = 0;
+    CREATE INDEX live_operations ON operations(repository_id, transaction_id) WHERE state = 2 OR needs_check = 1;
+    ALTER TABLE operation_count ADD COLUMN pending INTEGER NOT NULL DEFAULT 0 CHECK(pending >= 0);
+    UPDATE operation_count SET pending = (SELECT count(*) FROM operations WHERE state != 0);
+    CREATE TRIGGER count_pending_insert AFTER INSERT ON operations WHEN new.state != 0 BEGIN
+        UPDATE operation_count SET pending = pending + 1;
+    END;
+    CREATE TRIGGER count_pending_delete AFTER DELETE ON operations WHEN old.state != 0 BEGIN
+        UPDATE operation_count SET pending = pending - 1;
+    END;
+    CREATE TRIGGER count_pending_update AFTER UPDATE OF state ON operations
+        WHEN (old.state != 0) != (new.state != 0) BEGIN
+        UPDATE operation_count SET pending = pending + (new.state != 0) - (old.state != 0);
+    END;
+";
+
 const PIN_SCHEMA: &str = "
     CREATE TABLE pin_owners (repository_id TEXT PRIMARY KEY) STRICT, WITHOUT ROWID;
     INSERT INTO pin_owners SELECT DISTINCT repository_id FROM operations WHERE pin_completed = 1;
 ";
 
-struct Pending {
+struct Live {
     repository: String,
     id: String,
-    diagnosis: Option<Diagnosis>,
+    reserved: bool,
 }
+
+impl Live {
+    fn diagnose(&self, host: &HostContext) -> Result<Option<Diagnosis>> {
+        if self.reserved
+            && observation::inspect(
+                &journal::transactions(host, &self.repository)?.join(&self.id),
+                false,
+            )?
+            .kind
+                == observation::Kind::Missing
+        {
+            return Ok(None);
+        }
+        journal::diagnose_transaction(host, &self.repository, &self.id).map(Some)
+    }
+}
+
+const LIVE: &str = "(state = 2 OR needs_check = 1)";
+const PENDING: &str = "state = 1 AND needs_check = 0";
 
 struct Store {
     db: Connection,
@@ -96,19 +139,22 @@ impl Store {
             let previous = version(&tx, path)?;
             if previous != VERSION {
                 match previous {
-                    0 | 1 => {
-                        state_db::sql(path, tx.execute_batch(SCHEMA))?;
-                        journal::visit_diagnoses(host, |row| {
-                            if !journal::valid_id(&row.transaction_id) {
-                                return Err(journal::write_blocker(host, row));
-                            }
-                            save(&tx, path, host, &row)
-                        })?;
-                    }
-                    2 => (),
+                    0 | 1 => state_db::sql(path, tx.execute_batch(SCHEMA))?,
+                    2 | 3 => (),
                     _ => return Err(invalid()),
                 }
-                import_pin_owners(&tx, path, host)?;
+                state_db::sql(path, tx.execute_batch(PENDING_SCHEMA))?;
+                if previous < 2 {
+                    journal::visit_diagnoses(host, |row| {
+                        if !journal::valid_id(&row.transaction_id) {
+                            return Err(journal::write_blocker(host, row));
+                        }
+                        save(&tx, path, host, &row)
+                    })?;
+                }
+                if previous < 3 {
+                    import_pin_owners(&tx, path, host)?;
+                }
                 state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
             }
             state_db::sql(path, tx.commit())?;
@@ -120,35 +166,110 @@ impl Store {
         state_db::sql(&self.path, result)
     }
 
-    fn unfinished(&self, host: &HostContext) -> Result<Vec<Pending>> {
-        let mut query = self.sql(self.db.prepare(
-            "SELECT repository_id, transaction_id, state FROM operations WHERE state != 0 ORDER BY repository_id, transaction_id",
-        ))?;
-        let mut rows = self.sql(query.query([]))?;
+    fn live(&self, repository: Option<&str>, limit: i64) -> Result<Vec<Live>> {
+        let scope = if repository.is_some() {
+            " AND repository_id = ?2"
+        } else {
+            ""
+        };
+        let mut query = self.sql(self.db.prepare(&format!(
+            "SELECT repository_id, transaction_id, state = 2 FROM operations
+             WHERE {LIVE}{scope} ORDER BY repository_id, transaction_id LIMIT ?1",
+        )))?;
+        let args: Vec<&dyn rusqlite::ToSql> = match repository.as_ref() {
+            Some(repo) => vec![&limit, repo],
+            None => vec![&limit],
+        };
+        let mut rows = self.sql(query.query(args.as_slice()))?;
+        let mut result = Vec::new();
+        while let Some(row) = self.sql(rows.next())? {
+            let repository: String = self.sql(row.get(0))?;
+            let id: String = self.sql(row.get(1))?;
+            if !journal::valid_id(&repository) || !journal::valid_id(&id) {
+                return Err(invalid());
+            }
+            result.push(Live {
+                repository,
+                id,
+                reserved: self.sql(row.get(2))?,
+            });
+        }
+        Ok(result)
+    }
+
+    fn cached_rows(&self, selection: &str, args: impl rusqlite::Params) -> Result<Vec<Diagnosis>> {
+        let mut query = self.sql(self.db.prepare(&format!(
+            "SELECT repository_id, transaction_id, state, diagnosis, summary FROM operations {selection}",
+        )))?;
+        let mut rows = self.sql(query.query(args))?;
         let mut result = Vec::new();
         while let Some(row) = self.sql(rows.next())? {
             let repo: String = self.sql(row.get(0))?;
             let id: String = self.sql(row.get(1))?;
-            let state: i32 = self.sql(row.get(2))?;
-            if !journal::valid_id(&repo) || !journal::valid_id(&id) {
+            let state: u32 = self.sql(row.get(2))?;
+            let diagnosis: String = self.sql(row.get(3))?;
+            let summary: String = self.sql(row.get(4))?;
+            let mut saved: Diagnosis = serde_json::from_str(&diagnosis).map_err(|_| invalid())?;
+            if !journal::valid_id(&repo)
+                || !journal::valid_id(&id)
+                || saved.repository_id != repo
+                || saved.transaction_id != id
+                || saved.blocks_writes() != (state != 0)
+            {
                 return Err(invalid());
             }
-            let creating = state == 2;
-            let diagnosis = if creating
-                && observation::inspect(&journal::transactions(host, &repo)?.join(&id), false)?.kind
-                    == observation::Kind::Missing
-            {
-                None
-            } else {
-                Some(journal::diagnose_transaction(host, &repo, &id)?)
-            };
-            result.push(Pending {
-                repository: repo,
-                id,
-                diagnosis,
-            });
+            saved.summary = serde_json::from_str(&summary).map_err(|_| invalid())?;
+            result.push(saved);
         }
         Ok(result)
+    }
+
+    fn blockers(
+        &self,
+        host: &HostContext,
+        kind: Option<u32>,
+        limit: i64,
+    ) -> Result<Vec<Diagnosis>> {
+        let order = "ORDER BY repository_id, transaction_id LIMIT ?1";
+        let pending = format!("WHERE {PENDING}");
+        let mut rows = match kind {
+            Some(kind) => self.cached_rows(
+                &format!("{pending} AND kind = ?2 {order}"),
+                params![limit, kind],
+            ),
+            None => self.cached_rows(&format!("{pending} {order}"), [limit]),
+        }?;
+        if rows.len() == limit as usize {
+            return Ok(rows);
+        }
+        for (number, live) in self.live(None, RECENT_LIMIT + 1)?.into_iter().enumerate() {
+            if number == RECENT_LIMIT as usize {
+                if kind.is_some() {
+                    return Err(unchecked_operations());
+                }
+                rows.push(Diagnosis {
+                    repository_id: live.repository,
+                    transaction_id: live.id,
+                    journal_schema: None,
+                    phase: None,
+                    valid_checkpoints: 0,
+                    problem: Some(unchecked_operations().to_string()),
+                    summary: None,
+                    actions: Default::default(),
+                });
+                break;
+            }
+            if let Some(row) = live.diagnose(host)?
+                && row.blocks_writes()
+                && (kind.is_none() || kind == row.journal_schema)
+            {
+                rows.push(row);
+                if rows.len() == limit as usize {
+                    break;
+                }
+            }
+        }
+        Ok(rows)
     }
 }
 
@@ -174,8 +295,10 @@ fn save(db: &Connection, path: &Path, host: &HostContext, row: &Diagnosis) -> Re
     state_db::sql(
         path,
         db.execute(
-            "INSERT INTO operations VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-         ON CONFLICT(repository_id, transaction_id) DO UPDATE SET state = excluded.state,
+            "INSERT INTO operations (repository_id, transaction_id, state, kind, diagnosis,
+                                    summary, pin_completed, updated, pin_commit)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(repository_id, transaction_id) DO UPDATE SET state = excluded.state, needs_check = 0,
          kind = excluded.kind, diagnosis = excluded.diagnosis, summary = excluded.summary,
          pin_completed = excluded.pin_completed, updated = excluded.updated,
          pin_commit = excluded.pin_commit",
@@ -228,10 +351,10 @@ pub(crate) fn pin_candidates(host: &HostContext) -> Result<Vec<String>> {
     let Some(store) = Store::open(host, false)? else {
         return Ok(Vec::new());
     };
-    let mut query = store.sql(store.db.prepare(
+    let mut query = store.sql(store.db.prepare(&format!(
         "SELECT repository_id FROM pin_owners UNION
-         SELECT repository_id FROM operations WHERE state != 0",
-    ))?;
+         SELECT repository_id FROM operations WHERE {LIVE}",
+    )))?;
     let rows = store.sql(query.query_map([], |row| row.get(0)))?;
     store.sql(rows.collect())
 }
@@ -250,9 +373,10 @@ fn track_state(host: &HostContext, repository: &str, id: &str, state: i32) -> Re
     }
     let store = Store::open(host, true)?.ok_or_else(invalid)?;
     store.sql(store.db.execute(
-        "INSERT INTO operations (repository_id, transaction_id, state) VALUES (?1, ?2, ?3)
-         ON CONFLICT(repository_id, transaction_id) DO UPDATE SET state = excluded.state",
-        params![repository, id, state],
+        "INSERT INTO operations (repository_id, transaction_id, state, needs_check) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(repository_id, transaction_id) DO UPDATE
+         SET state = excluded.state, needs_check = excluded.needs_check",
+        params![repository, id, state, state == 1],
     ))?;
     Ok(())
 }
@@ -261,64 +385,61 @@ pub(crate) fn settle(host: &HostContext) -> Result<()> {
     let Some(mut store) = Store::open(host, false)? else {
         return Ok(());
     };
-    for Pending {
-        repository,
-        id,
-        diagnosis,
-    } in store.unfinished(host)?
-    {
-        match diagnosis {
-            Some(row) if !row.blocks_writes() => {
-                journal::sync_terminal(host, &row)?;
-                let path = &store.path;
-                let tx = state_db::sql(path, store.db.transaction())?;
-                save(&tx, path, host, &row)?;
-                if matches!(
-                    row.journal_schema,
-                    Some(crate::pin_journal::SCHEMA | crate::handoff_journal::SCHEMA)
-                ) {
-                    refresh_pin_owner(&tx, path, host, &repository)?;
-                }
-                state_db::sql(path, tx.commit())?;
-            }
+    for live in store.live(None, RECENT_LIMIT)? {
+        match live.diagnose(host)? {
+            Some(row) => save_observed(&mut store, host, &row)?,
             None => {
                 store.sql(store.db.execute(
                     "DELETE FROM operations WHERE repository_id = ?1 AND transaction_id = ?2 AND state = 2",
-                    params![repository, id],
+                    params![live.repository, live.id],
                 ))?;
             }
-            _ => (),
         }
     }
     Ok(())
+}
+
+fn save_observed(store: &mut Store, host: &HostContext, row: &Diagnosis) -> Result<()> {
+    if !row.blocks_writes() {
+        journal::sync_terminal(host, row)?;
+    }
+    let path = &store.path;
+    let tx = state_db::sql(path, store.db.transaction())?;
+    save(&tx, path, host, row)?;
+    if row.problem.is_some()
+        || matches!(
+            row.journal_schema,
+            Some(crate::pin_journal::SCHEMA | crate::handoff_journal::SCHEMA)
+        )
+    {
+        refresh_pin_owner(&tx, path, host, &row.repository_id)?;
+    }
+    state_db::sql(path, tx.commit())
 }
 
 pub(crate) fn counts(host: &HostContext) -> Result<(usize, usize)> {
     let Some(store) = Store::open(host, false)? else {
         return Ok((0, 0));
     };
-    let total: i64 = store.sql(store.db.query_row(
-        "SELECT total FROM operation_count",
+    let (total, pending): (i64, i64) = store.sql(store.db.query_row(
+        "SELECT total, pending FROM operation_count",
         [],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     ))?;
-    let blockers = store
-        .unfinished(host)?
-        .into_iter()
-        .filter(|row| row.diagnosis.as_ref().is_some_and(Diagnosis::blocks_writes))
-        .count();
-    Ok((usize::try_from(total).map_err(|_| invalid())?, blockers))
+    Ok((
+        usize::try_from(total).map_err(|_| invalid())?,
+        usize::try_from(pending).map_err(|_| invalid())?,
+    ))
 }
 
-pub(crate) fn blockers(host: &HostContext) -> Result<Vec<Diagnosis>> {
+pub(crate) fn blocker(host: &HostContext, kind: Option<u32>) -> Result<Option<Diagnosis>> {
     let Some(store) = Store::open(host, false)? else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
-    Ok(store
-        .unfinished(host)?
-        .into_iter()
-        .filter_map(|row| row.diagnosis.filter(Diagnosis::blocks_writes))
-        .collect())
+    let tx = store.sql(store.db.unchecked_transaction())?;
+    let blocker = store.blockers(host, kind, 1)?.pop();
+    store.sql(tx.commit())?;
+    Ok(blocker)
 }
 
 pub(crate) enum Selection<'a> {
@@ -331,46 +452,45 @@ pub(crate) fn diagnoses(host: &HostContext, selection: Selection<'_>) -> Result<
     let Some(store) = Store::open(host, false)? else {
         return Ok(Vec::new());
     };
-    let (selection_sql, args) = match selection {
-        Selection::Id(id) => ("operations WHERE transaction_id = ?1", Some(id)),
-        Selection::Recent => (
-            "(SELECT * FROM operations WHERE state != 0 UNION ALL
-              SELECT * FROM (SELECT * FROM operations WHERE state = 0
-                ORDER BY updated DESC, repository_id, transaction_id LIMIT 25))
-             ORDER BY repository_id, transaction_id",
-            None,
-        ),
-        Selection::All => ("operations ORDER BY repository_id, transaction_id", None),
-    };
-    let mut statement = store.sql(store.db.prepare(&format!(
-        "SELECT repository_id, transaction_id, state, diagnosis, summary FROM {selection_sql}",
-    )))?;
-    let mut rows = store.sql(statement.query(rusqlite::params_from_iter(args)))?;
-    let mut diagnoses = Vec::new();
-    while let Some(row) = store.sql(rows.next())? {
-        let repo: String = store.sql(row.get(0))?;
-        let id: String = store.sql(row.get(1))?;
-        let state: i32 = store.sql(row.get(2))?;
-        if !journal::valid_id(&repo) || !journal::valid_id(&id) {
-            return Err(invalid());
+    let tx = store.sql(store.db.unchecked_transaction())?;
+    let mut rows = match selection {
+        Selection::Recent => {
+            let mut rows = store.blockers(host, None, RECENT_LIMIT)?;
+            rows.extend(store.cached_rows(
+                "WHERE state = 0 ORDER BY updated DESC, repository_id, transaction_id LIMIT ?1",
+                [RECENT_LIMIT],
+            )?);
+            rows
         }
-        if state == 0 {
-            let diagnosis: String = store.sql(row.get(3))?;
-            let summary: String = store.sql(row.get(4))?;
-            let mut saved: Diagnosis = serde_json::from_str(&diagnosis).map_err(|_| invalid())?;
-            if saved.repository_id != repo || saved.transaction_id != id || saved.blocks_writes() {
-                return Err(invalid());
+        Selection::All => {
+            let mut rows = store.cached_rows(&format!("WHERE NOT {LIVE}"), [])?;
+            for live in store.live(None, i64::MAX)? {
+                rows.extend(live.diagnose(host)?);
             }
-            saved.summary = serde_json::from_str(&summary).map_err(|_| invalid())?;
-            diagnoses.push(saved);
-        } else if state != 2
-            || observation::inspect(&journal::transactions(host, &repo)?.join(&id), false)?.kind
-                != observation::Kind::Missing
-        {
-            diagnoses.push(journal::diagnose_transaction(host, &repo, &id)?);
+            rows
         }
-    }
-    Ok(diagnoses)
+        Selection::Id(id) => {
+            let mut rows = store.cached_rows("WHERE transaction_id = ?1 AND state = 0", [id])?;
+            let mut query = store.sql(store.db.prepare(
+                "SELECT repository_id, state = 2 FROM operations WHERE transaction_id = ?1 AND state != 0",
+            ))?;
+            let mut pending = store.sql(query.query([id]))?;
+            while let Some(row) = store.sql(pending.next())? {
+                let live = Live {
+                    repository: store.sql(row.get(0))?,
+                    id: id.into(),
+                    reserved: store.sql(row.get(1))?,
+                };
+                rows.extend(live.diagnose(host)?);
+            }
+            rows
+        }
+    };
+    store.sql(tx.commit())?;
+    rows.sort_unstable_by(|a, b| {
+        (&a.repository_id, &a.transaction_id).cmp(&(&b.repository_id, &b.transaction_id))
+    });
+    Ok(rows)
 }
 
 pub(crate) fn operation_ids(
@@ -382,6 +502,7 @@ pub(crate) fn operation_ids(
     let Some(store) = Store::open(host, false)? else {
         return Ok(Vec::new());
     };
+    let tx = store.sql(store.db.unchecked_transaction())?;
     let (sql, commit) = if let Some(commit) = commit {
         (
             "SELECT transaction_id FROM operations WHERE repository_id = ?1 AND kind = ?2 AND pin_commit = ?3 AND state = 0",
@@ -400,26 +521,23 @@ pub(crate) fn operation_ids(
     }
     let rows = store.sql(query.query_map(args.as_slice(), |row| row.get(0)))?;
     let mut ids: Vec<String> = store.sql(rows.collect())?;
-    for Pending {
-        repository: repo,
-        id,
-        diagnosis: row,
-    } in store.unfinished(host)?
-    {
-        if repo == repository
-            && row.is_some_and(|r| !r.blocks_writes() && r.journal_schema == Some(kind))
+    for live in bounded_repository_live(&store, repository)? {
+        if live
+            .diagnose(host)?
+            .is_some_and(|row| !row.blocks_writes() && row.journal_schema == Some(kind))
         {
             if let Some(commit) = commit
-                && crate::pin_journal::historical_commit(host, &repo, &id)?
+                && crate::pin_journal::historical_commit(host, repository, &live.id)?
                     .as_ref()
                     .map(crate::pins::CommitOid::as_str)
                     != Some(commit)
             {
                 continue;
             }
-            ids.push(id);
+            ids.push(live.id);
         }
     }
+    store.sql(tx.commit())?;
     Ok(ids)
 }
 
@@ -427,6 +545,7 @@ pub(crate) fn pin_record_expected(host: &HostContext, repository: &str) -> Resul
     let Some(store) = Store::open(host, false)? else {
         return Ok(false);
     };
+    let _tx = store.sql(store.db.unchecked_transaction())?;
     if store
         .sql(
             store
@@ -443,20 +562,30 @@ pub(crate) fn pin_record_expected(host: &HostContext, repository: &str) -> Resul
     {
         return Ok(true);
     }
-    for Pending {
-        repository: repo,
-        id,
-        diagnosis: row,
-    } in store.unfinished(host)?
-    {
-        if repo == repository
-            && row.is_some_and(|row| row.journal_schema == Some(crate::pin_journal::SCHEMA))
-            && crate::pin_journal::completion_exists(host, &repo, &id)?
+    for live in bounded_repository_live(&store, repository)? {
+        if live
+            .diagnose(host)?
+            .is_some_and(|row| row.journal_schema == Some(crate::pin_journal::SCHEMA))
+            && crate::pin_journal::completion_exists(host, repository, &live.id)?
         {
             return Ok(true);
         }
     }
     Ok(false)
+}
+
+fn bounded_repository_live(store: &Store, repository: &str) -> Result<Vec<Live>> {
+    let live = store.live(Some(repository), RECENT_LIMIT + 1)?;
+    if live.len() > RECENT_LIMIT as usize {
+        return Err(unchecked_operations());
+    }
+    Ok(live)
+}
+
+fn unchecked_operations() -> Error {
+    Error::Invalid(
+        "More interrupted operations need to be checked. Open Recovery before writing.".into(),
+    )
 }
 
 fn version(db: &Connection, path: &Path) -> Result<i32> {
