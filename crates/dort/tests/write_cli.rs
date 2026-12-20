@@ -1433,6 +1433,13 @@ fn action_history_links_exact_backups_without_replaying_or_disclosing_content() 
 
     fs::remove_file(original["reference"]["path"].as_str().unwrap()).unwrap();
     let missing = history(&[event_id]);
+    assert_eq!(history(&["--backup", id])["events"], missing["events"]);
+    assert!(
+        history(&["--backup", &id[..63]])["events"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
     let copy = missing["events"][0]["saved_copies"]
         .as_array()
         .unwrap()
@@ -1446,16 +1453,117 @@ fn action_history_links_exact_backups_without_replaying_or_disclosing_content() 
 }
 
 #[test]
+fn exact_backup_history_migrates_version_three_links() {
+    let s = Sandbox::new();
+    s.init();
+    s.add();
+    let events = s.events();
+    let event = events
+        .iter()
+        .find(|event| event["action"] == "file_change")
+        .unwrap();
+    let event_id = event["id"].as_str().unwrap();
+    let copies = event["saved_copies"].as_array().unwrap();
+    let copy = |kind| {
+        copies
+            .iter()
+            .find(|copy| copy["reference"]["kind"] == kind)
+            .unwrap()
+    };
+    let original = &copy("original_file")["reference"];
+    let manifest = &copy("manifest")["reference"];
+    let original_id = original["id"].as_str().unwrap();
+    let manifest_id = manifest["id"].as_str().unwrap();
+    let state = s.home.join(".local/state/dort");
+    let db = rusqlite::Connection::open(state.join("history.sqlite3")).unwrap();
+    db.execute_batch(
+        "DROP TRIGGER event_links_delete;
+         DROP TABLE event_backups;
+         DROP TABLE event_journals;
+         PRAGMA user_version = 3;",
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE events SET event = json_set(event, '$.outcome', 'interrupted', '$.backups', json(?1))
+         WHERE id = ?2",
+        rusqlite::params![serde_json::json!([manifest]).to_string(), event_id],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO events VALUES (?1, ?2, 'unreadable event')",
+        rusqlite::params!["f".repeat(64), [0u8; 8]],
+    )
+    .unwrap();
+    fs::remove_file(original["path"].as_str().unwrap()).unwrap();
+    let exact = |id| {
+        let output = s
+            .cmd()
+            .args(["--json", "history", "--backup", id])
+            .assert()
+            .success();
+        let report: serde_json::Value =
+            serde_json::from_slice(&output.get_output().stdout).unwrap();
+        assert_eq!(report["events_unavailable"], false);
+        assert_eq!(report["events"].as_array().unwrap().len(), 1);
+        assert_eq!(report["events"][0]["id"], event_id);
+        assert_eq!(report["events"][0]["legacy"], false);
+        report["events"][0].clone()
+    };
+    let matched = exact(original_id);
+    let original_copy = matched["saved_copies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|copy| copy["reference"]["id"] == original_id)
+        .unwrap();
+    assert_eq!(original_copy["available"], false);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
+            .unwrap(),
+        4
+    );
+
+    fs::rename(
+        state.join("backup-catalog.sqlite3"),
+        s.root.join("saved-backup-catalog.sqlite3"),
+    )
+    .unwrap();
+    let matched = exact(manifest_id);
+    assert_eq!(
+        matched["saved_copies"],
+        serde_json::json!([{"reference": manifest, "available": null}])
+    );
+    assert!(!state.join("backup-catalog.sqlite3").exists());
+}
+
+#[test]
 fn earlier_journal_history_is_imported_once_and_can_be_found_by_id() {
     let s = Sandbox::new();
     s.init();
     s.add();
     let state = s.home.join(".local/state/dort");
+    let modern = s.events();
+    let original = modern
+        .iter()
+        .flat_map(|event| event["saved_copies"].as_array().unwrap())
+        .find(|copy| copy["reference"]["kind"] == "original_file")
+        .unwrap();
+    let backup_id = original["reference"]["id"].as_str().unwrap();
     fs::rename(
         state.join("history.sqlite3"),
         s.root.join("new-history.sqlite3"),
     )
     .unwrap();
+    let exact = || {
+        let output = s
+            .cmd()
+            .args(["--json", "history", "--backup", backup_id])
+            .assert()
+            .success();
+        serde_json::from_slice::<serde_json::Value>(&output.get_output().stdout).unwrap()
+    };
+    let unarchived = exact();
+    assert!(!state.join("history.sqlite3").exists());
     let before = s.events();
     let adoption = before
         .iter()
@@ -1463,6 +1571,8 @@ fn earlier_journal_history_is_imported_once_and_can_be_found_by_id() {
         .unwrap();
     assert_eq!(adoption["legacy"], true);
     assert_eq!(adoption["outcome"], "succeeded");
+    assert_eq!(unarchived["events"], serde_json::json!([adoption]));
+    assert_eq!(exact(), unarchived);
     fs::create_dir(state.join("repositories").join("unrelated-invalid-id")).unwrap();
     assert_eq!(s.events(), before);
     let output = s

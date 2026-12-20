@@ -1,6 +1,6 @@
-use super::{Event, Log, PastJournal};
+use super::{Event, JournalRef, Log, PastJournal};
 use crate::{Error, Result, context::HostContext, error::io_error, state::PrivateDir, state_db};
-use rusqlite::{Connection, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use rustix::fs::Dir;
 use std::{
     path::{Path, PathBuf},
@@ -9,7 +9,7 @@ use std::{
 
 const NAME: &str = "history.sqlite3";
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"DORT");
-const VERSION: i32 = 3;
+const VERSION: i32 = 4;
 const PRUNE_BATCH_SIZE: i64 = 100;
 const SCHEMA: &str = "
     CREATE TABLE events (
@@ -53,6 +53,25 @@ const PAGE_SCHEMA: &str = "
     END;
     CREATE TRIGGER timeline_delete AFTER DELETE ON events BEGIN
         DELETE FROM timeline WHERE repository = '' AND id = OLD.id;
+    END;
+";
+const BACKUP_LOOKUP_SCHEMA: &str = "
+    CREATE TABLE event_backups (
+        event_id TEXT NOT NULL,
+        backup_id TEXT NOT NULL,
+        PRIMARY KEY(event_id, backup_id)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX event_backups_by_backup ON event_backups(backup_id, event_id);
+    CREATE TABLE event_journals (
+        event_id TEXT NOT NULL,
+        repository_id TEXT NOT NULL,
+        transaction_id TEXT NOT NULL,
+        PRIMARY KEY(event_id, repository_id, transaction_id)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX event_journals_by_journal ON event_journals(repository_id, transaction_id, event_id);
+    CREATE TRIGGER event_links_delete AFTER DELETE ON events BEGIN
+        DELETE FROM event_backups WHERE event_id = OLD.id;
+        DELETE FROM event_journals WHERE event_id = OLD.id;
     END;
 ";
 const INSERT: &str = "INSERT INTO events (id, started, event) VALUES (?1, ?2, ?3)";
@@ -114,7 +133,8 @@ impl Store {
     }
 
     pub(super) fn insert(&self, event: &Event) -> Result<()> {
-        self.sql(self.db.execute(
+        let tx = self.sql(self.db.unchecked_transaction())?;
+        self.sql(tx.execute(
             INSERT,
             params![
                 event.id,
@@ -122,15 +142,25 @@ impl Store {
                 encode(event)?
             ],
         ))?;
-        Ok(())
+        index_event(&tx, &self.path, event)?;
+        self.sql(tx.commit())
     }
 
     pub(super) fn update(&self, event: &Event) -> Result<()> {
-        self.sql(self.db.execute(
+        let tx = self.sql(self.db.unchecked_transaction())?;
+        let updated = self.sql(tx.execute(
             "UPDATE events SET event = ?2 WHERE id = ?1",
             params![event.id, encode(event)?],
         ))?;
-        Ok(())
+        if updated != 0 {
+            self.sql(tx.execute("DELETE FROM event_backups WHERE event_id = ?1", [&event.id]))?;
+            self.sql(tx.execute(
+                "DELETE FROM event_journals WHERE event_id = ?1",
+                [&event.id],
+            ))?;
+            index_event(&tx, &self.path, event)?;
+        }
+        self.sql(tx.commit())
     }
 
     pub(super) fn remove(&self, id: &str) -> Result<()> {
@@ -199,17 +229,39 @@ impl Store {
     }
 
     pub(super) fn read(&self) -> Result<Log> {
-        let skipped = self.skipped()?;
-        let mut statement = self.sql(
-            self.db
-                .prepare("SELECT id, started, event FROM events ORDER BY started DESC, id DESC"),
-        )?;
-        let mut rows = self.sql(statement.query([]))?;
+        Ok(Log {
+            skipped: self.skipped()?,
+            events: self.read_events(
+                "SELECT id, started, event FROM events ORDER BY started DESC, id DESC",
+                [],
+            )?,
+        })
+    }
+
+    pub(super) fn events_by_backup(&self, id: &str) -> Result<Vec<Event>> {
+        self.read_events(
+            "SELECT e.id, e.started, e.event FROM event_backups b
+             JOIN events e ON e.id = b.event_id WHERE b.backup_id = ?1",
+            [id],
+        )
+    }
+
+    pub(super) fn events_by_journal(&self, key: &JournalRef) -> Result<Vec<Event>> {
+        self.read_events(
+            "SELECT e.id, e.started, e.event FROM event_journals j
+             JOIN events e ON e.id = j.event_id WHERE j.repository_id = ?1 AND j.transaction_id = ?2",
+            params![key.repository_id, key.transaction_id],
+        )
+    }
+
+    fn read_events(&self, query: &str, args: impl rusqlite::Params) -> Result<Vec<Event>> {
+        let mut statement = self.sql(self.db.prepare(query))?;
+        let mut rows = self.sql(statement.query(args))?;
         let mut events = Vec::new();
         while let Some(row) = self.sql(rows.next())? {
             events.push(self.decode(row)?);
         }
-        Ok(Log { events, skipped })
+        Ok(events)
     }
 
     pub(super) fn read_event(&self, id: &str) -> Result<Option<Event>> {
@@ -221,6 +273,19 @@ impl Store {
         self.sql(rows.next())?
             .map(|row| self.decode(row))
             .transpose()
+    }
+
+    pub(super) fn archived_journal(&self, key: &JournalRef) -> Result<Option<PastJournal>> {
+        let text: Option<String> = self.sql(
+            self.db
+                .query_row(
+                    "SELECT entry FROM past_journals WHERE repository_id = ?1 AND transaction_id = ?2",
+                    params![key.repository_id, key.transaction_id],
+                    |row| row.get(0),
+                )
+                .optional(),
+        )?;
+        text.as_deref().map(decode_past).transpose()
     }
 
     pub(super) fn archive(&self, id: Option<&str>) -> Result<Option<Vec<PastJournal>>> {
@@ -283,18 +348,12 @@ impl Store {
     }
 
     fn decode(&self, row: &Row<'_>) -> Result<Event> {
-        let id: String = self.sql(row.get(0))?;
-        let started: [u8; 8] = self.sql(row.get(1))?;
-        let json: rusqlite::types::ValueRef<'_> = self.sql(row.get_ref(2))?;
-        let text = self.sql(json.as_str().map_err(Into::into))?;
-        Event::decode(&id, text)
-            .filter(|event| event.started_unix_millis.to_be_bytes() == started)
-            .ok_or_else(|| {
-                Error::Invalid(format!(
-                    "Invalid event in history database: {}",
-                    self.path.display()
-                ))
-            })
+        self.sql(decode_event(row))?.ok_or_else(|| {
+            Error::Invalid(format!(
+                "Invalid event in history database: {}",
+                self.path.display()
+            ))
+        })
     }
 
     fn sql<T>(&self, result: rusqlite::Result<T>) -> Result<T> {
@@ -361,17 +420,65 @@ fn initialize(db: &mut Connection, dir: &PrivateDir, path: &Path) -> Result<()> 
     if current < 2 {
         state_db::sql(path, tx.execute_batch(ARCHIVE_SCHEMA))?;
     }
-    if current < VERSION {
+    if current < 3 {
         state_db::sql(path, tx.execute_batch(PAGE_SCHEMA))?;
+    }
+    if current < 4 {
+        state_db::sql(path, tx.execute_batch(BACKUP_LOOKUP_SCHEMA))?;
+        let mut statement =
+            state_db::sql(path, tx.prepare("SELECT id, started, event FROM events"))?;
+        let mut rows = state_db::sql(path, statement.query([]))?;
+        while let Some(row) = state_db::sql(path, rows.next())? {
+            if let Some(event) = state_db::sql(path, decode_event(row))? {
+                index_event(&tx, path, &event)?;
+            }
+        }
+    }
+    if current < 3 {
         let mut statement = state_db::sql(path, tx.prepare("SELECT entry FROM past_journals"))?;
         let entries = state_db::sql(path, statement.query_map([], |row| row.get::<_, String>(0)))?;
         let archived = entries
             .map(|row| decode_past(&state_db::sql(path, row)?))
             .collect::<Result<Vec<_>>>()?;
         index_archive(&tx, path, &archived)?;
+    }
+    if current < VERSION {
         state_db::sql(path, tx.pragma_update(None, "user_version", VERSION))?;
     }
     state_db::sql(path, tx.commit())
+}
+
+fn decode_event(row: &Row<'_>) -> rusqlite::Result<Option<Event>> {
+    let (Ok(id), Ok(text)) = (row.get_ref(0)?.as_str(), row.get_ref(2)?.as_str()) else {
+        return Ok(None);
+    };
+    let started: [u8; 8] = row.get(1)?;
+    Ok(Event::decode(id, text).filter(|event| event.started_unix_millis.to_be_bytes() == started))
+}
+
+fn index_event(db: &Connection, path: &Path, event: &Event) -> Result<()> {
+    if !event.backups.is_empty() {
+        let mut insert = state_db::sql(
+            path,
+            db.prepare("INSERT OR IGNORE INTO event_backups VALUES (?1, ?2)"),
+        )?;
+        for backup in &event.backups {
+            state_db::sql(path, insert.execute(params![event.id, backup.id]))?;
+        }
+    }
+    if !event.journals.is_empty() {
+        let mut insert = state_db::sql(
+            path,
+            db.prepare("INSERT OR IGNORE INTO event_journals VALUES (?1, ?2, ?3)"),
+        )?;
+        for key in &event.journals {
+            state_db::sql(
+                path,
+                insert.execute(params![event.id, key.repository_id, key.transaction_id]),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn decode_past(text: &str) -> Result<PastJournal> {
@@ -389,33 +496,23 @@ fn index_archive(db: &Connection, path: &Path, entries: &[PastJournal]) -> Resul
     if entries.is_empty() {
         return Ok(());
     }
-    let mut query = state_db::sql(
+    let mut insert = state_db::sql(
         path,
         db.prepare(
-            "SELECT j.value ->> 'repository_id', j.value ->> 'transaction_id'
-         FROM events, json_each(events.event, '$.journals') j",
+            "INSERT INTO timeline SELECT ?1, ?2, ?3 WHERE NOT EXISTS (
+                SELECT 1 FROM event_journals WHERE repository_id = ?3 AND transaction_id = ?2
+            )",
         ),
     )?;
-    let rows = state_db::sql(
-        path,
-        query.query_map([], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-        }),
-    )?;
-    let claimed = state_db::sql(
-        path,
-        rows.collect::<rusqlite::Result<std::collections::HashSet<_>>>(),
-    )?;
-    let mut insert = state_db::sql(path, db.prepare("INSERT INTO timeline VALUES (?1, ?2, ?3)"))?;
     for row in entries {
-        let repo = &row.key.repository_id;
-        let id = &row.key.transaction_id;
-        if !claimed.contains(&(repo.clone(), id.clone())) {
-            state_db::sql(
-                path,
-                insert.execute(params![&row.started().to_be_bytes()[..], id, repo]),
-            )?;
-        }
+        state_db::sql(
+            path,
+            insert.execute(params![
+                &row.started().to_be_bytes()[..],
+                row.key.transaction_id,
+                row.key.repository_id,
+            ]),
+        )?;
     }
     Ok(())
 }
@@ -506,6 +603,15 @@ mod tests {
             .as_millis() as u64;
         let days_ago = |days| now - days * state_db::DAY_MILLIS as u64;
         let ids: Vec<_> = (0..204).map(|i| format!("{i:064x}")).collect();
+        let reference = crate::backups::Reference {
+            kind: crate::backups::Kind::OriginalFile,
+            path: host.state_dir.join("old-copy"),
+            id: "e".repeat(64),
+        };
+        let key = JournalRef {
+            repository_id: "a".repeat(64),
+            transaction_id: "b".repeat(64),
+        };
         let tx = store.db.transaction().unwrap();
         for (i, id) in ids.iter().enumerate().rev() {
             let started = match i {
@@ -522,14 +628,15 @@ mod tests {
                 outcome: Outcome::Succeeded,
                 repository: None,
                 items: vec![],
-                backups: vec![],
-                journals: vec![],
+                backups: vec![reference.clone()],
+                journals: vec![key.clone()],
             };
             tx.execute(
                 INSERT,
                 params![id, started.to_be_bytes(), encode(&event).unwrap()],
             )
             .unwrap();
+            index_event(&tx, &store.path, &event).unwrap();
         }
         tx.commit().unwrap();
 
@@ -555,6 +662,23 @@ mod tests {
                     .unwrap();
                 assert_eq!(retained.len(), expected.len(), "{table}");
                 assert_eq!(retained, expected, "{table}");
+            }
+            for matches in [
+                store.events_by_backup(&reference.id).unwrap(),
+                store.events_by_journal(&key).unwrap(),
+            ] {
+                let mut retained: Vec<_> = matches.into_iter().map(|event| event.id).collect();
+                retained.sort_unstable();
+                assert_eq!(retained, expected);
+            }
+            for table in ["event_backups", "event_journals"] {
+                let count: i64 = store
+                    .db
+                    .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                        row.get(0)
+                    })
+                    .unwrap();
+                assert_eq!(usize::try_from(count).unwrap(), expected.len(), "{table}");
             }
         }
     }

@@ -83,12 +83,15 @@ pub(super) fn list(
     all: bool,
 ) -> Result<ExitCode> {
     require_host_scope(cli)?;
-    let history = match id {
-        Some(id) => Snapshot::read_id(host, id)?,
-        None if all || search.is_some() || backup_id.is_some() => Snapshot::read_saved(host),
-        None => Snapshot::read_page(host, None),
+    let mut index = backup_id.map(|_| backups::Index::open_existing(host).ok().flatten());
+    let history = match (backup_id, id) {
+        (Some(backup), _) => {
+            Snapshot::read_backup(host, backup, index.as_ref().and_then(Option::as_ref))?
+        }
+        (None, Some(id)) => Snapshot::read_id(host, id)?,
+        _ if all || search.is_some() => Snapshot::read_saved(host),
+        _ => Snapshot::read_page(host, None),
     };
-    let mut index = None;
     let search = search.map(str::to_lowercase);
     #[derive(serde::Serialize)]
     struct Row<'a> {
@@ -112,13 +115,7 @@ pub(super) fn list(
         }
         let index = if !entry.backups.is_empty() || !entry.journals.is_empty() {
             index
-                .get_or_insert_with(|| {
-                    if backup_id.is_some() {
-                        backups::Index::open(host).ok()
-                    } else {
-                        backups::Index::open_existing(host).ok().flatten()
-                    }
-                })
+                .get_or_insert_with(|| backups::Index::open_existing(host).ok().flatten())
                 .as_ref()
         } else {
             None

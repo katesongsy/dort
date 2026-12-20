@@ -1,10 +1,16 @@
 //! Private action history. Recovery journals remain the authority for recovery.
 mod store;
 
-use crate::{Error, Result, backups::Reference, context::HostContext, journal};
+use crate::{
+    Error, Result,
+    backups::{Index, Reference},
+    context::HostContext,
+    journal,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::RefCell,
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -527,4 +533,102 @@ pub fn read_event(host: &HostContext, id: &str) -> Result<Option<Event>> {
         Some(store) => store.read_event(id),
         None => Ok(None),
     }
+}
+
+pub struct BackupHistory {
+    pub log: Log,
+    pub archive: Vec<PastJournal>,
+}
+
+pub fn read_backup(
+    host: &HostContext,
+    id: &str,
+    index: Option<&Index<'_>>,
+) -> Result<BackupHistory> {
+    let store = store::Store::open(host, false)?;
+    let mut events = BTreeMap::new();
+    let mut archive = Vec::new();
+    let archive_ready = if let Some(store) = &store {
+        for event in store.events_by_backup(id)? {
+            events.insert(event.id.clone(), event);
+        }
+        store.archive_ready()?
+    } else {
+        false
+    };
+    let past = |key: &JournalRef| {
+        if let Some(store) = &store
+            && archive_ready
+        {
+            return store.archived_journal(key);
+        }
+        journal::diagnose_transaction(host, &key.repository_id, &key.transaction_id)
+            .map(|row| PastJournal::from_diagnosis(&row))
+    };
+    if let Some(index) = index
+        && let Ok(references) = index.references_by_id(id)
+    {
+        let mut keys = Vec::new();
+        for reference in references {
+            if let Some(key) = backup_journal(host, &reference)
+                && !keys.contains(&key)
+                && index
+                    .journal_references(&key)
+                    .is_ok_and(|rows| rows.contains(&reference))
+            {
+                keys.push(key);
+            }
+        }
+        for key in keys {
+            let claimed = match &store {
+                Some(store) => store.events_by_journal(&key)?,
+                None => Vec::new(),
+            };
+            if claimed.is_empty()
+                && let Some(row) = past(&key)?
+            {
+                archive.push(row);
+            }
+            for event in claimed {
+                if event.outcome == Outcome::Interrupted {
+                    events.insert(event.id.clone(), event);
+                }
+            }
+        }
+    }
+    let mut events: Vec<_> = events.into_values().collect();
+    for event in &events {
+        if event.operation.is_none()
+            && let [key] = event.journals.as_slice()
+            && !archive.iter().any(|row| row.key == *key)
+            && let Some(row) = past(key)?
+        {
+            archive.push(row);
+        }
+    }
+    events.sort_unstable_by(|a, b| {
+        (b.started_unix_millis, &b.id).cmp(&(a.started_unix_millis, &a.id))
+    });
+    Ok(BackupHistory {
+        log: Log { events, skipped: 0 },
+        archive,
+    })
+}
+
+fn backup_journal(host: &HostContext, reference: &Reference) -> Option<JournalRef> {
+    let directory = reference.path.parent()?;
+    let transaction_id = directory.file_name()?.to_str()?;
+    let repository_id = directory.parent()?.parent()?.file_name()?.to_str()?;
+    if !journal::valid_id(transaction_id)
+        || directory
+            != journal::transactions(host, repository_id)
+                .ok()?
+                .join(transaction_id)
+    {
+        return None;
+    }
+    Some(JournalRef {
+        repository_id: repository_id.into(),
+        transaction_id: transaction_id.into(),
+    })
 }

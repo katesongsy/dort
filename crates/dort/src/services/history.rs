@@ -168,6 +168,11 @@ impl Snapshot {
         Self::project(log, journals.as_deref().ok())
     }
 
+    pub fn read_backup(host: &HostContext, id: &str, index: Option<&Index<'_>>) -> Result<Self> {
+        let matched = history::read_backup(host, id, index)?;
+        Ok(Self::project(Ok(matched.log), Some(&matched.archive)))
+    }
+
     fn project_journals(rows: &[Diagnosis]) -> Vec<PastJournal> {
         rows.iter()
             .filter_map(PastJournal::from_diagnosis)
