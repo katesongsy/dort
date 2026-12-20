@@ -16,6 +16,7 @@ use rustix::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    ffi::OsStr,
     fs::File,
     io::Write,
     path::{Path, PathBuf},
@@ -33,8 +34,6 @@ pub use review::{
 use store::Store;
 
 const LIMIT: u64 = 16 * 1024 * 1024 + 64 * 1024;
-const LIST_LIMIT: usize = crate::state_db::IMPORT_ENTRY_LIMIT;
-const WARN_AT: usize = LIST_LIMIT * 9 / 10;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Capacity {
@@ -43,26 +42,6 @@ pub enum Capacity {
     NearLimit,
     AtLimit,
 }
-
-fn limited_names(
-    path: &Path,
-    capacity: &mut Capacity,
-    truncated: &mut bool,
-) -> Result<Vec<std::ffi::OsString>> {
-    let listed = observation::names(path, LIST_LIMIT);
-    let usage = match &listed {
-        Ok(names) if names.len() >= LIST_LIMIT => Capacity::AtLimit,
-        Ok(names) if names.len() >= WARN_AT => Capacity::NearLimit,
-        Err(Error::Invalid(reason)) if reason == observation::ENTRY_LIMIT_ERROR => {
-            *truncated = true;
-            Capacity::AtLimit
-        }
-        _ => Capacity::Normal,
-    };
-    *capacity = (*capacity).max(usage);
-    listed
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -146,9 +125,9 @@ fn publish_index(host: &HostContext, rows: &[Backup], superseded: Option<&Path>)
 pub struct Catalog {
     pub rows: Vec<Backup>,
     pub skipped: usize,
+    /// Always `Capacity::Normal`. Catalogs no longer limit the number of folder entries.
     pub capacity: Capacity,
     pub next: Option<Cursor>,
-    truncated: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -229,7 +208,6 @@ impl Catalog {
             skipped: 0,
             capacity: Capacity::Normal,
             next: None,
-            truncated: false,
         }
     }
 
@@ -376,13 +354,7 @@ pub fn rebuild(host: &HostContext) -> Result<Catalog> {
 }
 
 fn rebuild_store(host: &HostContext, store: &mut Store) -> Result<()> {
-    let scan = scan(host)?;
-    if scan.truncated {
-        return Err(invalid(
-            "A backup folder exceeds the listing limit. The backup catalog was not rebuilt.",
-        ));
-    }
-    let slots = retention::scan_slots(host)?;
+    let (scan, slots) = scan(host)?;
     store.replace(&scan, &slots)
 }
 
@@ -424,24 +396,39 @@ fn private_source(parent: &ParentHandle, path: &Path) -> Result<Option<Fingerpri
     Ok(Some(fp))
 }
 
-fn private_names(path: &Path, catalog: &mut Catalog) -> Result<Vec<std::ffi::OsString>> {
-    if PrivateDir::open(path, false)?.is_none() {
-        return Ok(Vec::new());
-    }
-    limited_names(path, &mut catalog.capacity, &mut catalog.truncated)
-}
-
-fn folders(catalog: &mut Catalog, root: &Path, mut add: impl FnMut(&mut Catalog, PathBuf)) {
-    match private_names(root, catalog) {
+fn scan_directory(
+    catalog: &mut Catalog,
+    path: &Path,
+    mut visit: impl FnMut(&mut Catalog, &PrivateDir, &OsStr),
+) {
+    let dir = match PrivateDir::open(path, false) {
+        Ok(Some(dir)) => dir,
+        Ok(None) => return,
+        Err(_) => {
+            catalog.skipped += 1;
+            return;
+        }
+    };
+    match observation::all_directory_names(&dir.file, path) {
         Ok(names) => {
-            for name in names {
-                if name.to_str().is_some_and(journal::valid_id) {
-                    add(catalog, root.join(name));
-                }
+            for name in &names {
+                visit(catalog, &dir, name);
             }
         }
         Err(_) => catalog.skipped += 1,
     }
+}
+
+fn folders(
+    catalog: &mut Catalog,
+    path: &Path,
+    mut visit: impl FnMut(&mut Catalog, &PrivateDir, &OsStr),
+) {
+    scan_directory(catalog, path, |catalog, dir, name| {
+        if name.to_str().is_some_and(journal::valid_id) {
+            visit(catalog, dir, name);
+        }
+    });
 }
 
 fn template_origin(slot: &Path) -> Option<PathBuf> {
@@ -504,18 +491,24 @@ fn direct_location(host: &HostContext, reference: &Reference, context: &str) -> 
     }
 }
 
-fn scan(host: &HostContext) -> Result<Catalog> {
+fn scan(host: &HostContext) -> Result<(Catalog, Vec<retention::SlotRecord>)> {
     let mut catalog = Catalog::empty();
+    let mut slots = vec![];
     let local = LocalConfig::load(host)?;
     for (id, repo) in &local.repositories {
         let root = repository_state_path(host, id)?;
         folders(
             &mut catalog,
             &root.join("manifest-edits"),
-            |catalog, slot| {
+            |catalog, dir, name| {
+                slots.extend(retention::index_slot(
+                    dir,
+                    name,
+                    retention::Store::Manifests(id),
+                ));
                 catalog.note(
                     host,
-                    slot.join("before.toml"),
+                    dir.path.join(name).join("before.toml"),
                     Kind::Manifest,
                     repo.root.join("dort.toml").display().to_string(),
                     None,
@@ -525,7 +518,13 @@ fn scan(host: &HostContext) -> Result<Catalog> {
         folders(
             &mut catalog,
             &root.join("template-edits"),
-            |catalog, slot| {
+            |catalog, dir, name| {
+                slots.extend(retention::index_slot(
+                    dir,
+                    name,
+                    retention::Store::Templates(id),
+                ));
+                let slot = dir.path.join(name);
                 let origin = template_origin(&slot);
                 let context = origin.as_ref().map_or_else(
                     || format!("Templates in {}", repo.root.display()),
@@ -561,9 +560,7 @@ fn scan(host: &HostContext) -> Result<Catalog> {
                 }
             },
         );
-        match crate::generated::retained_copies(host, id, &repo.root, |path| {
-            limited_names(path, &mut catalog.capacity, &mut catalog.truncated)
-        }) {
+        match crate::generated::retained_copies(host, id, &repo.root) {
             Ok((copies, skipped)) => {
                 catalog.skipped += skipped;
                 for (source, target) in copies {
@@ -582,10 +579,10 @@ fn scan(host: &HostContext) -> Result<Catalog> {
     folders(
         &mut catalog,
         &host.state_dir.join("manifest-repairs"),
-        |catalog, slot| {
+        |catalog, dir, name| {
             catalog.note(
                 host,
-                slot.join("before.toml"),
+                dir.path.join(name).join("before.toml"),
                 Kind::Manifest,
                 "Manifest repaired".into(),
                 None,
@@ -595,59 +592,63 @@ fn scan(host: &HostContext) -> Result<Catalog> {
     folders(
         &mut catalog,
         &review::root(host),
-        |catalog, slot| match review::receipt_backup(host, &slot) {
+        |catalog, dir, name| match review::receipt_backup(host, &dir.path.join(name)) {
             Ok(Some(row)) => catalog.rows.push(row),
             Ok(None) => {}
             Err(_) => catalog.skipped += 1,
         },
     );
-    let secrets = host.state_dir.join("secret-backups");
-    match private_names(&secrets, &mut catalog) {
-        Ok(names) => {
-            for name in names {
-                let found = if let Some(id) = secret_slot_id(&name) {
-                    Some((id, secrets.join(&name).join(retention::CIPHERTEXT)))
-                } else {
-                    name.to_str()
-                        .and_then(|n| n.strip_suffix(".age"))
-                        .and_then(|n| secret_slot_id(n.as_ref()))
-                        .map(|id| (id, secrets.join(&name)))
-                };
-                if let Some((id, source)) = found {
-                    catalog.note(
-                        host,
-                        source,
-                        Kind::EncryptedSecret,
-                        format!("Secret {id}"),
-                        None,
-                    );
-                }
+    scan_directory(
+        &mut catalog,
+        &host.state_dir.join("secret-backups"),
+        |catalog, dir, name| {
+            let path = dir.path.join(name);
+            let found = if let Some(id) = secret_slot_id(name) {
+                slots.extend(retention::index_slot(
+                    dir,
+                    name,
+                    retention::Store::Secrets(&local),
+                ));
+                Some((id, path.join(retention::CIPHERTEXT)))
+            } else {
+                name.to_str()
+                    .and_then(|n| n.strip_suffix(".age"))
+                    .and_then(|n| secret_slot_id(n.as_ref()))
+                    .map(|id| (id, path))
+            };
+            if let Some((id, source)) = found {
+                catalog.note(
+                    host,
+                    source,
+                    Kind::EncryptedSecret,
+                    format!("Secret {id}"),
+                    None,
+                );
             }
+        },
+    );
+    let (before_journals, skipped_before_journals) = (catalog.rows.len(), catalog.skipped);
+    if journal::visit_diagnoses(host, |row| {
+        if row.problem.is_some()
+            || journal_copies(
+                &mut catalog,
+                host,
+                &row.repository_id,
+                &row.transaction_id,
+                row.journal_schema,
+            )
+            .is_err()
+        {
+            catalog.skipped += 1;
         }
-        Err(_) => catalog.skipped += 1,
+        Ok(())
+    })
+    .is_err()
+    {
+        catalog.rows.truncate(before_journals);
+        catalog.skipped = skipped_before_journals + 1;
     }
-    match journal::diagnose_with_names(host, |path| {
-        limited_names(path, &mut catalog.capacity, &mut catalog.truncated)
-    }) {
-        Ok(rows) => {
-            for row in rows {
-                if row.problem.is_some()
-                    || journal_copies(
-                        &mut catalog,
-                        host,
-                        &row.repository_id,
-                        &row.transaction_id,
-                        row.journal_schema,
-                    )
-                    .is_err()
-                {
-                    catalog.skipped += 1;
-                }
-            }
-        }
-        Err(_) => catalog.skipped += 1,
-    }
-    Ok(catalog)
+    Ok((catalog, slots))
 }
 
 fn journal_copies(

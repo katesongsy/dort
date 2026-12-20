@@ -685,9 +685,12 @@ fn scan(
 
 /// Does not create state, lock, repair, read live file contents or replay anything.
 pub fn diagnose(host: &HostContext) -> Result<Vec<Diagnosis>> {
-    diagnose_with_names(host, |path| {
-        observation::names(path, crate::state_db::IMPORT_ENTRY_LIMIT)
-    })
+    let mut reports = vec![];
+    visit_diagnoses(host, |row| {
+        reports.push(row);
+        Ok(())
+    })?;
+    Ok(reports)
 }
 
 pub fn diagnose_gate(host: &HostContext) -> Result<Vec<Diagnosis>> {
@@ -698,19 +701,18 @@ pub(crate) fn write_blockers(host: &HostContext) -> Result<Vec<Diagnosis>> {
     recovery_index::blockers(host)
 }
 
-pub(crate) fn diagnose_with_names(
+pub(crate) fn visit_diagnoses(
     host: &HostContext,
-    mut list: impl FnMut(&Path) -> Result<Vec<std::ffi::OsString>>,
-) -> Result<Vec<Diagnosis>> {
+    mut visit: impl FnMut(Diagnosis) -> Result<()>,
+) -> Result<()> {
     let root = host.state_dir.join("repositories");
     if PrivateDir::open(&host.state_dir, false)?.is_none() {
-        return Ok(vec![]);
+        return Ok(());
     }
     if observation::inspect(&root, false)?.kind == observation::Kind::Missing {
-        return Ok(vec![]);
+        return Ok(());
     }
-    let mut reports = vec![];
-    for repository in list(&root)? {
+    for repository in observation::all_names(&root)? {
         let id = repository
             .to_str()
             .filter(|id| valid_id(id))
@@ -719,39 +721,39 @@ pub(crate) fn diagnose_with_names(
         if observation::inspect(&path, false)?.kind == observation::Kind::Missing {
             continue;
         }
-        PrivateDir::open(&path, false)?
+        let directory = PrivateDir::open(&path, false)?
             .ok_or_else(|| Error::Invalid("missing transactions directory".into()))?;
-        let names = list(&path)?;
-        let scan = |chunk: &[std::ffi::OsString]| {
-            chunk
-                .iter()
-                .map(|name| diagnose_one(&path, id, name))
-                .collect::<Vec<_>>()
-        };
+        let names = observation::all_directory_names(&directory.file, &path)?;
+        let diagnose = |name: &std::ffi::OsString| diagnose_one(&path, id, name);
         if names.len() < 4 {
-            reports.extend(scan(&names));
+            for row in names.iter().map(diagnose) {
+                visit(row)?;
+            }
         } else {
             std::thread::scope(|scope| -> Result<()> {
                 let mut readers = vec![];
                 for chunk in names.chunks(names.len().div_ceil(4)) {
                     readers.push(
                         std::thread::Builder::new()
-                            .spawn_scoped(scope, move || scan(chunk))
+                            .spawn_scoped(scope, move || {
+                                chunk.iter().map(diagnose).collect::<Vec<_>>()
+                            })
                             .map_err(|e| io_error("start history reader", &path, e))?,
                     );
                 }
                 for reader in readers {
-                    reports.extend(
-                        reader.join().map_err(|_| {
-                            Error::Invalid("Could not read operation history.".into())
-                        })?,
-                    );
+                    for row in reader
+                        .join()
+                        .map_err(|_| Error::Invalid("Could not read operation history.".into()))?
+                    {
+                        visit(row)?;
+                    }
                 }
                 Ok(())
             })?;
         }
     }
-    Ok(reports)
+    Ok(())
 }
 
 pub fn diagnose_id(host: &HostContext, id: &str) -> Result<Vec<Diagnosis>> {

@@ -98,12 +98,12 @@ impl Store {
                 match previous {
                     0 | 1 => {
                         state_db::sql(path, tx.execute_batch(SCHEMA))?;
-                        for row in journal::diagnose(host)? {
+                        journal::visit_diagnoses(host, |row| {
                             if !journal::valid_id(&row.transaction_id) {
                                 return Err(journal::write_blocker(host, row));
                             }
-                            save(&tx, path, host, &row)?;
-                        }
+                            save(&tx, path, host, &row)
+                        })?;
                     }
                     2 => (),
                     _ => return Err(invalid()),
@@ -199,7 +199,7 @@ fn import_pin_owners(db: &Connection, path: &Path, host: &HostContext) -> Result
     state_db::sql(path, db.execute_batch(PIN_SCHEMA))?;
     let root = host.state_dir.join("repositories");
     if observation::inspect(&root, false)?.kind != observation::Kind::Missing {
-        for id in observation::names(&root, usize::MAX)? {
+        for id in observation::all_names(&root)? {
             let id = id
                 .to_str()
                 .filter(|id| journal::valid_id(id))
