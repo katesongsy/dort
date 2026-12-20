@@ -3,6 +3,7 @@ use dort_core::{
     Manifest, adoption,
     backups::{self, Availability, Capacity, Index, Kind, VersionDestination},
     local::RepositoryRegistry,
+    manifest_edit,
     planner::{self, Request},
     state::WriterLock,
     template_files,
@@ -175,6 +176,104 @@ fn catalog_finds_retained_adoption_template_and_secret_copies() {
     assert!(!managed.exists());
     assert_eq!(fs::read(root.join(template)).unwrap(), b"updated template");
     assert_eq!(fs::read(stored_secret).unwrap(), bytes);
+}
+
+#[test]
+fn catalog_keeps_direct_copies_when_another_config_repairs_shared_state() {
+    let f = support::TestHome::new();
+    let root = f.repository("first-repository");
+    let mut other = f.host.clone();
+    other.config_dir = f.host.home.join("other-config");
+    let other_root = f.repository("other-repository");
+    for (host, root) in [(&f.host, &root), (&other, &other_root)] {
+        let lock = WriterLock::acquire(host).unwrap();
+        RepositoryRegistry::register(host, &lock, root).unwrap();
+    }
+
+    manifest_edit::Preview::prepare(
+        &f.host,
+        &root,
+        &manifest_edit::Change::Profile {
+            old: None,
+            new: Some(manifest_edit::Profile {
+                name: "work".into(),
+                default: false,
+                macos: false,
+                linux: false,
+            }),
+        },
+    )
+    .unwrap()
+    .approve()
+    .execute(&f.host)
+    .unwrap();
+    let template = Path::new("templates/sample.jinja");
+    template_files::Preview::prepare(
+        &f.host,
+        &root,
+        template_files::Change::Create(template.into()),
+        "initial template".into(),
+    )
+    .unwrap()
+    .approve()
+    .execute(&f.host)
+    .unwrap();
+    let prior = template_files::show(&f.host, &root, template).unwrap();
+    template_files::Preview::prepare(
+        &f.host,
+        &root,
+        template_files::Change::Edit(prior),
+        "updated template".into(),
+    )
+    .unwrap()
+    .approve()
+    .execute(&f.host)
+    .unwrap();
+    let catalog = backups::catalog(&f.host).unwrap();
+    let assert_copies = |host, scenario| {
+        let index = Index::open(host).unwrap();
+        for kind in [Kind::Manifest, Kind::Template] {
+            let row = catalog.rows.iter().find(|b| b.kind() == kind).unwrap();
+            let reference = row.reference();
+            assert_eq!(
+                index.status(&reference).unwrap(),
+                Availability::Available,
+                "{scenario}: {kind:?}"
+            );
+            assert!(index.lookup(&reference).unwrap().is_some());
+        }
+    };
+
+    assert_copies(&other, "healthy catalog");
+    let marker = f.host.state_dir.join("backup-index-pending");
+    fs::write(&marker, "repair").unwrap();
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_copies(&other, "stale catalog");
+    assert!(!marker.exists());
+    assert_copies(&f.host, "original config after stale repair");
+
+    fs::remove_file(f.host.state_dir.join("backup-catalog.sqlite3")).unwrap();
+    assert_copies(&other, "missing catalog");
+    assert_copies(&f.host, "original config after missing catalog rebuild");
+    let index = Index::open(&other).unwrap();
+    for (kind, expected) in [
+        (Kind::Manifest, b"schema = 1\n".as_slice()),
+        (Kind::Template, b"initial template".as_slice()),
+    ] {
+        let reference = catalog
+            .rows
+            .iter()
+            .find(|b| b.kind() == kind)
+            .unwrap()
+            .reference();
+        let backup = index.lookup(&reference).unwrap().unwrap();
+        let target = f.host.home.join(format!("shared-copy-{kind:?}"));
+        let review = backups::preview(&other, backup, &target).unwrap();
+        backups::copy(&other, review.approve()).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), expected);
+        assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o600);
+    }
+    assert_eq!(fs::read(root.join(template)).unwrap(), b"updated template");
 }
 
 #[test]

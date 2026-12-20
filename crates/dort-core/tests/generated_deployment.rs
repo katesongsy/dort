@@ -1,6 +1,7 @@
 mod support;
 use dort_core::{
     Error, Result,
+    backups::{self, Availability, Index, Kind},
     generated::{
         Deployment, DriftStatus, Preview, Update, UpdateOutcome, pending_update, recover_update,
     },
@@ -194,6 +195,63 @@ fn reviewed_update_publishes_exact_bytes_and_mode_and_keeps_the_old_inode() {
         assert_eq!(fs::read(&location.artifact).unwrap(), RENDERED);
         assert_eq!(f.status(), DriftStatus::UpToDate);
     }
+}
+
+#[test]
+fn shared_state_recovers_current_and_archived_generated_copies() {
+    let f = Fixture::new();
+    f.deploy();
+    let mut copies = Vec::new();
+    for next in [b"second generation".as_slice(), b"third generation"] {
+        let expected = fs::read(f.destination()).unwrap();
+        fs::write(f.repo.join("settings.tmpl"), next).unwrap();
+        let UpdateOutcome::Updated { location } = f.update().unwrap().approve().execute().unwrap()
+        else {
+            panic!("expected completed update");
+        };
+        let backup = backups::catalog(&f.home.host)
+            .unwrap()
+            .rows
+            .into_iter()
+            .find(|row| row.kind() == Kind::Generated && row.source() == location.artifact)
+            .unwrap();
+        copies.push((backup.reference(), expected));
+    }
+
+    let mut other = f.home.host.clone();
+    other.config_dir = f.home.host.home.join("other-config");
+    let root = f.home.repository("other-repository");
+    let lock = WriterLock::acquire(&other).unwrap();
+    RepositoryRegistry::register(&other, &lock, &root).unwrap();
+    drop(lock);
+    fs::remove_file(other.state_dir.join("backup-catalog.sqlite3")).unwrap();
+    let index = Index::open(&other).unwrap();
+    for (i, (reference, expected)) in copies.iter().enumerate() {
+        assert_eq!(index.status(reference).unwrap(), Availability::Available);
+        let backup = index.lookup(reference).unwrap().unwrap();
+        assert_eq!(backup.context(), f.destination().to_str().unwrap());
+        let target = other.home.join(format!("prior-generated-{i}"));
+        let review = backups::preview(&other, backup, &target).unwrap();
+        backups::copy(&other, review.approve()).unwrap();
+        assert_eq!(&fs::read(&target).unwrap(), expected);
+        assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o600);
+    }
+    assert_eq!(fs::read(f.destination()).unwrap(), b"third generation");
+
+    let archive = f.records().with_file_name("generated-copies");
+    let receipt = fs::read_dir(archive)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::set_permissions(receipt, fs::Permissions::from_mode(0o644)).unwrap();
+    backups::rebuild(&other).unwrap();
+    let index = Index::open(&other).unwrap();
+    let (archived, bytes) = &copies[0];
+    assert_eq!(index.status(archived).unwrap(), Availability::Missing);
+    assert_eq!(&fs::read(&archived.path).unwrap(), bytes);
+    assert_eq!(index.status(&copies[1].0).unwrap(), Availability::Available);
 }
 
 #[test]
