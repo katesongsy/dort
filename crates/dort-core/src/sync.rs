@@ -351,6 +351,30 @@ struct Facts {
     transition: pin_journal::Transition,
 }
 
+impl Facts {
+    fn same(&self, other: &Self) -> bool {
+        self.config == other.config
+            && self.git == other.git
+            && self.git_config == other.git_config
+            && self.manifest == other.manifest
+            && same_record(&self.record, &other.record)
+            && self.watched == other.watched
+            && self.history_checksums == other.history_checksums
+            && self.targets == other.targets
+            && self.next == other.next
+            && self.transition == other.transition
+    }
+}
+
+fn same_record(a: &observation::Entry, b: &observation::Entry) -> bool {
+    a.path == b.path
+        && a.kind == b.kind
+        && a.fingerprint == b.fingerprint
+        && a.link_target == b.link_target
+        && a.sha256 == b.sha256
+        && (a.kind == observation::Kind::Missing || a.parents == b.parents)
+}
+
 #[derive(Serialize)]
 #[serde(transparent)]
 pub struct Preview {
@@ -1053,7 +1077,7 @@ impl Approval {
         let fresh = Preview::prepare(&p.host, &p.repository, p.git.as_deref(), p.request)
             .map_err(|error| invalid(format!("Pin review is stale. Review again. {error}")))?
             .ok_or_else(|| invalid("Pin review is stale. Review again."))?;
-        if fresh.facts != p.facts
+        if !p.facts.same(&fresh.facts)
             || fresh.repository_id != p.repository_id
             || journal::encode(&fresh.report)? != journal::encode(&p.report)?
         {

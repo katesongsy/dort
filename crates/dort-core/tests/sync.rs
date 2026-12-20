@@ -170,6 +170,26 @@ mode = "link"
 }
 
 #[test]
+fn pin_survives_history_creating_fresh_state_after_review() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    fs::remove_dir_all(&host.state_dir).unwrap();
+    let preview = f.pin();
+    let recorder = dort_core::history::Recorder::start(
+        host,
+        dort_core::history::Action::Sync,
+        Some(&f.repo),
+        vec![],
+    );
+    let applied = preview.approve().execute().unwrap();
+    recorder.finish(dort_core::history::Outcome::Succeeded);
+    let target = fs::read_link(f.target("pin")).unwrap();
+    assert!(target.starts_with(f.retained(&applied.review.candidate)));
+    assert_eq!(fs::read(&target).unwrap(), b"first\n");
+    assert!(host.state_dir.join("state.db").is_file());
+}
+
+#[test]
 fn pin_marked_uses_one_commit_and_refuses_an_invalid_member_without_changes() {
     let Some(f) = Fixture::new() else { return };
     let host = &f.home.host;
