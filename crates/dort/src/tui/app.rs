@@ -37,6 +37,7 @@ pub struct Preview {
     pub text: String,
     pub reader: ReviewScroll,
     pub diff: Option<super::compare::Comparison>,
+    pub archive_confirmation: Option<String>,
 }
 struct RowClick {
     at: std::time::Instant,

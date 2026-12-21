@@ -677,6 +677,36 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
         return;
     };
     use super::{actions::Pending, full_check::Destination};
+    if let (Pending::GeneratedArchive(review), Some(entered)) =
+        (&preview.pending, &preview.archive_confirmation)
+    {
+        frame.render_widget(
+            Paragraph::new(vec![
+                ui::reader::section("Keep current files"),
+                Line::raw("Only the pending record moves to the archive."),
+                Line::raw(format!("Operation ID: {}", review.operation_id)),
+            ]),
+            area,
+        );
+        if area.height > 4 {
+            ui::design::filter_cursor(
+                frame,
+                Rect::new(area.x, area.y + 4, area.width, 1),
+                "ID",
+                entered,
+                Some(entered.len()),
+            );
+        }
+        if *entered == review.operation_id && !app.dry_run {
+            app.presented(
+                "Archive record",
+                "Enter",
+                Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            );
+        }
+        app.presented("Back to review", "Esc", Target::Back);
+        return;
+    }
     if let Some(diff) = &preview.diff {
         let text = diff.text.as_deref().unwrap_or("Reading both copies...\n");
         ui::reader::Reader::new(&app.hits)
@@ -709,6 +739,7 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
         Pending::ApplyTakeover(_) => "Review force take over and apply",
         Pending::BackupVersion(_) => "Compare saved version",
         Pending::Resolve(..) => "Keep current files",
+        Pending::GeneratedArchive(_) => "Archive generated record",
         _ => "Proposed changes",
     };
     let mut area = area;

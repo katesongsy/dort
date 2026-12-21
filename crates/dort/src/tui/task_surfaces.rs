@@ -190,6 +190,9 @@ impl Activity {
                 crate::services::generated_update::review_label(*action)
             }
             Task::ReviewGeneratedRecovery => "Review generated recovery",
+            Task::ReviewGeneratedArchive(kind) => {
+                crate::services::generated_recovery::archive_label(*kind)
+            }
             Task::ReviewConversion(_) => crate::services::generated_convert::REVIEW_LABEL,
             Task::ReviewGeneratedDelete(_) => "Review generated file deletion",
             Task::ReviewConversionRecovery => "Review conversion recovery",
@@ -280,6 +283,7 @@ impl Activity {
                     Approved::Conversion(_) => {
                         crate::services::generated_convert::CONFIRMATION_LABEL
                     }
+                    Approved::GeneratedArchive(_) => "Archive generated record",
                     Approved::ConversionRecovery(_) => {
                         crate::services::generated_convert::RECOVERY_LABEL
                     }
@@ -641,6 +645,10 @@ impl Activity {
             Pending::ConversionRecovery(location) => (
                 crate::services::generated_convert::RECOVERY_LABEL,
                 vec![("Destination", location.destination.display().to_string())],
+            ),
+            Pending::GeneratedArchive(review) => (
+                "Archive generated record",
+                vec![("Operation ID", review.operation_id.clone())],
             ),
             Pending::Ignore(_) => (
                 "Discovery preferences",

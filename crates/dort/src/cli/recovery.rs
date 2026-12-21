@@ -4,10 +4,13 @@ use super::{
     print_git_json, print_json,
 };
 use crate::services::history::{self, record};
-use crate::services::{generated_convert, generated_update, presentation, recovery::Status};
+use crate::services::{
+    generated_convert, generated_recovery, generated_update, presentation, recovery::Status,
+};
 use dort_core::context::HostContext;
 use dort_core::generated::{
-    pending_conversion, pending_update, recover_reviewed_conversion, recover_reviewed_update,
+    ArchiveKind, pending_conversion, pending_update, preview_archive, recover_reviewed_conversion,
+    recover_reviewed_update,
 };
 use dort_core::history::{Action, Item};
 use dort_core::recovery;
@@ -58,6 +61,10 @@ pub(super) fn run(
         ),
         RecoveryCommand::RecoverUpdate => recover_generated_update(cli, host),
         RecoveryCommand::RecoverConversion => recover_generated_conversion(cli, host),
+        RecoveryCommand::ArchiveGenerated {
+            kind,
+            confirm_operation,
+        } => archive_generated(cli, host, (*kind).into(), confirm_operation.as_deref()),
         RecoveryCommand::List { all, verify } => list(cli, host, *all, *verify),
     }
 }
@@ -205,24 +212,28 @@ pub(super) fn list(
                 "Run `dort recovery recover-update --dry-run` to review the interrupted action.\n{}",
                 generated_update::recovery_review(&location)
             );
+            archive_hint(ArchiveKind::Update);
         }
         if let Some(error) = generated_error {
             println!(
                 "Generated update status unavailable: {}",
                 presentation::inline(&error)
             );
+            archive_hint(ArchiveKind::Update);
         }
         if let Some(location) = converting {
             println!(
                 "Run `dort recovery recover-conversion --dry-run` to review the interrupted conversion.\n{}",
                 generated_convert::recovery_review(&location)
             );
+            archive_hint(ArchiveKind::Conversion);
         }
         if let Some(error) = conversion_error {
             println!(
                 "Conversion status unavailable: {}",
                 presentation::inline(&error)
             );
+            archive_hint(ArchiveKind::Conversion);
         }
         println!(
             "Read-only history. Writes blocked: {write_blocked}. Recovery needs a preview and approval."
@@ -230,6 +241,78 @@ pub(super) fn list(
     }
     if write_blocked {
         return Ok(ExitCode::from(4));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn archive_hint(kind: ArchiveKind) {
+    println!(
+        "If recovery cannot finish, run `dort recovery archive-generated {} --dry-run` to review keeping current files.",
+        kind.name()
+    );
+}
+
+fn archive_generated(
+    cli: &Cli,
+    host: &HostContext,
+    kind: ArchiveKind,
+    acknowledgment: Option<&str>,
+) -> dort_core::Result<ExitCode> {
+    if cli.repo.is_some() || cli.confirm_remove.is_some() {
+        return Err(Error::Invalid(
+            "Generated recovery is host-wide. Omit --repo and --confirm-remove.".into(),
+        ));
+    }
+    let Some(review) = preview_archive(host, kind)? else {
+        if acknowledgment.is_some() {
+            return Err(Error::Invalid(
+                "That generated operation is no longer pending.".into(),
+            ));
+        }
+        if cli.json {
+            print_json(&serde_json::json!({"outcome": "no_pending_operation", "read_only": true}))?;
+        } else {
+            println!("No generated {} needs recovery.", kind.name());
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+    if cli.dry_run || !cli.json {
+        let text = generated_recovery::archive_review(&review);
+        if cli.json {
+            print_ascii_json(
+                &serde_json::json!({"schema": 1, "read_only": true, "operation_id": review.operation_id, "archive": review.archive, "review": text}),
+                "could not encode generated archive review",
+            )?;
+        } else {
+            print_update_review(&text)?;
+            println!(
+                "Use --confirm-operation {} to approve this record.",
+                review.operation_id
+            );
+        }
+    }
+    if cli.dry_run {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let approval = review.approve(acknowledgment.ok_or_else(|| {
+        Error::Invalid(
+            "Review with --dry-run, then pass its exact operation ID with --confirm-operation."
+                .into(),
+        )
+    })?)?;
+    approve(cli)?;
+    let archived = record(host, Action::Recovery, None, vec![], || {
+        approval.execute(host)
+    })?;
+    if cli.json {
+        print_json(
+            &serde_json::json!({"outcome": "archived", "operation_id": archived.operation_id, "archive": archived.archive}),
+        )?;
+    } else {
+        println!(
+            "Current files kept. Record archived at {}.",
+            presentation::inline(&archived.archive.display().to_string())
+        );
     }
     Ok(ExitCode::SUCCESS)
 }

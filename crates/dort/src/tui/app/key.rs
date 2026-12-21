@@ -5,6 +5,7 @@ use crate::tui::components::{approval::Approval, reader::ReviewStage};
 use crate::tui::inventory::Page as FilesPage;
 use crate::tui::shell::{Action, Form, Intent, Overlay};
 use crate::tui::workspace::Region;
+use dort_core::generated::ArchiveKind;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl App {
@@ -141,6 +142,18 @@ impl App {
         }
         let interrupt =
             key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
+        if !interrupt
+            && self
+                .preview
+                .as_ref()
+                .is_some_and(|p| p.archive_confirmation.is_some())
+        {
+            self.resize(width, height);
+            if width >= 48 && height >= 14 {
+                return self.archive_confirmation_key(key);
+            }
+            return None;
+        }
         if interrupt
             || (key.code == KeyCode::Char('q')
                 && self.more.is_none()
@@ -346,6 +359,13 @@ impl App {
             return None;
         }
         if self.preview_approval().accepts(key) {
+            if let Some(preview) = &mut self.preview
+                && matches!(preview.pending, Pending::GeneratedArchive(_))
+            {
+                preview.archive_confirmation = Some(String::new());
+                self.status = "Enter the exact operation ID.".into();
+                return None;
+            }
             return self.approve_preview();
         }
         if self.apply_takeover_available()
@@ -1084,6 +1104,21 @@ impl App {
             {
                 return Some(Task::ReviewGeneratedRecovery);
             }
+            KeyCode::Char(letter @ ('U' | 'C'))
+                if self.tab == Tab::Recovery
+                    && self.history.page == crate::tui::recovery::Page::Interruptions =>
+            {
+                let data = self.data.as_ref()?;
+                return match letter {
+                    'U' if data.generated_recovery.is_some() => {
+                        Some(Task::ReviewGeneratedArchive(ArchiveKind::Update))
+                    }
+                    'C' if data.conversion_recovery.is_some() => {
+                        Some(Task::ReviewGeneratedArchive(ArchiveKind::Conversion))
+                    }
+                    _ => None,
+                };
+            }
             KeyCode::Char('b') if self.tab == Tab::Recovery => {
                 return self.activate(Action::Rollback);
             }
@@ -1142,9 +1177,58 @@ impl App {
         }
         true
     }
+    fn archive_confirmation_key(&mut self, key: KeyEvent) -> Option<Task> {
+        let preview = self.preview.as_mut()?;
+        let entered = preview.archive_confirmation.as_mut()?;
+        match key.code {
+            KeyCode::Esc => {
+                preview.archive_confirmation = None;
+                self.hits.invalidate_review();
+                self.status = "Back to the review.".into();
+            }
+            KeyCode::Enter if !self.dry_run => {
+                if matches!(&preview.pending, Pending::GeneratedArchive(review) if *entered == review.operation_id)
+                {
+                    return self.approve_preview();
+                }
+                self.status = "The operation ID does not match the review.".into();
+            }
+            KeyCode::Backspace => {
+                entered.pop();
+            }
+            KeyCode::Char(c)
+                if c.is_ascii()
+                    && !c.is_ascii_control()
+                    && entered.len() < 40
+                    && !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                entered.push(c)
+            }
+            _ => (),
+        }
+        None
+    }
+
     pub(in crate::tui) fn paste_generated(&mut self, text: &str, width: u16, height: u16) {
         self.resize(width, height);
-        if width < 48 || height < 14 || !self.form_has_focus() {
+        if width < 48 || height < 14 {
+            return;
+        }
+        if let Some(entered) = self
+            .preview
+            .as_mut()
+            .and_then(|preview| preview.archive_confirmation.as_mut())
+        {
+            if text.len() + entered.len() <= 40
+                && text.bytes().all(|b| b.is_ascii() && !b.is_ascii_control())
+            {
+                entered.push_str(text);
+            }
+            return;
+        }
+        if !self.form_has_focus() {
             return;
         }
         match self.form_page() {

@@ -5,6 +5,7 @@ mod deploy;
 mod inputs;
 pub mod local_inputs;
 mod record;
+mod recovery_archive;
 mod update;
 pub use crate::model::HostInput;
 use crate::{
@@ -23,6 +24,9 @@ pub use convert::{
 pub use deploy::{Approval, Deployment, DeploymentReview, Published};
 pub use inputs::{
     HostValue, HostValueText, InputProvenance, ResolvedInput, ResolvedInputs, host_values,
+};
+pub use recovery_archive::{
+    ArchiveApproval, ArchiveEvidence, ArchiveKind, ArchiveReview, preview_archive,
 };
 use rustix::{fs, io::Errno};
 use serde::Serialize;

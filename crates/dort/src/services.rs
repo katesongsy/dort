@@ -7,6 +7,7 @@ pub(crate) mod declared_tools_tests;
 pub mod drift_diff;
 pub mod generated_convert;
 pub mod generated_delete;
+pub mod generated_recovery;
 pub mod generated_update;
 pub mod history;
 pub mod inspection_defaults;

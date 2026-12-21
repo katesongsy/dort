@@ -266,6 +266,70 @@ fn recovery_keeps_the_original_until_the_template_bytes_match_again() {
 }
 
 #[test]
+fn archive_keeps_every_effect_of_a_conflicted_conversion() {
+    use crate::generated::{ArchiveEvidence, ArchiveKind, preview_archive};
+
+    let root = tempfile::tempdir().unwrap();
+    let f = Fixture::new(&root.path().canonicalize().unwrap());
+    f.stop_before_cleanup();
+    fs::write(f.template(), "edited after interruption").unwrap();
+    assert!(matches!(f.recover(), ConvertOutcome::NeedsRecovery { .. }));
+    let manifest = fs::read(f.repo.join("dort.toml")).unwrap();
+    let preview = || {
+        preview_archive(&f.host, ArchiveKind::Conversion)
+            .unwrap()
+            .unwrap()
+    };
+    let approval = || {
+        let review = preview();
+        let id = review.operation_id.clone();
+        review.approve(&id).unwrap()
+    };
+    let review = preview();
+    assert!(
+        matches!(&review.evidence, Some(ArchiveEvidence::Conversion(location)) if location.template == f.template() && location.completed.contains(&ConversionStep::Mapping))
+    );
+    let pending = review.pending.clone();
+    let bytes = fs::read(&pending).unwrap();
+    let approved = approval();
+    let lock = WriterLock::acquire_for_generated_recovery(&f.host).unwrap();
+    assert!(matches!(approved.execute(&f.host), Err(Error::Locked(_))));
+    assert_eq!(fs::read(&pending).unwrap(), bytes);
+    drop(lock);
+
+    let approved = approval();
+    let replacement = pending.with_extension("replacement");
+    fs::write(&replacement, &bytes).unwrap();
+    fs::set_permissions(&replacement, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::rename(&replacement, &pending).unwrap();
+    assert!(approved.execute(&f.host).is_err());
+    assert_eq!(fs::read(&pending).unwrap(), bytes);
+    assert!(!review.archive.exists());
+
+    let archive = preview().archive;
+    fs::create_dir(archive.parent().unwrap()).unwrap();
+    fs::set_permissions(archive.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&archive, "an earlier archive").unwrap();
+    assert!(approval().execute(&f.host).is_err());
+    assert_eq!(fs::read(&archive).unwrap(), b"an earlier archive");
+    assert_eq!(fs::read(&pending).unwrap(), bytes);
+    fs::remove_file(&archive).unwrap();
+
+    let archived = approval().execute(&f.host).unwrap();
+    assert_eq!(archived.archive, archive);
+    assert_eq!(fs::read(archive).unwrap(), bytes);
+    assert!(!pending.exists());
+    assert_eq!(fs::read(&f.dest).unwrap(), SOURCE.as_bytes());
+    assert_eq!(fs::read(f.source()).unwrap(), SOURCE.as_bytes());
+    assert_eq!(
+        fs::read(f.template()).unwrap(),
+        b"edited after interruption"
+    );
+    assert_eq!(fs::read(f.repo.join("dort.toml")).unwrap(), manifest);
+    assert!(WriterLock::acquire(&f.host).is_ok());
+}
+
+#[test]
 fn recovery_keeps_the_original_if_any_mapping_still_references_it() {
     for (reference, case_alias) in [
         ("source = 'source'", false),
