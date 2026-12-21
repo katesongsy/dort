@@ -254,6 +254,14 @@ enum RecoveryCommand {
     RecoverUpdate,
     /// Finish an interrupted conversion of a link mapping into a generated file.
     RecoverConversion,
+    /// Keep current files and archive a pending generated operation.
+    ArchiveGenerated {
+        #[arg(value_enum)]
+        kind: GeneratedOperation,
+        /// Exact operation ID shown by --dry-run. Required to archive.
+        #[arg(long)]
+        confirm_operation: Option<String>,
+    },
     /// List operation records and write blockers.
     List {
         /// Show all saved operation records.
@@ -263,6 +271,21 @@ enum RecoveryCommand {
         #[arg(long)]
         verify: bool,
     },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum GeneratedOperation {
+    Update,
+    Conversion,
+}
+
+impl From<GeneratedOperation> for dort_core::generated::ArchiveKind {
+    fn from(kind: GeneratedOperation) -> Self {
+        match kind {
+            GeneratedOperation::Update => Self::Update,
+            GeneratedOperation::Conversion => Self::Conversion,
+        }
+    }
 }
 
 #[derive(Subcommand)]

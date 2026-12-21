@@ -1,6 +1,6 @@
 use crate::services::history as action_history;
 use crate::services::{
-    BootstrapApproval, BootstrapPreview, FileApproval, generated_update,
+    BootstrapApproval, BootstrapPreview, FileApproval, generated_recovery, generated_update,
     recovery::Status as RecoveryStatus, sync,
 };
 use dort_core::history::{Action as HistoryAction, Item as HistoryItem};
@@ -10,9 +10,10 @@ use dort_core::{
     bootstrap,
     context::HostContext,
     generated::{
-        ConversionLocation, Convert, ConvertApproval, ConvertOutcome, UpdateAction, UpdateApproval,
-        UpdateLocation, UpdateOutcome, pending_conversion, pending_update,
-        recover_reviewed_conversion, recover_reviewed_update,
+        ArchiveApproval, ArchiveKind, ArchiveReview, ConversionLocation, Convert, ConvertApproval,
+        ConvertOutcome, UpdateAction, UpdateApproval, UpdateLocation, UpdateOutcome,
+        pending_conversion, pending_update, preview_archive, recover_reviewed_conversion,
+        recover_reviewed_update,
     },
     handoff, journal,
     local::LocalConfig,
@@ -644,6 +645,7 @@ pub enum Pending {
     GeneratedDeployment(Box<dort_core::generated::Deployment>),
     GeneratedUpdate(Box<dort_core::generated::Update>),
     GeneratedRecovery(UpdateLocation),
+    GeneratedArchive(Box<ArchiveReview>),
     Conversion(Box<Convert>),
     ConversionRecovery(ConversionLocation),
     GeneratedDelete(Box<dort_core::manifest_edit::Preview>),
@@ -676,6 +678,7 @@ impl Pending {
             }
             Self::GeneratedUpdate(p) => generated_update::review(&p.review())?,
             Self::GeneratedRecovery(location) => generated_update::recovery_review(location),
+            Self::GeneratedArchive(review) => generated_recovery::archive_review(review),
             Self::Conversion(p) => crate::services::generated_convert::review(&p.review())?,
             Self::GeneratedDelete(p) => crate::services::presentation::safe(&p.human()),
             Self::ConversionRecovery(location) => {
@@ -777,6 +780,7 @@ impl Pending {
             Self::GeneratedDeployment(_) => "Deploy generated file",
             Self::GeneratedUpdate(p) => generated_update::confirmation_label(p.action()),
             Self::GeneratedRecovery(location) => generated_update::recovery_label(location.action),
+            Self::GeneratedArchive(_) => "Enter operation ID",
             Self::Backup(_) => "Create private copy",
             Self::BackupVersion(_) => "Restore this version",
             Self::Rollback(_) => "Undo operation",
@@ -885,6 +889,9 @@ impl Pending {
             }
             Self::GeneratedUpdate(p) => Ok(Approved::GeneratedUpdate(Box::new(p.approve()))),
             Self::GeneratedRecovery(location) => Ok(Approved::GeneratedRecovery(location)),
+            Self::GeneratedArchive(review) => review
+                .approve(removal.unwrap_or_default())
+                .map(|approval| Approved::GeneratedArchive(Box::new(approval))),
             Self::Conversion(p) => Ok(Approved::Conversion(Box::new(p.approve()))),
             Self::GeneratedDelete(p) => {
                 let removal = p.removal().cloned().ok_or_else(|| {
@@ -964,6 +971,7 @@ pub enum Approved {
     GeneratedDeployment(Box<dort_core::generated::Approval>),
     GeneratedUpdate(Box<UpdateApproval>),
     GeneratedRecovery(UpdateLocation),
+    GeneratedArchive(Box<ArchiveApproval>),
     Conversion(Box<ConvertApproval>),
     ConversionRecovery(ConversionLocation),
     GeneratedDelete(
@@ -1039,7 +1047,7 @@ impl Approved {
                 items.push(HistoryItem::Path(location.destination.clone()));
                 A::Recovery
             }
-            Self::EnvironmentAbandon(_) => A::Recovery,
+            Self::EnvironmentAbandon(_) | Self::GeneratedArchive(_) => A::Recovery,
             Self::Rollback(_, id) | Self::Bootstrap(_, id) => {
                 items.push(HistoryItem::Id(id.clone()));
                 if matches!(self, Self::Rollback(..)) {
@@ -1291,6 +1299,12 @@ impl Approved {
                 work_observer("Recovering generated file update", None);
                 return recover_reviewed_update(host, &location).map(Output::GeneratedUpdated);
             }
+            Self::GeneratedArchive(approval) => {
+                work_observer("Archiving generated record", None);
+                return approval
+                    .execute(host)
+                    .map(|review| Output::GeneratedArchived(review.kind, review.archive));
+            }
             Self::Conversion(approval) => {
                 work_observer("Converting generated file", None);
                 return approval
@@ -1430,6 +1444,7 @@ pub enum Task {
     ReviewGeneratedDeployment(String),
     ReviewGeneratedUpdate(String, UpdateAction),
     ReviewGeneratedRecovery,
+    ReviewGeneratedArchive(ArchiveKind),
     ReviewConversion(String),
     ReviewConversionRecovery,
     ReviewGeneratedDelete(String),
@@ -1558,6 +1573,7 @@ pub enum Output {
     ComposeFinished(Box<dort_core::generated::compose::Outcome>),
     GeneratedDeployed(std::result::Result<dort_core::generated::Published, String>),
     GeneratedUpdated(Option<UpdateOutcome>),
+    GeneratedArchived(ArchiveKind, PathBuf),
     ConversionDone(Option<ConvertOutcome>),
     /// Manifest backup kept after one generated mapping left dort.toml.
     GeneratedDeleted(dort_core::manifest_edit::FileRemoval, Option<PathBuf>),
@@ -2019,6 +2035,15 @@ pub fn perform_scoped_with_install_progress(
                 Some(location) => Output::Preview(Pending::GeneratedRecovery(location)),
                 None => Output::GeneratedUpdated(None),
             })
+        }
+        Task::ReviewGeneratedArchive(kind) => {
+            work_observer(generated_recovery::archive_label(kind), None);
+            let review = preview_archive(host, kind)?.ok_or_else(|| {
+                Error::Invalid(
+                    "This generated operation is no longer pending. Refresh Recovery.".into(),
+                )
+            })?;
+            Ok(Output::Preview(Pending::GeneratedArchive(Box::new(review))))
         }
         Task::ReviewConversion(id) => {
             work_observer("Reviewing conversion", None);

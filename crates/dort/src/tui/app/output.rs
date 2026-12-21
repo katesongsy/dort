@@ -145,6 +145,25 @@ impl App {
                 self.accept_generated_update(outcome, activity)
             }
             Ok(Output::ConversionDone(outcome)) => self.accept_conversion(outcome, activity),
+            Ok(Output::GeneratedArchived(kind, archive)) => {
+                let data = self.data.get_or_insert_with(Default::default);
+                match kind {
+                    dort_core::generated::ArchiveKind::Update => data.generated_recovery = None,
+                    dort_core::generated::ArchiveKind::Conversion => {
+                        data.conversion_recovery = None
+                    }
+                }
+                self.result.receipt = None;
+                self.result.activity = activity;
+                self.result.message = Some(format!(
+                    "Current files kept. Record archived at {archive:?}."
+                ));
+                self.result.visible = true;
+                self.failure = None;
+                self.details_scroll = 0;
+                self.status = "Generated record archived.".into();
+                None
+            }
             Ok(Output::GeneratedDeleted(removal, backup)) => {
                 self.accept_generated_delete(removal, backup, activity)
             }
@@ -952,6 +971,7 @@ impl App {
                     text,
                     reader: ReviewScroll::default(),
                     diff: None,
+                    archive_confirmation: None,
                 });
             }
             Err(error) => {

@@ -27,8 +27,8 @@ mod tests;
 
 pub(super) const STAGE_PREFIX: &str = ".dort-generated-update-";
 const ARTIFACT: &str = "file";
-const PENDING: &str = "generated-update.json";
-const INTENT_LIMIT: u64 = 256 * 1024;
+pub(super) const PENDING: &str = "generated-update.json";
+pub(super) const INTENT_LIMIT: u64 = 256 * 1024;
 
 pub struct Update {
     host: HostContext,
@@ -783,7 +783,7 @@ impl Intent {
 }
 
 fn conflict() -> Error {
-    Error::Invalid("The generated file, private update folder, or deployment record changed. Check both locations and keep any files. Recovery does not change the destination. If the destination folder moved, find the private folder by its device and inode.".into())
+    Error::Invalid("The generated file, private update folder, or deployment record changed. Check both locations and keep any files. If the destination folder moved, use the device and inode to find the private folder.".into())
 }
 
 fn clear_pending(state: &PrivateDir) -> Result<()> {
@@ -799,7 +799,7 @@ fn clear_pending(state: &PrivateDir) -> Result<()> {
 
 fn invalid_intent(state: &PrivateDir) -> Error {
     Error::Invalid(format!(
-        "Cannot verify the pending generated update. Keep {} and the private update folder for inspection.",
+        "Cannot verify the pending generated update at {}. Keep the private update folder and open Recovery.",
         state.path.join(PENDING).display()
     ))
 }
@@ -817,7 +817,23 @@ fn load_pending(state: &PrivateDir, host: &HostContext) -> Result<Option<(Intent
     }
     let bytes =
         observation::read_at_checked(&state.file, OsStr::new(PENDING), &path, &fp, INTENT_LIMIT)?;
-    let intent: Intent = serde_json::from_slice(&bytes).map_err(|_| invalid_intent(state))?;
+    validate_pending(state, host, &bytes).map(Some)
+}
+
+pub(super) fn archive_location(
+    state: &PrivateDir,
+    host: &HostContext,
+    bytes: &[u8],
+) -> Result<UpdateLocation> {
+    validate_pending(state, host, bytes).map(|(intent, _)| intent.location())
+}
+
+fn validate_pending(
+    state: &PrivateDir,
+    host: &HostContext,
+    bytes: &[u8],
+) -> Result<(Intent, Slot)> {
+    let intent: Intent = serde_json::from_slice(bytes).map_err(|_| invalid_intent(state))?;
     let slot = Slot::new(
         host,
         &intent.identity.repository_id,
@@ -836,7 +852,7 @@ fn load_pending(state: &PrivateDir, host: &HostContext) -> Result<Option<(Intent
     {
         return Err(invalid_intent(state));
     }
-    Ok(Some((intent, slot)))
+    Ok((intent, slot))
 }
 
 pub fn pending_update(host: &HostContext) -> Result<Option<UpdateLocation>> {

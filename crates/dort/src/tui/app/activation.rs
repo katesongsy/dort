@@ -916,7 +916,8 @@ impl App {
     }
     pub(super) fn approve_preview(&mut self) -> Option<Task> {
         let removal_ids = self.batch_removal_ids();
-        let pending = self.preview.take()?.pending;
+        let preview = self.preview.take()?;
+        let pending = preview.pending;
         let adopting = pending.adoption();
         let approval = match pending {
             Pending::Batch(plan) if plan.inputs.action == dort_core::batch::Action::Remove => {
@@ -928,7 +929,7 @@ impl App {
             }
             pending => {
                 let id = pending.removal_id().map(str::to_owned);
-                pending.approve(id.as_deref())
+                pending.approve(preview.archive_confirmation.as_deref().or(id.as_deref()))
             }
         };
         match approval {

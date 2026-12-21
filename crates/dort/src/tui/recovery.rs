@@ -1,9 +1,13 @@
 use super::input::{Target, Wheel};
 use super::workspace::{Region, Scope, Workspace};
 use super::{app::App, components as ui, shell::Action};
-use crate::services::history::{SavedCopies, SavedCopy};
+use crate::services::{
+    generated_recovery::archive_label,
+    history::{SavedCopies, SavedCopy},
+};
 use dort_core::{
     backups,
+    generated::ArchiveKind,
     journal::{Diagnosis, Phase},
     recovery::{Eligibility, Operation},
     search::Query,
@@ -535,9 +539,15 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             announce(
                 frame,
                 rows[2],
-                "Generated recovery unavailable",
-                "F5 refreshes",
+                "Generated update record unreadable",
+                "Review archive",
             );
+            if !app.history.search.editing {
+                app.hits.click(rows[2], key('U'));
+            }
+        }
+        if !app.history.search.editing {
+            app.presented(archive_label(ArchiveKind::Update), "U", key('U'));
         }
     }
     if let Some(pending) = conversion {
@@ -560,9 +570,15 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             announce(
                 frame,
                 rows[3],
-                "Conversion recovery unavailable",
-                "F5 refreshes",
+                "Conversion record unreadable",
+                "Review archive",
             );
+            if !app.history.search.editing {
+                app.hits.click(rows[3], key('C'));
+            }
+        }
+        if !app.history.search.editing {
+            app.presented(archive_label(ArchiveKind::Conversion), "C", key('C'));
         }
     }
     if let Some(reason) = environment {

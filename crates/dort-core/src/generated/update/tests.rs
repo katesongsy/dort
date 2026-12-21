@@ -139,6 +139,24 @@ fn an_editor_at_the_exchange_boundary_leaves_its_exact_object_in_the_private_fol
             }
         ));
     }
+    let review = crate::generated::preview_archive(&f.host, crate::generated::ArchiveKind::Update)
+        .unwrap()
+        .unwrap();
+    let artifact = location.artifact.clone();
+    assert_eq!(
+        review.evidence,
+        Some(crate::generated::ArchiveEvidence::Update(location))
+    );
+    let record = fs::read(&review.pending).unwrap();
+    let id = review.operation_id.clone();
+    let archived = review.approve(&id).unwrap().execute(&f.host).unwrap();
+    assert!(!archived.pending.exists());
+    assert_eq!(fs::read(&archived.archive).unwrap(), record);
+    assert_eq!(fs::read(&f.dest).unwrap(), NEXT.as_bytes());
+    assert_eq!(fs::read(&artifact).unwrap(), b"unreviewed editor bytes");
+    assert_eq!(fs::metadata(artifact).unwrap().ino(), inode);
+    f.assert_prior_receipt();
+    assert!(WriterLock::acquire(&f.host).is_ok());
 }
 
 #[test]
