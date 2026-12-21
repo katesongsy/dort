@@ -234,9 +234,7 @@ pub struct SettingsEditor {
 }
 
 fn tool_scope(manifest: &Path, id: &str) -> Result<ToolSettingsScope> {
-    let (parsed, _) = observation::read_manifest(manifest).map_err(|_| {
-        Error::Invalid("Cannot read tool declarations; manifest contents withheld.".into())
-    })?;
+    let (parsed, _) = observation::read_manifest(manifest)?;
     let tool = parsed.tools.iter().find(|t| t.id == id).ok_or_else(|| {
         Error::Invalid("Tool declaration changed; open its settings again.".into())
     })?;
@@ -420,8 +418,7 @@ pub fn for_tool(
 ) -> dort_core::Result<Request> {
     use dort_core::{Error, model::Provider};
     let invalid = |s: &str| Error::Invalid(s.into());
-    let (current, _) = dort_core::observation::read_manifest(manifest)
-        .map_err(|_| invalid("Cannot read tool declarations; manifest contents withheld."))?;
+    let (current, _) = dort_core::observation::read_manifest(manifest)?;
     let declared = current
         .tools
         .iter()

@@ -353,16 +353,16 @@ impl Preview {
             .repository_id(repository)
             .ok_or_else(|| invalid("Choose a registered repository."))?;
         let path = repository.join("dort.toml");
-        let (manifest, entry) = observation::read_manifest(&path).map_err(|error| match error {
-            Error::Parse(_) => invalid("Invalid manifest. Contents withheld."),
-            other => other,
-        })?;
+        let (manifest, entry) = observation::read_manifest(&path)?;
         let original = crate::adoption::checked_bytes(&entry)?;
         let text =
             std::str::from_utf8(&original).map_err(|_| invalid("Manifest must be UTF-8."))?;
-        let mut doc: DocumentMut = text
-            .parse()
-            .map_err(|_| invalid("Invalid manifest. Contents withheld."))?;
+        let mut doc = text.parse::<DocumentMut>().map_err(|error| {
+            invalid(crate::error::parse_message(crate::error::line_at(
+                text,
+                error.span(),
+            )))
+        })?;
         let mut watched_target = None;
         let mut generated_id = None;
         let mut removal = None;
@@ -659,9 +659,10 @@ impl Preview {
             doc.to_string()
         };
         let parsed = Manifest::parse(&replacement).map_err(|error| match error {
-            Error::Parse(_) => invalid(
-                "Dort could not prepare this change to dort.toml. No changes were made. If it happens again, report it as a Dort bug.",
-            ),
+            Error::Parse(error) => invalid(format!(
+                "{} Dort could not prepare this change to dort.toml. No changes were made. If it happens again, report it as a Dort bug.",
+                crate::error::parse_location(error.line)
+            )),
             error => error,
         })?;
         crate::pins::guard_manifest(host, repository, &parsed)?;
@@ -734,15 +735,19 @@ impl Preview {
                 "That mapping is no longer a link mapping. Refresh and review the conversion again.",
             ));
         }
-        let mut doc: DocumentMut = text
-            .parse()
-            .map_err(|_| invalid("Invalid manifest. Contents withheld."))?;
+        let mut doc = text.parse::<DocumentMut>().map_err(|error| {
+            invalid(crate::error::parse_message(crate::error::line_at(
+                text,
+                error.span(),
+            )))
+        })?;
         edit_file(&mut doc, &manifest, file)?;
         let replacement = doc.to_string();
         let parsed = Manifest::parse(&replacement).map_err(|error| match error {
-            Error::Parse(_) => invalid(
-                "Dort could not prepare this change to dort.toml. No changes were made. If it happens again, report it as a Dort bug.",
-            ),
+            Error::Parse(error) => invalid(format!(
+                "{} Dort could not prepare this change to dort.toml. No changes were made. If it happens again, report it as a Dort bug.",
+                crate::error::parse_location(error.line)
+            )),
             error => error,
         })?;
         crate::pins::guard_manifest(host, repository, &parsed)?;

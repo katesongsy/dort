@@ -70,7 +70,7 @@ fn bind(p: &Preview) -> Result<String> {
 fn parse(bytes: &[u8]) -> Result<Manifest> {
     let text =
         std::str::from_utf8(bytes).map_err(|_| Error::Invalid("manifest must be UTF-8".into()))?;
-    Manifest::parse(text).map_err(|_| Error::Invalid("invalid manifest (content withheld)".into()))
+    Manifest::parse(text)
 }
 fn entry(path: &Path) -> Result<Entry> {
     let mut e = observation::inspect(path, false)?;
@@ -159,9 +159,12 @@ fn edit(
     }
     let text =
         std::str::from_utf8(bytes).map_err(|_| Error::Invalid("manifest must be UTF-8".into()))?;
-    let mut doc = text
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|_| Error::Invalid("cannot edit manifest (content withheld)".into()))?;
+    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|error| {
+        Error::Invalid(crate::error::parse_message(crate::error::line_at(
+            text,
+            error.span(),
+        )))
+    })?;
     if let Some(i) = index.filter(|_| change.is_some()) {
         if let Some(a) = doc["tools"].as_array_of_tables_mut() {
             if change == Some(Change::Remove) {

@@ -252,11 +252,7 @@ fn checked_source(root: &Path, mapping: &ManagedFile) -> Result<PathBuf> {
     if !single || source.extension() != Some(OsStr::new("jinja")) {
         return Err(invalid("Use templates/<name>.jinja for the template file."));
     }
-    let (manifest, _) =
-        observation::read_manifest(&root.join("dort.toml")).map_err(|error| match error {
-            Error::Parse(_) => invalid("Invalid manifest. Contents withheld."),
-            other => other,
-        })?;
+    let (manifest, _) = observation::read_manifest(&root.join("dort.toml"))?;
     let users: Vec<&str> = manifest
         .files
         .iter()

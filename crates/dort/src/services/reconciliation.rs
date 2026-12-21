@@ -78,9 +78,7 @@ impl Request {
                 "reconciliation requires an absolute UTF-8 manifest path",
             ));
         }
-        let (manifest, entry) = observation::read_manifest(&self.manifest).map_err(|_| {
-            invalid("reconciliation manifest unavailable, unsafe or invalid; contents withheld")
-        })?;
+        let (manifest, entry) = observation::read_manifest(&self.manifest)?;
         let local = dort_core::local::LocalConfig::load(host)?;
         let root = self.manifest.parent().filter(|root| {
             root.join("dort.toml") == self.manifest
@@ -153,9 +151,7 @@ impl Prepared {
                 "Too many check results. Clear old results and check again.",
             ));
         }
-        let (_, entry) = observation::read_manifest(&self.scope.manifest).map_err(|_| {
-            invalid("reconciliation manifest unavailable or changed; contents withheld")
-        })?;
+        let (_, entry) = observation::read_manifest(&self.scope.manifest)?;
         if !self.source.matches(&entry) {
             return Err(invalid(
                 "reconciliation manifest changed; reload declarations before retrying",
@@ -179,9 +175,7 @@ impl Prepared {
             }
             catalogs.insert(tool.clone(), &snapshot.report.provider);
         }
-        let (_, after) = observation::read_manifest(&self.scope.manifest).map_err(|_| {
-            invalid("reconciliation manifest unavailable or changed; contents withheld")
-        })?;
+        let (_, after) = observation::read_manifest(&self.scope.manifest)?;
         if !self.source.matches(&after) {
             return Err(invalid(
                 "The manifest changed. Reload declarations and try again.",

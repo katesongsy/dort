@@ -646,10 +646,7 @@ pub fn run() -> ExitCode {
                 | Error::RecoveryRequired(_)
                 | Error::NoRepository => (2, "validation"),
             };
-            let message = match error {
-                Error::Parse(_) => "Invalid TOML. Check the file syntax.".into(),
-                other => other.to_string(),
-            };
+            let message = error.to_string();
             if cli.json {
                 eprintln!("{}", serde_json::json!({"error": message, "kind": kind}));
             } else {

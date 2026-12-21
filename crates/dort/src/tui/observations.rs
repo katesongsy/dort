@@ -331,12 +331,6 @@ pub fn checks(frame: &mut Frame, area: Rect, app: &App) {
         ));
         lines.push(fact("Selected files", report.selected_files));
         lines.push(fact("Selected tools", report.selected_tools));
-        if !app.manifest_tool_results.is_empty() {
-            start_section(&mut lines, "Declared tools");
-            for (tool, status) in &app.manifest_tool_results {
-                lines.push(fact(tool, status));
-            }
-        }
         lines.push(Line::raw(
             "Review the environment to see changes to Home files.",
         ));
@@ -411,7 +405,7 @@ pub fn checks(frame: &mut Frame, area: Rect, app: &App) {
             Tone::Neutral,
         ));
         lines.push(note(
-            "Check the manifest and its declared tools together.",
+            "Check the manifest declarations. Use Tools to check installed packages.",
             Tone::Neutral,
         ));
     }

@@ -208,6 +208,46 @@ fn human_tools_reports_use_names_and_actions_instead_of_json_or_internal_binding
     );
 }
 #[test]
+fn one_invalid_manifest_prints_the_same_syntax_error_from_every_check() {
+    let f = Fixture::new();
+    let secret = "PRIVATE_SYNTAX_VALUE_7b1f";
+    let manifest = f.repo.join("dort.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "schema = 1\n[[tools]]\nid = 'a'\n[tools.install]\nprovider = 'brew'\npackage = \"{secret}\n"
+        ),
+    )
+    .unwrap();
+    let manifest = manifest.to_str().unwrap();
+    let results: Vec<_> = [
+        vec!["manifest", "check", "--manifest", manifest],
+        vec!["tools", "check", "--manifest", manifest],
+        vec!["environment", "check"],
+    ]
+    .into_iter()
+    .map(|args| {
+        let output = f.cmd().args(args).output().unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    })
+    .collect();
+    let expected = &results[0];
+    assert_eq!(expected.0, Some(2));
+    assert!(
+        expected.1.contains("Invalid TOML near line 6."),
+        "{expected:?}"
+    );
+    assert!(!expected.1.contains(secret) && !expected.1.contains("contents withheld"));
+    for result in &results {
+        assert_eq!(result, expected);
+    }
+    assert!(f.calls().is_empty());
+}
+
+#[test]
 fn malformed_configuration_and_manifest_errors_withhold_file_contents() {
     let f = Fixture::new();
     fs::write(

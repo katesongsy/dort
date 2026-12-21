@@ -137,6 +137,64 @@ fn invalid_manifest_returns_json_error_and_nonzero_exit() {
 }
 
 #[test]
+fn invalid_manifest_prints_the_same_syntax_error_for_manifest_and_environment_checks() {
+    use dort_core::{
+        context::HostContext,
+        local::RepositoryRegistry,
+        platform::{Architecture, Platform},
+        state::WriterLock,
+    };
+    let sandbox = Sandbox::new();
+    let secret = "PRIVATE_CLI_SYNTAX_VALUE_2c4a";
+    let manifest = sandbox.manifest("schema = 1");
+    let repo = manifest.parent().unwrap();
+    fs::create_dir(repo.join(".git")).unwrap();
+    let host = HostContext::new(
+        sandbox.home.clone(),
+        None,
+        None,
+        Platform::Linux,
+        Architecture::X86_64,
+    )
+    .unwrap();
+    let lock = WriterLock::acquire(&host).unwrap();
+    RepositoryRegistry::register(&host, &lock, repo).unwrap();
+    drop(lock);
+    fs::write(
+        &manifest,
+        format!(
+            "schema = 1\n[[tools]]\nid = 'a'\n[tools.install]\nprovider = 'brew'\npackage = \"{secret}\n"
+        ),
+    )
+    .unwrap();
+    let manifest = manifest.to_str().unwrap();
+    let results: Vec<_> = [
+        vec!["manifest", "check", "--manifest", manifest],
+        vec!["tools", "check", "--manifest", manifest],
+        vec!["environment", "check"],
+    ]
+    .into_iter()
+    .map(|args| {
+        let output = sandbox.command().args(args).output().unwrap();
+        (
+            output.status.code(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    })
+    .collect();
+    let expected = &results[0];
+    assert_eq!(expected.0, Some(2));
+    assert!(
+        expected.1.contains("Invalid TOML near line 6."),
+        "{expected:?}"
+    );
+    assert!(!expected.1.contains(secret) && !expected.1.contains("contents withheld"));
+    for result in &results {
+        assert_eq!(result, expected);
+    }
+}
+
+#[test]
 fn explicit_repository_override_does_not_register_or_write() {
     let sandbox = Sandbox::new();
     let manifest = sandbox.manifest("schema=1");

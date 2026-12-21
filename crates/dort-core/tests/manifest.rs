@@ -30,6 +30,19 @@ fn invalid(body: &str, expected: &str) {
 }
 
 #[test]
+fn syntax_error_inside_secret_value_reports_only_the_line() {
+    let secret = "PRIVATE_SECRET_VALUE_9f3c";
+    let body =
+        format!("schema = 1\n[[secrets]]\nid = \"credential\"\ntarget = \"~/.config/{secret}\n");
+    let error = Manifest::parse(&body).unwrap_err().to_string();
+    assert!(
+        error.contains("Invalid TOML near line 4."),
+        "expected the error line, got {error}"
+    );
+    assert!(!error.contains(secret));
+}
+
+#[test]
 fn minimal_manifest_defaults_to_base() {
     let m = Manifest::parse("schema=1").unwrap();
     let fixture = support::TestHome::new();
@@ -63,19 +76,19 @@ fn versioned_example_is_valid_on_both_platforms() {
 #[test]
 fn strict_schema_and_nested_fields() {
     invalid("schema=2", "unsupported manifest schema");
-    invalid("schema=1\nsurprise=true", "unknown field");
-    invalid("schema=1\n[profiles]\nunknown=[]", "unknown field");
+    invalid("schema=1\nsurprise=true", "Invalid TOML");
+    invalid("schema=1\n[profiles]\nunknown=[]", "Invalid TOML");
     invalid(
         &format!("schema=1\n{TOOL}").replace("version = \"latest\"", "command = \"anything\""),
-        "unknown field",
+        "Invalid TOML",
     );
     invalid(
         &format!("schema=1\n{FILE}").replace("mode = \"link\"", "mode = \"execute\""),
-        "unknown variant",
+        "Invalid TOML",
     );
     invalid(
         &format!("schema=1\n{FILE}\n[files.overrides]\nwindows=\"other\""),
-        "unknown variant",
+        "Invalid TOML",
     );
 }
 
@@ -218,7 +231,7 @@ fn provider_policy_rejects_unenforceable_versions_and_injection() {
     }
     invalid(
         &base.replace("provider = \"brew\"", "provider = \"other\""),
-        "unknown variant",
+        "Invalid TOML",
     );
     for package in ["--run-command", "node; touch /tmp/x"] {
         invalid(

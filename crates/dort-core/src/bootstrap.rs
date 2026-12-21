@@ -298,10 +298,7 @@ impl CloneApproval {
         if let Err(error) = check() {
             return Ok(CloneResult::InvalidManifest {
                 repository: p.destination,
-                reason: match error {
-                    Error::Parse(_) => "Invalid TOML. Contents withheld.".into(),
-                    other => other.to_string(),
-                },
+                reason: error.to_string(),
             });
         }
         if !matches(&p.config, &config_entry(host)?.0) {

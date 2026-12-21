@@ -284,7 +284,9 @@ fn invalid_manifest_errors_withhold_contents_and_inactive_profiles_are_not_check
     let path = f.repo.join("dort.toml");
     fs::write(&path, "schema=1\nPRIVATE_MANIFEST_SECRET not valid").unwrap();
     let error = f.input().prepare(&f.host).err().unwrap().to_string();
+    assert!(error.contains("Invalid TOML near line 2."), "{error}");
     assert!(!error.contains("PRIVATE_MANIFEST_SECRET"));
+    assert!(!error.contains("withheld"));
     assert!(f.calls().is_empty());
     fs::write(&path, "schema=1\n[profiles]\navailable=['dev']\n[[tools]]\nid='a'\nprofiles=['dev']\n[tools.install]\nprovider='brew'\npackage='a'\n").unwrap();
     let preview = f.input().prepare(&f.host).unwrap();

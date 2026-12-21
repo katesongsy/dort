@@ -149,8 +149,7 @@ impl Request {
         mut request: install::Request,
         binding: Option<dort_core::tools::inspection::NpmBinding>,
     ) -> Result<install::Preview> {
-        let (_, entry) = dort_core::observation::read_manifest(&self.scope.manifest)
-            .map_err(|_| invalid("installation manifest unavailable; contents withheld"))?;
+        let (_, entry) = dort_core::observation::read_manifest(&self.scope.manifest)?;
         let mut groups: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
         for (tool, id) in &self.bindings {
             groups.entry(id.clone()).or_default().insert(tool.clone());

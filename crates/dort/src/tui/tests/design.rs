@@ -542,9 +542,7 @@ fn checked_dashboard_preserves_result_scope_union_and_limits_through_diagnostics
             },
         }),
     }));
-    assert!(app.result.visible);
-    key(&mut app, KeyCode::Enter);
-    assert!(!app.result.visible);
+    assert!(!app.result.visible && app.result.receipt.is_none());
     for (w, h) in [(48, 14), (80, 24), (140, 40)] {
         let b = buffer(&app, w, h);
         locate(&b, "Standalone manifest");

@@ -552,9 +552,12 @@ impl Approval {
                     };
                 }
                 let diagnostic = match error {
-                    Error::Parse(_) => {
-                        "Manifest became invalid. Fix dort.toml and review again.".into()
-                    }
+                    Error::Parse(error) => match error.line {
+                        Some(line) => format!(
+                            "Manifest became invalid near line {line}. Fix dort.toml and review again."
+                        ),
+                        None => "Manifest became invalid. Fix dort.toml and review again.".into(),
+                    },
                     error => error.to_string(),
                 };
                 run.problem = Some(diagnostic);

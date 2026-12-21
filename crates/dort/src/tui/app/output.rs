@@ -313,18 +313,7 @@ impl App {
                 data.reuse_unchanged(previous, &unchanged);
                 self.accept_data(data)
             }
-            Ok(Output::Checked { report, standalone }) => {
-                self.manifest_tool_results.clear();
-                self.accept_checked(report, standalone, activity, "Check manifest")
-            }
-            Ok(Output::ManifestChecked {
-                report,
-                standalone,
-                tools,
-            }) => {
-                self.manifest_tool_results = tools;
-                self.accept_checked(report, standalone, activity, "Check manifest and tools")
-            }
+            Ok(Output::Checked { report, standalone }) => self.accept_checked(report, standalone),
             Ok(Output::Profiles {
                 report,
                 requested,
@@ -789,50 +778,16 @@ impl App {
         &mut self,
         report: Box<crate::services::CheckReport>,
         standalone: bool,
-        activity: Option<Activity>,
-        operation: &'static str,
     ) -> Option<Task> {
-        let mut details = vec![
-            ResultDetail::Note(format!(
-                "Declarations are valid. Files: {}. Tools: {}.",
-                report.selected_files, report.selected_tools
-            )),
-            ResultDetail::Note(format!(
-                "Scope: {}.",
-                if standalone {
-                    "standalone manifest"
-                } else {
-                    "current repository"
-                }
-            )),
-        ];
-        if let Some(files) = &report.repository_files
-            && (!files.unreferenced.is_empty() || !files.incomplete.is_empty())
-        {
-            details.push(ResultDetail::Note(format!(
-                "Unreferenced files: {}.{}",
-                files.unreferenced.len(),
-                if files.incomplete.is_empty() {
-                    ""
-                } else {
-                    " Scan incomplete."
-                }
-            )));
-        }
-        details.push(ResultDetail::Note(
-            "Choose Done to view the manifest report.".into(),
-        ));
         self.check = Some((report, standalone));
         self.showing_diagnostics = false;
         self.tab = Tab::Checks;
         self.shell.overlay = None;
         self.details_scroll = 0;
+        self.result.receipt = None;
+        self.result.message = None;
+        self.result.visible = false;
         self.status = "Manifest check complete.".into();
-        let mut activity = activity;
-        if let Some(activity) = &mut activity {
-            activity.operation = operation;
-        }
-        self.show_result(operation, activity, false, Some(details));
 
         None
     }
