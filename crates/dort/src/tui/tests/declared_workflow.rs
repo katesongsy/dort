@@ -581,6 +581,102 @@ fn environment_run_batches_installed_tools_before_linking() {
 }
 
 #[test]
+fn blocked_environment_plan_opens_unfinished_run_record_for_review() {
+    let f = Fixture::new();
+    f.program(
+        "brew",
+        include_str!("../../../tests/support/environment-brew.sh"),
+    );
+    std::fs::write(
+        f.repo.join("dort.toml"),
+        include_str!("../../../tests/support/environment.toml"),
+    )
+    .unwrap();
+    std::fs::write(f.repo.join("settings"), "editor settings\n").unwrap();
+    std::fs::write(f.host.home.join("fail-b"), "").unwrap();
+    let mut app = app(&f, false);
+    key(&mut app, KeyCode::Char('o'));
+    let task = key(&mut app, KeyCode::Char('3')).unwrap();
+    run(&f, &mut app, task);
+    let Some(Task::EnvironmentCheck {
+        mut detection,
+        resume,
+    }) = key(&mut app, KeyCode::Char('c'))
+    else {
+        panic!("Check environment")
+    };
+    detection.search_dirs = vec![f.bin.clone()];
+    run(&f, &mut app, Task::EnvironmentCheck { detection, resume });
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    run(&f, &mut app, approved);
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    run(&f, &mut app, approved);
+    assert!(app.result.visible);
+    assert!(!f.host.home.join(".editor").exists());
+    assert!(key(&mut app, KeyCode::Esc).is_none());
+    assert!(!app.result.visible);
+
+    let task = key(&mut app, KeyCode::Char('3')).unwrap();
+    assert!(matches!(task, Task::Environment { resume: false, .. }));
+    run(&f, &mut app, task);
+    let blocked = render(&app, 300, 50);
+    assert!(
+        blocked.contains(
+            "Blocked: An unfinished run exists. Review Resume or Abandon environment run before starting another run."
+        ),
+        "{blocked}"
+    );
+    assert!(blocked.contains("e Environment run"), "{blocked}");
+    assert!(
+        super::workbench::actions(&app).iter().any(|action| {
+            action.key == "e"
+                && action.label == "Environment run"
+                && matches!(
+                    action.target,
+                    super::input::Target::Action(Action::EnvironmentRecord)
+                )
+        }),
+        "missing Environment run action"
+    );
+    let task = key(&mut app, KeyCode::Char('e')).unwrap();
+    assert!(matches!(task, Task::EnvironmentRecord));
+    run(&f, &mut app, task);
+    assert!(app.preview.is_none());
+    let record = render(&app, 100, 24);
+    assert!(record.contains("s Review resume"), "{record}");
+    assert!(record.contains("x Review abandon"), "{record}");
+
+    let task = super::tests::click_label(&mut app, 80, 24, "s Review resume").unwrap();
+    run(&f, &mut app, task);
+    assert!(super::tests::approve_ready(&mut app, 80, 24).is_none());
+    let Some(Task::EnvironmentCheck {
+        mut detection,
+        resume,
+    }) = key(&mut app, KeyCode::Char('c'))
+    else {
+        panic!("Check environment")
+    };
+    detection.search_dirs = vec![f.bin.clone()];
+    run(&f, &mut app, Task::EnvironmentCheck { detection, resume });
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    run(&f, &mut app, approved);
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    run(&f, &mut app, approved);
+    assert_eq!(
+        std::fs::read_link(f.host.home.join(".editor")).unwrap(),
+        f.repo.join("settings")
+    );
+    assert_eq!(
+        f.calls().chars().filter(|c| *c != 'Q').collect::<String>(),
+        "AB"
+    );
+}
+
+#[test]
 fn environment_review_and_resume_check_tools_before_touching_editor() {
     let f = Fixture::new();
     f.program(

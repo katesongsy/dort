@@ -371,6 +371,14 @@ impl App {
         {
             return self.activate(Action::EnvironmentCheck);
         }
+        if key.code == KeyCode::Char('e')
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && self.environment_has_unfinished_run()
+        {
+            return self.activate(Action::EnvironmentRecord);
+        }
         if let Some(preview) = &mut self.preview {
             if let Some(diff) = &preview.diff {
                 if key.code == KeyCode::Esc {
