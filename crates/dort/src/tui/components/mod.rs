@@ -112,12 +112,15 @@ pub fn success() -> Style {
 pub fn state(label: &str) -> Style {
     match label {
         "Damaged" => danger(),
-        "Blocked" => warning(),
-        "Not eligible" | "Ineligible" => muted(),
-        "Eligible" | "Linked" => success(),
-        "Managed" => accent(),
-        "Needs apply" => warning(),
-        _ => Style::default(),
+        "Blocked" | "Needs apply" => warning(),
+        "Eligible" | "Linked" | "Pinned" => success(),
+        "Managed" | "Template" => accent(),
+        "Checking..." | "Not eligible" | "Ineligible" | "Not selected" | "No longer selected"
+        | "Unknown" => note(),
+        _ => {
+            debug_assert!(false, "unstyled state label: {label}");
+            Style::default()
+        }
     }
 }
 pub fn inline(value: &str) -> String {

@@ -26,6 +26,10 @@ pub fn field(label: &str, value: &str, tone: Tone) -> Line<'static> {
     padded_field(inline(label), value, tone, 0)
 }
 
+pub fn field_styled(label: &str, value: &str, style: ratatui::style::Style) -> Line<'static> {
+    field_line(format!("{label}: "), value, style)
+}
+
 pub fn fields(rows: Vec<(&str, String, Tone)>, align: bool) -> impl Iterator<Item = Line<'static>> {
     let rows: Vec<_> = rows
         .into_iter()
@@ -45,17 +49,21 @@ pub fn fields(rows: Vec<(&str, String, Tone)>, align: bool) -> impl Iterator<Ite
 
 fn padded_field(label: String, value: &str, tone: Tone, width: usize) -> Line<'static> {
     let padding = 1 + width.saturating_sub(label.width());
-    field_line(format!("{label}:{:padding$}", ""), value, tone)
+    field_line(format!("{label}:{:padding$}", ""), value, tone.style())
 }
 
 pub fn metadata(label: &str, value: &str) -> Line<'static> {
-    field_line(format!("{:<13} ", inline(label)), value, Tone::Neutral)
+    metadata_styled(label, value, Tone::Neutral.style())
 }
 
-fn field_line(label: String, value: &str, tone: Tone) -> Line<'static> {
+pub fn metadata_styled(label: &str, value: &str, style: ratatui::style::Style) -> Line<'static> {
+    field_line(format!("{:<13} ", inline(label)), value, style)
+}
+
+fn field_line(label: String, value: &str, style: ratatui::style::Style) -> Line<'static> {
     Line::from(vec![
         Span::styled(label, TextRole::Label.style()),
-        Span::styled(inline(value), tone.style()),
+        Span::styled(inline(value), style),
     ])
 }
 

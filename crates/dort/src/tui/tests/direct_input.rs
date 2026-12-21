@@ -67,7 +67,7 @@ fn fixture(tab: Tab) -> App {
         entries: ["first", "second"]
             .into_iter()
             .map(|id| StatusEntry {
-                kind: "renamed".into(),
+                kind: "rename_or_copy".into(),
                 xy: Some("R.".into()),
                 path: id.into(),
                 original_path: Some(format!("{}/original-end", long_path("original"))),
