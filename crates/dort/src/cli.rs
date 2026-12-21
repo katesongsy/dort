@@ -47,6 +47,11 @@ enum Command {
     Init { path: PathBuf },
     /// Clone into a new folder and register only after the manifest passes.
     Clone { source: String, path: PathBuf },
+    /// Manage local repository registrations.
+    Repo {
+        #[command(subcommand)]
+        command: RepoCommand,
+    },
     /// Preview, check, apply, or resume a repository environment.
     Environment {
         #[command(subcommand)]
@@ -128,6 +133,12 @@ enum Command {
         #[command(subcommand)]
         command: ManifestCommand,
     },
+}
+
+#[derive(Subcommand)]
+enum RepoCommand {
+    /// Switch pinned links to the checkout, then remove its local registration.
+    Forget { path: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -718,6 +729,9 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
         | Command::History { .. } => unreachable!(),
         Command::Init { path } => setup::init(cli, &host, path),
         Command::Clone { source, path } => setup::clone(cli, &host, source, path),
+        Command::Repo {
+            command: RepoCommand::Forget { path },
+        } => setup::forget(cli, &host, path),
         Command::Environment { command } => environment::run(cli, &host, &local, command),
         Command::Profiles { command } => profiles::run(cli, &host, &local, command),
         Command::Status { profiles } | Command::Plan { profiles } => files::file_operation(

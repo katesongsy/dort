@@ -1230,8 +1230,9 @@ impl Approved {
                 return setup.execute(host, &root);
             }
             Self::Configuration(super::configuration::Approval::Registry(p)) => {
-                work_observer("Registering repository", None);
-                ("Repository registration", None, p.execute(host)?)
+                let label = p.label();
+                work_observer(label, None);
+                (label, None, p.execute(host)?)
             }
             Self::Configuration(super::configuration::Approval::ResetLocal(p)) => {
                 work_observer("Saving the original configuration", None);

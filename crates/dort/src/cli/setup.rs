@@ -2,7 +2,7 @@ use super::{Cli, approve, print_git_json};
 use crate::services::history::record;
 use dort_core::context::HostContext;
 use dort_core::history::Action;
-use dort_core::{Error, bootstrap};
+use dort_core::{Error, bootstrap, local::registry_edit};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -34,6 +34,42 @@ pub(super) fn init(cli: &Cli, host: &HostContext, path: &Path) -> dort_core::Res
         print_git_json(
             &serde_json::json!({"schema":1,"operation":"init","completed":true,"repository":root,"transaction_id":tid}),
         )?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+pub(super) fn forget(cli: &Cli, host: &HostContext, path: &Path) -> dort_core::Result<ExitCode> {
+    if cli.repo.is_some() {
+        return Err(Error::Invalid(
+            "repo forget uses its explicit path; omit --repo".into(),
+        ));
+    }
+    let path =
+        crate::services::resolve_root(path, &crate::environment::launch_directory()?, &host.home);
+    let preview =
+        registry_edit::Preview::prepare(host, registry_edit::Change::Forget(path.clone()))?;
+    if !cli.json {
+        println!("{}", preview.human());
+    }
+    let mut report = serde_json::json!({
+        "schema": 1,
+        "operation": "forget",
+        "completed": false,
+        "review": preview.forget_review().expect("forget review"),
+    });
+    if !cli.dry_run {
+        approve(cli)?;
+        let approval = preview.approve();
+        record(host, Action::SettingsChange, Some(&path), vec![], || {
+            approval.execute(host)
+        })?;
+        report["completed"] = true.into();
+        if !cli.json {
+            println!("Forgot registration. The checkout remains at {path:?}.");
+        }
+    }
+    if cli.json {
+        print_git_json(&report)?;
     }
     Ok(ExitCode::SUCCESS)
 }

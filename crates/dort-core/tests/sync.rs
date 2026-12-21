@@ -6,7 +6,7 @@ use dort_core::{
     context::HostContext,
     journal::{self, Phase},
     lifecycle,
-    local::RepositoryRegistry,
+    local::{LocalConfig, RepositoryRegistry, registry_edit},
     pins::CommitOid,
     planner::{self, Request},
     platform::{Architecture, Platform},
@@ -1092,6 +1092,151 @@ fn conflicts_block_and_repair_only_recreates_a_missing_link() {
         .execute()
         .unwrap();
     assert_eq!(fs::read(f.target("pin")).unwrap(), b"first\n");
+}
+
+#[test]
+fn forget_reviews_every_pin_then_leaves_live_links_to_the_checkout() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    Preview::pin_marked(host, &f.repo, &f.git, vec!["live".into(), "pin".into()])
+        .unwrap()
+        .approve()
+        .execute()
+        .unwrap();
+    let checkout = f.repo.join("settings");
+    fs::write(&checkout, "checkout edits\n").unwrap();
+    let live_before = fs::read_link(f.target("live")).unwrap();
+    let pin_before = fs::read_link(f.target("pin")).unwrap();
+    let preview =
+        registry_edit::Preview::prepare(host, registry_edit::Change::Forget(f.repo.clone()))
+            .unwrap();
+    let review = preview.human();
+    assert!(review.contains(".live") && review.contains(".pin"));
+    assert!(review.contains("unregistered"));
+    assert!(review.contains("content or executable permission changes"));
+    assert_eq!(fs::read_link(f.target("live")).unwrap(), live_before);
+    assert_eq!(fs::read_link(f.target("pin")).unwrap(), pin_before);
+    assert!(
+        LocalConfig::load(host)
+            .unwrap()
+            .repositories
+            .contains_key(&f.repo_id)
+    );
+
+    preview.approve().execute(host).unwrap();
+
+    assert!(
+        !LocalConfig::load(host)
+            .unwrap()
+            .repositories
+            .contains_key(&f.repo_id)
+    );
+    assert_eq!(fs::read_link(f.target("live")).unwrap(), checkout);
+    assert_eq!(fs::read_link(f.target("pin")).unwrap(), checkout);
+    assert_eq!(fs::read(f.target("live")).unwrap(), b"checkout edits\n");
+    assert_eq!(fs::read(f.target("pin")).unwrap(), b"checkout edits\n");
+    assert!(LocalConfig::load(host).unwrap().active_repository.is_none());
+    assert!(f.repo.join("dort.toml").is_file());
+}
+
+#[test]
+fn forget_does_not_switch_a_pin_added_after_review() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    f.pin().approve().execute().unwrap();
+    let preview =
+        registry_edit::Preview::prepare(host, registry_edit::Change::Forget(f.repo.clone()))
+            .unwrap();
+    Preview::pin(host, &f.repo, &f.git, "live")
+        .unwrap()
+        .approve()
+        .execute()
+        .unwrap();
+    let live_before = fs::read_link(f.target("live")).unwrap();
+    let pin_before = fs::read_link(f.target("pin")).unwrap();
+
+    assert!(preview.approve().execute(host).is_err());
+
+    assert!(
+        LocalConfig::load(host)
+            .unwrap()
+            .repositories
+            .contains_key(&f.repo_id)
+    );
+    assert_eq!(fs::read_link(f.target("live")).unwrap(), live_before);
+    assert_eq!(fs::read_link(f.target("pin")).unwrap(), pin_before);
+    assert_eq!(sync::status(host, &f.repo).unwrap().len(), 2);
+}
+
+#[test]
+fn forget_keeps_a_pin_when_the_reviewed_checkout_changes() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    f.pin().approve().execute().unwrap();
+    let before = fs::read_link(f.target("pin")).unwrap();
+    let preview =
+        registry_edit::Preview::prepare(host, registry_edit::Change::Forget(f.repo.clone()))
+            .unwrap();
+    fs::write(f.repo.join("settings"), "unreviewed edits\n").unwrap();
+
+    let error = preview.approve().execute(host).unwrap_err();
+    assert!(error.to_string().contains("\"pin\""));
+    assert!(
+        LocalConfig::load(host)
+            .unwrap()
+            .repositories
+            .contains_key(&f.repo_id)
+    );
+    assert_eq!(fs::read_link(f.target("pin")).unwrap(), before);
+    assert_eq!(fs::read(f.target("pin")).unwrap(), b"first\n");
+}
+
+#[test]
+fn forget_stops_at_a_changed_home_entry_and_keeps_the_earlier_live_switch() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    Preview::pin_marked(host, &f.repo, &f.git, vec!["live".into(), "pin".into()])
+        .unwrap()
+        .approve()
+        .execute()
+        .unwrap();
+    let preview =
+        registry_edit::Preview::prepare(host, registry_edit::Change::Forget(f.repo.clone()))
+            .unwrap();
+    fs::remove_file(f.target("pin")).unwrap();
+    fs::write(f.target("pin"), "user content\n").unwrap();
+
+    let error = preview.approve().execute(host).unwrap_err();
+    assert!(matches!(error, Error::Invalid(_)));
+    assert!(error.to_string().contains("\"pin\""));
+    assert!(
+        LocalConfig::load(host)
+            .unwrap()
+            .repositories
+            .contains_key(&f.repo_id)
+    );
+    assert_eq!(
+        fs::read_link(f.target("live")).unwrap(),
+        f.repo.join("settings")
+    );
+    assert_eq!(fs::read(f.target("pin")).unwrap(), b"user content\n");
+    let remaining = sync::status(host, &f.repo).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, "pin");
+
+    let rows = journal::diagnose(host).unwrap();
+    assert!(!rows.iter().any(|row| row.blocks_writes()));
+    assert!(rows.iter().any(|row| {
+        row.repository_id == f.repo_id
+            && row.phase == Some(Phase::Completed)
+            && recovery::details(host, &f.repo_id, &row.transaction_id)
+                .unwrap()
+                .summary
+                .is_some_and(|summary| {
+                    matches!(summary.operation, recovery::Operation::Pin { live: true })
+                        && summary.targets.contains(&f.target("live"))
+                })
+    }));
 }
 
 #[test]

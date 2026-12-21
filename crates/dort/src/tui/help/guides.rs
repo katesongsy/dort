@@ -405,8 +405,9 @@ impl Topic {
                 )
             }
             Self::Forget => {
-                guide!("Forget repository", "Enter the exact Registered repository path to remove from this machine's list. Choose Review changes to see what will be removed from the registry.";
+                guide!("Forget repository", "Enter the exact Registered repository path to remove from this machine's list. Choose Review changes to see which pinned links will switch to the live checkout.";
                     "What stays" => "Dort keeps the repository, its files and the links. If you forget the startup repository, Dort clears the saved startup choice too.",
+                    "If a link cannot switch" => "Dort keeps the repository registered. Any links it already switched stay live.",
                 )
             }
             Self::Reconnect => {
