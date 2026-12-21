@@ -38,6 +38,7 @@ pub enum EventKey {
         sequence: usize,
         boundary: Boundary,
     },
+    EnvironmentToolCheck,
     EnvironmentStep(usize),
     Work {
         label: String,
@@ -89,17 +90,27 @@ impl LogEntry {
         }
     }
     pub fn from_step(event: &StepEvent) -> Self {
-        let label = match &event.item {
-            Item::Tool(id) => format!("Install or confirm tool {id}"),
-            Item::File(id) => format!("Apply file change {id}"),
-        };
-        Self {
-            key: EventKey::EnvironmentStep(event.position),
-            label,
-            progress: Some(StepProgress {
-                position: event.position,
-                total: event.total,
-            }),
+        match event {
+            StepEvent::CheckingInstalledTools => Self {
+                key: EventKey::EnvironmentToolCheck,
+                label: "Checking installed tools".to_owned(),
+                progress: None,
+            },
+            StepEvent::Applying {
+                item,
+                position,
+                total,
+            } => Self {
+                key: EventKey::EnvironmentStep(*position),
+                label: match item {
+                    Item::Tool(id) => format!("Install tool {id}"),
+                    Item::File(id) => format!("Apply file change {id}"),
+                },
+                progress: Some(StepProgress {
+                    position: *position,
+                    total: *total,
+                }),
+            },
         }
     }
     pub fn from_work(label: &str, progress: Option<StepProgress>) -> Self {
@@ -869,7 +880,11 @@ fn append_running_progress(
     motion: &ui::motion::Indicator,
     available: usize,
 ) {
-    let progress = latest_progress(activity).filter(|progress| progress.total > 1);
+    let checking_tools = activity
+        .and_then(|activity| activity.log.last())
+        .is_some_and(|entry| entry.key == EventKey::EnvironmentToolCheck);
+    let progress =
+        latest_progress(activity).filter(|progress| !checking_tools && progress.total > 1);
     let bar = match progress {
         Some(StepProgress { position, total }) => progress_bar(position, total, available),
         None => indeterminate_bar(motion, available),

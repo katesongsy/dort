@@ -386,14 +386,21 @@ fn verify(step: &Step, row: &PreparedRow, check: Option<&Check>) -> Result<()> {
     }
 }
 
-fn refresh(host: &HostContext, input: &Inputs, check: &mut Check) -> Result<()> {
+fn refresh(
+    host: &HostContext,
+    input: &Inputs,
+    check: &mut Check,
+    step_observer: &mut impl FnMut(&StepEvent) -> Result<()>,
+) -> Result<()> {
     for catalog in &mut check.catalogs {
         if !catalog.current() {
             return Err(invalid(
                 "Package manager changed. Run Environment check and review again.",
             ));
         }
-        let report = catalog.scope.preview(&host.home)?.approve().inspect();
+        let inspection = catalog.scope.preview(&host.home)?.approve();
+        step_observer(&StepEvent::CheckingInstalledTools)?;
+        let report = inspection.inspect();
         if !catalog.current() {
             return Err(invalid("Package manager changed during the check."));
         }
@@ -413,10 +420,13 @@ fn refresh(host: &HostContext, input: &Inputs, check: &mut Check) -> Result<()> 
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StepEvent {
-    pub item: Item,
-    pub position: usize,
-    pub total: usize,
+pub enum StepEvent {
+    CheckingInstalledTools,
+    Applying {
+        item: Item,
+        position: usize,
+        total: usize,
+    },
 }
 
 impl Approval {
@@ -474,7 +484,7 @@ impl Approval {
                             ));
                         }
                         if let Some(check) = &mut check {
-                            refresh(host, &current, check)?;
+                            refresh(host, &current, check, &mut step_observer)?;
                         }
                         let current = Plan::from_check(
                             host,
@@ -523,7 +533,7 @@ impl Approval {
                 crate::history::affected(crate::history::Item::Id(
                     run.steps[idx].item.id().to_owned(),
                 ));
-                step_observer(&StepEvent {
+                step_observer(&StepEvent::Applying {
                     item: run.steps[idx].item.clone(),
                     position: idx + 1,
                     total: run.steps.len(),
@@ -564,7 +574,7 @@ impl Approval {
                 if matches!(run.steps[idx].item, Item::Tool(_))
                     && let Some(check) = &mut check
                 {
-                    refresh(host, &after, check)?;
+                    refresh(host, &after, check, &mut step_observer)?;
                 }
                 let confirmed = Plan::from_check(host, after, check.as_ref())?;
                 let proof = confirmed

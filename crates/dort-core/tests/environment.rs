@@ -182,6 +182,24 @@ fn installed_package_without_a_command_is_already_correct() {
     let preview = f.preview(false, Some(&check));
     assert!(!preview.blocked(), "{}", preview.human());
     assert_eq!(review(&preview)["rows"][0]["status"], "Already correct");
+    let mut actions = Vec::new();
+    let run = preview
+        .approve()
+        .unwrap()
+        .execute(
+            &f.home.host,
+            |_| Ok(()),
+            |event| {
+                if let StepEvent::Applying { item, .. } = event {
+                    actions.push(item.clone());
+                }
+                Ok(())
+            },
+            |_, _| {},
+        )
+        .unwrap();
+    assert!(run.complete(), "{}", run.human());
+    assert_eq!(actions, [Item::File("editor".into())]);
 }
 
 #[test]
@@ -322,6 +340,52 @@ fn abandoning_uncertain_install_archives_run_and_invalidates_current_evidence() 
 }
 
 #[test]
+fn file_only_run_reports_the_file_change_without_a_tool_check() {
+    let f = Fixture::new();
+    fs::write(
+        f.repo.join("dort.toml"),
+        r#"
+schema = 1
+
+[[files]]
+id = 'editor'
+source = 'settings'
+target = '~/.editor'
+mode = 'link'
+"#,
+    )
+    .unwrap();
+    let mut steps = Vec::new();
+    let run = f
+        .preview(false, None)
+        .approve()
+        .unwrap()
+        .execute(
+            &f.home.host,
+            |_| Ok(()),
+            |event| {
+                steps.push(event.clone());
+                Ok(())
+            },
+            |_, _| {},
+        )
+        .unwrap();
+    assert!(run.complete(), "{}", run.human());
+    assert_eq!(
+        steps,
+        [StepEvent::Applying {
+            item: Item::File("editor".into()),
+            position: 1,
+            total: 1,
+        }]
+    );
+    assert_eq!(
+        fs::read_link(f.home.host.home.join(".editor")).unwrap(),
+        f.repo.join("settings")
+    );
+}
+
+#[test]
 fn environment_file_steps_keep_environment_progress_and_drop_nested_file_progress() {
     let f = Fixture::new();
     let check = f.check();
@@ -339,27 +403,35 @@ fn environment_file_steps_keep_environment_progress_and_drop_nested_file_progres
                 Ok(())
             },
             |step| {
-                steps.push(step.clone());
+                steps.push((step.clone(), f.calls()));
                 Ok(())
             },
             |tool, event| installs.push((tool.to_owned(), event)),
         )
         .unwrap();
     assert!(run.complete(), "{}", run.human());
+    assert_eq!(steps[0], (StepEvent::CheckingInstalledTools, "Q".into()));
     assert_eq!(
-        steps,
-        [
-            StepEvent {
+        steps[1],
+        (
+            StepEvent::Applying {
                 item: Item::Tool("demo".into()),
                 position: 1,
                 total: 2,
             },
-            StepEvent {
-                item: Item::File("editor".into()),
-                position: 2,
-                total: 2,
-            },
-        ]
+            "QQ".into(),
+        )
+    );
+    assert!(steps[2..].iter().any(|(event, calls)| {
+        *event == StepEvent::CheckingInstalledTools && calls.contains('I')
+    }));
+    assert_eq!(
+        steps.last().unwrap().0,
+        StepEvent::Applying {
+            item: Item::File("editor".into()),
+            position: 2,
+            total: 2,
+        }
     );
     assert!(!events.is_empty());
     assert!(events.iter().any(|(action, _)| *action == "Create link"));
