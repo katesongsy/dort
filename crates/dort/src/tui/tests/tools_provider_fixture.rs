@@ -11,13 +11,13 @@ pub(super) fn fixture(provider: Provider) -> Fixture {
         }
     };
     let runtime = if provider == Provider::Npm {
-        "[[tools]]\nid='runtime'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n"
+        "[[tools]]\nid='runtime'\n[tools.install]\nprovider='brew'\npackage='node'\n"
     } else {
         ""
     };
     fs::write(
         f.repo.join("dort.toml"),
-        format!("schema=1\n{runtime}[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\n{spec}"),
+        format!("schema=1\n{runtime}[[tools]]\nid='demo'\n[tools.install]\n{spec}"),
     )
     .unwrap();
     match provider {

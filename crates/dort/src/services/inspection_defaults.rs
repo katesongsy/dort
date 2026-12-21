@@ -4,11 +4,13 @@ use dort_core::{
     Error, Result,
     context::HostContext,
     local::{LocalConfig, ToolSettings, ToolSettingsScope},
+    model::Provider,
     observation,
     state::WriterLock,
     tools::inspection::Query,
 };
 use std::{
+    collections::BTreeSet,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
@@ -30,6 +32,20 @@ fn executable(path: PathBuf) -> Option<PathBuf> {
     (metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
         .then(|| path.canonicalize().ok())?
         .filter(|p| p.to_str().is_some())
+}
+fn npm_layout(entry: &Path, canonical: &Path) -> Option<(PathBuf, PathBuf)> {
+    [entry, canonical].into_iter().find_map(|node| {
+        let prefix = node.parent()?.parent()?.to_path_buf();
+        if !prefix.is_absolute() || prefix.to_str().is_none() {
+            return None;
+        }
+        let cli = prefix.join("lib/node_modules/npm/bin/npm-cli.js");
+        if !cli.metadata().is_ok_and(|m| m.is_file()) {
+            return None;
+        }
+        let cli = cli.canonicalize().ok()?;
+        (cli.starts_with(&prefix) && cli.to_str().is_some()).then_some((prefix, cli))
+    })
 }
 impl Inputs {
     fn search_path(&self) -> Vec<PathBuf> {
@@ -121,16 +137,25 @@ impl Inputs {
     pub fn detect(self, host: &HostContext, manifest: Option<PathBuf>) -> Defaults {
         // Ignore relative, empty and non-UTF-8 PATH entries. Preserve PATH precedence.
         let dirs = self.search_path();
-        let find = |name: &str| dirs.iter().find_map(|dir| executable(dir.join(name)));
+        let find = |name: &str| {
+            dirs.iter().find_map(|dir| {
+                let entry = dir.join(name);
+                executable(entry.clone()).map(|canonical| (entry, canonical))
+            })
+        };
         let mut choices = vec![];
         for (query, name, _label) in [
             (Query::BrewFormulae, "brew", "Homebrew formulae"),
             (Query::NpmGlobals, "node", "npm global packages"),
         ] {
             let mut reason = "Not found in PATH";
+            let located = find(name);
             let request = Some(Request {
                 query,
-                executable: find(name).unwrap_or_default(),
+                executable: located
+                    .as_ref()
+                    .map(|(_, canonical)| canonical.clone())
+                    .unwrap_or_default(),
                 search_dirs: dirs.clone(),
                 manifest: None,
                 runtime_tool: None,
@@ -146,25 +171,29 @@ impl Inputs {
                     if let Some(path) = &manifest
                         && let Ok((parsed, _)) = observation::read_manifest(path)
                     {
-                        let nodes: Vec<_> =
-                            parsed.tools.iter().filter(|t| t.binary == "node").collect();
-                        if nodes.len() == 1 {
-                            request.runtime_tool = Some(nodes[0].id.clone());
+                        let npm: Vec<_> = parsed
+                            .tools
+                            .iter()
+                            .filter(|t| t.install.provider == Provider::Npm)
+                            .collect();
+                        let ids: BTreeSet<_> = npm
+                            .iter()
+                            .filter_map(|t| t.install.runtime_tool.clone())
+                            .collect();
+                        if npm.iter().all(|t| t.install.runtime_tool.is_some())
+                            && ids.len() == 1
+                        {
+                            let id = ids.into_iter().next().expect("unique runtime");
+                            if parsed.tools.iter().any(|t| t.id == id) {
+                                request.runtime_tool = Some(id);
+                            }
                         }
                     }
-                    if let Some(prefix) = request.executable.parent().and_then(|p| p.parent()) {
-                        let prefix = prefix.to_path_buf();
-                        let cli = prefix.join("lib/node_modules/npm/bin/npm-cli.js");
-                        // Resolve only the conventional co-located layout, not a
-                        // launcher from another runtime. Prefix is displayed for approval.
-                        if cli.metadata().is_ok_and(|m| m.is_file())
-                            && let Ok(cli) = cli.canonicalize()
-                            && cli.starts_with(&prefix)
-                            && cli.to_str().is_some()
-                        {
-                            request.npm_cli = Some(cli);
-                            request.prefix = Some(prefix);
-                        }
+                    if let Some((entry, canonical)) = &located
+                        && let Some((prefix, cli)) = npm_layout(entry, canonical)
+                    {
+                        request.npm_cli = Some(cli);
+                        request.prefix = Some(prefix);
                     }
                     if request.executable.as_os_str().is_empty() {
                         reason = "Choose Node in Tool settings";

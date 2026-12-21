@@ -26,7 +26,11 @@ impl Fixture {
             fs::create_dir(p).unwrap();
         }
         fs::create_dir(repo.join(".git")).unwrap();
-        fs::write(repo.join("dort.toml"),"schema=1\n[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\nprovider='brew'\npackage='demo'\n").unwrap();
+        fs::write(
+            repo.join("dort.toml"),
+            "schema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='brew'\npackage='demo'\n",
+        )
+        .unwrap();
         let host = HostContext::new(
             home,
             None,

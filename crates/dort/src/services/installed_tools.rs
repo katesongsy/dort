@@ -207,7 +207,10 @@ impl Current {
                     if scope.query != Query::NpmGlobals {
                         return None;
                     }
-                    let mut nodes = declarations.iter().filter(|tool| tool.binary == "node");
+                    let mut nodes = declarations.iter().filter(|tool| {
+                        tool.install.provider == Provider::Brew
+                            && tool.install.package.rsplit('/').next() == Some("node")
+                    });
                     let node = nodes.next()?;
                     nodes.next().is_none().then(|| node.id.clone())
                 }),

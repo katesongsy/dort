@@ -23,7 +23,7 @@ const INSTALL_STEPS: [&str; INSTALL_TOTAL] = [
     "Checking package managers",
     "Saving install record",
     "Installing package · 10-minute limit",
-    "Checking package and command details",
+    "Checking package details",
     "Saving result",
 ];
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -491,7 +491,7 @@ enum ToolsCommand {
     InstallMissing(DeclaredToolsArgs),
     /// Add a tool declaration to a registered repository. Does not install packages.
     Declare {
-        /// Tool JSON fields: id, binary, profiles, requires, install (provider/package/version/runtime_tool).
+        /// Tool JSON fields: id, profiles, requires, install (provider/package/version/runtime_tool).
         #[arg(long)]
         declaration: String,
         #[arg(long = "profile")]

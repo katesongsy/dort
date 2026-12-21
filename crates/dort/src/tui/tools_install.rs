@@ -294,7 +294,6 @@ impl State {
                 ui::metadata("Status", s.status.label()),
                 Line::raw(s.explanation),
                 Line::raw(s.package_note()),
-                Line::raw(s.binary_note),
             ]);
             if let Some(scope) = &attempt.scope {
                 lines.push(ui::metadata("Tool", &scope.tool));

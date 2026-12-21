@@ -42,7 +42,7 @@ fn named_tool_settings_are_process_free_and_reject_conflicts_or_internal_inputs(
     let f = Fixture::new();
     let first = f.program("bin/brew");
     let second = f.program("other/brew");
-    let manifest=f.manifest("[[tools]]\nid='a'\nbinary='a'\n[tools.install]\nprovider='brew'\npackage='a'\n[[tools]]\nid='b'\nbinary='b'\n[tools.install]\nprovider='brew'\npackage='b'\n");
+    let manifest=f.manifest("[[tools]]\nid='a'\n[tools.install]\nprovider='brew'\npackage='a'\n[[tools]]\nid='b'\n[tools.install]\nprovider='brew'\npackage='b'\n");
     let input = Inputs {
         search_dirs: vec![f.root.join("bin")],
         ..Default::default()
@@ -148,7 +148,9 @@ fn npm_needs_a_unique_declared_runtime_and_complete_colocated_layout() {
         ],
         ..Default::default()
     };
-    let manifest = f.manifest("[[tools]]\nid='node-runtime'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n");
+    let manifest = f.manifest(
+        "[[tools]]\nid='node-runtime'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='cli'\n[tools.install]\nprovider='npm'\npackage='cli'\nversion='1.2.3'\nruntime_tool='node-runtime'\n",
+    );
     let incomplete = inputs.clone().detect(&f.host, Some(manifest.clone()));
     assert!(
         incomplete.choices[1]
@@ -182,8 +184,9 @@ fn npm_needs_a_unique_declared_runtime_and_complete_colocated_layout() {
             .prepare(&f.host)
             .is_ok()
     );
-    let ambiguous =
-        f.manifest("[[tools]]\nid='one'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='two'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n");
+    let ambiguous = f.manifest(
+        "[[tools]]\nid='one'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='two'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='cli-one'\n[tools.install]\nprovider='npm'\npackage='cli-one'\nversion='1.2.3'\nruntime_tool='one'\n[[tools]]\nid='cli-two'\n[tools.install]\nprovider='npm'\npackage='cli-two'\nversion='1.2.3'\nruntime_tool='two'\n",
+    );
     assert!(
         inputs.clone().detect(&f.host, Some(ambiguous)).choices[1]
             .request
@@ -200,6 +203,33 @@ fn npm_needs_a_unique_declared_runtime_and_complete_colocated_layout() {
             .prepare(&f.host)
             .is_err()
     );
+    assert!(!f.host.home.join("calls").exists());
+}
+
+#[test]
+fn symlinked_homebrew_node_uses_the_path_entry_prefix_for_npm() {
+    let f = Fixture::new();
+    let node = f.program("homebrew/Cellar/node/1.2.3/bin/node");
+    fs::create_dir_all(f.root.join("homebrew/bin")).unwrap();
+    std::os::unix::fs::symlink(&node, f.root.join("homebrew/bin/node")).unwrap();
+    let cli = f.root.join("homebrew/lib/node_modules/npm/bin/npm-cli.js");
+    fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    fs::write(&cli, "DO NOT EXECUTE").unwrap();
+    let manifest = f.manifest(
+        "[[tools]]\nid='node-runtime'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='cli'\n[tools.install]\nprovider='npm'\npackage='cli'\nversion='1.2.3'\nruntime_tool='node-runtime'\n",
+    );
+    let defaults = Inputs {
+        search_dirs: vec![f.root.join("homebrew/bin")],
+        ..Default::default()
+    }
+    .detect(&f.host, Some(manifest));
+    let request = defaults.choices[1].request.clone().unwrap();
+    assert_eq!(request.prefix.as_ref().unwrap(), &f.root.join("homebrew"));
+    assert_eq!(
+        request.npm_cli.as_ref().unwrap(),
+        &cli.canonicalize().unwrap()
+    );
+    assert!(request.prepare(&f.host).is_ok());
     assert!(!f.host.home.join("calls").exists());
 }
 

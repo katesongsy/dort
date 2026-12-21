@@ -27,9 +27,8 @@ pub fn report(preview: &declaration::Preview) -> String {
 fn tool_report(out: &mut String, title: &str, tool: &Tool) {
     writeln!(
         out,
-        "\n{title}:\nTool: {}\nCommand: {}\nProfiles: {}\nRequires: {}",
+        "\n{title}:\nTool: {}\nProfiles: {}\nRequires: {}",
         tool.id,
-        tool.binary,
         tool.profiles.join(", "),
         if tool.requires.is_empty() {
             "None".into()

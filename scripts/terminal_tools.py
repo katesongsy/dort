@@ -31,12 +31,12 @@ exit 94''')
     subprocess.run([binary, '--json', '--yes', 'init', str(repo)], env=scoped,
                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
     if declarations:
-        runtime = ("[[tools]]\nid='runtime'\nbinary='node'\n[tools.install]\n"
+        runtime = ("[[tools]]\nid='runtime'\n[tools.install]\n"
                    "provider='brew'\npackage='node'\n") if provider == 'npm' else ''
         spec = {'npm': "provider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='runtime'",
                 'brew': "provider='brew'\npackage='demo'"}[provider]
         (repo / 'dort.toml').write_text('schema=1\n' + runtime +
-            "[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\n" + spec + '\n')
+            "[[tools]]\nid='demo'\n[tools.install]\n" + spec + '\n')
     prefix = home / 'prefix'
     for part in ('Homebrew/bin', 'Homebrew/Library', 'Cellar', 'bin', 'etc', 'include', 'lib', 'opt', 'sbin', 'share', 'var/homebrew'):
         (prefix / part).mkdir(parents=True, exist_ok=True)
@@ -188,7 +188,7 @@ def batch_guards(Session, binary, base, env):
         # Two independent declarations share one reviewed scope and one serial approval.
         path = repo / 'dort.toml'
         text = path.read_text()
-        path.write_text(text + text[text.index('[[tools]]'):].replace("id='demo'", "id='other'").replace("binary='demo'", "binary='other'").replace("package='demo'", "package='other'"))
+        path.write_text(text + text[text.index('[[tools]]'):].replace("id='demo'", "id='other'").replace("package='demo'", "package='other'"))
         if mode == 'attention':
             for binary_name in ('demo', 'other'):
                 program(bin_dir / binary_name, 'exit 0')
@@ -307,13 +307,13 @@ def discovery_declarations(Session, binary, base, env):
         session.wait(b'observed')
         session.wait(b'2026.6.1 (Declared)')
         manifest = (repo / 'dort.toml').read_text()
-        assert 'id = "observed"' in manifest and 'binary = "observed"' in manifest
+        assert 'id = "observed"' in manifest and 'binary' not in manifest
         assert calls(home) == 'Q', 'Adding a declaration replayed inspection'
         session.navigate('Tools', 'Declared tools [1]')
         session.wait(b'observed')
         session.send(b'e')
         session.wait(b'Edit tool')
-        session.send(b'\t\x15changed-command\r')
+        session.send(b'\t\t\x15changed-package\r')
         session.wait(b'Edit tool declaration')
         session.ready_review()
         session.send(b'y')
@@ -321,7 +321,7 @@ def discovery_declarations(Session, binary, base, env):
         session.wait(b'Finished')
         session.done()
         session.wait(b'observed')
-        assert 'binary = "changed-command"' in (repo / 'dort.toml').read_text()
+        assert 'package = "changed-package"' in (repo / 'dort.toml').read_text()
         session.send(b'd')
         session.wait(b'Remove tool declaration')
         session.ready_review()

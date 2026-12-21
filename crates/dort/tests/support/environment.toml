@@ -6,7 +6,6 @@ default = ['work']
 
 [[tools]]
 id = 'a'
-binary = 'a'
 profiles = ['work']
 [tools.install]
 provider = 'brew'
@@ -14,7 +13,6 @@ package = 'a'
 
 [[tools]]
 id = 'b'
-binary = 'b'
 requires = ['a']
 [tools.install]
 provider = 'brew'

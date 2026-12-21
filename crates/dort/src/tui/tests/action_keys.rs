@@ -161,7 +161,7 @@ fn tools_declared_check_uses_lowercase_c() {
         repository: Some("/synthetic/repo".into()),
         tools: Some(Ok(vec![Tool {
             id: "editor-tool".into(),
-            binary: "editor".into(),
+            binary: None,
             profiles: vec!["base".into()],
             requires: vec![],
             install: InstallSpec {

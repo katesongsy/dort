@@ -14,7 +14,7 @@ Declare a tool in the manifest, find out whether the package manager reports it 
 
 ## How to get to it (user POV)
 
-Press `t` for Tools. Use `1`, `2`, or `3` to switch tabs. After **Check environment**, close the environment plan and press `t`. Confirm the tool status appears without another package-manager query. From Installed, press `a` to add a declaration. The package name fills both Tool ID and Command name. After confirmation, check that the Installed list returns without another query.
+Press `t` for Tools. Use `1`, `2`, or `3` to switch tabs. After **Check environment**, close the environment plan and press `t`. Confirm the tool status appears without another package-manager query. From Installed, press `a` to add a declaration. The package name fills the Tool ID. After confirmation, check that the Installed list returns without another query.
 
 CLI:
 
@@ -23,7 +23,7 @@ dort tools inspect --dry-run
 dort --yes --json tools inspect
 dort tools check --dry-run
 dort tools install-missing
-dort tools declare --declaration '{"id":"rg","binary":"rg","install":{"provider":"brew","package":"ripgrep"}}'
+dort tools declare --declaration '{"id":"rg","install":{"provider":"brew","package":"ripgrep"}}'
 dort tools attempts
 dort tools close-attempt RECORD_ID --dry-run
 ```
@@ -37,7 +37,6 @@ eval "$(python3 /abs/path/to/repo/.pi/skills/verify-dort/drive.py env my-proof)"
 cat >> "$DORT_REPO/dort.toml" <<'TOML'
 [[tools]]
 id = 'rg'
-binary = 'rg'
 [tools.install]
 provider = 'brew'
 package = 'ripgrep'
@@ -66,7 +65,7 @@ A declaration appears without a package manager. To check list navigation, seed 
 
 - **Declaration added:** `dort.toml` contains the `[[tools]]` block; the Declared tab lists the tool with a status, not a blank list.
 - **Check run:** status becomes Installed / Missing / Couldn't check, and `dort tools attempts` gains a record.
-- **Install:** a record under `$XDG_STATE_HOME/dort/tools-attempts/`, plus the package manager's own state. Installed only means the package manager reports the package; it does not prove the command runs.
+- **Install:** a record under `$XDG_STATE_HOME/dort/tools-attempts/`, plus the package manager's own state. Installed only means the package manager reports the package; it does not prove the tool works.
 
 ## Gotchas
 

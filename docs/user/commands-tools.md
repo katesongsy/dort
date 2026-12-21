@@ -14,13 +14,13 @@ Tools has three tabs: **1 Declared**, **2 Installed**, **3 History**.
 - `a` Add declaration, `e` Edit declaration, `d` Remove declaration.
 - `s` Tool settings, only when detection needs paths.
 
-Status is Installed, Missing, Version differs, Couldn't check or Needs attention. Installed means the package manager reports the package. Proving the command runs is a separate check.
+Status is Installed, Missing, Version differs, Couldn't check or Needs attention. Installed means the package manager reports the package.
 
 **Declared tools** also shows results from **Check environment** for the selected repository and profiles. Use **Check installed** to refresh them. After an install, check again before another install. Installs stop on the first failure. Earlier effects stay; there is no rollback.
 
 ## Installed packages
 
-`2` opens the current package inventory. `F5` Check installed prepares a fresh query. `/` filters the display. `Enter` opens package details. `a` starts a declaration with the package name as the Tool ID and Command name. Edit either field if needed. Saving returns to Installed.
+`2` opens the current package inventory. `F5` Check installed prepares a fresh query. `/` filters the display. `Enter` opens package details. `a` starts a declaration with the package name as the Tool ID. Edit it if needed. Saving returns to Installed.
 
 The result needs no repository or tool declaration. Query approval is separate from declaration approval.
 
@@ -49,8 +49,8 @@ dort tools check --dry-run
 dort tools check
 dort tools install-missing
 
-dort tools declare --declaration '{"id":"rg","binary":"rg","install":{"provider":"brew","package":"ripgrep"}}'
-dort tools edit --declaration '{"id":"rg","binary":"rg","install":{"provider":"brew","package":"ripgrep"}}'
+dort tools declare --declaration '{"id":"rg","install":{"provider":"brew","package":"ripgrep"}}'
+dort tools edit --declaration '{"id":"rg","install":{"provider":"brew","package":"ripgrep"}}'
 dort tools remove rg --dry-run
 dort tools remove rg
 

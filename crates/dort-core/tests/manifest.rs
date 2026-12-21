@@ -8,7 +8,6 @@ use dort_core::{
 const TOOL: &str = r#"
 [[tools]]
 id = "node"
-binary = "node"
 [tools.install]
 provider = "brew"
  package = "node"
@@ -81,6 +80,17 @@ fn strict_schema_and_nested_fields() {
 }
 
 #[test]
+fn older_tool_binary_key_is_accepted_and_omitted_when_written() {
+    let manifest = Manifest::parse(
+        "schema=1\n[[tools]]\nid='node'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n",
+    )
+    .unwrap();
+    assert!(manifest.tools[0].binary.is_some());
+    let saved = toml::to_string(&manifest).unwrap();
+    assert!(!saved.contains("binary"), "{saved}");
+}
+
+#[test]
 fn duplicate_ids_are_rejected_but_tool_and_file_namespaces_are_distinct() {
     invalid(&format!("schema=1\n{TOOL}{TOOL}"), "duplicate tool IDs");
     invalid(&format!("schema=1\n{FILE}{FILE}"), "duplicate file IDs");
@@ -140,10 +150,7 @@ fn dependencies_must_exist_and_be_acyclic() {
         "unknown required tool starship",
     );
     invalid(
-        &format!("schema=1\n{TOOL}").replace(
-            "binary = \"node\"",
-            "binary = \"node\"\nrequires=[\"node\"]",
-        ),
+        &format!("schema=1\n{TOOL}").replace("id = \"node\"", "id = \"node\"\nrequires=[\"node\"]"),
         "dependency cycle",
     );
 }
@@ -153,7 +160,6 @@ fn npm_runtime_is_an_implicit_ordered_dependency_and_cannot_create_cycles() {
     let npm = r#"
 [[tools]]
 id="pi"
-binary="pi"
 [tools.install]
 provider="npm"
  package="@scope/cli"
@@ -168,7 +174,7 @@ provider="npm"
     );
     invalid(
         &format!("schema=1\n{TOOL}{npm}")
-            .replace("binary = \"node\"", "binary = \"node\"\nrequires=[\"pi\"]"),
+            .replace("id = \"node\"", "id = \"node\"\nrequires=[\"pi\"]"),
         "dependency cycle",
     );
     invalid(
@@ -181,7 +187,7 @@ provider="npm"
 #[test]
 fn inactive_dependencies_block_selection_but_tools_work_on_all_hosts() {
     let text = format!("schema=1\n[profiles]\navailable=[\"dev\"]\n{TOOL}{FILE}")
-        .replace("binary = \"node\"", "binary = \"node\"\nprofiles=[\"dev\"]")
+        .replace("id = \"node\"", "id = \"node\"\nprofiles=[\"dev\"]")
         .replace("mode = \"link\"", "mode = \"link\"\nrequires=[\"node\"]");
     let m = Manifest::parse(&text).unwrap();
     let fixture = support::TestHome::new();

@@ -126,11 +126,11 @@ fn back_returns_to_the_actual_tool_parent_with_retained_drafts() {
     assert_eq!(app.tools_view.settings.fields[0], "retained setting");
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('e'));
-    app.tools_view.declaration.fields[1] = "retained-command".into();
+    app.tools_view.declaration.fields[1] = "retained-profile".into();
     key(&mut app, KeyCode::Esc);
     assert!(app.tools_view.declared_details);
     key(&mut app, KeyCode::Char('e'));
-    assert_eq!(app.tools_view.declaration.fields[1], "retained-command");
+    assert_eq!(app.tools_view.declaration.fields[1], "retained-profile");
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
     assert!(app.tools_view.landing() && !app.tools_view.declared_details);

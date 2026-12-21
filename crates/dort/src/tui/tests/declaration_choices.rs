@@ -55,25 +55,25 @@ fn provider_choices_retain_independent_even_empty_drafts_without_execution() {
     let f = Fixture::new();
     let mut app = f.app(false);
     let original = fs::read(f.repo.join("dort.toml")).unwrap();
-    app.tools_view.declaration.fields[5].clear();
-    provider(&mut app, 4, 1);
-    assert_eq!(app.tools_view.declaration.fields[4], "npm");
-    assert!(app.tools_view.declaration.controls().contains(&7));
-    app.tools_view.declaration.fields[5] = "example-cli".into();
-    app.tools_view.declaration.fields[6] = "1.2.3".into();
-    app.tools_view.declaration.fields[7] = "node-runtime".into();
-    provider(&mut app, 4, 0);
-    assert_eq!(app.tools_view.declaration.fields[4], "brew");
-    assert_eq!(app.tools_view.declaration.fields[5], "");
-    app.tools_view.declaration.fields[5] = "node".into();
-    provider(&mut app, 4, 1);
+    app.tools_view.declaration.fields[4].clear();
+    provider(&mut app, 3, 1);
+    assert_eq!(app.tools_view.declaration.fields[3], "npm");
+    assert!(app.tools_view.declaration.controls().contains(&6));
+    app.tools_view.declaration.fields[4] = "example-cli".into();
+    app.tools_view.declaration.fields[5] = "1.2.3".into();
+    app.tools_view.declaration.fields[6] = "node-runtime".into();
+    provider(&mut app, 3, 0);
+    assert_eq!(app.tools_view.declaration.fields[3], "brew");
+    assert_eq!(app.tools_view.declaration.fields[4], "");
+    app.tools_view.declaration.fields[4] = "node".into();
+    provider(&mut app, 3, 1);
     assert_eq!(
-        &app.tools_view.declaration.fields[5..8],
+        &app.tools_view.declaration.fields[4..7],
         &["example-cli", "1.2.3", "node-runtime"]
     );
-    provider(&mut app, 4, 0);
-    assert_eq!(app.tools_view.declaration.fields[5], "node");
-    provider(&mut app, 4, 1);
+    provider(&mut app, 3, 0);
+    assert_eq!(app.tools_view.declaration.fields[4], "node");
+    provider(&mut app, 3, 1);
     let fields = app.tools_view.declaration.fields.clone();
     assert!(key(&mut app, KeyCode::F(3)).is_none());
     assert!(
@@ -82,9 +82,9 @@ fn provider_choices_retain_independent_even_empty_drafts_without_execution() {
     );
     assert_eq!(app.tools_view.declaration.fields, fields);
     assert!(key(&mut app, KeyCode::F(4)).is_none());
-    assert!(app.tools_view.declaration.controls().contains(&3));
+    assert!(app.tools_view.declaration.controls().contains(&2));
     assert!(key(&mut app, KeyCode::F(4)).is_none());
-    assert!(!app.tools_view.declaration.controls().contains(&3));
+    assert!(!app.tools_view.declaration.controls().contains(&2));
     assert!(app.preview.is_none() && app.result.receipt.is_none());
     assert_eq!(fs::read(f.repo.join("dort.toml")).unwrap(), original);
 }

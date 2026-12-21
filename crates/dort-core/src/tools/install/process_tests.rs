@@ -26,7 +26,7 @@ fn fixture(body: &str) -> (tempfile::TempDir, Scope) {
         repository_id: "a".repeat(64),
         profiles: BTreeSet::from(["base".into()]),
         tool: "demo".into(),
-        binary: "demo".into(),
+        binary: String::new(),
         package: "demo".into(),
         version: "1.2.3".into(),
         executable,

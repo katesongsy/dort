@@ -34,4 +34,4 @@ For manifest recovery, clone a local Git source whose `dort.toml` contains `sche
 
 - **Plan** and `--dry-run` must leave the package-manager log unchanged.
 - A local clone source must use an absolute path. Check that an invalid clone stays on disk but has no registration.
-- After a failed or interrupted install, Resume must remain blocked until a named check confirms the package and attributed command. Use a fixture provider. Never interrupt a real package install to verify this path.
+- After a failed or interrupted install, Resume must remain blocked until a fresh check confirms the package from the package manager. Use a fixture provider. Never interrupt a real package install to verify this path.

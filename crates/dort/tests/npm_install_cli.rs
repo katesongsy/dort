@@ -29,7 +29,7 @@ impl Fixture {
             fs::create_dir_all(p).unwrap();
         }
         fs::create_dir(repo.join(".git")).unwrap();
-        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='node'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n").unwrap();
+        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n").unwrap();
         let host = HostContext::new(
             home,
             None,

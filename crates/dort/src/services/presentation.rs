@@ -339,7 +339,7 @@ pub fn install_review(review: &super::declared_tools::InstallReview<'_>) -> Stri
     );
     for (tool, install) in &review.installations {
         let s = install.scope;
-        text.push_str(&format!("{}: {} {}\n  Installer: {}\n  Arguments: {}\n  Repository: {}\n  HOME: {}\n  Package manager paths: {}\n  Tool command paths: {}\n{}\n", inline(tool), inline(&s.package), inline(&s.version), inline(&install.installer.display().to_string()), install.arguments.iter().map(|a| inline(a)).collect::<Vec<_>>().join(" "), inline(&s.repository.display().to_string()), inline(&s.home.display().to_string()), paths(&s.search_dirs), paths(&s.tool_search_dirs), install.warning));
+        text.push_str(&format!("{}: {} {}\n  Installer: {}\n  Arguments: {}\n  Repository: {}\n  HOME: {}\n  Package manager paths: {}\n  Tool search directories: {}\n{}\n", inline(tool), inline(&s.package), inline(&s.version), inline(&install.installer.display().to_string()), install.arguments.iter().map(|a| inline(a)).collect::<Vec<_>>().join(" "), inline(&s.repository.display().to_string()), inline(&s.home.display().to_string()), paths(&s.search_dirs), paths(&s.tool_search_dirs), install.warning));
         if let Some(brew) = &s.brew {
             text.push_str(&format!(
                 "  Homebrew prefix: {}\n  Homebrew repository: {}\n  Cellar: {}\n",
@@ -402,10 +402,9 @@ pub fn installed_result(result: &super::declared_tools::Installed) -> String {
 }
 fn outcome(summary: install::Summary) -> String {
     format!(
-        "{}\n{}\n{}\n{}",
+        "{}\n{}\n{}",
         summary.explanation,
         summary.package_note(),
-        summary.binary_note,
         summary.next_step_hint
     )
 }

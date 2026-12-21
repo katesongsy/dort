@@ -15,7 +15,6 @@ const MAPPING_TOOLS: &str = "Press Space or click to open Required tools. Leave 
 const MAPPING_OVERRIDES: &str = "macOS source and Linux source can each name a different path inside the repository. Leave either blank to use Repository source on that platform.";
 const ADOPT_EFFECTS: &str = "Dort copies the file into the repository, adds a mapping to the manifest and replaces the original with a link to the copy. Review those paths and the backup before confirming. A link makes the repository file available at the old path.";
 const CHECK_EFFECTS: &str = "Package managers can run their configuration and plugins and change caches. The check does not install packages.";
-const TOOL_COMMAND: &str = "Enter the executable name, such as rg. Use a name without folders or arguments. It can differ from Package.";
 const TOOL_DEPENDENCIES: &str = "Press F4 for Dependencies. Press Space or click to open Required tools. For npm, open npm runtime tool the same way and choose the declared Node tool.";
 const TOOL_PACKAGE: &str = "Press Space or click to open Package manager. Choose Homebrew or npm. Package is the formula name, such as ripgrep, or npm package name, such as @scope/name. Leave Version blank for the package manager's default. Both accept latest. Only npm accepts an exact version such as 1.2.3.";
 const SEARCH_FOLDERS: &str = "Enter absolute folder paths separated by colons, such as /opt/homebrew/bin:/usr/bin. Dort searches them for commands.";
@@ -209,19 +208,18 @@ impl Topic {
             }
             Self::Declared => {
                 guide!("Declared tools", "Review tools your repository lists in dort.toml. Select a tool and press Enter for details, or choose Check installed to review which package managers Dort will query.";
-                    "Read status" => "Not checked or Check needed means you need a current check. Inactive profile means the tool is outside your active groups. Installed means the package manager reports the package. Read Tool details to see whether its command was found.",
+                    "Read status" => "Not checked or Check needed means you need a current check. Inactive profile means the tool is outside your active groups. Installed means the package manager reports the package. Read Tool details to see the package and version.",
                     "Install or edit" => "Use Install missing after a current check to review eligible tools. To change what is declared without installing anything, open Tool details or use More to add a declaration. Installed and History are separate Tools pages.",
                 )
             }
             Self::DeclaredDetails => {
-                guide!("Tool details", "Review the selected tool's command, package, version and profiles. Package status comes from the package manager. Command status says whether Dort found the executable in the checked folders.";
+                guide!("Tool details", "Review the selected tool's package, version and profiles. Status comes from the package manager.";
                     "Act on the result" => "Missing means no package was reported. Version differs means Dort found a different version. If it couldn't check, use Tool settings to inspect the program and search folders, then check again.",
                     "Change the declaration" => "Edit declaration and Remove declaration change the manifest after review. Neither changes existing installed packages.",
                 )
             }
             Self::ToolAdd => {
-                guide!("Add tool declaration", "Record a tool in the manifest, the repository's dort.toml. Enter a unique Tool ID such as search, then fill in Command name and choose the Package manager.";
-                    "Command name" => TOOL_COMMAND,
+                guide!("Add tool declaration", "Record a tool in the manifest, the repository's dort.toml. Enter a unique Tool ID such as search, then choose the Package manager.";
                     "Profiles" => MAPPING_PROFILES,
                     "Package manager, Package and Version" => TOOL_PACKAGE,
                     "Required tools and npm runtime tool" => TOOL_DEPENDENCIES,
@@ -230,7 +228,6 @@ impl Topic {
             }
             Self::ToolEdit => {
                 guide!("Edit tool declaration", "Change the selected tool's declaration. The Tool ID stays fixed. Start with the existing fields and choose Review declaration to review what will be saved.";
-                    "Command name" => TOOL_COMMAND,
                     "Profiles" => MAPPING_PROFILES,
                     "Package manager, Package and Version" => TOOL_PACKAGE,
                     "Required tools and npm runtime tool" => TOOL_DEPENDENCIES,
@@ -256,14 +253,14 @@ impl Topic {
                 )
             }
             Self::ToolManifest => {
-                guide!("Check tools in a manifest", "Enter an Absolute manifest path, such as /home/you/dotfiles/dort.toml. Choose Review checks to see which packages and commands Dort will look for.";
+                guide!("Check tools in a manifest", "Enter an Absolute manifest path, such as /home/you/dotfiles/dort.toml. Choose Review checks to see which packages Dort will look for.";
                     "Independent check" => "The result does not select a repository or prepare installs. To install tools, return to Declared tools in the correct repository and check that repository instead.",
                 )
             }
             Self::ToolCheck => {
                 guide!("Review installed checks", "Read the tool list and the package manager programs and paths. Choose Run checks when the review shows the scope you want to check.";
                     "What runs" => CHECK_EFFECTS,
-                    "After the check" => "Read the package and command results separately. Open Tool settings and check again if a required program or path is unavailable.",
+                    "After the check" => "Read the package results. Open Tool settings and check again if a required program or path is unavailable.",
                 )
             }
             Self::StandaloneToolCheck => {
@@ -292,12 +289,12 @@ impl Topic {
             Self::Installed => {
                 guide!("Installed packages", "Browse packages reported by Homebrew or npm on this machine. Select a package and press Enter for Package details. Use Filter packages (/) to narrow the list.";
                     "Declared" => "The manifest lists this package. Open Package details to see the matching tool names.",
-                    "Use the findings" => "A package report does not prove that its command works. Check installed again to refresh. Add declaration fills known fields for review without installing anything.",
+                    "Use the findings" => "A package report does not prove that the tool works. Check installed again to refresh. Add declaration fills known fields for review without installing anything.",
                 )
             }
             Self::InstalledDetails => {
                 guide!("Package details", "Read the selected package name, manager and reported versions. This is the result of the last check, not a test that its command runs.";
-                    "Declare it in your repository" => "Add declaration opens a draft with the known package fields filled in. Check Tool ID and Command name before reviewing. Nothing is installed by saving the declaration.",
+                    "Declare it in your repository" => "Add declaration opens a draft with the known package fields filled in. Check Tool ID before reviewing. Nothing is installed by saving the declaration.",
                 )
             }
             Self::InstallHistory => {
@@ -306,7 +303,7 @@ impl Topic {
                 )
             }
             Self::InstallRecord => {
-                guide!("Install record", "Read the package, command and recorded outcome. A stopped or unresolved record does not prove the package was left unchanged.";
+                guide!("Install record", "Read the package and recorded outcome. A stopped or unresolved record does not prove the package was left unchanged.";
                     "Close a record" => "Close record prepares a fresh check of current package state. It does not run the installer or remove packages. If the original inputs are damaged, Dort asks for the package manager paths.",
                 )
             }

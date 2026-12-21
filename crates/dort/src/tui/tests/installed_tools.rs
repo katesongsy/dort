@@ -163,13 +163,12 @@ fn current_inspection_details_and_prefilled_add_have_separate_approvals_and_no_r
     key(&mut app, KeyCode::Char('a'));
     assert!(app.tools_view.declaration_open);
     let draft = &mut app.tools_view.declaration.fields;
-    assert_eq!(&draft[..2], &["unrelated", "unrelated"]);
+    assert_eq!(&draft[..2], &["unrelated", ""]);
     assert_eq!(
-        (draft[4].as_str(), draft[5].as_str(), draft[6].as_str()),
+        (draft[3].as_str(), draft[4].as_str(), draft[5].as_str()),
         ("brew", "unrelated", "")
     );
     draft[0] = "new-tool".into();
-    draft[1] = "new-command".into();
     // Help dismissal preserves the draft and inspection; it grants no authority.
     key(&mut app, KeyCode::F(1));
     key(&mut app, KeyCode::Esc);
@@ -225,7 +224,7 @@ fn current_inspection_details_and_prefilled_add_have_separate_approvals_and_no_r
     assert!(
         std::fs::read_to_string(f.repo.join("dort.toml"))
             .unwrap()
-            .contains("new-command")
+            .contains("new-tool")
     );
     let receipts = dort_core::journal::diagnose(&f.host).unwrap();
     assert_eq!(receipts.len(), 1);
@@ -271,7 +270,7 @@ esac"#,
     std::fs::create_dir_all(other.join(".git")).unwrap();
     std::fs::write(
         other.join("dort.toml"),
-        "schema=1\n[[tools]]\nid='other-node'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n",
+        "schema=1\n[[tools]]\nid='other-node'\n[tools.install]\nprovider='brew'\npackage='node'\n",
     )
     .unwrap();
     let lock = WriterLock::acquire(&f.host).unwrap();
@@ -285,7 +284,7 @@ esac"#,
     key(&mut app, KeyCode::End);
     key(&mut app, KeyCode::Char('a'));
     assert_eq!(app.tools_view.declaration.fields[0], "formatter");
-    assert!(app.tools_view.declaration.fields[7].is_empty());
+    assert!(app.tools_view.declaration.fields[6].is_empty());
     key(&mut app, KeyCode::Esc);
 
     key(&mut app, KeyCode::Char('/'));
@@ -310,7 +309,7 @@ esac"#,
 
     key(&mut app, KeyCode::End);
     key(&mut app, KeyCode::Char('a'));
-    assert_eq!(app.tools_view.declaration.fields[7], "node");
+    assert_eq!(app.tools_view.declaration.fields[6], "node");
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
     run(&f, &mut app, Task::Select(Some(other)));
@@ -326,7 +325,7 @@ esac"#,
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::End);
     key(&mut app, KeyCode::Char('a'));
-    assert_eq!(app.tools_view.declaration.fields[7], "other-node");
+    assert_eq!(app.tools_view.declaration.fields[6], "other-node");
     assert_eq!(f.calls(), calls);
 }
 #[test]
@@ -459,7 +458,7 @@ fn dry_run_shrink_navigation_and_late_preparation_never_execute_inspection() {
     assert!(app.tools_view.installed.preview.is_none() && f.calls().is_empty());
 }
 #[test]
-fn all_supported_providers_seed_package_name_as_tool_id_and_command() {
+fn all_supported_providers_seed_package_name_as_tool_id() {
     use dort_core::{model::Provider, tools::inspection::Query};
     for (provider, query, name, exact) in [
         (Provider::Npm, Query::NpmGlobals, "npm", true),
@@ -482,7 +481,7 @@ fn all_supported_providers_seed_package_name_as_tool_id_and_command() {
         key(&mut app, KeyCode::Char('a'));
         assert!(app.tools_view.declaration_open);
         let fields = &app.tools_view.declaration.fields;
-        let i = 4;
+        let i = 3;
         assert_eq!(fields[i], name);
         assert_eq!(fields[i + 1], "demo");
         assert_eq!(!fields[i + 2].is_empty(), exact);
@@ -494,7 +493,7 @@ fn all_supported_providers_seed_package_name_as_tool_id_and_command() {
                 ""
             }
         );
-        assert_eq!(&fields[..2], &["demo", "demo"]);
+        assert_eq!(&fields[..2], &["demo", ""]);
         assert!(!f.calls().contains('I') && !f.calls().contains('S'));
     }
 }

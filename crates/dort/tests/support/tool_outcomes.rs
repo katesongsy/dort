@@ -50,7 +50,8 @@ fn shared_outcomes_distinguish_native_failure_present_absent_conflict_and_unknow
         assert_eq!(report["outcome"]["process"], process);
         assert_eq!(report["outcome"]["package"], package);
         assert_eq!(report["summary"]["package"], package);
-        assert_eq!(report["summary"]["binary"], "missing");
+        assert!(report["summary"].get("binary").is_none());
+        assert!(report["outcome"].get("binary").is_none());
         assert_eq!(report["summary"]["readiness_verified"], false);
         assert_eq!(report["summary"]["next_step"], "fresh_review");
         assert!(

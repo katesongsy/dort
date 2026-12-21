@@ -483,7 +483,7 @@ fn install_events_show_full_checklist_with_pending_steps_and_bar_cells() {
         "Checking package managers",
         "Saving install record",
         "Installing package · 10-minute limit",
-        "Checking package and command details",
+        "Checking package details",
         "Saving result",
     ] {
         assert!(screen.contains(label), "missing {label}: {screen}");
@@ -500,7 +500,7 @@ fn install_events_show_full_checklist_with_pending_steps_and_bar_cells() {
     for (position, label) in [
         (3, "Saving install record"),
         (4, "Installing package · 10-minute limit"),
-        (5, "Checking package and command details"),
+        (5, "Checking package details"),
         (6, "Saving result"),
     ] {
         assert!(
@@ -821,7 +821,6 @@ fn install_result_details_render_metadata_styles_below_actions() {
         "repository_id": "repo",
         "profiles": ["base"],
         "tool": "fd",
-        "binary": "fd",
         "package": "fd",
         "version": "1.0",
         "executable": "/synthetic/bin/brew",
@@ -842,7 +841,7 @@ fn install_result_details_render_metadata_styles_below_actions() {
                 outcome: Some(dort_core::tools::install::Outcome {
                     process: dort_core::tools::install::ProcessOutcome::Success,
                     package: dort_core::tools::install::PackageState::ExactPresent,
-                    binary: dort_core::tools::install::BinaryState::Missing,
+                    binary: None,
                 }),
                 observed_versions: vec![],
                 possible_partial_effects: false,
@@ -865,7 +864,6 @@ fn install_result_details_render_metadata_styles_below_actions() {
     assert!(actions < tool, "{finished}");
     assert!(tool < row_of(&finished, "Outcome"), "{finished}");
     assert!(row_of(&finished, "Package") > tool, "{finished}");
-    assert!(row_of(&finished, "Command") > tool, "{finished}");
     assert!(row_of(&finished, "Record") > tool, "{finished}");
     assert!(row_of(&finished, "Not started") > tool, "{finished}");
     assert!(
@@ -880,7 +878,6 @@ fn install_result_details_render_metadata_styles_below_actions() {
     super::design_tests::assert_style(&buffer, "Outcome", LABEL, Modifier::BOLD);
     super::design_tests::assert_style(&buffer, "Exact package reported", INK, Modifier::empty());
     super::design_tests::assert_style(&buffer, "Package", LABEL, Modifier::BOLD);
-    super::design_tests::assert_style(&buffer, "Command", LABEL, Modifier::BOLD);
     super::design_tests::assert_style(&buffer, "Record", LABEL, Modifier::BOLD);
     super::design_tests::assert_style(&buffer, "record-id", INK, Modifier::empty());
     super::design_tests::assert_style(&buffer, "Not started", LABEL, Modifier::BOLD);

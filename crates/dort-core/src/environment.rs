@@ -8,7 +8,9 @@ use crate::{
     observation::{self, Entry, Kind},
     planner, profiles,
     state::{PrivateDir, WriterLock},
-    tools::{VersionMatch, VersionPolicy, binaries, inspection, install, planning},
+    tools::{
+        VersionMatch, VersionPolicy, inspection, install, planning, validate_tool_search_dirs,
+    },
 };
 mod run;
 pub use run::{AbandonApproval, AbandonPreview, Approval, Run, StepEvent};
@@ -145,7 +147,7 @@ pub fn observe_check(
     still_current: impl FnOnce() -> Result<()>,
 ) -> Result<Check> {
     let input = Inputs::read(host, root, temporary)?;
-    binaries::validate(&input.manifest, &input.files.active_profiles, &dirs)?;
+    validate_tool_search_dirs(&dirs)?;
     let mut catalogs = vec![];
     for (tools, report) in reports {
         let d = report.description;
@@ -249,11 +251,6 @@ impl Plan {
                 .iter()
                 .map(|(id, idx)| (id.clone(), &reports[*idx].1))
                 .collect();
-            observed.binaries = binaries::observe(&input.manifest, active, &check.dirs)?
-                .tools
-                .into_iter()
-                .map(|(id, tool)| (id, tool.observation))
-                .collect();
         }
         let mut rows: Vec<PreparedRow> = vec![];
         let tool_plan = planning::plan(&input.manifest, host.platform, active, &observed)?;
@@ -291,12 +288,15 @@ impl Plan {
                     }
                     planning::PackageFinding::Present { versions } => {
                         let matching: Vec<_> = versions.iter().filter(|v| v.policy_match == VersionMatch::Satisfied).map(|v| v.version.as_str()).collect();
-                        if matching.is_empty() { row.blockers.push("Installed version differs or cannot be verified. Use the package manager outside Dort to select the declared version, or correct the declaration, then run Environment check.".into()); }
-                        else if let Some(proven) = scope.and_then(|scope| proof_of_tool(tool, scope, &matching).ok().flatten()) {
+                        if matching.is_empty() {
+                            row.blockers.push("Installed version differs or cannot be verified. Use the package manager outside Dort to select the declared version, or correct the declaration, then run Environment check.".into());
+                        } else {
                             row.status = "Already correct";
-                            if let Detail::Tool { version, .. } = &mut row.detail { *version = Some(matching.join(", ")); }
-                            proof = Some(proven);
-                        } else { row.blockers.push("The command does not resolve to the checked package. Fix the command or tool search paths outside this run, then run Environment check.".into()); }
+                            if let Detail::Tool { version, .. } = &mut row.detail {
+                                *version = Some(matching.join(", "));
+                            }
+                            proof = Some(digest(&(&tool.id, &matching))?);
+                        }
                     }
                     planning::PackageFinding::Absent => match prepare_install(host, &input, check, &tool_plan.rows, tool, &reports, &catalogs) {
                         Ok(p) => {
@@ -385,49 +385,6 @@ fn dependency_block(rows: &[PreparedRow], manifest: &Manifest, tool: &str) -> Op
                 .unwrap_or_default()
         )),
     }
-}
-
-fn proof_of_tool(
-    tool: &planning::Row,
-    scope: &install::npm::Catalog,
-    versions: &[&str],
-) -> Result<Option<String>> {
-    let planning::BinaryObservation::Candidates { paths } = &tool.binary_observation else {
-        return Ok(None);
-    };
-    let Some(command) = paths.first() else {
-        return Ok(None);
-    };
-    let Some(d) = &tool.declaration else {
-        return Ok(None);
-    };
-    let physical = match command.canonicalize() {
-        Ok(p) => p,
-        Err(_) => return Ok(None),
-    };
-    let attributed = if let Some(npm) = &scope.npm_binding {
-        command == &npm.prefix.join("bin").join(&tool.binary)
-            && physical.starts_with(npm.prefix.join("lib/node_modules").join(&d.package))
-    } else {
-        install::brew::prefix_hint(&scope.executable).is_some_and(|prefix| {
-            versions.iter().any(|v| {
-                physical.starts_with(prefix.join("Cellar").join(&d.package).join(v).join("bin"))
-            })
-        })
-    };
-    if !attributed {
-        return Ok(None);
-    }
-    let entry = observation::inspect(&physical, false)?;
-    if entry.kind != Kind::Regular
-        || entry
-            .fingerprint
-            .as_ref()
-            .is_none_or(|f| f.mode & 0o111 == 0)
-    {
-        return Ok(None);
-    }
-    Ok(Some(digest(&(versions, entry.stable_parents()))?))
 }
 
 fn prepare_install(

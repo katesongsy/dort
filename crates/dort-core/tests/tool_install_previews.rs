@@ -5,14 +5,14 @@ use dort_core::{
     platform::Platform,
     tools::{
         inspection::{self, Description, Installation, Observation, Query, Report},
-        planning::{self, BinaryObservation, Observations, PackageAction},
+        planning::{self, Observations, PackageAction},
     },
 };
 use std::{collections::BTreeSet, path::PathBuf};
 fn tool(id: &str, provider: Provider, package: &str, version: Option<&str>) -> Tool {
     Tool {
         id: id.into(),
-        binary: id.into(),
+        binary: None,
         profiles: vec!["base".into()],
         requires: vec![],
         install: InstallSpec {
@@ -73,7 +73,6 @@ fn plan_one(
     query: Query,
     version: Option<&str>,
     values: &[(&str, &str)],
-    binary: BinaryObservation,
 ) -> planning::Plan {
     let m = manifest(vec![tool("tool", provider, "tool", version)]);
     let r = report(query, values);
@@ -87,7 +86,6 @@ fn plan_one(
         &BTreeSet::from(["base".into()]),
         &Observations {
             catalogs: [("tool".into(), &r)].into(),
-            binaries: [("tool".into(), binary)].into(),
         },
     )
     .unwrap()
@@ -98,13 +96,7 @@ fn preview(plan: &planning::Plan) -> serde_json::Value {
 #[test]
 fn brew_missing_formula_has_only_preview_metadata_and_explicit_native_side_effect_risks() {
     for policy in [None, Some("latest")] {
-        let p = plan_one(
-            Provider::Brew,
-            Query::BrewFormulae,
-            policy,
-            &[],
-            BinaryObservation::Missing,
-        );
+        let p = plan_one(Provider::Brew, Query::BrewFormulae, policy, &[]);
         let v = preview(&p);
         assert_eq!(p.rows[0].action, PackageAction::ReviewMissingPackage);
         assert_eq!(v["state"], "preview_only");
@@ -165,16 +157,6 @@ fn npm_uses_exact_bound_node_cli_prefix_and_disables_lifecycle_scripts_in_the_de
             &BTreeSet::from(["base".into()]),
             &Observations {
                 catalogs: [("node".into(), &node), ("cli".into(), &npm)].into(),
-                binaries: [
-                    (
-                        "node".into(),
-                        BinaryObservation::Candidates {
-                            paths: vec![PathBuf::from("/chosen/node")],
-                        },
-                    ),
-                    ("cli".into(), BinaryObservation::Missing),
-                ]
-                .into(),
             },
         )
         .unwrap();
@@ -212,51 +194,44 @@ fn npm_uses_exact_bound_node_cli_prefix_and_disables_lifecycle_scripts_in_the_de
     }
 }
 #[test]
-fn existing_defaults_and_latest_have_no_command_even_with_missing_or_unattributed_binaries() {
+fn existing_defaults_and_latest_have_no_command() {
     for policy in [None, Some("latest")] {
-        for binary in [
-            BinaryObservation::NotObserved,
-            BinaryObservation::Missing,
-            BinaryObservation::Candidates {
-                paths: vec!["/unattributed/tool".into()],
-            },
-        ] {
-            let p = plan_one(
-                Provider::Brew,
-                Query::BrewFormulae,
-                policy,
-                &[("tool", "1.0.0")],
-                binary,
-            );
-            assert_eq!(
-                preview(&p),
-                serde_json::json!({"state":"no_package_change"})
-            );
-        }
+        let p = plan_one(
+            Provider::Brew,
+            Query::BrewFormulae,
+            policy,
+            &[("tool", "1.0.0")],
+        );
+        assert_eq!(
+            preview(&p),
+            serde_json::json!({"state":"no_package_change"})
+        );
     }
 }
 #[test]
 fn blocked_unknown_ambiguous_or_unavailable_inputs_have_no_command() {
-    for (policy, values, binary) in [
-        (None, vec![], BinaryObservation::NotObserved),
-        (None, vec![], BinaryObservation::Unavailable),
-        (
-            None,
-            vec![],
-            BinaryObservation::Candidates {
-                paths: vec!["/other/tool".into()],
-            },
-        ),
-        (
-            None,
-            vec![("tap/tools/tool", "1.0.0")],
-            BinaryObservation::Missing,
-        ),
-    ] {
-        let p = plan_one(Provider::Brew, Query::BrewFormulae, policy, &values, binary);
-        assert_eq!(preview(&p), serde_json::json!({"state":"blocked"}));
-    }
+    let ambiguous = plan_one(
+        Provider::Brew,
+        Query::BrewFormulae,
+        None,
+        &[("tap/tools/tool", "1.0.0")],
+    );
+    assert_eq!(preview(&ambiguous), serde_json::json!({"state":"blocked"}));
     let m = manifest(vec![tool("tool", Provider::Brew, "tool", None)]);
+    let mut unavailable = report(Query::BrewFormulae, &[]);
+    unavailable.observation = Observation::Unavailable {
+        reason: inspection::Failure::Timeout,
+    };
+    let p = planning::plan(
+        &m,
+        Platform::Linux,
+        &BTreeSet::from(["base".into()]),
+        &Observations {
+            catalogs: [("tool".into(), &unavailable)].into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(preview(&p), serde_json::json!({"state":"blocked"}));
     let p = planning::plan(
         &m,
         Platform::Linux,
@@ -278,7 +253,6 @@ fn command_metadata_is_bounded_per_description_and_across_the_plan() {
         &BTreeSet::from(["base".into()]),
         &Observations {
             catalogs: [("tool".into(), &r)].into(),
-            binaries: [("tool".into(), BinaryObservation::Missing)].into(),
         },
     )
     .unwrap();
@@ -294,11 +268,6 @@ fn command_metadata_is_bounded_per_description_and_across_the_plan() {
     );
     let observations = Observations {
         catalogs: m.tools.iter().map(|t| (t.id.clone(), &r)).collect(),
-        binaries: m
-            .tools
-            .iter()
-            .map(|t| (t.id.clone(), BinaryObservation::Missing))
-            .collect(),
     };
     let p = planning::plan(
         &m,
@@ -336,11 +305,6 @@ fn dependency_review_blocks_dependent_command_and_metadata_serialization_never_g
         &BTreeSet::from(["base".into()]),
         &Observations {
             catalogs: [("root".into(), &r), ("child".into(), &r)].into(),
-            binaries: [
-                ("root".into(), BinaryObservation::Missing),
-                ("child".into(), BinaryObservation::Missing),
-            ]
-            .into(),
         },
     )
     .unwrap();

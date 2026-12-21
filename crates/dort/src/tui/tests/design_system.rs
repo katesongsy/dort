@@ -75,7 +75,7 @@ fn gallery(width: u16, height: u16, ascii: bool, mono: bool) -> Buffer {
                 frame,
                 Rect::new(0, 10, width, height.saturating_sub(11)),
                 "Root/native effects",
-                "No automatic rollback. Command readiness is not verified.",
+                "No automatic rollback. Tool readiness is not verified.",
                 Tone::Attention,
             );
             design::action_strip(
@@ -166,7 +166,6 @@ fn workflow_gallery(kind: &str, width: u16, height: u16, ascii: bool, mono: bool
                     design::badge("Installer failed", Tone::Error),
                     ui::metadata("Process", "failed"),
                     ui::metadata("Package", "reported present"),
-                    ui::metadata("Binary", "unavailable"),
                     ui::metadata("Readiness", "not verified"),
                 ];
                 ui::report(frame, areas.body, "Installation outcome", ratatui::text::Text::from(lines), 0, true);
@@ -231,12 +230,7 @@ fn workflow_components_render_at_every_supported_gallery_size() {
                     assert!(has_style("Inspect metadata", Modifier::empty()));
                 }
                 if kind == "Result" {
-                    for fact in [
-                        "Installer failed",
-                        "reported present",
-                        "unavailable",
-                        "not verified",
-                    ] {
+                    for fact in ["Installer failed", "reported present", "not verified"] {
                         assert!(rendered.contains(fact), "{w}: {fact}");
                     }
                 }

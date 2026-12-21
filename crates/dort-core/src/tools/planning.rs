@@ -16,25 +16,11 @@ pub const MAX_SELECTED_TOOLS: usize = 4096;
 pub const MAX_VERSION_CLAIMS: usize = 65_536;
 const MAX_CATALOG_RECORDS: usize = 32_768;
 
-/// Metadata observations supplied explicitly by the application. Candidates are
-/// unattributed: a path/name alone never establishes a provider or version.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum BinaryObservation {
-    #[default]
-    NotObserved,
-    Unavailable,
-    Missing,
-    Candidates {
-        paths: Vec<PathBuf>,
-    },
-}
 /// Each selected tool is explicitly bound to one chosen provider query scope.
 /// No implicit merging of providers, homes, executables or npm prefixes occurs.
 #[derive(Default)]
 pub struct Observations<'a> {
     pub catalogs: BTreeMap<String, &'a inspection::Report>,
-    pub binaries: BTreeMap<String, BinaryObservation>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -76,10 +62,6 @@ pub enum Blocker {
     InvalidProviderMetadata,
     VersionMismatch,
     VersionUnverifiable,
-    BinaryNotObserved,
-    BinaryObservationUnavailable,
-    UnattributedBinaryCandidates,
-    RuntimeBindingUnverified,
     DependencyInactive {
         tool: String,
     },
@@ -117,12 +99,10 @@ pub struct CatalogScope {
 #[derive(Debug, Serialize)]
 pub struct Row {
     pub id: String,
-    pub binary: String,
     pub dependencies: Vec<String>,
     pub declaration: Option<Declaration>,
     pub catalog_scope: Option<CatalogScope>,
     pub package: PackageFinding,
-    pub binary_observation: BinaryObservation,
     pub action: PackageAction,
     pub blockers: Vec<Blocker>,
     pub install_preview: super::install_preview::Preview,
@@ -169,12 +149,7 @@ pub fn plan(
     if tools.len() > MAX_SELECTED_TOOLS {
         return Err(invalid("tool planning selected-tool limit exceeded"));
     }
-    if observed
-        .catalogs
-        .keys()
-        .chain(observed.binaries.keys())
-        .any(|id| !tools.contains_key(id))
-    {
+    if observed.catalogs.keys().any(|id| !tools.contains_key(id)) {
         return Err(invalid("The checked tool is not in the manifest."));
     }
     validate_observations(observed)?;
@@ -188,7 +163,6 @@ pub fn plan(
             .into_iter()
             .map(str::to_owned)
             .collect();
-        let binary = observed.binaries.get(&id).cloned().unwrap_or_default();
         let report = observed.catalogs.get(&id).copied();
         let spec = &tool.install;
         let declaration = Some(Declaration {
@@ -218,22 +192,6 @@ pub fn plan(
             blockers.push(Blocker::VersionUnverifiable);
         }
         let satisfied = matches!(&package, PackageFinding::Present { versions } if versions.iter().any(|v| v.policy_match == VersionMatch::Satisfied));
-        if matches!(package, PackageFinding::Absent) {
-            match &binary {
-                BinaryObservation::NotObserved => blockers.push(Blocker::BinaryNotObserved),
-                BinaryObservation::Unavailable => {
-                    blockers.push(Blocker::BinaryObservationUnavailable)
-                }
-                BinaryObservation::Candidates { .. } => {
-                    blockers.push(Blocker::UnattributedBinaryCandidates)
-                }
-                BinaryObservation::Missing => (),
-            }
-            if spec.provider == Provider::Npm && !runtime_candidate_matches(spec, report, observed)
-            {
-                blockers.push(Blocker::RuntimeBindingUnverified);
-            }
-        }
         for dependency in &deps {
             if !tools.contains_key(dependency) {
                 blockers.push(Blocker::DependencyInactive {
@@ -260,7 +218,6 @@ pub fn plan(
         };
         rows.push(Row {
             id: id.clone(),
-            binary: tool.binary.clone(),
             dependencies: deps,
             declaration,
             catalog_scope: report.map(|r| CatalogScope {
@@ -270,7 +227,6 @@ pub fn plan(
                 npm_binding: r.description.npm_binding.clone(),
             }),
             package,
-            binary_observation: binary,
             action,
             blockers,
             install_preview: Default::default(),
@@ -293,15 +249,6 @@ pub fn plan(
 
 fn validate_observations(observed: &Observations<'_>) -> Result<()> {
     let valid = |path: &PathBuf| inspection::absolute(path);
-    for binary in observed.binaries.values() {
-        if let BinaryObservation::Candidates { paths } = binary
-            && (paths.is_empty() || paths.len() > 1024 || !paths.iter().all(valid))
-        {
-            return Err(invalid(
-                "binary candidates require a bounded nonempty list of absolute UTF-8 paths without dot components",
-            ));
-        }
-    }
     for report in observed.catalogs.values() {
         if let inspection::Observation::Complete { installations } = &report.observation
             && installations.len() > MAX_CATALOG_RECORDS
@@ -422,19 +369,4 @@ fn package_blockers(package: &PackageFinding) -> Vec<Blocker> {
         }
         Present { .. } => vec![Blocker::VersionMismatch],
     }
-}
-fn runtime_candidate_matches(
-    spec: &InstallSpec,
-    report: Option<&inspection::Report>,
-    observed: &Observations<'_>,
-) -> bool {
-    let Some(runtime) = spec.runtime_tool.as_ref() else {
-        return false;
-    };
-    let Some(binding) = report.and_then(|r| r.description.npm_binding.as_ref()) else {
-        return false;
-    };
-    // Exactly one explicitly observed candidate must be the selected Node. This is
-    // a necessary scope check for a proposal, not ownership/version verification.
-    matches!(observed.binaries.get(runtime), Some(BinaryObservation::Candidates { paths }) if paths.len() == 1 && paths[0] == binding.node)
 }

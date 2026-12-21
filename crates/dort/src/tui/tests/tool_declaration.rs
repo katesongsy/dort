@@ -52,9 +52,8 @@ impl Fixture {
         app.tools_view.declare();
         let f = &mut app.tools_view.declaration.fields;
         f[0] = "demo".into();
-        f[1] = "demo".into();
-        f[4] = "brew".into();
-        f[5] = "demo".into();
+        f[3] = "brew".into();
+        f[4] = "demo".into();
         super::tests::focus_form(&mut app);
         app
     }
@@ -136,7 +135,7 @@ fn declaration_draft_focus_caret_and_buttons_survive_compact_wide_navigation() {
             app.tools_view.declaration.focus = focus;
             let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
             terminal.draw(|frame| views::draw(frame, &app)).unwrap();
-            if !matches!(focus, 2 | 4) {
+            if !matches!(focus, 1 | 3) {
                 let cursor = terminal.get_cursor_position().unwrap();
                 super::tests::assert_text_focus(&terminal, (w, h), cursor);
             } else {
@@ -191,7 +190,7 @@ fn dry_run_shrink_cancel_and_late_preparation_cannot_approve_declaration() {
     app.resize(80, 24);
     assert!(app.preview.is_some());
     key(&mut app, KeyCode::Esc);
-    app.tools_view.declaration.focus = 8;
+    app.tools_view.declaration.focus = 7;
     let task = key(&mut app, KeyCode::Enter).unwrap();
     app.start(false);
     key(&mut app, KeyCode::Left);

@@ -233,7 +233,7 @@ fn standalone(f: &Fixture, app: &mut App, path: &Path) -> Task {
 fn standalone_check_reviews_an_exact_file_and_cannot_feed_installs() {
     let f = Fixture::new();
     let path = f.repo.parent().unwrap().join("alternate.toml");
-    fs::write(&path, "schema=1\n[[tools]]\nid='standalone-tool'\nbinary='a'\n[tools.install]\nprovider='brew'\npackage='a'\n").unwrap();
+    fs::write(&path, "schema=1\n[[tools]]\nid='standalone-tool'\n[tools.install]\nprovider='brew'\npackage='a'\n").unwrap();
     let config = fs::read(f.host.local_config_path()).unwrap();
     let mut ui = app(&f, false);
     let task = standalone(&f, &mut ui, &path);
@@ -384,7 +384,7 @@ fn accepted_settings_invalidate_old_results_and_late_detection_never_reopens_pag
 fn needed_settings_are_selected_tool_configuration_not_internal_binding_forms() {
     let f = Fixture::new();
     let path = f.repo.join("dort.toml");
-    std::fs::write(&path, "schema=1\n[[tools]]\nid='runtime'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='cli'\nbinary='cli'\n[tools.install]\nprovider='npm'\npackage='cli'\nversion='1.2.3'\nruntime_tool='runtime'\n").unwrap();
+    std::fs::write(&path, "schema=1\n[[tools]]\nid='runtime'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='cli'\n[tools.install]\nprovider='npm'\npackage='cli'\nversion='1.2.3'\nruntime_tool='runtime'\n").unwrap();
     let mut app = app(&f, false);
     app.tools_view.declared_selected = app
         .data

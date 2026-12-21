@@ -26,7 +26,7 @@ impl Fixture {
         fs::create_dir(repo.join(".git")).unwrap();
         let host =
             HostContext::new(home, None, None, Platform::Linux, Architecture::X86_64).unwrap();
-        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='a'\nbinary='a'\n[tools.install]\nprovider='brew'\npackage='a'\n[[tools]]\nid='b'\nbinary='b'\n[tools.install]\nprovider='brew'\npackage='b'\n").unwrap();
+        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='a'\n[tools.install]\nprovider='brew'\npackage='a'\n[[tools]]\nid='b'\n[tools.install]\nprovider='brew'\npackage='b'\n").unwrap();
         let lock = WriterLock::acquire(&host).unwrap();
         RepositoryRegistry::register(&host, &lock, &repo).unwrap();
         drop(lock);
@@ -113,7 +113,7 @@ fn multiple_npm_runtimes_keep_independent_settings_and_automatic_associations() 
     let mut manifest = String::from("# PRIVATE_MANIFEST\nschema=1\n");
     let mut overrides = Vec::new();
     for n in 1..=2 {
-        manifest.push_str(&format!("[[tools]]\nid='runtime{n}'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='cli{n}'\nbinary='cli{n}'\n[tools.install]\nprovider='npm'\npackage='cli{n}'\nversion='1.2.3'\nruntime_tool='runtime{n}'\n"));
+        manifest.push_str(&format!("[[tools]]\nid='runtime{n}'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='cli{n}'\n[tools.install]\nprovider='npm'\npackage='cli{n}'\nversion='1.2.3'\nruntime_tool='runtime{n}'\n"));
         let prefix = f.host.home.join(format!("runtime{n}"));
         fs::create_dir_all(prefix.join("bin")).unwrap();
         let node = prefix.join("bin/node");
@@ -189,7 +189,7 @@ fn multiple_npm_runtimes_keep_independent_settings_and_automatic_associations() 
     assert!(!report.contains("PRIVATE_MANIFEST") && !report.contains("PRIVATE_CLI_CONTENT"));
 }
 #[test]
-fn unmanaged_commands_have_specific_reason_next_step_and_no_execution_warning() {
+fn existing_commands_do_not_block_package_absence_install_review() {
     let f = Fixture::new();
     for name in ["a", "b"] {
         f.program(name, "exit 99");
@@ -202,22 +202,14 @@ fn unmanaged_commands_have_specific_reason_next_step_and_no_execution_warning() 
         .check(&f.host)
         .unwrap();
     assert_eq!(checked.missing(), 2);
-    assert_eq!(checked.installable(), 0);
+    assert_eq!(checked.installable(), 2);
     let preview = checked.prepare_missing(&f.host).unwrap();
-    assert!(preview.is_empty());
-    assert_eq!(preview.deferred.len(), 2);
-    for issue in &preview.deferred {
-        assert!(
-            issue
-                .reason
-                .contains("command exists, but no package owns it")
-        );
-        assert!(issue.next_step.contains("Review the command candidates"));
-    }
+    assert_eq!(preview.len(), 2);
+    assert!(preview.deferred.is_empty());
     assert!(
         !preview.review().warning.contains("EXECUTE") && !preview.review().warning.contains("root")
     );
-    assert!(preview.approve().is_err());
+    assert!(preview.approve().is_ok());
     assert_eq!(f.calls(), "Q");
 }
 #[test]
@@ -228,7 +220,7 @@ fn missing_prerequisites_are_deferred_outside_the_approved_install_set() {
         &path,
         fs::read_to_string(&path)
             .unwrap()
-            .replace("binary='b'", "binary='b'\nrequires=['a']"),
+            .replace("id='b'", "id='b'\nrequires=['a']"),
     )
     .unwrap();
     let checked = f
@@ -294,7 +286,7 @@ fn invalid_manifest_errors_withhold_contents_and_inactive_profiles_are_not_check
     let error = f.input().prepare(&f.host).err().unwrap().to_string();
     assert!(!error.contains("PRIVATE_MANIFEST_SECRET"));
     assert!(f.calls().is_empty());
-    fs::write(&path, "schema=1\n[profiles]\navailable=['dev']\n[[tools]]\nid='a'\nbinary='a'\nprofiles=['dev']\n[tools.install]\nprovider='brew'\npackage='a'\n").unwrap();
+    fs::write(&path, "schema=1\n[profiles]\navailable=['dev']\n[[tools]]\nid='a'\nprofiles=['dev']\n[tools.install]\nprovider='brew'\npackage='a'\n").unwrap();
     let preview = f.input().prepare(&f.host).unwrap();
     assert!(preview.review().inspections.is_empty());
     let mut input = f.input();
@@ -457,7 +449,7 @@ fn preflight_install_failure_never_reports_process_execution() {
     let lock = WriterLock::acquire(&f.host).unwrap();
     fs::write(
         f.repo.join("dort.toml"),
-        "schema=1\n[[tools]]\nid='a'\nbinary='a'\n[tools.install]\nprovider='brew'\npackage='a'\n",
+        "schema=1\n[[tools]]\nid='a'\n[tools.install]\nprovider='brew'\npackage='a'\n",
     )
     .unwrap();
     let installed = approval.execute(&f.host, &lock, |_, _| {});

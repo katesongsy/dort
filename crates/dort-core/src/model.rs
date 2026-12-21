@@ -10,7 +10,9 @@ pub fn base_profiles() -> Vec<String> {
 #[serde(deny_unknown_fields)]
 pub struct Tool {
     pub id: String,
-    pub binary: String,
+    /// Older key. Dort accepts it and never writes it.
+    #[serde(default, skip_serializing)]
+    pub binary: Option<Ignored>,
     #[serde(default = "base_profiles")]
     pub profiles: Vec<String>,
     #[serde(default)]

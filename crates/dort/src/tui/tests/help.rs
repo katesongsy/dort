@@ -170,7 +170,7 @@ fn tool_help_follows_the_form_picker_and_package_details() {
     let screen = render(&app, 80, 24);
     assert!(screen.contains("Add tool declaration") && screen.contains("Tool ID"));
     key(&mut app, KeyCode::F(1));
-    for _ in 0..3 {
+    for _ in 0..2 {
         key(&mut app, KeyCode::Tab);
     }
     key(&mut app, KeyCode::Char('?'));
@@ -181,7 +181,7 @@ fn tool_help_follows_the_form_picker_and_package_details() {
     assert!(render(&app, 80, 24).contains("Choose a package manager"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.tools_view.declaration.fields[4], "brew");
+    assert_eq!(app.tools_view.declaration.fields[3], "brew");
 
     let mut app = App::new(false);
     app.tab = Tab::Tools;

@@ -130,14 +130,13 @@ Tools use one install rule on every host. Only file overrides and profile select
 ```toml
 [[tools]]
 id = "git"
-binary = "git"
 
 [tools.install]
 provider = "brew"
 package = "git"
 ```
 
-This only describes the tool. Checks and installs come from a separate command. `provider` names the package manager.
+This only describes the tool. Checks and installs come from a separate command. `provider` names the package manager. Older declarations may include a `binary` line. Dort ignores it, and editing the declaration removes it.
 
 Package managers:
 
@@ -149,7 +148,6 @@ npm runtime example:
 ```toml
 [[tools]]
 id = "node"
-binary = "node"
 
 [tools.install]
 provider = "brew"
@@ -157,7 +155,6 @@ package = "node"
 
 [[tools]]
 id = "formatter"
-binary = "formatter"
 requires = ["node"]
 
 [tools.install]

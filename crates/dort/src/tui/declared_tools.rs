@@ -414,7 +414,7 @@ fn review(frame: &mut Frame, area: Rect, app: &App) -> bool {
                 &install.scope.repository.display().to_string(),
             ));
             body.push(ui::metadata(
-                "Command directories",
+                "Tool search directories",
                 &install
                     .scope
                     .tool_search_dirs
@@ -525,7 +525,6 @@ fn draw_tool(
     let mut lines = vec![
         ui::metadata("Tool ID", &tool.id),
         ui::metadata("Status", app.tools_view.declared.row_status(&tool.id)),
-        ui::metadata("Command", &tool.binary),
         ui::metadata("Profiles", &tool.profiles.join(", ")),
         ui::metadata("Requires", &tool.requires.join(", ")),
     ];
@@ -540,7 +539,6 @@ fn draw_tool(
             let summary = report.summary();
             lines.push(ui::metadata("Latest install", summary.status.label()));
             lines.push(ui::metadata("Package", summary.package_note()));
-            lines.push(ui::metadata("Command", summary.binary_label()));
         }
         if let Some(error) = &result.error {
             lines.push(ui::metadata("Problem", error));
@@ -569,7 +567,7 @@ fn draw_tool(
                     lines.push(ui::metadata("Next", &issue.next_step));
                 }
             }
-            use dort_core::tools::planning::{BinaryObservation, Blocker, PackageFinding};
+            use dort_core::tools::planning::{Blocker, PackageFinding};
             if let PackageFinding::Present { versions } = &row.package {
                 lines.push(ui::metadata(
                     "Reported versions",
@@ -580,16 +578,6 @@ fn draw_tool(
                         .join(", "),
                 ));
             }
-            lines.push(ui::metadata(
-                "Command lookup",
-                match row.binary_observation {
-                    BinaryObservation::Missing => "Not found in checked folders",
-                    BinaryObservation::Candidates { .. } => {
-                        "Found, but version and owner are unverified"
-                    }
-                    _ => "Unavailable or not checked",
-                },
-            ));
             for blocker in &row.blockers {
                 let reason = match blocker {
                     Blocker::DependencyNeedsReview { tool } => {
@@ -604,15 +592,6 @@ fn draw_tool(
                     }
                     Blocker::VersionUnverifiable => {
                         "Reported version does not match this declaration.".into()
-                    }
-                    Blocker::UnattributedBinaryCandidates => {
-                        "An existing command needs a check before install.".into()
-                    }
-                    Blocker::BinaryObservationUnavailable | Blocker::BinaryNotObserved => {
-                        "Check command search folders in Tool settings.".into()
-                    }
-                    Blocker::RuntimeBindingUnverified => {
-                        "Check the runtime's Node and npm settings.".into()
                     }
                     _ => "Package manager data is unavailable. Check Tool settings.".into(),
                 };

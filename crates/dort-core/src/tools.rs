@@ -1,5 +1,4 @@
 //! Tool version policy and package planning.
-pub mod binaries;
 pub mod declaration;
 pub mod inspection;
 pub mod install;
@@ -8,6 +7,31 @@ pub mod planning;
 use crate::model::Provider;
 use semver::Version;
 use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, path::PathBuf};
+
+pub const MAX_TOOL_SEARCH_DIRS: usize = 32;
+
+/// Validate explicit tool-search directories without touching the filesystem.
+pub fn validate_tool_search_dirs(dirs: &[PathBuf]) -> crate::Result<()> {
+    let invalid = || {
+        crate::Error::Invalid(
+            "tool-search directories must be distinct absolute UTF-8 paths without dot components or PATH separators"
+                .into(),
+        )
+    };
+    if dirs.is_empty() || dirs.len() > MAX_TOOL_SEARCH_DIRS || std::env::join_paths(dirs).is_err() {
+        return Err(invalid());
+    }
+    let distinct: BTreeSet<_> = dirs.iter().collect();
+    if distinct.len() != dirs.len()
+        || dirs.iter().any(|p| {
+            !inspection::absolute(p) || p.as_os_str().len() > 4096 || p.components().count() > 64
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
 
 /// A provider-enforceable request, using the existing manifest version grammar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

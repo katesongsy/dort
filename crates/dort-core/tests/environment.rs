@@ -9,12 +9,7 @@ use dort_core::{
     tools::inspection::{self, Query},
 };
 use serde_json::Value;
-use std::{
-    collections::BTreeSet,
-    fs,
-    os::unix::fs::{PermissionsExt, symlink},
-    path::PathBuf,
-};
+use std::{collections::BTreeSet, fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
 const MANIFEST: &str = r#"
 schema = 1
@@ -25,7 +20,6 @@ default = ['work']
 
 [[tools]]
 id = 'demo'
-binary = 'demo'
 [tools.install]
 provider = 'brew'
 package = 'demo'
@@ -181,6 +175,16 @@ fn review(preview: &Preview) -> Value {
 }
 
 #[test]
+fn installed_package_without_a_command_is_already_correct() {
+    let f = Fixture::new();
+    f.flag("installed");
+    let check = f.check();
+    let preview = f.preview(false, Some(&check));
+    assert!(!preview.blocked(), "{}", preview.human());
+    assert_eq!(review(&preview)["rows"][0]["status"], "Already correct");
+}
+
+#[test]
 fn checks_need_explicit_evidence_and_never_open_legacy_files() {
     let f = Fixture::new();
     let lock = WriterLock::acquire(&f.home.host).unwrap();
@@ -262,7 +266,7 @@ fn execution_keeps_approved_evidence_but_rechecks_live_before_installing() {
 }
 
 #[test]
-fn resuming_uncertain_install_needs_a_new_check_and_command_proof() {
+fn resuming_uncertain_install_needs_a_new_check_and_package_report() {
     let f = Fixture::new();
     let before = f.check();
     let saved = f.fail_install(&before);
@@ -272,11 +276,7 @@ fn resuming_uncertain_install_needs_a_new_check_and_command_proof() {
     );
     assert!(f.preview(true, None).blocked());
     assert!(f.preview(true, Some(&before.clone())).blocked());
-    let command = f.bin.join("demo");
-    let keg = fs::read_link(&command).unwrap();
-    fs::remove_file(&command).unwrap();
-    assert!(f.preview(true, Some(&f.check())).blocked());
-    symlink(keg, command).unwrap();
+    fs::remove_file(f.bin.join("demo")).unwrap();
     let resumed = f
         .preview(true, Some(&f.check()))
         .approve()

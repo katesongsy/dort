@@ -1324,7 +1324,6 @@ fn install_details(installed: &crate::services::declared_tools::Installed) -> Ve
             let summary = report.summary();
             details.push(field("Outcome", summary.status.label()));
             details.push(field("Package", summary.package_note()));
-            details.push(field("Command", summary.binary_label()));
             if let Some(id) = &report.attempt_id {
                 details.push(field("Record", id.clone()));
             }

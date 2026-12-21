@@ -72,7 +72,11 @@ impl Fixture {
         let repo = root.join("repo");
         fs::create_dir(&repo).unwrap();
         fs::create_dir(repo.join(".git")).unwrap();
-        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\nprovider='brew'\npackage='demo'\n").unwrap();
+        fs::write(
+            repo.join("dort.toml"),
+            "schema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='brew'\npackage='demo'\n",
+        )
+        .unwrap();
         let lock = dort_core::state::WriterLock::acquire(&host).unwrap();
         dort_core::local::RepositoryRegistry::register(&host, &lock, &repo).unwrap();
         Self {
@@ -293,7 +297,7 @@ fn dialogs_dim_the_background_and_dismiss_outside_without_forwarding_clicks() {
                     app.tab = Tab::Tools;
                     app.tools_view.declare();
                     super::tests::focus_form(&mut app);
-                    app.tools_view.declaration.focus = 4;
+                    app.tools_view.declaration.focus = 3;
                     assert!(key(&mut app, KeyCode::Char(' '), size.0, size.1).is_none());
                     assert!(app.choice.is_some());
                     key(&mut app, KeyCode::F(3), size.0, size.1);

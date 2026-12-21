@@ -39,7 +39,11 @@ impl Fixture {
             Architecture::detect().unwrap(),
         )
         .unwrap();
-        let tools = ["a", "b"].map(|id| format!("[[tools]]\nid='{id}'\nbinary='{id}'\n[tools.install]\nprovider='brew'\npackage='{id}'\n")).join("");
+        let tools = ["a", "b"]
+            .map(|id| {
+                format!("[[tools]]\nid='{id}'\n[tools.install]\nprovider='brew'\npackage='{id}'\n")
+            })
+            .join("");
         fs::write(repo.join("dort.toml"), format!("schema=1\n{tools}")).unwrap();
         let lock = WriterLock::acquire(&host).unwrap();
         RepositoryRegistry::register(&host, &lock, &repo).unwrap();
@@ -470,7 +474,7 @@ fn environment_abandon_archives_and_requires_fresh_check_but_not_install_close()
     let f = interrupted_environment();
     let editor = f.host.home.join(".editor");
     let before = f.calls();
-    // Simulate an interrupted install that left no usable command or package claim.
+    // Simulate an interrupted install that left no usable package claim.
     fs::remove_file(f.host.home.join("b")).unwrap();
     fs::remove_file(f.bin.join("b")).unwrap();
     let blocked = f.json(&["--json", "environment", "plan"], 4);

@@ -1,5 +1,5 @@
 //! Homebrew and npm installs with reviewed previews.
-use super::{VersionMatch, VersionPolicy, binaries, inspection, planning};
+use super::{VersionMatch, VersionPolicy, inspection, planning, validate_tool_search_dirs};
 use crate::{
     Error, Manifest, Result, adoption,
     context::HostContext,
@@ -50,6 +50,8 @@ pub struct Scope {
     pub repository_id: String,
     pub profiles: BTreeSet<String>,
     pub tool: String,
+    /// Older records may include it. New records write an empty value and omit it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub binary: String,
     pub package: String,
     pub version: String,
@@ -172,7 +174,9 @@ pub enum BinaryState {
 pub struct Outcome {
     pub process: ProcessOutcome,
     pub package: PackageState,
-    pub binary: BinaryState,
+    /// Older records may include it. New records omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary: Option<BinaryState>,
 }
 pub struct Report {
     pub scope: Scope,
@@ -316,7 +320,7 @@ fn sources(
     } else {
         return Err(invalid("unsupported installation provider"));
     }
-    binaries::validate(&manifest, &active, &request.tool_search_dirs)?;
+    validate_tool_search_dirs(&request.tool_search_dirs)?;
     let executable = observation::inspect(&request.executable, false)?;
     if executable.kind != Kind::Regular
         || executable
@@ -335,7 +339,7 @@ fn sources(
         repository_id,
         profiles: active,
         tool: tool.id.clone(),
-        binary: tool.binary.clone(),
+        binary: String::new(),
         package: spec.package.clone(),
         version,
         executable: request.executable.clone(),
@@ -383,7 +387,6 @@ fn evaluate_catalogs(
     scope: &Scope,
     reports: &[&inspection::Report],
 ) -> Result<planning::Row> {
-    let binary_report = binaries::observe(manifest, &scope.profiles, &scope.tool_search_dirs)?;
     let catalogs = if let Some(brew) = &scope.brew {
         brew::catalogs(scope, brew, reports)?
     } else if let Some(npm) = &scope.npm {
@@ -391,14 +394,7 @@ fn evaluate_catalogs(
     } else {
         return Err(invalid("installation requires supported provider catalogs"));
     };
-    let observed = planning::Observations {
-        catalogs,
-        binaries: binary_report
-            .tools
-            .into_iter()
-            .map(|(id, t)| (id, t.observation))
-            .collect(),
-    };
+    let observed = planning::Observations { catalogs };
     planning::plan(manifest, host.platform, &scope.profiles, &observed)?
         .rows
         .into_iter()
@@ -448,7 +444,7 @@ fn observe(
     manifest: &Manifest,
     scope: &Scope,
     reports: &[&inspection::Report],
-) -> (PackageState, BinaryState, Vec<String>) {
+) -> (PackageState, Vec<String>) {
     match evaluate_catalogs(host, manifest, scope, reports) {
         Ok(row) => {
             let versions = if scope.brew.is_some() {
@@ -473,18 +469,9 @@ fn observe(
                 | planning::PackageFinding::NotObserved => PackageState::Unavailable,
                 _ => PackageState::Conflict,
             };
-            let binary = match row.binary_observation {
-                planning::BinaryObservation::Missing => BinaryState::Missing,
-                planning::BinaryObservation::Candidates { .. } => BinaryState::Candidates,
-                _ => BinaryState::Unavailable,
-            };
-            (package, binary, versions)
+            (package, versions)
         }
-        Err(_) => (
-            PackageState::Unavailable,
-            BinaryState::Unavailable,
-            Vec::new(),
-        ),
+        Err(_) => (PackageState::Unavailable, Vec::new()),
     }
 }
 fn collect(host: &HostContext, old: &Preview) -> Result<Vec<inspection::Report>> {
@@ -607,7 +594,7 @@ pub fn execute(
     let ready = evaluate_catalogs(host, &manifest, &scope, &before_refs)?;
     if ready.action != planning::PackageAction::ReviewMissingPackage || !ready.blockers.is_empty() {
         return Err(invalid(
-            "binary or prerequisite scope changed before installation; inspect the current scope and review again",
+            "prerequisite scope changed before installation; inspect the current scope and review again",
         ));
     }
     if let Some(bound) = &old.sources.npm {
@@ -623,31 +610,22 @@ pub fn execute(
     let ready = evaluate_catalogs(host, &manifest, &scope, &before_refs)?;
     if ready.action != planning::PackageAction::ReviewMissingPackage || !ready.blockers.is_empty() {
         return Err(invalid(
-            "binary or prerequisite scope changed before spawn; inspect the current scope and review again",
+            "prerequisite scope changed before spawn; inspect the current scope and review again",
         ));
     }
     let process = process::run(&scope, std::time::Duration::from_secs(TIMEOUT_SECONDS));
     observer(Event::PostInspection);
-    let (mut package, mut binary, mut observed_versions) = if revalidate(host, &old).is_ok() {
+    let (mut package, mut observed_versions) = if revalidate(host, &old).is_ok() {
         match collect(host, &old) {
             Ok(after) => observe(host, &manifest, &scope, &after.iter().collect::<Vec<_>>()),
-            Err(_) => (
-                PackageState::Unavailable,
-                BinaryState::Unavailable,
-                Vec::new(),
-            ),
+            Err(_) => (PackageState::Unavailable, Vec::new()),
         }
     } else {
         // Do not run a provider whose binding changed during installation.
-        (
-            PackageState::Unavailable,
-            BinaryState::Unavailable,
-            Vec::new(),
-        )
+        (PackageState::Unavailable, Vec::new())
     };
     if revalidate(host, &old).is_err() {
         package = PackageState::Unavailable;
-        binary = BinaryState::Unavailable;
         observed_versions.clear();
     }
     if scope.brew.is_some() && revalidate(host, &old).is_ok() {
@@ -665,7 +643,6 @@ pub fn execute(
             }
             _ => {
                 package = PackageState::Unavailable;
-                binary = BinaryState::Unavailable;
                 observed_versions.clear();
             }
         }
@@ -673,7 +650,7 @@ pub fn execute(
     let outcome = Outcome {
         process,
         package,
-        binary,
+        binary: None,
     };
     attempts::finish(host, lock, &attempt, outcome, observed_versions.clone()).map_err(|_| crate::Error::Invalid(format!(
         "Tools attempt {} has no durable outcome; check the tool state before retrying (possible partial effects)", attempt.id
