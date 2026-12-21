@@ -157,7 +157,7 @@ pub(crate) fn parent_handle_with(
             }
             Err(e) => {
                 return Err(io_error(
-                    "inspect parent without following symlinks (symlink or non-directory parents are forbidden)",
+                    "open parent folder: choose a path whose parent folders are real directories, not links",
                     &walked,
                     e,
                 ));
