@@ -1,6 +1,5 @@
 mod support;
 use dort_core::{
-    Error,
     context::HostContext,
     local::{LocalConfig, RepositoryRegistry},
     platform::{Architecture, Platform},
@@ -26,7 +25,14 @@ fn child_lock_probe() {
         Architecture::X86_64,
     )
     .unwrap();
-    assert!(matches!(WriterLock::acquire(&host), Err(Error::Locked)));
+    let Err(error) = WriterLock::acquire(&host) else {
+        panic!("acquired the writer lock while another process held it");
+    };
+    let holder = std::env::var("DORT_TEST_LOCK_HOLDER").unwrap();
+    assert!(
+        error.to_string().contains(&format!("PID {holder}")),
+        "{error}"
+    );
 }
 
 #[test]
@@ -36,12 +42,14 @@ fn separate_process_cannot_acquire_a_held_writer_lock() {
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "child_lock_probe", "--nocapture"])
         .env("DORT_TEST_LOCK_HOME", &f.host.home)
+        .env("DORT_TEST_LOCK_HOLDER", std::process::id().to_string())
         .output()
         .unwrap();
     assert!(
         output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 
