@@ -8,6 +8,7 @@ use crate::services::{
 use dort_core::{
     backups,
     generated::ArchiveKind,
+    history::Outcome,
     journal::{Diagnosis, Phase},
     recovery::{Eligibility, Operation},
     search::Query,
@@ -17,7 +18,7 @@ use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     layout::{Constraint, Layout, Rect},
     text::{Line, Span, Text},
-    widgets::{Paragraph, Row},
+    widgets::{Cell, Paragraph, Row},
 };
 use ui::approval::Approval;
 use ui::collection::{Collection, Header, RowTargets};
@@ -212,20 +213,26 @@ fn status(row: &Diagnosis) -> (&'static str, Tone) {
     }
 }
 
-fn event_details(app: &App) -> Text<'static> {
-    use dort_core::history::Outcome;
-    let Some(entry) = app.event_selection() else {
-        return Text::raw("No event selected.");
-    };
-    let tone = match entry.outcome {
+fn outcome_tone(outcome: Outcome) -> Tone {
+    match outcome {
         Outcome::Succeeded => Tone::Success,
         Outcome::Failed => Tone::Error,
         Outcome::Partial | Outcome::Interrupted => Tone::Attention,
         Outcome::RolledBack => Tone::Neutral,
+    }
+}
+
+fn event_details(app: &App) -> Text<'static> {
+    let Some(entry) = app.event_selection() else {
+        return Text::raw("No event selected.");
     };
     let mut lines = vec![
         section(entry.operation),
-        field("Outcome", entry.outcome.label(), tone),
+        field(
+            "Outcome",
+            entry.outcome.label(),
+            outcome_tone(entry.outcome),
+        ),
     ];
     lines.push(field("When", &entry.timestamp(), Tone::Neutral));
     if let Some(root) = &entry.repository {
@@ -720,9 +727,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             Constraint::Length(0),
         ],
         (_, ..=38) => [
-            Constraint::Length(13),
-            Constraint::Min(9),
-            Constraint::Length(0),
+            Constraint::Length(8),
+            Constraint::Min(6),
+            Constraint::Length(10),
             Constraint::Length(0),
         ],
         _ => [
@@ -757,20 +764,25 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                         .map(std::path::Path::to_string_lossy)
                 });
             [
-                entry.operation.into(),
-                target.map_or_else(|| "—".into(), |target| ui::inline(&queue_path(&target))),
-                entry.outcome.label().into(),
-                entry
-                    .started_unix_millis
-                    .map_or_else(String::new, |ms| age((ms / 1000) as i64)),
+                Cell::from(entry.operation),
+                Cell::from(
+                    target.map_or_else(|| "—".into(), |target| ui::inline(&queue_path(&target))),
+                ),
+                Cell::from(entry.outcome.label()).style(outcome_tone(entry.outcome).style()),
+                Cell::from(
+                    entry
+                        .started_unix_millis
+                        .map_or_else(String::new, |ms| age((ms / 1000) as i64)),
+                ),
             ]
         } else {
             let row = &data.expect("loaded recovery").history[i];
+            let (label, tone) = status(row);
             [
-                kind(row).into(),
-                ui::inline(&target(row)),
-                status(row).0.into(),
-                String::new(),
+                Cell::from(kind(row)),
+                Cell::from(ui::inline(&target(row))),
+                Cell::from(label).style(tone.style()),
+                Cell::from(""),
             ]
         };
         (i, Row::new(cells))
@@ -866,7 +878,7 @@ fn draw_event_details(frame: &mut Frame, area: Rect, app: &App, focused: bool) {
         }
     }
     reader.wrapped(frame, report_area, report, app.details_scroll);
-    let collection = Collection::new([Constraint::Length(17), Constraint::Min(8)], Header::None)
+    let collection = Collection::new([Constraint::Length(22), Constraint::Min(8)], Header::None)
         .titled("Saved copies", false);
     let window = collection.window(
         list,
@@ -960,7 +972,7 @@ fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
     }
     let collection = Collection::new(
         [
-            Constraint::Length(17),
+            Constraint::Length(22),
             Constraint::Min(8),
             Constraint::Length(11),
         ],
