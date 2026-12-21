@@ -2,6 +2,46 @@ use std::path::PathBuf;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+#[derive(Debug)]
+pub struct ParseError {
+    pub line: Option<usize>,
+    pub source: toml::de::Error,
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&parse_message(self.line))
+    }
+}
+
+impl std::error::Error for ParseError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+pub fn line_at(text: &str, span: Option<std::ops::Range<usize>>) -> Option<usize> {
+    span.map(|span| {
+        text.as_bytes()
+            .iter()
+            .take(span.start)
+            .filter(|byte| **byte == b'\n')
+            .count()
+            + 1
+    })
+}
+
+pub fn parse_location(line: Option<usize>) -> String {
+    match line {
+        Some(line) => format!("Invalid TOML near line {line}."),
+        None => "Invalid TOML.".into(),
+    }
+}
+
+pub fn parse_message(line: Option<usize>) -> String {
+    format!("{} Check the file syntax.", parse_location(line))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{operation}: {path}: {source}")]
@@ -11,8 +51,8 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
-    #[error("invalid TOML: {0}")]
-    Parse(#[from] toml::de::Error),
+    #[error("{0}")]
+    Parse(ParseError),
     #[error("manifest validation failed:\n{}", .0.join("\n"))]
     Validation(Vec<String>),
     #[error("{0}")]

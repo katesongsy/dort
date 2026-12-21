@@ -171,12 +171,8 @@ impl Data {
     }
 }
 
-// TOML parser Display includes source lines. Ordinary TUI errors are metadata only.
 pub fn diagnostic(error: &Error) -> String {
     match error {
-        Error::Parse(_) => {
-            "Invalid TOML. Fix the manifest syntax or choose another manifest.".into()
-        }
         Error::Validation(issues) if !issues.is_empty() => issues.join("\n"),
         _ => error.to_string(),
     }
@@ -206,15 +202,6 @@ pub fn present(result: Result<Output>) -> std::result::Result<Output, String> {
     match result {
         Err(Error::RecoveryRequired(blocker)) => Ok(Output::RecoveryRequired(blocker)),
         other => other.map_err(|error| diagnostic(&error)),
-    }
-}
-
-/// Deferred quit returns through CLI error presentation after terminal restoration.
-pub fn exit_error(error: Error) -> Error {
-    if matches!(error, Error::Parse(_)) {
-        Error::Invalid(diagnostic(&error))
-    } else {
-        error
     }
 }
 
@@ -1576,11 +1563,6 @@ pub enum Output {
     Secrets(Box<super::secrets::Page>),
     SecretSaved(dort_core::secrets::SecretResult),
     SecretDeleted(Box<super::secrets::Page>, Option<PathBuf>),
-    ManifestChecked {
-        report: Box<crate::services::CheckReport>,
-        standalone: bool,
-        tools: Vec<(String, &'static str)>,
-    },
     MappingUnchanged,
     InputRejected,
     EnvironmentChecked {
@@ -1840,7 +1822,7 @@ pub fn perform_scoped_with_install_progress(
                     resume,
                 },
             }
-            .finish_or_review(host)
+            .finish_or_review()
         }
         Task::ToolsCheckPrepare(detection) => {
             work_observer("Preparing tool check", None);
@@ -2301,20 +2283,7 @@ pub fn perform_scoped_with_install_progress(
             let report = Box::new(crate::services::check_manifest(
                 host, &local, path, &requested,
             )?);
-            if report.selected_tools == 0 {
-                return Ok(Output::Checked { report, standalone });
-            }
-            let tools = crate::services::declared_tools::Input {
-                manifest: report.manifest.clone(),
-                profiles: requested,
-                detection: crate::environment::inspection_inputs(),
-            }
-            .prepare_for_tools(host, true)?;
-            super::full_check::Preview {
-                tools,
-                destination: super::full_check::Destination::Manifest(report, standalone),
-            }
-            .finish_or_review(host)
+            Ok(Output::Checked { report, standalone })
         }
         Task::Profiles {
             manifest,

@@ -71,11 +71,7 @@ impl Request {
                     "inspection manifest must be an absolute UTF-8 path",
                 ));
             }
-            // Bounded no-follow stable-identity read; raw TOML parser diagnostics can
-            // contain source lines and must never reach either frontend.
-            let (manifest, entry) = observation::read_manifest(path).map_err(|_| {
-                invalid("inspection manifest unavailable, unsafe or invalid; contents withheld")
-            })?;
+            let (manifest, entry) = observation::read_manifest(path)?;
             source = Some(Source::from_entry(&entry));
             inspection::Preview::npm(
                 &manifest,

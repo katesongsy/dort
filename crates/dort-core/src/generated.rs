@@ -193,9 +193,10 @@ impl Preview {
         observation::validate_output_path(repository)?;
         let (manifest, _) = observation::read_manifest(&repository.join("dort.toml")).map_err(
             |error| match error {
-                Error::Parse(_) => Error::Invalid(
-                    "Invalid dort.toml. Use literal strings for generated inputs. Check inputs and local_inputs.".into(),
-                ),
+                Error::Parse(error) => Error::Invalid(format!(
+                    "{} Use literal strings for generated inputs. Check inputs and local_inputs.",
+                    crate::error::parse_location(error.line)
+                )),
                 other => other,
             },
         )?;

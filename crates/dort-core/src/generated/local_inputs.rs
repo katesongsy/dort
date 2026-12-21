@@ -180,7 +180,11 @@ fn read_scope(
     })?;
     let (manifest, entry) = observation::read_manifest(&repository.join("dort.toml"))
         .map_err(|error| match error {
-            Error::Parse(_) | Error::Validation(_) => Error::Invalid(
+            Error::Parse(error) => Error::Invalid(format!(
+                "{} Check the generated file declaration before editing local inputs.",
+                crate::error::parse_location(error.line)
+            )),
+            Error::Validation(_) => Error::Invalid(
                 "Invalid dort.toml. Check the generated file declaration before editing local inputs."
                     .into(),
             ),

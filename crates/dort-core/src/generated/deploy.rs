@@ -241,7 +241,11 @@ pub(super) fn read_declaration(
     let repository = &repository.root;
     let (manifest, entry) =
         observation::read_manifest(&repository.join("dort.toml")).map_err(|error| match error {
-            Error::Parse(_) | Error::Validation(_) => {
+            Error::Parse(error) => invalid(format!(
+                "{} Correct the declaration before deployment.",
+                crate::error::parse_location(error.line)
+            )),
+            Error::Validation(_) => {
                 invalid("Invalid dort.toml. Correct the declaration before deployment.")
             }
             other => other,

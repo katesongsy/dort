@@ -897,22 +897,12 @@ fn install_result_details_render_metadata_styles_below_actions() {
 }
 
 #[test]
-fn manifest_check_final_screen_is_centered_and_done_reveals_the_report() {
+fn manifest_check_lands_on_the_report_without_a_receipt() {
     use crate::services::{CheckReport, ProfileChoices};
     let mut app = App::new(false);
     app.repository = Some("/synthetic/repo".into());
-    let mut activity = Activity::for_task(
-        &Task::Check {
-            manifest: None,
-            requested: vec![],
-        },
-        &app,
-    );
-    activity.record(LogEntry::from_work("Checking manifest", None));
-    app.activity = Some(activity);
-    app.start(false);
     assert!(
-        app.complete(Ok(Output::ManifestChecked {
+        app.complete(Ok(Output::Checked {
             report: Box::new(CheckReport {
                 manifest: "/synthetic/dort.toml".into(),
                 schema: 1,
@@ -932,29 +922,15 @@ fn manifest_check_final_screen_is_centered_and_done_reveals_the_report() {
                 },
             }),
             standalone: false,
-            tools: vec![("a".into(), "Missing")],
         }))
         .is_none()
     );
-    let finished = render(&app, 100, 40);
-    assert!(finished.contains("Check manifest and tools"), "{finished}");
-    assert!(finished.contains("Finished"), "{finished}");
-    assert!(finished.contains("Actions"), "{finished}");
-    assert!(finished.contains("✓ Checking manifest"), "{finished}");
-    assert!(finished.contains("Enter Done"), "{finished}");
-    assert!(
-        finished.contains("Scope: current repository."),
-        "{finished}"
-    );
-    assert!(key(&mut app, KeyCode::Enter).is_none());
-    assert!(!app.result.visible);
+    assert!(!app.result.visible && app.result.receipt.is_none());
     assert!(app.tab == Tab::Checks && app.check.is_some());
     let report = render(&app, 100, 40);
     assert!(report.contains("Declarations are valid"), "{report}");
-    assert!(
-        report.contains("Declared tools") && report.contains("Missing"),
-        "{report}"
-    );
+    assert!(!report.contains("Declared tools"), "{report}");
+    assert!(!report.contains("Choose Done"), "{report}");
 }
 
 #[test]

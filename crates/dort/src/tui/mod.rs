@@ -417,7 +417,7 @@ fn run_loop<'s>(
                             dirty |= app.accept_declaration_reload(&previous, *data);
                         }
                     }
-                    Err(error) if app.exit_requested() => return Err(actions::exit_error(error)),
+                    Err(error) if app.exit_requested() => return Err(error),
                     other => {
                         dirty = true;
                         if let Some(task) = app.complete_task(other) {

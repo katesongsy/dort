@@ -129,22 +129,10 @@ fn legacy_draft(original: &str) -> Result<String> {
 
 fn replacement_manifest(text: &str, host: &HostContext, repository: &Path) -> Result<()> {
     let manifest = Manifest::parse(text).map_err(|error| match error {
-        Error::Parse(error) => {
-            if let Some(span) = error.span() {
-                let line = text
-                    .as_bytes()
-                    .iter()
-                    .take(span.start)
-                    .filter(|b| **b == b'\n')
-                    .count()
-                    + 1;
-                invalid(format!(
-                    "Invalid manifest near line {line}. Edit the draft and review again."
-                ))
-            } else {
-                invalid("Invalid manifest. Edit the draft and review again.")
-            }
-        }
+        Error::Parse(error) => invalid(format!(
+            "{} Edit the draft and review again.",
+            crate::error::parse_location(error.line)
+        )),
         error => error,
     })?;
     manifest.validate_local_selection(host, &[], Some(repository))?;

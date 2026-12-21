@@ -177,6 +177,8 @@ impl Topic {
         if let Some(preview) = &declared.check_preview {
             if preview.is_environment_check() {
                 Self::EnvironmentCheck
+            } else if preview.is_standalone() {
+                Self::StandaloneToolCheck
             } else {
                 Self::ToolCheck
             }
@@ -210,7 +212,6 @@ impl Topic {
             return Self::Result;
         }
         if let Some(preview) = &app.preview {
-            use super::full_check::Destination;
             return match &preview.pending {
                 Pending::LocalInput(_) => Self::LocalInputs,
                 Pending::Secret(_)
@@ -218,11 +219,7 @@ impl Topic {
                 | Pending::AddSecret(..)
                 | Pending::DeleteSecret(_) => Self::SecretReview,
                 Pending::Environment(_) => Self::Environment,
-                Pending::FullCheck(check) => match check.destination {
-                    Destination::Environment { .. } => Self::EnvironmentCheck,
-                    Destination::Manifest(_, true) => Self::StandaloneToolCheck,
-                    Destination::Manifest(_, false) => Self::ToolCheck,
-                },
+                Pending::FullCheck(_) => Self::EnvironmentCheck,
                 _ => Self::Preview,
             };
         }

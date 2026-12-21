@@ -11,6 +11,32 @@ use crate::tui::appearance::{BLOCKER, HEADING, LABEL, QUIET};
 use ratatui::crossterm::event::KeyCode;
 
 #[test]
+fn checks_tab_manifest_check_runs_no_package_manager_and_omits_tool_rows() {
+    let f = Fixture::new();
+    let mut app = super::app::App::new(false);
+    app.repository = Some(f.repo.clone());
+    run(
+        &f,
+        &mut app,
+        Task::Check {
+            manifest: None,
+            requested: vec![],
+        },
+    );
+    assert_eq!(f.calls(), "");
+    assert!(app.preview.is_none());
+    assert!(app.tab == Tab::Checks && app.check.is_some());
+    assert!(!app.result.visible && app.result.receipt.is_none());
+    let screen = render(&app, 160, 40);
+    assert!(screen.contains("Declarations are valid"), "{screen}");
+    assert!(!screen.contains("Declared tools"), "{screen}");
+    assert!(
+        screen.contains("Not covered here") && screen.contains("tool inventory"),
+        "{screen}"
+    );
+}
+
+#[test]
 fn declaration_list_checks_and_installs_without_internal_choices_or_contextual_enter() {
     let f = Fixture::new();
     let mut app = app(&f, false);

@@ -169,12 +169,12 @@ impl Topic {
             }
             Self::Checks => {
                 guide!("Manifest", "Choose Check repository (c) to validate dort.toml for the current repository, or Standalone check (v) to use a separate manifest. A manifest lists the files, tools and profiles Dort should use.";
-                    "What a check covers" => "Dort checks the declarations and counts the files and tools selected by the active profiles. If it offers a package manager check, read and approve that part separately. Use Files for live file state or Diagnostics for path and host problems.",
+                    "What a check covers" => "Dort checks the declarations and counts the files and tools selected by the active profiles. Use Tools to check installed packages, Files for live file state, or Diagnostics for path and host problems.",
                 )
             }
             Self::CheckResults => {
                 guide!("Manifest check results", "Valid means Dort accepted the declarations. Selected files and Selected tools count what your active profiles include. Press F5 to recheck after changing the manifest or profiles.";
-                    "Read the results" => "Check Scope to see which manifest was checked. Effective profiles lists the groups in use. Unavailable lists features Dort cannot use here. A tool result appears only for tools included in the check.",
+                    "Read the results" => "Check Scope to see which manifest was checked. Effective profiles lists the groups in use. Not covered here lists features handled in other sections.",
                     "Next steps" => "Open Files for live link status. Choose Review environment to see proposed changes on this machine.",
                 )
             }

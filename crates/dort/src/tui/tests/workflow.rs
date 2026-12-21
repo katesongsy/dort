@@ -1258,18 +1258,7 @@ fn standalone_check_is_independent_and_preserves_path_profile_drafts_on_errors()
             .unwrap()
             .contains("choices")
     ); // CLI JSON unchanged
-    assert!(app.result.visible);
-    let finished = super::tests::render(&app, 160, 40);
-    assert!(finished.contains("Check manifest"), "{finished}");
-    assert!(finished.contains("Finished"), "{finished}");
-    assert!(finished.contains("Actions"), "{finished}");
-    assert!(finished.contains("Enter Done"), "{finished}");
-    assert!(
-        finished.contains("Scope: standalone manifest."),
-        "{finished}"
-    );
-    assert!(key(&mut app, KeyCode::Enter).is_none());
-    assert!(!app.result.visible);
+    assert!(!app.result.visible && app.result.receipt.is_none());
     let screen = super::tests::render(&app, 160, 40);
     assert!(screen.contains("standalone manifest") && screen.contains("Tool dependency order"));
     key(&mut app, KeyCode::Char('v'));
@@ -1561,9 +1550,7 @@ fn structural_check_reports_dependencies_and_capability_limits_without_observing
     assert!(!report.filesystem_and_tools_inspected);
     let mut app = App::new(false);
     app.complete(Ok(output));
-    assert!(app.result.visible);
-    assert!(key(&mut app, KeyCode::Enter).is_none());
-    assert!(!app.result.visible);
+    assert!(!app.result.visible && app.result.receipt.is_none());
     let screen = super::tests::render(&app, 160, 40);
     assert!(screen.contains("Declarations are valid"));
     assert!(screen.contains("generated file"), "{screen}");
@@ -1597,12 +1584,7 @@ fn manifest_check_shows_unreferenced_files_but_profile_choices_skip_the_scan() {
         report: Box::new(report),
         standalone: false,
     }));
-    let result = render(&app, 160, 40);
-    assert!(
-        result.contains("Unreferenced files: 1. Scan incomplete."),
-        "{result}"
-    );
-    key(&mut app, KeyCode::Enter);
+    assert!(!app.result.visible && app.result.receipt.is_none());
     let screen = render(&app, 160, 60);
     assert!(screen.contains("Declarations are valid"), "{screen}");
     assert!(
@@ -1687,11 +1669,7 @@ fn malformed_manifest_errors_never_render_source_lines() {
     let error = dort_core::Manifest::parse("schema = 'private-body-marker'")
         .err()
         .unwrap();
-    assert!(
-        !actions::exit_error(error)
-            .to_string()
-            .contains("private-body-marker")
-    );
+    assert!(!error.to_string().contains("private-body-marker"));
     let mut app = onboarding_app(&fixture, false);
     let task = Task::Check {
         manifest: Some(fixture.root.join("dort.toml")),
@@ -1700,6 +1678,7 @@ fn malformed_manifest_errors_never_render_source_lines() {
     run_task(&mut app, &fixture, task);
     let screen = super::tests::render(&app, 120, 40);
     assert!(screen.contains("Invalid TOML") && !screen.contains("private-body-marker"));
+    assert!(app.failure.is_some() && !app.result.visible);
     assert!(!fixture.host.state_dir.exists() && !fixture.host.config_dir.exists());
 }
 

@@ -240,10 +240,7 @@ fn sources(
         .find(|(_, r)| r.root == request.repository)
         .map(|(id, _)| id.clone())
         .ok_or_else(|| invalid("tool installation requires a registered repository"))?;
-    let (manifest, entry) = observation::read_manifest(&request.repository.join("dort.toml"))
-        .map_err(|_| {
-            invalid("installation manifest unavailable, unsafe or invalid; contents withheld")
-        })?;
+    let (manifest, entry) = observation::read_manifest(&request.repository.join("dort.toml"))?;
     let rows = local.profile_rows(
         &manifest.profiles,
         host.platform,

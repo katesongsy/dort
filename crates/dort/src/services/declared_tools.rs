@@ -170,18 +170,6 @@ fn scope_id(query: Query) -> &'static str {
 fn invalid(message: &'static str) -> Error {
     Error::Invalid(message.into())
 }
-fn withheld(error: Error) -> Error {
-    match error {
-        Error::Parse(_) => {
-            invalid("Invalid TOML. Fix the manifest syntax or choose another manifest.")
-        }
-        other => other,
-    }
-}
-fn read_manifest(path: &Path) -> Result<(dort_core::Manifest, Entry)> {
-    observation::read_manifest(path).map_err(withheld)
-}
-
 /// Resolve captured PATH entries without running programs. Existing unresolved paths
 /// remain in scope so failed observations cannot become a healthy absence.
 fn directories(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
@@ -232,7 +220,7 @@ impl Input {
         mode: CheckMode,
         use_local_settings: bool,
     ) -> Result<CheckPreview> {
-        let (manifest, entry) = read_manifest(&self.manifest)?;
+        let (manifest, entry) = observation::read_manifest(&self.manifest)?;
         let source = Source::capture(host, &entry)?;
         let local = use_local_settings
             .then(|| dort_core::local::LocalConfig::load(host))
@@ -251,8 +239,7 @@ impl Input {
             tool_search_dirs: dirs.clone(),
             profiles: self.profiles.clone(),
         }
-        .prepare(host)
-        .map_err(withheld)?;
+        .prepare(host)?;
         let mut inputs = self.detection.clone();
         inputs.search_dirs = dirs;
         inputs.overrides.clear();
@@ -348,7 +335,7 @@ impl Input {
                 "Too many package-manager scopes for one check; select fewer profiles.",
             ));
         }
-        let (_, after) = read_manifest(&self.manifest)?;
+        let (_, after) = observation::read_manifest(&self.manifest)?;
         if source != Source::capture(host, &after)? {
             return Err(invalid(
                 "Declarations or local settings changed; check again.",
@@ -367,6 +354,9 @@ impl Input {
 impl CheckPreview {
     pub fn is_environment_check(&self) -> bool {
         self.mode == CheckMode::Environment
+    }
+    pub fn is_standalone(&self) -> bool {
+        self.mode == CheckMode::Standalone
     }
     pub fn for_environment(mut self) -> Self {
         self.mode = CheckMode::Environment;
@@ -411,7 +401,7 @@ impl CheckApproval {
         mut progress: impl FnMut(&str, usize, usize),
     ) -> Result<Checked> {
         let p = self.0;
-        let (_, entry) = read_manifest(&p.prepared.scope.manifest)?;
+        let (_, entry) = observation::read_manifest(&p.prepared.scope.manifest)?;
         if p.source != Source::capture(host, &entry)? {
             return Err(invalid(
                 "Declaration or profiles changed. Review the check again.",
@@ -449,11 +439,8 @@ impl CheckApproval {
                 "Check results are too large. Use a smaller profile.",
             ));
         }
-        let reconciliation = p
-            .prepared
-            .reconcile(&snapshots, p.bindings)
-            .map_err(withheld)?;
-        let (_, entry) = read_manifest(&reconciliation.scope.manifest)?;
+        let reconciliation = p.prepared.reconcile(&snapshots, p.bindings)?;
+        let (_, entry) = observation::read_manifest(&reconciliation.scope.manifest)?;
         if p.source != Source::capture(host, &entry)? {
             return Err(invalid("Declaration or profiles changed. Check again."));
         }
@@ -485,7 +472,7 @@ impl CheckApproval {
                 scope.tool_search_dirs.clone(),
                 reports,
                 || {
-                    let (_, entry) = read_manifest(&scope.manifest)?;
+                    let (_, entry) = observation::read_manifest(&scope.manifest)?;
                     if p.source != Source::capture(host, &entry)? {
                         return Err(invalid("Declaration or profiles changed. Check again."));
                     }
@@ -542,7 +529,7 @@ impl Checked {
                 "Standalone checks cannot be used to install tools.",
             ));
         }
-        let (_, entry) = read_manifest(&self.reconciliation.scope.manifest)?;
+        let (_, entry) = observation::read_manifest(&self.reconciliation.scope.manifest)?;
         if self.source != Source::capture(host, &entry)? {
             return Err(invalid(
                 "Declarations changed; check installed again before installation.",
@@ -583,7 +570,7 @@ impl Checked {
                 }),
                 Err(error) => deferred.push(Issue {
                     tool: row.id.clone(),
-                    reason: withheld(error).to_string(),
+                    reason: error.to_string(),
                     next_step: "Fix the path shown above, or choose another in Tool settings, then check installed again.".into(),
                 }),
             }
@@ -804,7 +791,7 @@ impl InstallApproval {
         lock: &WriterLock,
         mut progress: impl FnMut(&str, install::Event),
     ) -> Installed {
-        let source_check = read_manifest(&self.manifest).and_then(|(_, entry)| {
+        let source_check = observation::read_manifest(&self.manifest).and_then(|(_, entry)| {
             if self.source == Source::capture(host, &entry)? {
                 Ok(())
             } else {
@@ -856,7 +843,7 @@ impl InstallApproval {
                 Err(error) => InstallResult {
                     tool,
                     report: None,
-                    error: Some(withheld(error).to_string()),
+                    error: Some(error.to_string()),
                     process_executed,
                 },
             });

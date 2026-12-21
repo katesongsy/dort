@@ -102,7 +102,6 @@ pub struct App {
     pub form_focus: Option<&'static str>,
     pub(super) draft_exit: Option<DraftExit>,
     pub(super) result: ResultState,
-    pub(super) manifest_tool_results: Vec<(String, &'static str)>,
     pub activity: Option<super::task_surfaces::Activity>,
     pub reviewed_activity: Option<super::task_surfaces::Activity>,
     pub failure: Option<super::task_surfaces::Failure>,
@@ -239,7 +238,6 @@ impl App {
             form_focus: None,
             draft_exit: None,
             result: ResultState::default(),
-            manifest_tool_results: vec![],
             activity: None,
             reviewed_activity: None,
             failure: None,
@@ -964,7 +962,6 @@ impl App {
 
     fn reset_repository_scope(&mut self) {
         self.invalidate_discovery();
-        self.manifest_tool_results.clear();
         self.profiles = Default::default();
         self.tools_view.declared.invalidate();
         self.git_view.discard_preview();
