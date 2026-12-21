@@ -240,6 +240,9 @@ impl Topic {
                 }
                 Overlay::Ignored { .. } => Some(Self::Ignored),
                 Overlay::Generated(_) => Some(Self::Generated),
+                Overlay::HostValues(_) if app.files_page == super::inventory::Page::Templates => {
+                    Some(Self::TemplateFiles)
+                }
                 Overlay::HostValues(_) => Some(Self::GeneratedFiles),
                 Overlay::Secrets(page) => Some(page.help_topic()),
                 Overlay::About | Overlay::DraftAbout(_) => Some(Self::About),

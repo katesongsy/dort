@@ -609,7 +609,12 @@ impl App {
         self.shell.overlay = Some(crate::tui::shell::Overlay::HostValues(Box::new(
             crate::tui::host_values::Page::new(&values),
         )));
-        self.status = "Host values loaded. Esc returns to Generated.".into();
+        self.status = if self.files_page == crate::tui::inventory::Page::Templates {
+            "Host values loaded. Esc returns to Templates."
+        } else {
+            "Host values loaded. Esc returns to Generated."
+        }
+        .into();
 
         None
     }

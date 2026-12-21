@@ -253,7 +253,7 @@ fn template_files_delete_refuses_referenced_files_and_leaves_read_only_rows_alon
         "read-only rows stay read only"
     );
     f.press(KeyCode::Down);
-    assert!(f.screen().contains("d Delete"));
+    assert!(crate::tui::tests::has_action(&f.app, "Delete"));
     f.run_key(KeyCode::Char('d'));
     let screen = f.screen();
     assert!(
@@ -500,4 +500,81 @@ fn template_source_view_highlights_jinja_tags() {
     assert_eq!(buffer[(x, y)].fg, HEADING);
     assert_eq!(buffer[(locate(&buffer, "if x %}").0, y)].fg, WARNING);
     assert_eq!(buffer[locate(&buffer, "# note #")].fg, QUIET);
+}
+
+fn click_host_values(f: &mut Fixture, width: u16, height: u16) -> Option<Task> {
+    use crate::tui::{input::Target, shell::Action};
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    render(&f.app, width, height);
+    let (column, row) = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            f.app
+                .hits
+                .target(x, y)
+                .is_some_and(|target| matches!(target, Target::Action(Action::HostValues)))
+        })
+        .expect("Host values button is visible");
+    f.app.mouse(
+        MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        },
+        width,
+        height,
+    )
+}
+
+#[test]
+fn template_files_host_values_open_by_key_and_click_and_esc_keeps_the_selection() {
+    let manifest = "schema=1\n[[files]]\nid='used'\nmode='template'\nsource='templates/used.jinja'\ntarget='~/.used'\n\n[[files]]\nid='other'\nmode='template'\nsource='templates/other.jinja'\ntarget='~/.other'\n";
+    let mut f = Fixture::new(manifest);
+    fs::create_dir(f.repo.join("templates")).unwrap();
+    fs::write(f.repo.join("templates/used.jinja"), "used-marker\n").unwrap();
+    fs::write(f.repo.join("templates/other.jinja"), "other-marker\n").unwrap();
+    f.run(Task::Refresh);
+    f.run_key(KeyCode::Char('5'));
+    f.press(KeyCode::Down);
+    assert!(
+        f.screen().contains("› templates/used.jinja"),
+        "{}",
+        f.screen()
+    );
+    let task = f.key(KeyCode::Char('i')).expect("host values");
+    assert!(matches!(task, Task::HostValues));
+    f.run(task);
+    let screen = f.screen();
+    assert!(screen.contains("Files / Host values"), "{screen}");
+    assert!(screen.contains("host.os: linux"), "{screen}");
+    f.press(KeyCode::F(1));
+    let help = f.screen();
+    assert!(
+        help.contains("Host values")
+            && help.contains("Press i for the six host values this computer supplies.")
+            && help.contains("Esc returns to")
+            && help.contains("Templates."),
+        "{help}"
+    );
+    f.press(KeyCode::Esc);
+    f.press(KeyCode::Esc);
+    let screen = f.screen();
+    assert!(
+        screen.contains("› templates/used.jinja"),
+        "selection lost: {screen}"
+    );
+    assert!(!screen.contains("host.os:"), "{screen}");
+
+    let task = click_host_values(&mut f, 140, 30).expect("click reaches Host values");
+    assert!(matches!(task, Task::HostValues));
+    f.run(task);
+    let screen = render(&f.app, 140, 30);
+    assert!(screen.contains("Files / Host values"), "{screen}");
+    f.press(KeyCode::Esc);
+    let screen = f.screen();
+    assert!(
+        screen.contains("› templates/used.jinja"),
+        "selection lost after click: {screen}"
+    );
 }

@@ -5,6 +5,7 @@ use super::{
     forms::Command,
     input::{Target, Wheel},
     inventory::Page,
+    shell::Action,
     template_buffer::TemplateBuffer,
     workspace::{Region, Scope, Workspace},
 };
@@ -133,6 +134,11 @@ impl Inventory {
         app.presented("New template file", "s", key_target(KeyCode::Char('s')));
         app.presented("Refresh", "F5", key_target(KeyCode::F(5)));
         if self.rows.is_empty() {
+            app.presented(
+                Action::HostValues.label(),
+                "i",
+                Target::Action(Action::HostValues),
+            );
             ui::prose(
                 frame,
                 area,
@@ -145,6 +151,11 @@ impl Inventory {
         if self.selected_row().is_some_and(|row| row.editable) {
             app.presented("Delete", "d", key_target(KeyCode::Char('d')));
         }
+        app.presented(
+            Action::HostValues.label(),
+            "i",
+            Target::Action(Action::HostValues),
+        );
         let active = Region::from_details(app.inventory.details);
         let workspace = Workspace::new(
             Scope::Files(Page::Templates),

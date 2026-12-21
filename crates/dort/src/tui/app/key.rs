@@ -756,6 +756,9 @@ impl App {
                     self.form_focus = self.form_page();
                     return None;
                 }
+                KeyCode::Char('i') if key.modifiers.is_empty() => {
+                    return self.activate(Action::HostValues);
+                }
                 KeyCode::F(5)
                     if !key
                         .modifiers
