@@ -14,7 +14,7 @@ Tools has three tabs: **1 Declared**, **2 Installed**, **3 History**.
 - `a` Add declaration, `e` Edit declaration, `d` Remove declaration.
 - `s` Tool settings, only when detection needs paths.
 
-Status is Installed, Missing, Version differs, Couldn't check or Needs attention. Installed means the package manager reports the package. Proving the command runs is a separate check.
+Status is Installed, Missing, Version differs, Couldn't check or Needs attention. Installed means the package manager reports the package.
 
 **Declared tools** also shows results from **Check environment** for the selected repository and profiles. Use **Check installed** to refresh them. After an install, check again before another install. Installs stop on the first failure. Earlier effects stay; there is no rollback.
 

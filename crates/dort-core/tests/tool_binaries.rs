@@ -2,10 +2,7 @@ mod support;
 use dort_core::{
     Manifest,
     model::{InstallSpec, Provider, Tool},
-    tools::{
-        binaries::{self, ProbeState},
-        planning::BinaryObservation,
-    },
+    tools::binaries::{self, BinaryObservation, ProbeState},
 };
 use std::{
     collections::BTreeSet,

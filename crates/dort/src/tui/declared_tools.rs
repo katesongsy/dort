@@ -569,7 +569,7 @@ fn draw_tool(
                     lines.push(ui::metadata("Next", &issue.next_step));
                 }
             }
-            use dort_core::tools::planning::{BinaryObservation, Blocker, PackageFinding};
+            use dort_core::tools::planning::{Blocker, PackageFinding};
             if let PackageFinding::Present { versions } = &row.package {
                 lines.push(ui::metadata(
                     "Reported versions",
@@ -580,16 +580,6 @@ fn draw_tool(
                         .join(", "),
                 ));
             }
-            lines.push(ui::metadata(
-                "Command lookup",
-                match row.binary_observation {
-                    BinaryObservation::Missing => "Not found in checked folders",
-                    BinaryObservation::Candidates { .. } => {
-                        "Found, but version and owner are unverified"
-                    }
-                    _ => "Unavailable or not checked",
-                },
-            ));
             for blocker in &row.blockers {
                 let reason = match blocker {
                     Blocker::DependencyNeedsReview { tool } => {
@@ -604,15 +594,6 @@ fn draw_tool(
                     }
                     Blocker::VersionUnverifiable => {
                         "Reported version does not match this declaration.".into()
-                    }
-                    Blocker::UnattributedBinaryCandidates => {
-                        "An existing command needs a check before install.".into()
-                    }
-                    Blocker::BinaryObservationUnavailable | Blocker::BinaryNotObserved => {
-                        "Check command search folders in Tool settings.".into()
-                    }
-                    Blocker::RuntimeBindingUnverified => {
-                        "Check the runtime's Node and npm settings.".into()
                     }
                     _ => "Package manager data is unavailable. Check Tool settings.".into(),
                 };

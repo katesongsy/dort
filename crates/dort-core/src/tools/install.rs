@@ -383,7 +383,6 @@ fn evaluate_catalogs(
     scope: &Scope,
     reports: &[&inspection::Report],
 ) -> Result<planning::Row> {
-    let binary_report = binaries::observe(manifest, &scope.profiles, &scope.tool_search_dirs)?;
     let catalogs = if let Some(brew) = &scope.brew {
         brew::catalogs(scope, brew, reports)?
     } else if let Some(npm) = &scope.npm {
@@ -391,14 +390,7 @@ fn evaluate_catalogs(
     } else {
         return Err(invalid("installation requires supported provider catalogs"));
     };
-    let observed = planning::Observations {
-        catalogs,
-        binaries: binary_report
-            .tools
-            .into_iter()
-            .map(|(id, t)| (id, t.observation))
-            .collect(),
-    };
+    let observed = planning::Observations { catalogs };
     planning::plan(manifest, host.platform, &scope.profiles, &observed)?
         .rows
         .into_iter()
@@ -473,11 +465,21 @@ fn observe(
                 | planning::PackageFinding::NotObserved => PackageState::Unavailable,
                 _ => PackageState::Conflict,
             };
-            let binary = match row.binary_observation {
-                planning::BinaryObservation::Missing => BinaryState::Missing,
-                planning::BinaryObservation::Candidates { .. } => BinaryState::Candidates,
-                _ => BinaryState::Unavailable,
-            };
+            let binary = binaries::observe(manifest, &scope.profiles, &scope.tool_search_dirs)
+                .ok()
+                .and_then(|report| {
+                    report
+                        .tools
+                        .get(&scope.tool)
+                        .map(|tool| match &tool.observation {
+                            binaries::BinaryObservation::Missing => BinaryState::Missing,
+                            binaries::BinaryObservation::Candidates { .. } => {
+                                BinaryState::Candidates
+                            }
+                            binaries::BinaryObservation::Unavailable => BinaryState::Unavailable,
+                        })
+                })
+                .unwrap_or(BinaryState::Unavailable);
             (package, binary, versions)
         }
         Err(_) => (
@@ -607,7 +609,7 @@ pub fn execute(
     let ready = evaluate_catalogs(host, &manifest, &scope, &before_refs)?;
     if ready.action != planning::PackageAction::ReviewMissingPackage || !ready.blockers.is_empty() {
         return Err(invalid(
-            "binary or prerequisite scope changed before installation; inspect the current scope and review again",
+            "prerequisite scope changed before installation; inspect the current scope and review again",
         ));
     }
     if let Some(bound) = &old.sources.npm {
@@ -623,7 +625,7 @@ pub fn execute(
     let ready = evaluate_catalogs(host, &manifest, &scope, &before_refs)?;
     if ready.action != planning::PackageAction::ReviewMissingPackage || !ready.blockers.is_empty() {
         return Err(invalid(
-            "binary or prerequisite scope changed before spawn; inspect the current scope and review again",
+            "prerequisite scope changed before spawn; inspect the current scope and review again",
         ));
     }
     let process = process::run(&scope, std::time::Duration::from_secs(TIMEOUT_SECONDS));

@@ -9,12 +9,7 @@ use dort_core::{
     tools::inspection::{self, Query},
 };
 use serde_json::Value;
-use std::{
-    collections::BTreeSet,
-    fs,
-    os::unix::fs::{PermissionsExt, symlink},
-    path::PathBuf,
-};
+use std::{collections::BTreeSet, fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
 const MANIFEST: &str = r#"
 schema = 1
@@ -272,7 +267,7 @@ fn execution_keeps_approved_evidence_but_rechecks_live_before_installing() {
 }
 
 #[test]
-fn resuming_uncertain_install_needs_a_new_check_and_command_proof() {
+fn resuming_uncertain_install_needs_a_new_check_and_package_report() {
     let f = Fixture::new();
     let before = f.check();
     let saved = f.fail_install(&before);
@@ -282,11 +277,7 @@ fn resuming_uncertain_install_needs_a_new_check_and_command_proof() {
     );
     assert!(f.preview(true, None).blocked());
     assert!(f.preview(true, Some(&before.clone())).blocked());
-    let command = f.bin.join("demo");
-    let keg = fs::read_link(&command).unwrap();
-    fs::remove_file(&command).unwrap();
-    assert!(f.preview(true, Some(&f.check())).blocked());
-    symlink(keg, command).unwrap();
+    fs::remove_file(f.bin.join("demo")).unwrap();
     let resumed = f
         .preview(true, Some(&f.check()))
         .approve()

@@ -6,10 +6,7 @@ use dort_core::{
     tools::{
         VersionMatch,
         inspection::{self, Description, Installation, Observation, Query, Report},
-        planning::{
-            self, BinaryObservation, Blocker, Observations, PackageAction, PackageFinding,
-            ScopeIssue,
-        },
+        planning::{self, Blocker, Observations, PackageAction, PackageFinding, ScopeIssue},
     },
 };
 use std::{
@@ -79,15 +76,9 @@ fn report(query: Query, claims: &[(&str, &str)]) -> Report {
         },
     }
 }
-fn input<'a>(id: &str, report: &'a Report, binary: BinaryObservation) -> Observations<'a> {
+fn input<'a>(id: &str, report: &'a Report) -> Observations<'a> {
     Observations {
         catalogs: [(id.into(), report)].into(),
-        binaries: [(id.into(), binary)].into(),
-    }
-}
-fn candidates(paths: &[&str]) -> BinaryObservation {
-    BinaryObservation::Candidates {
-        paths: paths.iter().map(PathBuf::from).collect(),
     }
 }
 
@@ -101,13 +92,7 @@ fn unavailable_and_unobserved_are_never_healthy_absence_or_install_proposals() {
     r.observation = Observation::Unavailable {
         reason: inspection::Failure::Timeout,
     };
-    let p = planning::plan(
-        &m,
-        Platform::Linux,
-        &active(),
-        &input("rg", &r, BinaryObservation::Missing),
-    )
-    .unwrap();
+    let p = planning::plan(&m, Platform::Linux, &active(), &input("rg", &r)).unwrap();
     assert!(matches!(
         p.rows[0].package,
         PackageFinding::Unavailable {
@@ -118,66 +103,25 @@ fn unavailable_and_unobserved_are_never_healthy_absence_or_install_proposals() {
 }
 
 #[test]
-fn only_known_package_absence_and_explicit_binary_absence_propose_review() {
+fn only_known_package_absence_proposes_review() {
     let m = manifest(vec![tool("rg", Provider::Brew, "ripgrep", None)]);
     let r = report(Query::BrewFormulae, &[]);
-    for (binary, blocker) in [
-        (
-            BinaryObservation::NotObserved,
-            Some(Blocker::BinaryNotObserved),
-        ),
-        (
-            BinaryObservation::Unavailable,
-            Some(Blocker::BinaryObservationUnavailable),
-        ),
-        (
-            candidates(&["/somewhere/rg-99.0.0"]),
-            Some(Blocker::UnattributedBinaryCandidates),
-        ),
-        (BinaryObservation::Missing, None),
-    ] {
-        let p = planning::plan(
-            &m,
-            Platform::Linux,
-            &active(),
-            &input("rg", &r, binary.clone()),
-        )
-        .unwrap();
-        assert!(matches!(p.rows[0].package, PackageFinding::Absent));
-        assert_eq!(p.rows[0].binary_observation, binary);
-        if let Some(blocker) = blocker {
-            assert_eq!(p.rows[0].blockers, [blocker]);
-            assert_eq!(p.rows[0].action, PackageAction::Blocked);
-        } else {
-            assert_eq!(p.rows[0].action, PackageAction::ReviewMissingPackage);
-            assert!(!p.has_blockers());
-        }
-    }
+    let p = planning::plan(&m, Platform::Linux, &active(), &input("rg", &r)).unwrap();
+    assert!(matches!(p.rows[0].package, PackageFinding::Absent));
+    assert_eq!(p.rows[0].action, PackageAction::ReviewMissingPackage);
+    assert!(!p.has_blockers());
 }
 
 #[test]
-fn latest_and_default_never_upgrade_an_existing_provider_claim_or_infer_binary_ownership() {
+fn latest_and_default_never_upgrade_an_existing_provider_claim() {
     for version in [None, Some("latest")] {
         let m = manifest(vec![tool("rg", Provider::Brew, "ripgrep", version)]);
         let r = report(Query::BrewFormulae, &[("ripgrep", "1:0.1-1~old")]);
-        for binary in [
-            BinaryObservation::NotObserved,
-            BinaryObservation::Missing,
-            candidates(&["/unattributed/rg", "/other/rg"]),
-        ] {
-            let p = planning::plan(
-                &m,
-                Platform::Linux,
-                &active(),
-                &input("rg", &r, binary.clone()),
-            )
-            .unwrap();
-            assert_eq!(p.rows[0].action, PackageAction::NoChange);
-            assert_eq!(p.rows[0].binary_observation, binary);
-            assert!(
-                matches!(&p.rows[0].package, PackageFinding::Present { versions } if versions[0].policy_match == VersionMatch::Satisfied)
-            );
-        }
+        let p = planning::plan(&m, Platform::Linux, &active(), &input("rg", &r)).unwrap();
+        assert_eq!(p.rows[0].action, PackageAction::NoChange);
+        assert!(
+            matches!(&p.rows[0].package, PackageFinding::Present { versions } if versions[0].policy_match == VersionMatch::Satisfied)
+        );
     }
 }
 
@@ -188,13 +132,7 @@ fn multiple_versions_preserve_provider_current_claims_without_activation() {
         Query::BrewFormulae,
         &[("node", "20.0.0"), ("node", "22.1.0"), ("node", "22.1.0")],
     );
-    let p = planning::plan(
-        &m,
-        Platform::Linux,
-        &active(),
-        &input("node", &r, BinaryObservation::Missing),
-    )
-    .unwrap();
+    let p = planning::plan(&m, Platform::Linux, &active(), &input("node", &r)).unwrap();
     assert_eq!(p.rows[0].action, PackageAction::NoChange);
     assert!(
         matches!(&p.rows[0].package, PackageFinding::Present { versions } if versions.len() == 2 && versions.iter().all(|v| v.policy_match == VersionMatch::Satisfied))
@@ -216,11 +154,6 @@ fn exact_prerelease_and_build_metadata_use_the_shared_npm_policy() {
         let npm = report(Query::NpmGlobals, &[("demo", version)]);
         let observed = Observations {
             catalogs: [("node".into(), &runtime), ("demo".into(), &npm)].into(),
-            binaries: [
-                ("node".into(), candidates(&["/trusted/node"])),
-                ("demo".into(), BinaryObservation::NotObserved),
-            ]
-            .into(),
         };
         let p = planning::plan(&m, Platform::Linux, &active(), &observed).unwrap();
         assert_eq!(
@@ -253,7 +186,6 @@ fn exact_provider_and_explicit_query_scope_are_not_inferred_or_merged() {
     r2.description.executable = "/other/brew".into();
     let obs = Observations {
         catalogs: [("one".into(), &r1), ("two".into(), &r2)].into(),
-        binaries: BTreeMap::new(),
     };
     let p = planning::plan(&m, Platform::Linux, &active(), &obs).unwrap();
     assert!(matches!(p.rows[0].package, PackageFinding::Absent));
@@ -268,13 +200,7 @@ fn exact_provider_and_explicit_query_scope_are_not_inferred_or_merged() {
     );
     let wrong = report(Query::NpmGlobals, &[("node", "22.0.0")]);
     let m = manifest(vec![tool("node", Provider::Brew, "node", None)]);
-    let p = planning::plan(
-        &m,
-        Platform::Linux,
-        &active(),
-        &input("node", &wrong, BinaryObservation::Missing),
-    )
-    .unwrap();
+    let p = planning::plan(&m, Platform::Linux, &active(), &input("node", &wrong)).unwrap();
     assert_eq!(
         p.rows[0].package,
         PackageFinding::ScopeMismatch {
@@ -289,13 +215,7 @@ fn qualified_tap_names_are_never_silently_normalized() {
         for (requested, reported) in [("rg", "tap/tools/rg"), ("tap/tools/rg", "rg")] {
             let m = manifest(vec![tool("test", Provider::Brew, requested, None)]);
             let r = report(Query::BrewFormulae, &[(reported, "1.0.0")]);
-            let p = planning::plan(
-                &m,
-                platform,
-                &active(),
-                &input("test", &r, BinaryObservation::Missing),
-            )
-            .unwrap();
+            let p = planning::plan(&m, platform, &active(), &input("test", &r)).unwrap();
             assert_eq!(p.rows[0].package, PackageFinding::AmbiguousIdentity);
             assert_eq!(p.rows[0].blockers, [Blocker::AmbiguousPackageIdentity]);
         }
@@ -315,13 +235,7 @@ fn platform_independent_tools_still_report_inactive_dependencies() {
     ]);
     m.profiles.available = vec!["extra".into()];
     let r = report(Query::BrewFormulae, &[]);
-    let p = planning::plan(
-        &m,
-        Platform::Linux,
-        &active(),
-        &input("dependent", &r, BinaryObservation::Missing),
-    )
-    .unwrap();
+    let p = planning::plan(&m, Platform::Linux, &active(), &input("dependent", &r)).unwrap();
     assert_eq!(p.rows.len(), 2);
     assert_eq!(
         p.rows.iter().find(|r| r.id == "brew").unwrap().package,
@@ -352,7 +266,6 @@ fn dependency_order_reuses_manifest_graph_and_requires_fresh_observation_after_r
     let mut obs = Observations::default();
     for id in ["alpha", "root", "child"] {
         obs.catalogs.insert(id.into(), &empty);
-        obs.binaries.insert(id.into(), BinaryObservation::Missing);
     }
     let p = planning::plan(&m, Platform::Linux, &active(), &obs).unwrap();
     assert_eq!(
@@ -394,46 +307,30 @@ fn dependency_order_reuses_manifest_graph_and_requires_fresh_observation_after_r
 }
 
 #[test]
-fn npm_scope_must_bind_declared_runtime_and_selected_node_candidate_without_inference() {
+fn npm_scope_must_bind_declared_runtime_without_inference() {
     let m = manifest(vec![
         tool("cli", Provider::Npm, "@scope/cli", Some("1.0.0")),
         tool("node", Provider::Brew, "node", None),
     ]);
     let node = report(Query::BrewFormulae, &[("node", "22.0.0")]);
     let npm = report(Query::NpmGlobals, &[]);
-    for (binary, allowed) in [
-        (BinaryObservation::NotObserved, false),
-        (BinaryObservation::Missing, false),
-        (candidates(&["/other/node"]), false),
-        (candidates(&["/trusted/node", "/other/node"]), false),
-        (candidates(&["/trusted/node"]), true),
-    ] {
-        let obs = Observations {
-            catalogs: [("cli".into(), &npm), ("node".into(), &node)].into(),
-            binaries: [
-                ("cli".into(), BinaryObservation::Missing),
-                ("node".into(), binary),
-            ]
-            .into(),
-        };
-        let p = planning::plan(&m, Platform::Linux, &active(), &obs).unwrap();
-        let row = p.rows.iter().find(|r| r.id == "cli").unwrap();
-        assert_eq!(
-            row.blockers.contains(&Blocker::RuntimeBindingUnverified),
-            !allowed
-        );
-        assert_eq!(row.action == PackageAction::ReviewMissingPackage, allowed);
-        assert_eq!(
-            row.catalog_scope
-                .as_ref()
-                .unwrap()
-                .npm_binding
-                .as_ref()
-                .unwrap()
-                .prefix,
-            PathBuf::from("/chosen/prefix")
-        );
-    }
+    let obs = Observations {
+        catalogs: [("cli".into(), &npm), ("node".into(), &node)].into(),
+    };
+    let p = planning::plan(&m, Platform::Linux, &active(), &obs).unwrap();
+    let row = p.rows.iter().find(|r| r.id == "cli").unwrap();
+    assert_eq!(row.action, PackageAction::ReviewMissingPackage);
+    assert!(row.blockers.is_empty());
+    assert_eq!(
+        row.catalog_scope
+            .as_ref()
+            .unwrap()
+            .npm_binding
+            .as_ref()
+            .unwrap()
+            .prefix,
+        PathBuf::from("/chosen/prefix")
+    );
     let mut inventory = report(Query::NpmGlobals, &[]);
     inventory.description.npm_binding = None;
     inventory.description.npm_global_prefix = Some("/discovered/globals".into());
@@ -443,11 +340,6 @@ fn npm_scope_must_bind_declared_runtime_and_selected_node_candidate_without_infe
         &active(),
         &Observations {
             catalogs: [("cli".into(), &inventory), ("node".into(), &node)].into(),
-            binaries: [
-                ("cli".into(), BinaryObservation::Missing),
-                ("node".into(), candidates(&["/trusted/node"])),
-            ]
-            .into(),
         },
     )
     .unwrap();
@@ -461,13 +353,7 @@ fn npm_scope_must_bind_declared_runtime_and_selected_node_candidate_without_infe
     ));
     let mut wrong = report(Query::NpmGlobals, &[("@scope/cli", "1.0.0")]);
     wrong.description.npm_binding.as_mut().unwrap().runtime_tool = "some-other-runtime".into();
-    let p = planning::plan(
-        &m,
-        Platform::Linux,
-        &active(),
-        &input("cli", &wrong, BinaryObservation::Missing),
-    )
-    .unwrap();
+    let p = planning::plan(&m, Platform::Linux, &active(), &input("cli", &wrong)).unwrap();
     assert_eq!(
         p.rows.iter().find(|r| r.id == "cli").unwrap().package,
         PackageFinding::ScopeMismatch {
@@ -480,39 +366,12 @@ fn npm_scope_must_bind_declared_runtime_and_selected_node_candidate_without_infe
 fn invalid_metadata_is_withheld_and_unsafe_path_identity_is_explicitly_rejected() {
     let m = manifest(vec![tool("node", Provider::Brew, "node", None)]);
     let r = report(Query::BrewFormulae, &[("node", "PRIVATE\x1b[31m")]);
-    let p = planning::plan(
-        &m,
-        Platform::Linux,
-        &active(),
-        &input("node", &r, BinaryObservation::Missing),
-    )
-    .unwrap();
+    let p = planning::plan(&m, Platform::Linux, &active(), &input("node", &r)).unwrap();
     assert_eq!(p.rows[0].package, PackageFinding::InvalidMetadata);
     assert!(!serde_json::to_string(&p).unwrap().contains("PRIVATE"));
-    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-    for path in [
-        PathBuf::from("relative"),
-        PathBuf::from("/a/../b"),
-        PathBuf::from(OsString::from_vec(b"/bad\xff".to_vec())),
-    ] {
-        let mut obs = Observations::default();
-        obs.binaries.insert(
-            "node".into(),
-            BinaryObservation::Candidates { paths: vec![path] },
-        );
-        assert!(planning::plan(&m, Platform::Linux, &active(), &obs).is_err());
-    }
     let mut r = report(Query::BrewFormulae, &[]);
     r.description.home = "relative".into();
-    assert!(
-        planning::plan(
-            &m,
-            Platform::Linux,
-            &active(),
-            &input("node", &r, BinaryObservation::Missing)
-        )
-        .is_err()
-    );
+    assert!(planning::plan(&m, Platform::Linux, &active(), &input("node", &r)).is_err());
 }
 
 #[test]
@@ -528,10 +387,8 @@ fn package_noop_can_still_have_dependency_blockers_and_never_means_tool_readines
     ]);
     let child = report(Query::BrewFormulae, &[("child", "1.0.0")]);
     let empty = report(Query::BrewFormulae, &[]);
-    let mut obs = input("child", &child, BinaryObservation::Missing);
+    let mut obs = input("child", &child);
     obs.catalogs.insert("grandchild".into(), &empty);
-    obs.binaries
-        .insert("grandchild".into(), BinaryObservation::Missing);
     let p = planning::plan(&m, Platform::Linux, &active(), &obs).unwrap();
     let child = p.rows.iter().find(|r| r.id == "child").unwrap();
     assert_eq!(child.action, PackageAction::NoChange);
@@ -570,26 +427,14 @@ fn pure_package_planning_does_not_expand_or_observe_unrelated_file_targets() {
         permissions: None,
     });
     let r = report(Query::BrewFormulae, &[("node", "22.0.0")]);
-    let p = planning::plan(
-        &m,
-        Platform::Linux,
-        &active(),
-        &input("node", &r, BinaryObservation::NotObserved),
-    )
-    .unwrap();
+    let p = planning::plan(&m, Platform::Linux, &active(), &input("node", &r)).unwrap();
     assert_eq!(p.rows[0].action, PackageAction::NoChange);
     let mut reversed = m.clone();
     reversed.tools.reverse();
     assert_eq!(
         serde_json::to_value(&p).unwrap(),
         serde_json::to_value(
-            planning::plan(
-                &reversed,
-                Platform::Linux,
-                &active(),
-                &input("node", &r, BinaryObservation::NotObserved)
-            )
-            .unwrap()
+            planning::plan(&reversed, Platform::Linux, &active(), &input("node", &r)).unwrap()
         )
         .unwrap()
     );
@@ -621,15 +466,7 @@ fn analysis_bounds_selected_tools_catalog_records_and_total_copied_claims() {
             })
             .collect(),
     };
-    assert!(
-        planning::plan(
-            &m,
-            Platform::Linux,
-            &active(),
-            &input("node", &r, BinaryObservation::Missing)
-        )
-        .is_err()
-    );
+    assert!(planning::plan(&m, Platform::Linux, &active(), &input("node", &r)).is_err());
     if let Observation::Complete { installations } = &mut r.observation {
         installations.pop();
     }
@@ -640,7 +477,6 @@ fn analysis_bounds_selected_tools_catalog_records_and_total_copied_claims() {
     ]);
     let obs = Observations {
         catalogs: ["one", "two", "three"].map(|id| (id.into(), &r)).into(),
-        binaries: BTreeMap::new(),
     };
     assert!(planning::plan(&m, Platform::Linux, &active(), &obs).is_err());
 }
@@ -652,22 +488,8 @@ fn resolved_profiles_and_selected_observation_ids_are_required_and_plans_grant_n
         assert!(planning::plan(&m, Platform::Linux, &profiles, &Observations::default()).is_err());
     }
     let r = report(Query::BrewFormulae, &[]);
-    assert!(
-        planning::plan(
-            &m,
-            Platform::Linux,
-            &active(),
-            &input("unknown", &r, BinaryObservation::Missing)
-        )
-        .is_err()
-    );
-    let p = planning::plan(
-        &m,
-        Platform::Linux,
-        &active(),
-        &input("node", &r, BinaryObservation::Missing),
-    )
-    .unwrap();
+    assert!(planning::plan(&m, Platform::Linux, &active(), &input("unknown", &r)).is_err());
+    let p = planning::plan(&m, Platform::Linux, &active(), &input("node", &r)).unwrap();
     let json = serde_json::to_value(p).unwrap();
     assert_eq!(json["rows"][0]["action"], "review_missing_package");
     assert!(json.get("approval").is_none() && json.get("execute").is_none());

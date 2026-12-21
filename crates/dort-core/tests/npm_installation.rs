@@ -275,7 +275,7 @@ fn exact_npm_is_process_free_until_approval_and_has_native_effects_and_schema_tw
     assert!(!install::diagnose(&f.home.host).unwrap()[0].unresolved);
 }
 #[test]
-fn cross_catalog_runtime_must_be_explicit_satisfied_and_the_sole_selected_node() {
+fn cross_catalog_runtime_must_be_explicit_satisfied_and_selected_once() {
     let f = Fixture::new();
     let reports = f.reports();
     let refs = reports.iter().collect::<Vec<_>>();
@@ -299,12 +299,6 @@ fn cross_catalog_runtime_must_be_explicit_satisfied_and_the_sole_selected_node()
         );
         fs::remove_file(f.home.host.home.join(marker)).unwrap();
     }
-    let other = f.home.host.home.join("other");
-    fs::create_dir(&other).unwrap();
-    fs::write(other.join("node"), "NEVER_RUN").unwrap();
-    let mut request = f.request();
-    request.tool_search_dirs.push(other);
-    assert!(npm::prepare(&f.home.host, request, f.scope(), &refs).is_err());
     assert!(!f.prefix.exists());
 }
 #[test]
@@ -501,23 +495,35 @@ fn cli_drift_between_catalog_queries_refuses_before_executing_node_and_post_drif
     assert!(!install::diagnose(&f.home.host).unwrap()[0].unresolved);
 }
 #[test]
-fn directory_substitution_and_binary_appearing_after_intent_refuse_spawn() {
-    for binary in [false, true] {
-        let f = Fixture::new();
-        let p = f.preview();
-        let r = install::execute(&f.home.host, &f.lock, p.approve(), |e| {
-            if e == Event::IntentDurable {
-                if binary {
-                    fs::write(f.node.parent().unwrap().join("demo"), "NEVER_EXECUTE").unwrap();
-                } else {
-                    fs::create_dir(f.home.host.home.join("prefix")).unwrap();
-                }
-            }
-        });
-        assert!(r.is_err());
-        assert!(!f.calls().contains('i'));
-        assert!(install::diagnose(&f.home.host).unwrap()[0].unresolved);
-    }
+fn directory_substitution_refuses_spawn_before_execution() {
+    let f = Fixture::new();
+    let p = f.preview();
+    let r = install::execute(&f.home.host, &f.lock, p.approve(), |e| {
+        if e == Event::IntentDurable {
+            fs::create_dir(f.home.host.home.join("prefix")).unwrap();
+        }
+    });
+    assert!(r.is_err());
+    assert!(!f.calls().contains('i'));
+    assert!(install::diagnose(&f.home.host).unwrap()[0].unresolved);
+}
+#[test]
+fn binary_appearing_after_intent_is_reported_without_blocking_npm_install() {
+    let f = Fixture::new();
+    let p = f.preview();
+    let binary = f.node.parent().unwrap().join("demo");
+    let r = install::execute(&f.home.host, &f.lock, p.approve(), |e| {
+        if e == Event::IntentDurable {
+            fs::write(&binary, "NEVER_EXECUTE").unwrap();
+        }
+    })
+    .unwrap();
+    assert!(f.calls().contains('i'));
+    let outcome = r.outcome.unwrap();
+    assert_eq!(outcome.package, PackageState::ExactPresent);
+    assert_eq!(outcome.binary, install::BinaryState::Candidates);
+    assert_eq!(fs::read_to_string(&binary).unwrap(), "NEVER_EXECUTE");
+    assert!(!install::diagnose(&f.home.host).unwrap()[0].unresolved);
 }
 #[test]
 fn failures_have_durable_typed_outcomes_and_never_claim_rollback_or_readiness() {

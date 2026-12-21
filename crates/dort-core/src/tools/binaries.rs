@@ -1,8 +1,5 @@
 //! Metadata-only command lookup.
-use super::{
-    inspection,
-    planning::{BinaryObservation, MAX_SELECTED_TOOLS},
-};
+use super::{inspection, planning::MAX_SELECTED_TOOLS};
 use crate::{
     Error, Manifest, Result,
     adoption::parent_identity,
@@ -17,6 +14,13 @@ use std::{
 
 pub const MAX_DIRECTORIES: usize = 32;
 pub const MAX_PROBES: usize = 32_768;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum BinaryObservation {
+    Unavailable,
+    Missing,
+    Candidates { paths: Vec<PathBuf> },
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Failure {

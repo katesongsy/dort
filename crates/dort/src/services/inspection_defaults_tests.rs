@@ -220,7 +220,10 @@ fn symlinked_homebrew_node_uses_the_path_entry_prefix_for_npm() {
     .detect(&f.host, Some(manifest));
     let request = defaults.choices[1].request.clone().unwrap();
     assert_eq!(request.prefix.as_ref().unwrap(), &f.root.join("homebrew"));
-    assert_eq!(request.npm_cli.as_ref().unwrap(), &cli.canonicalize().unwrap());
+    assert_eq!(
+        request.npm_cli.as_ref().unwrap(),
+        &cli.canonicalize().unwrap()
+    );
     assert!(request.prepare(&f.host).is_ok());
     assert!(!f.host.home.join("calls").exists());
 }

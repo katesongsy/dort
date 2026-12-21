@@ -256,20 +256,23 @@ impl Fixture {
     }
 }
 #[test]
-fn a_binary_appearing_after_durable_intent_refuses_spawn_and_retains_unresolved_metadata() {
+fn a_binary_appearing_after_durable_intent_is_reported_as_candidates() {
     let f = Fixture::new();
     let preview = f.preview();
     let result = install::execute(&f.home.host, &f.lock, preview.approve(), |event| {
         if event == Event::Installing {
             fs::write(f.home.host.home.join("bin/demo"), "unattributed candidate").unwrap();
         }
-    });
-    assert!(result.is_err());
-    assert_eq!(f.calls(), "qq");
+    })
+    .unwrap();
+    assert_eq!(f.calls(), "qqiq");
+    assert!(f.home.host.home.join("installed").exists());
+    let outcome = result.outcome.unwrap();
+    assert_eq!(outcome.package, PackageState::ExactPresent);
+    assert_eq!(outcome.binary, BinaryState::Candidates);
     let attempts = install::diagnose(&f.home.host).unwrap();
     assert_eq!(attempts.len(), 1);
-    assert!(attempts[0].unresolved);
-    assert!(!f.home.host.home.join("installed").exists());
+    assert!(!attempts[0].unresolved);
 }
 
 #[test]
@@ -359,15 +362,11 @@ fn raw_payload_checksums_and_head_bound_closures_are_preserved() {
     assert!(a[0].unresolved && a[0].scope.is_none());
 }
 #[test]
-fn fresh_satisfaction_is_noop_and_fresh_conflict_or_unmanaged_binary_refuses() {
-    for state in ["installed", "conflict", "candidate", "unavailable"] {
+fn fresh_satisfaction_is_noop_and_fresh_conflict_or_unavailable_refuses() {
+    for state in ["installed", "conflict", "unavailable"] {
         let f = Fixture::new();
         let p = f.preview();
-        if state == "candidate" {
-            fs::write(f.home.host.home.join("bin/demo"), "never execute").unwrap();
-        } else {
-            f.mark(state);
-        }
+        f.mark(state);
         let result = install::execute(&f.home.host, &f.lock, p.approve(), |_| {});
         if state == "installed" {
             let result = result.unwrap();
@@ -385,6 +384,21 @@ fn fresh_satisfaction_is_noop_and_fresh_conflict_or_unmanaged_binary_refuses() {
         assert!(f.attempts_empty());
         assert!(!f.home.host.state_dir.join("tools-attempts").exists());
     }
+}
+#[test]
+fn existing_unmanaged_command_does_not_block_install_and_is_reported_as_candidate() {
+    let f = Fixture::new();
+    let p = f.preview();
+    fs::write(f.home.host.home.join("bin/demo"), "never execute").unwrap();
+    let result = install::execute(&f.home.host, &f.lock, p.approve(), |_| {}).unwrap();
+    assert_eq!(f.calls(), "qqiq");
+    let outcome = result.outcome.unwrap();
+    assert_eq!(outcome.package, PackageState::ExactPresent);
+    assert_eq!(outcome.binary, BinaryState::Candidates);
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("bin/demo")).unwrap(),
+        "never execute"
+    );
 }
 #[test]
 fn stale_manifest_executable_registration_profile_and_wrong_lock_refuse_before_query() {

@@ -189,7 +189,7 @@ fn multiple_npm_runtimes_keep_independent_settings_and_automatic_associations() 
     assert!(!report.contains("PRIVATE_MANIFEST") && !report.contains("PRIVATE_CLI_CONTENT"));
 }
 #[test]
-fn unmanaged_commands_have_specific_reason_next_step_and_no_execution_warning() {
+fn existing_commands_do_not_block_package_absence_install_review() {
     let f = Fixture::new();
     for name in ["a", "b"] {
         f.program(name, "exit 99");
@@ -202,22 +202,14 @@ fn unmanaged_commands_have_specific_reason_next_step_and_no_execution_warning() 
         .check(&f.host)
         .unwrap();
     assert_eq!(checked.missing(), 2);
-    assert_eq!(checked.installable(), 0);
+    assert_eq!(checked.installable(), 2);
     let preview = checked.prepare_missing(&f.host).unwrap();
-    assert!(preview.is_empty());
-    assert_eq!(preview.deferred.len(), 2);
-    for issue in &preview.deferred {
-        assert!(
-            issue
-                .reason
-                .contains("command exists, but no package owns it")
-        );
-        assert!(issue.next_step.contains("Review the command candidates"));
-    }
+    assert_eq!(preview.len(), 2);
+    assert!(preview.deferred.is_empty());
     assert!(
         !preview.review().warning.contains("EXECUTE") && !preview.review().warning.contains("root")
     );
-    assert!(preview.approve().is_err());
+    assert!(preview.approve().is_ok());
     assert_eq!(f.calls(), "Q");
 }
 #[test]

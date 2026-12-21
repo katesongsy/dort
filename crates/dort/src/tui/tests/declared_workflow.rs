@@ -63,17 +63,23 @@ fn declaration_list_checks_and_installs_without_internal_choices_or_contextual_e
 fn empty_review_explains_why_and_opens_affected_details_or_edit_without_execution() {
     for edit in [false, true] {
         let f = Fixture::new();
-        for name in ["a", "b"] {
-            f.program(name, "exit 99");
-        }
+        std::fs::write(
+            f.repo.join("dort.toml"),
+            "schema=1\n[[tools]]\nid='a'\nbinary='a'\n[tools.install]\nprovider='brew'\npackage='tap/a'\n[[tools]]\nid='b'\nbinary='b'\n[tools.install]\nprovider='brew'\npackage='tap/b'\n",
+        )
+        .unwrap();
         let mut app = app(&f, false);
         check(&f, &mut app);
         let task = key(&mut app, KeyCode::Char('i')).unwrap();
         run(&f, &mut app, task);
         for (w, h) in [(48, 14), (80, 24), (140, 40)] {
             let text = render(&app, w, h);
+            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(text.contains("Installation needs attention"));
-            assert!(text.contains("A command exists"), "{text}");
+            assert!(
+                flat.contains("The package name is outside the supported install scope."),
+                "{text}"
+            );
             assert!(
                 !text.contains("Runs package-manager")
                     && !text.contains("root hooks")

@@ -393,7 +393,7 @@ impl CheckPreview {
             warning: if self.is_environment_check() {
                 "Checks run the displayed managers and may change their caches. Dort keeps results only for this session."
             } else {
-                "Checks can run package-manager configuration and plugins, and change caches. No packages are installed. Command lookup reads metadata only."
+                "Checks can run package-manager configuration and plugins, and change caches. No packages are installed."
             },
         }
     }
@@ -514,9 +514,7 @@ impl Checked {
     }
 
     pub fn available(&self) -> bool {
-        self.needs_setup.is_empty()
-            && self.reconciliation.binaries.available()
-            && self.snapshots.iter().all(|s| s.report.available())
+        self.needs_setup.is_empty() && self.snapshots.iter().all(|s| s.report.available())
     }
     pub fn missing(&self) -> usize {
         self.reconciliation
@@ -678,18 +676,6 @@ pub fn install_issues(row: &dort_core::tools::planning::Row) -> Vec<Issue> {
             Blocker::VersionUnverifiable => (
                 "The version cannot be verified.".into(),
                 "Review the declaration and Tool settings, then check again.",
-            ),
-            Blocker::BinaryNotObserved | Blocker::BinaryObservationUnavailable => (
-                "Command lookup failed.".into(),
-                "Check command search folders in Tool settings, then check again.",
-            ),
-            Blocker::UnattributedBinaryCandidates => (
-                "A command exists, but no package owns it.".into(),
-                "Review the command candidates in tool details and resolve the conflict.",
-            ),
-            Blocker::RuntimeBindingUnverified => (
-                "The npm runtime is not verified.".into(),
-                "Check the runtime's Node and npm settings in Tool settings.",
             ),
             Blocker::DependencyInactive { tool } => (
                 format!("Required tool {tool} is outside the active profiles."),

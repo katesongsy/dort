@@ -68,7 +68,6 @@ pub struct Prepared {
 pub struct Report {
     pub scope: Scope,
     pub bindings: BTreeMap<String, String>,
-    pub binaries: binaries::Report,
     pub plan: planning::Plan,
 }
 impl Request {
@@ -180,11 +179,6 @@ impl Prepared {
             }
             catalogs.insert(tool.clone(), &snapshot.report.provider);
         }
-        let binaries = binaries::observe(
-            &self.manifest,
-            &self.scope.active_profiles,
-            &self.scope.tool_search_dirs,
-        )?;
         let (_, after) = observation::read_manifest(&self.scope.manifest).map_err(|_| {
             invalid("reconciliation manifest unavailable or changed; contents withheld")
         })?;
@@ -193,14 +187,7 @@ impl Prepared {
                 "The manifest changed. Reload declarations and try again.",
             ));
         }
-        let observations = planning::Observations {
-            catalogs,
-            binaries: binaries
-                .tools
-                .iter()
-                .map(|(id, t)| (id.clone(), t.observation.clone()))
-                .collect(),
-        };
+        let observations = planning::Observations { catalogs };
         let plan = planning::plan(
             &self.manifest,
             self.scope.platform,
@@ -210,7 +197,6 @@ impl Prepared {
         Ok(Report {
             scope: self.scope,
             bindings,
-            binaries,
             plan,
         })
     }

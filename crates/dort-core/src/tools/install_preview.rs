@@ -74,13 +74,7 @@ pub(super) fn describe(
         PackageAction::Blocked => return Preview::Blocked,
         PackageAction::ReviewMissingPackage => (),
     }
-    if !row.blockers.is_empty()
-        || !matches!(row.package, PackageFinding::Absent)
-        || !matches!(
-            row.binary_observation,
-            super::planning::BinaryObservation::Missing
-        )
-    {
+    if !row.blockers.is_empty() || !matches!(row.package, PackageFinding::Absent) {
         return Preview::Blocked;
     }
     let (Some(declaration), Some(scope)) = (&row.declaration, &row.catalog_scope) else {
