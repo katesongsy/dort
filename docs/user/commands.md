@@ -11,6 +11,8 @@ Read-only commands never install packages. Writes and package-manager queries ne
 - `--dry-run`: preview only. No writes, locks, prompts or package-manager queries.
 - `--yes`: approve noninteractive writes and package-manager queries.
 - `--confirm-remove ID`: extra guard for deleting a file mapping.
+- `--confirm-operation ID`: extra guard for keeping current files or archiving a damaged record.
+- `--confirm-sensitive-name ID`: extra guard for Apply destinations whose names look sensitive.
 
 JSON and nonterminal writes still need `--yes`.
 
@@ -99,7 +101,7 @@ Previews only. No writes, backups or history records.
 dort --repo PATH files apply --profile dev
 ```
 
-Deploys all changed active links as one reviewed operation. Correct links are untouched.
+Deploys all changed active links as one reviewed operation. Correct links are untouched. A destination whose name looks sensitive needs confirmation per mapping. Preview with `--dry-run`, then pass `--confirm-sensitive-name ID` for each listed mapping. In the TUI, confirm each mapping in the review. A destination whose contents look sensitive remains blocked.
 
 ### Add
 
@@ -176,7 +178,7 @@ dort init /path/to/existing-repository
 
 `init` creates a local repository or attaches an existing Git tree. In the TUI, use **Clone repository** or **Create or attach** in **Overview**. If a clone needs repair, choose **Repair manifest** on the clone result.
 
-In **Overview → F2 More**, set the startup repository, forget a registration, or reconnect a moved repository. Forgetting leaves the repository, Home files, history, backups, and operation records in place. Moving the unused repository state folder out of Dort's state directory is a manual cleanup step. Reconnecting keeps saved choices and history. Check existing Home links after moving a repository.
+In **Overview → F2 More**, set the startup repository, forget a registration, or reconnect a moved repository. Forgetting switches reviewed pinned links back to the live checkout, then removes the registration. The links keep pointing into the checkout. If a switch fails, links already switched stay live and the repository stays registered. Forgetting leaves the repository, Home files, history, backups, and operation records in place. Moving the unused repository state folder out of Dort's state directory is a manual cleanup step. Reconnecting keeps saved choices and history. Check existing Home links after moving a repository.
 
 ## Environment
 
@@ -206,11 +208,15 @@ In the TUI, open **Overview → Environment** with `3`, or choose **Review envir
 ```sh
 dort doctor
 dort --json doctor
+dort config reset --dry-run
+dort config reset
 dort manifest check --manifest /path/to/dort.toml
 dort --repo /path/to/dotfiles manifest check --profile dev
 ```
 
-`doctor` shows host and local state paths. Package checks and configuration repair stay manual.
+`doctor` shows host and local state paths and checks local configuration and the state database. It exits with code 4 and names a next step when either needs attention.
+
+When local configuration cannot be read, `dort config reset` saves the original beside it and starts with default settings. Repository files, managed files, and operation records stay in place. The TUI offers the same action under **Overview → F2 More → Repair local configuration**. If the state database is damaged, `doctor` explains how to start a new database without losing saved operation records. Package checks stay manual.
 
 `manifest check` validates declarations and profiles. It also warns about unreferenced files in dotfile source folders. Sources for every profile and operating system count as references. Warnings leave the manifest valid and do not delete files. Live home files and installed tools belong to the other checks. `--manifest` takes no `--repo`.
 
@@ -230,6 +236,6 @@ dort --repo /path/to/dotfiles manifest check --profile dev
 | 1 | I/O failure or unavailable data |
 | 2 | Invalid input, configuration or unsupported host |
 | 3 | Another Dort process holds the write lock |
-| 4 | Blocked plan, incomplete generated update or recovery blocker |
+| 4 | Blocked plan, incomplete generated update, recovery blocker, or a doctor check that needs attention |
 
 Exit 4 still prints the full report on stdout. JSON errors go to stderr.

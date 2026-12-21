@@ -14,7 +14,7 @@ Use **Adopt** to bring an existing regular file into your repository. Keep crede
 
 1. In **Files**, open **Managed** and choose **Add file mapping** (`n`). Press `Tab` to edit the fields. Give the mapping an ID such as `editor`. Enter `files/editorrc` as **Repository source** and `~/.editorrc` as **Home destination**. Blank profiles use `base`.
 2. Choose **Review changes**. Approve **Save manifest change**. This saves the mapping and leaves the home path alone. Choose **Done** to return to **Managed**.
-3. Choose **Apply** (`a`) in **Managed**. Without marks it reviews only the selected mapping; on **Overview**, `a` reviews all active links. To review a set, mark mappings with `Space` and press `a` again. Read the effects and approve **Confirm changes**. Choose **Done**. Check that the file says **Linked**.
+3. Choose **Apply** (`a`) in **Managed**. Without marks it reviews only the selected mapping; on **Overview**, `a` reviews all active links. To review a set, mark mappings with `Space` and press `a` again. Read the effects and approve **Confirm changes**. If a destination name looks sensitive, confirm its mapping ID in the review first. Choose **Done**. Check that the file says **Linked**.
 
 If Dort reports a conflict at the destination, read the reason in the file's details. Keep any unexpected file until you've decided what to do with it. See [common blockers](safety.md#common-blockers).
 

@@ -10,6 +10,7 @@
 - **Overview** (`o`): repository path, active profiles, file counts, and history blockers.
 - **Open Yazi** (`y`): browse the open repository in Yazi.
 - **Profiles** (`2`) and **Environment** (`3`): local pages in Overview.
+- **Forget repository** (F2 More, or `dort repo forget PATH`): switches reviewed pinned links to their live checkout, then removes the registration. A blocked switch keeps the registration and any completed switches.
 
 ## How to get to it (user POV)
 
@@ -22,6 +23,7 @@ CLI:
 ```sh
 dort init /path/to/new-repository
 dort --yes init /path/to/existing-repository
+dort repo forget /path/to/repository --dry-run
 ```
 
 ## Driving it with harness

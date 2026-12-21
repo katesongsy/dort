@@ -30,6 +30,8 @@ Review the paths, scope, and effects before approving. For a file summary, choos
 
 Never adopt credentials as ordinary files. Discovery can miss sensitive files. If Dort warns that a file may contain a secret, check it privately. Confirm **Adopt plain text** only if the file is safe to commit. In scripts, preview with `--dry-run`, then use `--yes` and `files add --confirm-plain-text` to confirm.
 
+Apply also blocks a destination whose name looks sensitive. If the file contains ordinary text, the review lets you confirm that mapping by ID. In scripts, pass `--confirm-sensitive-name ID` for each listed mapping. A destination whose contents look sensitive stays blocked. Adoption checks sensitive-looking source names only inside the repository, so a repository folder under a sensitive-looking ancestor folder does not block every file.
+
 Use [Secrets](secrets.md) to save an encrypted copy. Deployment writes a readable local copy with mode `0600`. Keep it and all private keys out of Git and off the command line.
 
 Review in private. In a wide Files view, selection can display readable file contents automatically. A supported link can show its target's contents. The Git page can show a patch for the selected file, and `dort git diff --patch` prints patch content. Check screenshots and logs before sharing.
@@ -55,6 +57,8 @@ Dort stores local configuration and records here:
 - State: `${XDG_STATE_HOME:-$HOME/.local/state}/dort/`
 - Local records: `state.db` under the state directory. It holds History, Recovery records, tool install records and backup metadata.
 - Repository records: `repositories/<id>/` under the state directory
+
+Run `dort doctor` to check local configuration and history records. If `local.toml` is unreadable, `dort config reset` saves the original beside it and starts with default settings. If `state.db` is damaged, keep saved operation records, close Dort, and move `state.db` and any `state.db-*` files aside. Dort rebuilds history from saved operation records; tool install records saved only in the old database stay there.
 
 This version uses a new `state.db` format. Before upgrading, finish Recovery, switch pinned links back to live sources, and move the old state directory aside. Start with a new state directory; Dort does not migrate previous SQLite database files.
 
