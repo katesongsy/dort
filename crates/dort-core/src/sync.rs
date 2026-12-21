@@ -22,10 +22,12 @@ use std::{
 };
 
 mod cleanup;
+mod forget;
 pub use cleanup::{
     CleanupApproval, CleanupFailure, CleanupOutcome, CleanupPreview, CleanupReview, CleanupStore,
     CleanupTarget,
 };
+pub(crate) use forget::LiveSwitches;
 
 struct Scope {
     id: String,
@@ -243,7 +245,7 @@ pub struct ChangedPath {
     pub change: PathChange,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, PartialEq, Eq)]
 pub struct LinkChange {
     pub id: String,
     pub target: PathBuf,
@@ -1035,7 +1037,7 @@ impl Approval {
         observer: impl FnMut(&Event) -> Result<()>,
     ) -> Result<Applied> {
         let p = self.0;
-        let _lock = WriterLock::acquire(&p.host)?;
+        let lock = WriterLock::acquire(&p.host)?;
         let mut history = journal::writable_history(&p.host)?;
         let fresh = Preview::prepare(&p.host, &p.repository, p.git.as_deref(), p.request)
             .map_err(|error| invalid(format!("Pin review is stale. Review again. {error}")))?
@@ -1046,29 +1048,57 @@ impl Approval {
         {
             return Err(invalid("Pin review is stale. Review again."));
         }
+        let receipt = fresh.apply(&lock, observer)?;
+        journal::record_completed(
+            &mut history,
+            p.repository_id,
+            &receipt.transaction_id,
+            pin_journal::SCHEMA,
+            2,
+        );
+        Ok(Applied {
+            transaction_id: receipt.transaction_id,
+            review: p.report,
+            destinations: receipt.links,
+            history,
+            manifest: p.facts.manifest,
+            local_config: p.facts.config,
+        })
+    }
+}
+impl Preview {
+    fn apply(
+        self,
+        lock: &WriterLock,
+        observer: impl FnMut(&Event) -> Result<()>,
+    ) -> Result<pin_journal::Applied> {
+        lock.check_context(&self.host)?;
         let mut retained = Vec::new();
-        for (blob, bytes) in fresh.blobs {
-            let pin = fresh
+        for (blob, bytes) in self.blobs {
+            let pin = self
                 .facts
                 .next
                 .pins
                 .values()
                 .find(|pin| pin.blob == blob)
                 .expect("blob belongs to a pin");
-            let path = fresh.facts.next.retained(&p.host, &p.repository_id, pin)?;
+            let path = self
+                .facts
+                .next
+                .retained(&self.host, &self.repository_id, pin)?;
             retained.push((path, blob, bytes));
         }
-        let (tx, destinations) = pin_journal::execute(
-            &p.host,
+        pin_journal::execute(
+            &self.host,
             pin_journal::Change {
-                repository_id: fresh.repository_id,
-                repository: p.repository,
-                manifest: fresh.facts.manifest,
-                active: fresh.facts.record,
-                previous: fresh.previous,
-                next: fresh.facts.next,
-                transition: fresh.facts.transition,
-                targets: fresh.facts.targets,
+                repository_id: self.repository_id,
+                repository: self.repository,
+                manifest: self.facts.manifest,
+                active: self.facts.record,
+                previous: self.previous,
+                next: self.facts.next,
+                transition: self.facts.transition,
+                targets: self.facts.targets,
             },
             || {
                 for (path, blob, bytes) in retained {
@@ -1077,16 +1107,7 @@ impl Approval {
                 Ok(())
             },
             observer,
-        )?;
-        journal::record_completed(&mut history, p.repository_id, &tx, pin_journal::SCHEMA, 2);
-        Ok(Applied {
-            transaction_id: tx,
-            review: fresh.report,
-            destinations,
-            history,
-            manifest: p.facts.manifest,
-            local_config: p.facts.config,
-        })
+        )
     }
 }
 

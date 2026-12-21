@@ -74,7 +74,7 @@ impl Preview {
             Self::Manifest(p) if p.generated().is_some() => "Save generated file",
             Self::Manifest(_) => "Save manifest change",
             Self::Compose(_) => "Create template file and mapping",
-            Self::Registry(_) => "Save repository change",
+            Self::Registry(p) => p.label(),
             Self::Repair(_) => "Save repaired manifest",
         }
     }

@@ -3,6 +3,7 @@ use crate::{
     adoption::same,
     journal,
     observation::{self, Entry},
+    sync::{LinkChange, LiveSwitches},
 };
 
 #[derive(Clone)]
@@ -19,7 +20,18 @@ pub struct Preview {
     change: Change,
     repository_id: String,
     previous: Entry,
-    destination: Option<Entry>,
+    effects: Effects,
+}
+
+enum Effects {
+    Manifest(Entry),
+    Forget(Box<LiveSwitches>),
+}
+
+#[derive(serde::Serialize)]
+pub struct ForgetReview<'a> {
+    pub unregistered_checkout: &'a Path,
+    pub switches_to_live: Vec<&'a LinkChange>,
 }
 
 pub struct Approval(Preview);
@@ -29,42 +41,33 @@ fn invalid(message: &str) -> Error {
 }
 
 impl Change {
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Forget(_) => "Forget repository",
+            _ => "Save repository change",
+        }
+    }
+
     fn root(&self) -> &Path {
         match self {
             Self::Startup(root) | Self::Forget(root) => root,
             Self::Reconnect { previous, .. } => previous,
         }
     }
-}
 
-impl Preview {
-    pub fn prepare(host: &HostContext, change: Change) -> Result<Self> {
-        let (config, previous) = LocalConfig::load_bound(host)?;
-        let root = change.root();
-        let repository_id = config
-            .repositories
-            .iter()
-            .find(|(_, record)| record.root == root)
-            .map(|(id, _)| id.clone())
-            .ok_or_else(|| invalid("Enter the exact path of a registered repository."))?;
-        let destination = match &change {
-            Change::Startup(root) => {
+    fn checked_manifest(&self, host: &HostContext, config: &LocalConfig) -> Result<Entry> {
+        match self {
+            Self::Startup(root) => {
                 if inspect_repository(host, root)? != *root {
                     return Err(invalid(
                         "Reconnect the repository before making it the startup default.",
                     ));
                 }
-                Some(observation::read_manifest(&root.join("dort.toml"))?.1)
+                Ok(observation::read_manifest(&root.join("dort.toml"))?
+                    .1
+                    .stable_parents())
             }
-            Change::Forget(_) => {
-                if crate::pins::active(host, &repository_id)?.0.is_some() {
-                    return Err(invalid(
-                        "This repository owns pinned links and cannot be forgotten.",
-                    ));
-                }
-                None
-            }
-            Change::Reconnect {
+            Self::Reconnect {
                 previous,
                 destination,
             } => {
@@ -85,14 +88,52 @@ impl Preview {
                         "Choose a physical path to a repository that is not registered.",
                     ));
                 }
-                Some(observation::read_manifest(&destination.join("dort.toml"))?.1)
+                Ok(observation::read_manifest(&destination.join("dort.toml"))?
+                    .1
+                    .stable_parents())
             }
+            Self::Forget(_) => unreachable!("forget does not require a manifest without pins"),
+        }
+    }
+}
+
+impl Preview {
+    pub fn prepare(host: &HostContext, change: Change) -> Result<Self> {
+        let (config, previous) = LocalConfig::load_bound(host)?;
+        let previous = previous.stable_parents();
+        let root = change.root();
+        let repository_id = config
+            .repository_id(root)
+            .ok_or_else(|| invalid("Enter the exact path of a registered repository."))?
+            .to_owned();
+        let effects = match &change {
+            Change::Forget(_) => Effects::Forget(Box::new(LiveSwitches::prepare(
+                host,
+                root,
+                &repository_id,
+                &previous,
+            )?)),
+            _ => Effects::Manifest(change.checked_manifest(host, &config)?),
         };
         Ok(Self {
             change,
             repository_id,
             previous,
-            destination,
+            effects,
+        })
+    }
+
+    pub fn label(&self) -> &'static str {
+        self.change.label()
+    }
+
+    pub fn forget_review(&self) -> Option<ForgetReview<'_>> {
+        let Effects::Forget(switches) = &self.effects else {
+            return None;
+        };
+        Some(ForgetReview {
+            unregistered_checkout: self.change.root(),
+            switches_to_live: switches.links().collect(),
         })
     }
 
@@ -101,9 +142,30 @@ impl Preview {
             Change::Startup(root) => {
                 format!("Startup repository: {root:?}.\nDort will open here next time.")
             }
-            Change::Forget(root) => format!(
-                "Forget registration for {root:?}.\nKeep the repository, Home files, profile choices and history. Clear the startup choice if it points here."
-            ),
+            Change::Forget(root) => {
+                let mut message = format!(
+                    "Forget registration for {root:?}.\nKeep the repository, Home files, profile choices and history. Clear the startup choice if it points here."
+                );
+                if let Effects::Forget(switches) = &self.effects
+                    && switches.links().len() != 0
+                {
+                    use std::fmt::Write as _;
+                    message.push_str("\n\nSwitch these pinned Home links to live sources in the checkout. The links will keep pointing into the checkout after it is unregistered.");
+                    for link in switches.links() {
+                        let _ = write!(
+                            message,
+                            "\n{}: {:?} → {:?}",
+                            link.id, link.target, link.after
+                        );
+                        if link.contents_or_mode_change {
+                            message.push_str(" (content or executable permission changes)");
+                        }
+                    }
+                    message.push_str("\n\nIf a switch fails, Dort keeps the registration and any completed switches.");
+                    return message;
+                }
+                message
+            }
             Change::Reconnect {
                 previous,
                 destination,
@@ -120,6 +182,10 @@ impl Preview {
 }
 
 impl Approval {
+    pub fn label(&self) -> &'static str {
+        self.0.label()
+    }
+
     pub fn execute(self, host: &HostContext) -> Result<Option<PathBuf>> {
         let lock = WriterLock::acquire(host)?;
         journal::ensure_writable(host)?;
@@ -128,23 +194,27 @@ impl Approval {
         if let Change::Reconnect { destination, .. } = &p.change {
             crate::history::affected(crate::history::Item::Path(destination.clone()));
         }
-        let fresh = Preview::prepare(host, p.change.clone())?;
-        if p.repository_id != fresh.repository_id
-            || !same(&p.previous, &fresh.previous, true)
-            || match (&p.destination, &fresh.destination) {
-                (Some(a), Some(b)) => {
-                    !same(a, b, true)
-                        || a.clone().stable_parents().parents != b.clone().stable_parents().parents
-                }
-                (None, None) => false,
-                _ => true,
+        let checked_config = || {
+            let (config, entry) = LocalConfig::load_bound(host)?;
+            if config.repository_id(p.change.root()) != Some(p.repository_id.as_str())
+                || p.previous != entry.stable_parents()
+            {
+                return Err(invalid("Registration changed. Review again."));
             }
-        {
-            return Err(invalid("Registration or repository changed. Review again."));
-        }
-        let (mut config, entry) = LocalConfig::load_bound(host)?;
-        if !same(&p.previous, &entry, true) {
-            return Err(invalid("Registration changed. Review again."));
+            Ok(config)
+        };
+        let mut config = checked_config()?;
+        match &p.effects {
+            Effects::Manifest(expected) => {
+                let fresh = p.change.checked_manifest(host, &config)?;
+                if !same(expected, &fresh, true) || expected.parents != fresh.parents {
+                    return Err(invalid("Repository changed. Review again."));
+                }
+            }
+            Effects::Forget(switches) => {
+                switches.execute(host, &lock, p.change.root(), &p.repository_id, &p.previous)?;
+                config = checked_config()?;
+            }
         }
         let new_selection = match p.change {
             Change::Startup(root) => {
@@ -168,7 +238,12 @@ impl Approval {
                 Some(destination)
             }
         };
-        config.save(host, &lock)?;
+        if let Err(error) = config.save(host, &lock) {
+            if matches!(&p.effects, Effects::Forget(switches) if switches.links().len() != 0) {
+                crate::history::outcome(crate::history::Outcome::Partial);
+            }
+            return Err(error);
+        }
         Ok(new_selection)
     }
 }
