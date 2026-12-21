@@ -1469,7 +1469,6 @@ pub enum Task {
     ToolsInstalledPrepare(crate::services::inspection_defaults::Inputs),
     ToolsInstalledInspect(crate::services::installed_tools::Approval),
     ToolsCheckPrepare(crate::services::inspection_defaults::Inputs),
-    ToolsStandaloneCheckPrepare(crate::services::declared_tools::Input),
     ToolsCheck(Box<crate::services::declared_tools::CheckApproval>),
     ToolsInstallMissingPrepare(std::sync::Arc<crate::services::declared_tools::Checked>),
     ToolsInstallMissing(crate::services::declared_tools::InstallApproval),
@@ -1854,12 +1853,6 @@ pub fn perform_scoped_with_install_progress(
             };
             input
                 .prepare_for_tools(host, false)
-                .map(Output::ToolsCheckPreview)
-        }
-        Task::ToolsStandaloneCheckPrepare(input) => {
-            work_observer("Preparing standalone check", None);
-            input
-                .prepare_for_tools(host, true)
                 .map(Output::ToolsCheckPreview)
         }
         Task::ToolsCheck(approval) => {

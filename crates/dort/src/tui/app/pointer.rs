@@ -468,9 +468,7 @@ impl App {
                 None
             }
             Target::ToolsControl(index, activate) => {
-                if self.tab != Tab::Tools
-                    || !(self.tools_view.settings_open || self.tools_view.manifest_open)
-                {
+                if self.tab != Tab::Tools || !self.tools_view.settings_open {
                     return None;
                 }
                 if !activate && self.tools_view.settings_open {

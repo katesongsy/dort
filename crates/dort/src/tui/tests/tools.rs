@@ -7,7 +7,7 @@ use super::{
 };
 use crate::services::declared_tools_tests::Fixture;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use std::{fs, path::Path};
+use std::fs;
 
 pub(super) fn key(app: &mut App, code: KeyCode) -> Option<Task> {
     app.key(KeyEvent::new(code, KeyModifiers::NONE), 80, 24)
@@ -212,100 +212,6 @@ fn dry_run_validates_settings_without_writing_configuration_or_running_a_manager
     done(&mut dry);
     assert!(dry.tools_view.settings_open);
     assert_eq!(fs::read(&config).unwrap(), before);
-    assert!(f.calls().is_empty());
-}
-
-fn standalone(f: &Fixture, app: &mut App, path: &Path) -> Task {
-    key(app, KeyCode::Char('m'));
-    assert!(render(app, 100, 30).contains("Absolute manifest path"));
-    key(app, KeyCode::Tab);
-    for c in path.to_str().unwrap().chars() {
-        assert!(key(app, KeyCode::Char(c)).is_none());
-    }
-    let Some(Task::ToolsStandaloneCheckPrepare(mut input)) = key(app, KeyCode::Enter) else {
-        panic!("Expected standalone check preparation");
-    };
-    input.detection.search_dirs = vec![f.bin.clone()];
-    Task::ToolsStandaloneCheckPrepare(input)
-}
-
-#[test]
-fn standalone_check_reviews_an_exact_file_and_cannot_feed_installs() {
-    let f = Fixture::new();
-    let path = f.repo.parent().unwrap().join("alternate.toml");
-    fs::write(&path, "schema=1\n[[tools]]\nid='standalone-tool'\n[tools.install]\nprovider='brew'\npackage='a'\n").unwrap();
-    let config = fs::read(f.host.local_config_path()).unwrap();
-    let mut ui = app(&f, false);
-    let task = standalone(&f, &mut ui, &path);
-    run(&f, &mut ui, task);
-    let preview = render(&ui, 120, 32);
-    assert!(preview.contains("alternate.toml") && preview.contains("standalone-tool"));
-    assert!(f.calls().is_empty());
-    assert!(key(&mut ui, KeyCode::Enter).is_none());
-    let task = super::tests::approve_ready(&mut ui, 80, 24).unwrap();
-    run(&f, &mut ui, task);
-    assert_eq!(f.calls(), "Q");
-    assert_eq!(ui.repository.as_ref(), Some(&f.repo));
-    assert_eq!(fs::read(f.host.local_config_path()).unwrap(), config);
-    let result = render(&ui, 120, 32);
-    assert!(result.contains("Finished"), "{result}");
-    assert!(result.contains("Enter Done"), "{result}");
-    assert!(result.contains("standalone-tool") && result.contains("Missing"));
-    assert!(result.contains("Actions"), "{result}");
-    assert!(result.contains(&"█".repeat(40)), "{result}");
-    assert!(result.contains("✓ Checking Homebrew"), "{result}");
-    let actions = result.find("Actions").unwrap();
-    let after_actions = &result[actions..];
-    assert!(
-        after_actions.contains("standalone-tool") && after_actions.contains("Missing"),
-        "{result}"
-    );
-    assert!(!result.contains("standalone-tool: Missing"), "{result}");
-    use super::design_tests::buffer;
-    use crate::tui::appearance::{INK, LABEL};
-    use ratatui::style::Modifier;
-    let styled = buffer(&ui, 120, 32);
-    let mut found = false;
-    for y in 0..styled.area.height {
-        let row: String = (0..styled.area.width)
-            .map(|x| styled[(x, y)].symbol())
-            .collect();
-        if row.contains("standalone-tool") && row.contains("Missing") {
-            let col = |needle: &str| row[..row.find(needle).unwrap()].chars().count() as u16;
-            let label = col("standalone-tool");
-            assert_eq!(
-                (styled[(label, y)].fg, styled[(label, y)].modifier),
-                (LABEL, Modifier::BOLD)
-            );
-            let value = col("Missing");
-            assert_eq!(
-                (styled[(value, y)].fg, styled[(value, y)].modifier),
-                (INK, Modifier::empty())
-            );
-            found = true;
-        }
-    }
-    assert!(found, "standalone details render metadata");
-    assert!(ui.tools_view.declared.checked.is_none());
-    assert!(key(&mut ui, KeyCode::Enter).is_none());
-    assert!(!ui.result.visible);
-    assert!(render(&ui, 120, 32).contains("Tools / Declared tools"));
-    assert!(key(&mut ui, KeyCode::Char('i')).is_none());
-    assert_eq!(f.calls(), "Q");
-}
-
-#[test]
-fn standalone_check_rejects_relative_and_symlink_paths_without_running_a_manager() {
-    let f = Fixture::new();
-    let path = f.repo.parent().unwrap().join("alias.toml");
-    std::os::unix::fs::symlink(f.repo.join("dort.toml"), &path).unwrap();
-    for path in [Path::new("dort.toml"), &path] {
-        let mut ui = app(&f, false);
-        let task = standalone(&f, &mut ui, path);
-        run(&f, &mut ui, task);
-        assert!(ui.tools_view.manifest_error.is_some() && ui.error.is_none());
-        assert!(ui.tools_view.declared.check_preview.is_none());
-    }
     assert!(f.calls().is_empty());
 }
 

@@ -192,7 +192,7 @@ Run `dort manifest check --manifest /absolute/path/to/dort.toml` before applying
 
 ### Repair an unregistered clone
 
-1. Choose **Repair manifest** on the clone result. For another unregistered Git working tree, use **Repair unregistered manifest** in **Manifest** and enter its absolute path. Opening the draft displays the manifest text.
+1. Choose **Repair manifest** on the clone result. Opening the draft displays the manifest text.
 2. Review the draft suggestions for legacy `ubuntu` keys and single Homebrew or npm rules. Edit the remaining lines. Use **Up/Down** to select a line, **Ctrl-U** to clear it, **Del** to remove it, and **F4** to insert a line.
 3. Press **Enter** to validate the draft and open the diff. Read it and confirm **Save repaired manifest**. Dort writes only `dort.toml` and keeps its original contents in a private backup. The Git index, registration, Home files and packages stay untouched.
 4. Choose **Review attach** on the repair result to review registration for that folder.

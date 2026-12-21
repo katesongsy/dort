@@ -44,7 +44,6 @@ pub(super) enum Topic {
     ToolRemove,
     BrewSettings,
     NpmSettings,
-    ToolManifest,
     ToolCheck,
     StandaloneToolCheck,
     InstallReview,
@@ -70,7 +69,6 @@ pub(super) enum Topic {
     Startup,
     Forget,
     Reconnect,
-    OpenRepair,
     Repair,
     CheckForm,
     ChoosePath,
@@ -111,7 +109,6 @@ impl Topic {
                 Kind::Startup => Self::Startup,
                 Kind::Forget => Self::Forget,
                 Kind::Reconnect => Self::Reconnect,
-                Kind::Repair => Self::OpenRepair,
             },
             Form::Repair => Self::Repair,
             Form::TemplateFile => Self::TemplateFiles,
@@ -163,7 +160,6 @@ impl Topic {
                     Mode::CloseReview => Self::CloseRecordReview,
                 };
             }
-            Page::Manifest => return Self::ToolManifest,
             Page::Settings => {
                 return match tools
                     .settings
@@ -181,8 +177,6 @@ impl Topic {
         if let Some(preview) = &declared.check_preview {
             if preview.is_environment_check() {
                 Self::EnvironmentCheck
-            } else if preview.standalone() {
-                Self::StandaloneToolCheck
             } else {
                 Self::ToolCheck
             }
@@ -246,6 +240,9 @@ impl Topic {
                 }
                 Overlay::Ignored { .. } => Some(Self::Ignored),
                 Overlay::Generated(_) => Some(Self::Generated),
+                Overlay::HostValues(_) if app.files_page == super::inventory::Page::Templates => {
+                    Some(Self::TemplateFiles)
+                }
                 Overlay::HostValues(_) => Some(Self::GeneratedFiles),
                 Overlay::Secrets(page) => Some(page.help_topic()),
                 Overlay::About | Overlay::DraftAbout(_) => Some(Self::About),

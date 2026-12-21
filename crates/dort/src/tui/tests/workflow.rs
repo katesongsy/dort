@@ -2212,7 +2212,6 @@ fn contextual_workflows_remain_reachable_after_resize() {
         "Environment check",
         "Review environment resume",
         "Abandon environment run",
-        "Repair unregistered manifest",
     ] {
         assert!(
             !labels.contains(&label),

@@ -127,10 +127,15 @@ impl App {
             | Action::DeleteGenerated
             | Action::PreviewGenerated
             | Action::LocalInputs
-            | Action::HostValues
                 if self.tab != Tab::Files || self.files_page != FilesPage::Generated =>
             {
                 Some("Open Files / Generated.")
+            }
+            Action::HostValues
+                if self.tab != Tab::Files
+                    || !matches!(self.files_page, FilesPage::Generated | FilesPage::Templates) =>
+            {
+                Some("Open Files / Generated or Templates.")
             }
             Action::NewGenerated
                 if self

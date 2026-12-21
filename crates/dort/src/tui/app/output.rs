@@ -281,7 +281,7 @@ impl App {
                 self.restore_history_selection(selected_event.as_deref());
                 task
             }
-            Ok(Output::Diagnostics(report)) => self.accept_diagnostics(report, activity),
+            Ok(Output::Diagnostics(report)) => self.accept_diagnostics(report),
             Ok(Output::HostValues(values)) => self.accept_host_values(values),
             Ok(Output::ToolAttempts(result, append)) => self.accept_tool_attempts(result, append),
             Ok(Output::ToolClosePreview(preview)) => self.accept_tool_close_preview(preview),
@@ -461,9 +461,6 @@ impl App {
         preview: crate::services::declared_tools::CheckPreview,
     ) -> Option<Task> {
         if self.tab == Tab::Tools && self.tools_view.declared.check_waiting {
-            if preview.standalone() && self.tools_view.manifest_open {
-                self.tools_view.back();
-            }
             self.tools_view.declared.check_waiting = false;
             self.tools_view.declared.reader = ReviewScroll::default();
             self.tools_view.declared.check_preview = Some(preview);
@@ -479,16 +476,6 @@ impl App {
         activity: Option<Activity>,
     ) -> Option<Task> {
         if self.tab == Tab::Tools && self.tools_view.landing() {
-            if checked.standalone() {
-                let details = standalone_details(&checked);
-                let operation = activity
-                    .as_ref()
-                    .map_or("Check standalone tools", |a| a.operation);
-                self.status =
-                    "Standalone check complete. The current repository is unchanged.".into();
-                self.show_result(operation, activity, false, Some(details));
-                return None;
-            }
             let operation = activity
                 .as_ref()
                 .map_or("Check declared tools", |a| a.operation);
@@ -603,25 +590,14 @@ impl App {
         None
     }
 
-    pub(super) fn accept_diagnostics(
-        &mut self,
-        report: Diagnostics,
-        activity: Option<Activity>,
-    ) -> Option<Task> {
+    pub(super) fn accept_diagnostics(&mut self, report: Diagnostics) -> Option<Task> {
         self.diagnostics = Some(report);
         self.showing_diagnostics = true;
         self.tab = Tab::Checks;
         self.shell.overlay = None;
         self.details_scroll = 0;
+        self.result.visible = false;
         self.status = "Diagnostics loaded. Unavailable items show why.".into();
-        self.show_result(
-            "Check Dort setup",
-            activity,
-            false,
-            Some(vec![ResultDetail::Note(
-                "Diagnostics loaded. Choose Done to view the report.".into(),
-            )]),
-        );
 
         None
     }
@@ -633,7 +609,12 @@ impl App {
         self.shell.overlay = Some(crate::tui::shell::Overlay::HostValues(Box::new(
             crate::tui::host_values::Page::new(&values),
         )));
-        self.status = "Host values loaded. Esc returns to Generated.".into();
+        self.status = if self.files_page == crate::tui::inventory::Page::Templates {
+            "Host values loaded. Esc returns to Templates."
+        } else {
+            "Host values loaded. Esc returns to Generated."
+        }
+        .into();
 
         None
     }
@@ -1369,26 +1350,5 @@ fn install_details(installed: &crate::services::declared_tools::Installed) -> Ve
     details.push(ResultDetail::Note(
         "Check installed again before another install.".into(),
     ));
-    details
-}
-
-fn standalone_details(checked: &crate::services::declared_tools::Checked) -> Vec<ResultDetail> {
-    let report = &checked.reconciliation;
-    let mut details = vec![field(
-        "Manifest",
-        report.scope.manifest.display().to_string(),
-    )];
-    if report.plan.rows.is_empty() {
-        details.push(ResultDetail::Note("No selected tool declarations.".into()));
-    }
-    for row in &report.plan.rows {
-        details.push(field(
-            &row.id,
-            crate::services::declared_tools::status(row).label(),
-        ));
-    }
-    for issue in &checked.needs_setup {
-        details.push(field(&issue.tool, issue.reason.clone()));
-    }
     details
 }

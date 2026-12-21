@@ -473,9 +473,6 @@ impl App {
             editor.problem = Some(text);
         } else if self.tab == Tab::Tools && self.tools_view.declaration_open {
             self.tools_view.declaration.failure = Some(text);
-        } else if self.tab == Tab::Tools && self.tools_view.manifest_open {
-            self.tools_view.declared.clear_reviews();
-            self.tools_view.manifest_error = Some(text);
         } else {
             return false;
         }
@@ -841,9 +838,6 @@ impl App {
         }
         if tools.settings_open {
             return Some("tool settings");
-        }
-        if tools.manifest_open {
-            return Some("tool check manifest");
         }
         None
     }

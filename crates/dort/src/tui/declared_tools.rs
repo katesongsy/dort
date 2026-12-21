@@ -68,8 +68,6 @@ impl State {
         if let Some(preview) = &self.check_preview {
             Some(if preview.is_environment_check() {
                 "Environment / Review check"
-            } else if preview.standalone() {
-                "Tools / Review standalone check"
             } else {
                 "Tools / Review installed checks"
             })
@@ -189,7 +187,6 @@ pub fn key(app: &mut App, key: KeyEvent) -> Option<Option<Task>> {
     }
     let named = match code {
         KeyCode::Char('c') => Some(Action::ToolsCheck),
-        KeyCode::Char('m') => Some(Action::ToolsStandaloneCheck),
         KeyCode::Char('i') => Some(Action::ToolsInstallMissing),
         KeyCode::Char('a') => Some(Action::ToolDeclaration),
         KeyCode::Char('s') if app.tools_view.declared_details => Some(Action::ToolsConfigure),
@@ -315,11 +312,6 @@ fn commands(app: &App) {
         "a",
         Target::Action(Action::ToolDeclaration),
     );
-    app.presented(
-        "Check manifest file",
-        "m",
-        Target::Action(Action::ToolsStandaloneCheck),
-    );
     if tool.is_some() {
         action(app, "Remove declaration", "d", KeyCode::Char('d'));
     }
@@ -353,11 +345,7 @@ fn review(frame: &mut Frame, area: Rect, app: &App) -> bool {
     let (heading, warning, primary, empty, body) = if let Some(preview) = &state.check_preview {
         let review = preview.review();
         let mut body = vec![
-            Line::raw(if preview.standalone() {
-                "Standalone check. Results cannot be used to install tools."
-            } else {
-                "Check the tools declared for your active profiles."
-            }),
+            Line::raw("Check the tools declared for your active profiles."),
             ui::metadata("Manifest", &review.scope.manifest.display().to_string()),
         ];
         for scope in &review.inspections {
@@ -375,8 +363,6 @@ fn review(frame: &mut Frame, area: Rect, app: &App) -> bool {
         (
             if preview.is_environment_check() {
                 "Environment check"
-            } else if preview.standalone() {
-                "Check manifest file"
             } else {
                 "Check installed"
             },

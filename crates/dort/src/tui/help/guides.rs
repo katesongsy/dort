@@ -79,6 +79,7 @@ impl Topic {
             Self::TemplateFiles => {
                 guide!("Template files", "Browse repository template paths and mapping counts. Wide terminals read the selected source beside the list. Press Enter to read it full screen.";
                     "Create or edit" => "Press s for a new file. In a source view, press Enter to edit an editable .jinja file under templates/. Create any missing folders in the repository first.",
+                    "Host values" => "Press i for the six host values this computer supplies. Esc returns to Templates.",
                     "Read beside the list" => "Tab moves focus to the source beside the list. The arrows and page keys scroll it. Esc returns to the list. Narrow terminals show the source after Enter instead.",
                     "Open in editor" => "In the template field of a draft, press F5 to use VISUAL or EDITOR. The editor gets a temporary copy. Save and exit to return to the draft; the repository file stays unchanged until you review and save.",
                     "Source pane" => "A source view offers Edit template file on Enter and Delete template file on d for editable files. Read only files are view only.",
@@ -252,11 +253,6 @@ impl Topic {
                     "Save on this host" => "Saving affects tools that share this Node runtime in this repository on this machine. Validate paths in dry run checks the inputs without saving.",
                 )
             }
-            Self::ToolManifest => {
-                guide!("Check tools in a manifest", "Enter an Absolute manifest path, such as /home/you/dotfiles/dort.toml. Choose Review checks to see which packages Dort will look for.";
-                    "Independent check" => "The result does not select a repository or prepare installs. To install tools, return to Declared tools in the correct repository and check that repository instead.",
-                )
-            }
             Self::ToolCheck => {
                 guide!("Review installed checks", "Read the tool list and the package manager programs and paths. Choose Run checks when the review shows the scope you want to check.";
                     "What runs" => CHECK_EFFECTS,
@@ -413,11 +409,6 @@ impl Topic {
             Self::Reconnect => {
                 guide!("Reconnect moved repository", "Update Dort's saved path after moving a repository. Previous registered path is the old exact folder. New repository path is the full path to the repository at its new location.";
                     "Before saving" => "Choose Review changes to verify the new location and see the local registration change. Reconnect does not move files or repair links pointing at the old location. Check Files afterward.",
-                )
-            }
-            Self::OpenRepair => {
-                guide!("Open a manifest repair draft", "Enter the Exact unregistered Git repository path. Use the full path to the folder with the broken dort.toml. Git must be available.";
-                    "What happens next" => "Open repair draft loads editable lines. Review the diff before saving. If you want to attach the repaired repository, review that separately afterward.",
                 )
             }
             Self::Repair => {

@@ -756,6 +756,9 @@ impl App {
                     self.form_focus = self.form_page();
                     return None;
                 }
+                KeyCode::Char('i') if key.modifiers.is_empty() => {
+                    return self.activate(Action::HostValues);
+                }
                 KeyCode::F(5)
                     if !key
                         .modifiers
@@ -1034,9 +1037,6 @@ impl App {
             KeyCode::Up if self.tab == Tab::Recovery => self.move_history_selection(true),
             KeyCode::Char('j') if self.tab == Tab::Checks => {
                 return self.activate(Action::Diagnostics);
-            }
-            KeyCode::Char('e') if self.tab == Tab::Checks && !self.showing_diagnostics => {
-                return self.activate(Action::Configure(crate::tui::configuration::Kind::Repair));
             }
             KeyCode::Char('e')
                 if self.tab == Tab::Recovery

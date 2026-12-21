@@ -18,7 +18,6 @@ pub(super) enum Field {
     Generated(Base),
     Template,
     Git,
-    ToolsManifest,
     ToolsSettings(usize),
     CloseRecord(usize),
     Secret,
@@ -32,9 +31,7 @@ impl Field {
             Self::Choose | Self::Init | Self::Clone(_) | Self::Git => (Local, Folder),
             Self::Incoming => (Git, Folder),
             Self::Check => (Local, File),
-            Self::ToolsManifest | Self::ToolsSettings(0 | 2) | Self::CloseRecord(0) => {
-                (Absolute, File)
-            }
+            Self::ToolsSettings(0 | 2) | Self::CloseRecord(0) => (Absolute, File),
             Self::ToolsSettings(_) | Self::CloseRecord(_) => (Absolute, Folder),
             Self::Adopt(0) | Self::Batch(0) | Self::Secret => (Home, File),
             Self::Adopt(_) | Self::Batch(_) => (Repository, File),
@@ -58,7 +55,6 @@ impl Field {
             }
             Self::Configure(..) => app.shell.configuration.as_mut()?.focused_line_mut()?,
             Self::Git => &mut app.git_view.draft,
-            Self::ToolsManifest => &mut app.tools_view.manifest_path,
             Self::ToolsSettings(index) => &mut app.tools_view.settings.fields[index],
             Self::CloseRecord(index) => &mut app.tools_view.installation.fields[index],
             Self::Secret => app.secret_path_mut()?,
@@ -179,7 +175,6 @@ impl App {
                 Field::Template
             }
             "git scope" => Field::Git,
-            "tool check manifest" => Field::ToolsManifest,
             "tool settings" => Field::ToolsSettings(tools.settings.focus),
             "installation" => Field::CloseRecord(tools.installation.focus),
             _ => return None,

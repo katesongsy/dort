@@ -163,7 +163,6 @@ impl Activity {
             Task::Environment { resume: true, .. } => "Review environment resume",
             Task::Environment { resume: false, .. } => "Review environment plan",
             Task::EnvironmentCheck { .. } => "Review environment check",
-            Task::ToolsStandaloneCheckPrepare(_) => "Review standalone checks",
             Task::ToolsCheckPrepare(_) => "Review declared tool checks",
             Task::ToolsCheck(_) => "Check declared tools",
             Task::ToolsInstallMissingPrepare(_) => "Review missing tools",
