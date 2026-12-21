@@ -288,6 +288,21 @@ impl App {
         })
     }
 
+    pub(super) fn marked_pin_eligible(&self) -> bool {
+        let Some(data) = &self.data else {
+            return false;
+        };
+        !self.inventory.managed_marks.is_empty()
+            && self.inventory.managed_marks.iter().all(|id| {
+                data.managed.iter().any(|row| {
+                    row.id == *id
+                        && row.mode == FileMode::Link
+                        && row.pinned.is_some()
+                        && row.state != "Blocked"
+                })
+            })
+    }
+
     pub(super) fn template_selected(&self) -> bool {
         self.files_page == Page::Generated && self.selected_mapping().is_some()
     }
@@ -319,7 +334,7 @@ pub(super) fn controls(app: &App) -> impl Iterator<Item = ui::ActionButton> {
         Action::SwitchToLive.label(),
         "s",
         Action::SwitchToLive,
-        app.action_reason(Action::SwitchToLive).is_none(),
+        app.inventory.managed_marks.is_empty() && app.action_reason(Action::SwitchToLive).is_none(),
     );
     let managed = if app.inventory.details {
         [live, environment, edit, add, convert]
@@ -335,7 +350,7 @@ pub(super) fn controls(app: &App) -> impl Iterator<Item = ui::ActionButton> {
         ),
         (
             Action::NewGenerated.label(),
-            "s",
+            "n",
             Action::NewGenerated,
             app.action_reason(Action::NewGenerated).is_none(),
         ),
@@ -707,7 +722,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             if total != 0 {
                 "No matches. Delete clears the display filter."
             } else if app.action_reason(Action::NewGenerated).is_none() {
-                "No generated files. Press s for New generated file."
+                "No generated files. Press n for New generated file."
             } else if !app.registered_repository() {
                 "Choose a registered repository to create a generated file."
             } else {

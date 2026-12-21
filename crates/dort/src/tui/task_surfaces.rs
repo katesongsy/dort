@@ -235,7 +235,13 @@ impl Activity {
             Task::ReviewCleanup(_) => "Review old versions to remove",
             Task::ReviewRestoreVersion(..) => "Review pinned version restore",
             Task::ReviewIncoming { .. } => "Review incoming fetch",
-            Task::ReviewMarkedPins(_) => "Review pin for marked files",
+            Task::ReviewMarkedPins { action, .. } => match action {
+                crate::services::sync::FileAction::Pin => "Review pin for marked files",
+                crate::services::sync::FileAction::SwitchToLive => {
+                    "Review switch to live for marked files"
+                }
+                crate::services::sync::FileAction::Repair => "Review pin repair for marked files",
+            },
             Task::ReviewPin { action, .. } => match action {
                 crate::services::sync::FileAction::Pin => "Review pin",
                 crate::services::sync::FileAction::Repair => "Review pin repair",

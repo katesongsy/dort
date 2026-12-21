@@ -68,7 +68,7 @@ fn form_pages_keep_controls_draft_focus_and_explicit_metadata_at_all_sizes() {
     }
 }
 #[test]
-fn compact_list_pages_never_open_details_and_x_does_not_mark_files() {
+fn compact_list_pages_never_open_details_and_x_clears_marks_without_marking() {
     let mut app = App::new(false);
     app.tab = Tab::Files;
     app.complete(Ok(Output::Data(Data {
@@ -88,6 +88,10 @@ fn compact_list_pages_never_open_details_and_x_does_not_mark_files() {
     key(&mut app, KeyCode::Char(' '), 48, 14);
     assert_eq!(app.inventory.managed_marks.len(), 1);
     key(&mut app, KeyCode::Char('x'), 48, 14);
+    assert!(app.inventory.managed_marks.is_empty());
+    key(&mut app, KeyCode::Char('x'), 48, 14);
+    assert!(app.inventory.managed_marks.is_empty());
+    key(&mut app, KeyCode::Char(' '), 48, 14);
     assert_eq!(app.inventory.managed_marks.len(), 1);
     key(&mut app, KeyCode::Char(' '), 48, 14);
     assert!(app.inventory.managed_marks.is_empty());

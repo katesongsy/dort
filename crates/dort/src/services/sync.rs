@@ -46,6 +46,23 @@ impl FileAction {
             Self::SwitchToLive => sync::Preview::switch_to_live(host, repo, id),
         }
     }
+
+    pub fn review_marked(
+        self,
+        host: &HostContext,
+        repo: &Path,
+        ids: Vec<String>,
+    ) -> Result<sync::Preview> {
+        match self {
+            Self::Pin => {
+                sync::Preview::pin_marked(host, repo, &crate::environment::resolve_git()?, ids)
+            }
+            Self::SwitchToLive => sync::Preview::switch_to_live_marked(host, repo, ids),
+            Self::Repair => Err(dort_core::Error::Invalid(
+                "Repair pin acts on one file.".into(),
+            )),
+        }
+    }
 }
 
 impl Preview {
@@ -69,6 +86,9 @@ impl Preview {
                 sync::Action::Pin => "Pin version",
                 sync::Action::Repair => "Repair pin",
                 sync::Action::Activate => "Activate pinned version",
+                sync::Action::SwitchToLive if preview.review().pinned_links.len() > 1 => {
+                    "Switch marked files to live"
+                }
                 sync::Action::SwitchToLive => "Switch to live",
                 sync::Action::RestoreVersion => RESTORE_LABEL,
             },

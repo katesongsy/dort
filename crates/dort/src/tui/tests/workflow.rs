@@ -2319,7 +2319,10 @@ fn pin_and_switch_use_verified_results_without_reloading_the_repository() {
     key(&mut app, KeyCode::Char('f'));
     run_task(&mut app, &f, Task::Discover);
     let mappings = app.data.as_ref().unwrap().file_declarations.clone();
-    let pin = Task::ReviewMarkedPins(vec!["editor".into(), "second".into()]);
+    let pin = Task::ReviewMarkedPins {
+        ids: vec!["editor".into(), "second".into()],
+        action: crate::services::sync::FileAction::Pin,
+    };
     let live = Task::ReviewPin {
         id: "editor".into(),
         action: crate::services::sync::FileAction::SwitchToLive,

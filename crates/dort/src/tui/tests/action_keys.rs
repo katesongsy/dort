@@ -11,6 +11,7 @@ use dort_core::{
     batch,
     context::HostContext,
     model::{FileMode, InstallSpec, Provider, Tool},
+    pins::CommitOid,
     platform::{Architecture, Platform},
 };
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -191,6 +192,11 @@ fn tools_declared_check_uses_lowercase_c() {
 #[test]
 fn shared_keys_resolve_canonical_hidden_marks_instead_of_the_selected_row() {
     let mut app = managed_app(true);
+    let pinned = CommitOid::parse(&"a".repeat(40)).unwrap();
+    for row in &mut app.data.as_mut().unwrap().managed {
+        row.pinned = Some(pinned.clone());
+        row.state = "Pinned";
+    }
     app.inventory.managed_marks = BTreeSet::from(["alpha".to_owned(), "beta".to_owned()]);
     app.inventory.managed_folded = Arc::new(super::visibility::Folds::all(true));
     app.inventory.managed.query = "gamma".into();
@@ -203,6 +209,7 @@ fn shared_keys_resolve_canonical_hidden_marks_instead_of_the_selected_row() {
         (Action::KeepMarked, "u", "Unmanage marked"),
         (Action::RemoveMarked, "d", "Delete marked"),
         (Action::PinMarked, "p", "Pin marked"),
+        (Action::SwitchToLiveMarked, "s", "Switch marked to live"),
     ] {
         assert!(
             actions.iter().any(|a| {
@@ -215,7 +222,9 @@ fn shared_keys_resolve_canonical_hidden_marks_instead_of_the_selected_row() {
     }
     assert!(!actions.iter().any(|a| matches!(
         a.target,
-        Target::Action(Action::Apply | Action::Keep | Action::Remove | Action::Pin)
+        Target::Action(
+            Action::Apply | Action::Keep | Action::Remove | Action::Pin | Action::SwitchToLive
+        )
     )));
 
     let task = key(&mut app, KeyCode::Char('a')).unwrap();
@@ -239,7 +248,16 @@ fn shared_keys_resolve_canonical_hidden_marks_instead_of_the_selected_row() {
     let task = key(&mut app, KeyCode::Char('p')).unwrap();
     assert!(matches!(
         task,
-        Task::ReviewMarkedPins(ids) if ids == ["alpha".to_owned(), "beta".to_owned()]
+        Task::ReviewMarkedPins { ids, action: crate::services::sync::FileAction::Pin }
+            if ids == ["alpha".to_owned(), "beta".to_owned()]
+    ));
+    let task = key(&mut app, KeyCode::Char('s')).unwrap();
+    assert!(matches!(
+        task,
+        Task::ReviewMarkedPins {
+            ids,
+            action: crate::services::sync::FileAction::SwitchToLive,
+        } if ids == ["alpha".to_owned(), "beta".to_owned()]
     ));
     assert!(app.preview.is_none() && app.shell.overlay.is_none());
 }
@@ -259,10 +277,17 @@ fn blocked_marked_actions_do_not_fall_through_to_the_selected_item() {
         "{}",
         app.status
     );
+    assert!(key(&mut app, KeyCode::Char('s')).is_none());
+    assert!(app.preview.is_none());
     assert!(
         app.action_reason(Action::PinMarked)
             .is_some_and(|reason| reason.contains("32")),
         "marked pin guard remains explicit"
+    );
+    assert!(
+        app.action_reason(Action::SwitchToLiveMarked)
+            .is_some_and(|reason| reason.contains("32")),
+        "marked switch guard remains explicit"
     );
 
     let mut app = App::new(false);

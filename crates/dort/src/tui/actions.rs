@@ -1507,7 +1507,10 @@ pub enum Task {
         remote: String,
         branch: String,
     },
-    ReviewMarkedPins(Vec<String>),
+    ReviewMarkedPins {
+        ids: Vec<String>,
+        action: sync::FileAction,
+    },
     ReviewPin {
         id: String,
         action: sync::FileAction,
@@ -2222,11 +2225,10 @@ pub fn perform_scoped_with_install_progress(
                 Box::new(preview),
             ))))
         }
-        Task::ReviewMarkedPins(ids) => {
+        Task::ReviewMarkedPins { ids, action } => {
             work_observer("Preparing pin review", None);
             let root = LocalConfig::load(host)?.select_repository(repository.as_deref())?;
-            let git = crate::environment::resolve_git()?;
-            let preview = dort_core::sync::Preview::pin_marked(host, &root, &git, ids)?;
+            let preview = action.review_marked(host, &root, ids)?;
             Ok(Output::Preview(Pending::Sync(sync::Preview::Change(
                 Box::new(preview),
             ))))

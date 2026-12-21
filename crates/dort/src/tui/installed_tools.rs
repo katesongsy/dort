@@ -118,6 +118,10 @@ impl State {
         self.selected = self.selected.min(n.saturating_sub(1));
         match key.code {
             KeyCode::Char('/') => self.searching = true,
+            KeyCode::Delete => {
+                self.filter.clear();
+                self.selected = 0;
+            }
             KeyCode::Enter if n > 0 => {
                 self.details = true;
                 self.scroll = 0;
@@ -480,6 +484,7 @@ impl State {
         }
         action("Check installed", "F5", KeyCode::F(5));
         action("Filter packages", "/", KeyCode::Char('/'));
+        action("Clear filter", "Delete", KeyCode::Delete);
         action("Back", "Esc", KeyCode::Esc);
     }
 }

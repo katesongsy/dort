@@ -149,7 +149,7 @@ fn template_files_inventory_opens_by_click_and_previews_only_the_selected_source
 fn template_files_create_checks_folder_and_guards_dirty_draft_and_exact_review() {
     let mut f = Fixture::new("schema=1\n");
     f.run_key(KeyCode::Char('5'));
-    f.press(KeyCode::Char('s'));
+    f.press(KeyCode::Char('n'));
     f.app.paste_generated("new.jinja", 80, 24);
     f.press(KeyCode::Tab);
     let text = "setting=value\n".repeat(60);
@@ -219,7 +219,7 @@ fn template_files_create_checks_folder_and_guards_dirty_draft_and_exact_review()
 fn template_files_quit_from_a_focused_field_keeps_or_discards_the_draft() {
     let mut f = Fixture::new("schema=1\n");
     f.run_key(KeyCode::Char('5'));
-    f.press(KeyCode::Char('s'));
+    f.press(KeyCode::Char('n'));
     f.app.paste_generated("new.jinja", 80, 24);
     let quit = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert!(f.app.key(quit, 80, 24).is_none());
@@ -269,7 +269,7 @@ fn template_file_draft_edits_through_the_external_editor_and_keeps_the_repositor
     for (w, h) in [(48, 14), (80, 24)] {
         let mut f = Fixture::new("schema=1\n");
         f.run_key(KeyCode::Char('5'));
-        f.press(KeyCode::Char('s'));
+        f.press(KeyCode::Char('n'));
         f.app.paste_generated("new.jinja", w, h);
         // The path field owns the keys, so the editor control waits for the template field.
         let screen = render(&f.app, w, h);

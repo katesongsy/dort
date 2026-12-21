@@ -556,10 +556,16 @@ impl App {
                     ));
                 }
             }
-            Action::PinMarked => {
-                return Some(Task::ReviewMarkedPins(
-                    self.inventory.managed_marks.iter().cloned().collect(),
-                ));
+            Action::PinMarked | Action::SwitchToLiveMarked => {
+                use crate::services::sync::FileAction;
+                return Some(Task::ReviewMarkedPins {
+                    ids: self.inventory.managed_marks.iter().cloned().collect(),
+                    action: if action == Action::PinMarked {
+                        FileAction::Pin
+                    } else {
+                        FileAction::SwitchToLive
+                    },
+                });
             }
             Action::ApplyMarked | Action::KeepMarked | Action::RemoveMarked => {
                 let ids = self.inventory.managed_marks.iter().cloned().collect();

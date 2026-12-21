@@ -59,7 +59,9 @@ pub fn shortcut(action: Action) -> &'static str {
         Action::GitVersions => "v",
         Action::GitCleanup => "x",
         Action::Pin | Action::RepairPin => "p",
-        Action::SwitchToLive => "s",
+        Action::SwitchToLive | Action::SwitchToLiveMarked => "s",
+        Action::ClearMarks => "x",
+        Action::ClearFilter => "Delete",
         _ => "",
     }
 }
@@ -82,8 +84,11 @@ fn short(app: &App, action: Action) -> &'static str {
         Action::Pin => "Pin selected",
         Action::RepairPin => "Repair selected pin",
         Action::PinMarked => "Pin marked",
+        Action::SwitchToLiveMarked => "Switch marked to live",
         Action::KeepMarked => "Unmanage marked",
         Action::RemoveMarked => "Delete marked",
+        Action::ClearMarks => "Clear marks",
+        Action::ClearFilter => "Clear filter",
         Action::IgnoreSelected => "Ignore",
         Action::ManageIgnored => "Ignored paths",
         Action::AdoptSelected => "Adopt selected",
@@ -464,29 +469,45 @@ pub(super) fn strip_actions(
         a.key == "Enter" || matches!(a.target, Target::Continue) || click_continue(a)
     };
     available.sort_by_key(|a| !primary(a));
-    let mut anchors: Vec<_> = available
-        .iter()
-        .copied()
-        .filter(|a| matches!(a.key, "Esc" | "F1"))
-        .collect();
-    anchors.sort_by_key(|a| usize::from(a.key == "F1"));
-    available.retain(|a| !matches!(a.key, "Esc" | "F1"));
-    let reserved: usize = anchors
-        .iter()
-        .map(|a| {
-            let label = if width < 80 {
-                compact(a.label)
-            } else {
-                a.label
-            };
-            ratatui::text::Line::raw(format!(" {} {} ", a.key, label)).width() + 1
-        })
-        .sum();
     let more_allowed = app.more.is_none()
         && app.choice.is_none()
         && app.help.is_none()
         && app.draft_exit.is_none()
         && !app.is_busy();
+    let overview_page = app.tab == Tab::Overview
+        && app.shell.overlay.is_none()
+        && app.batch_editor.as_ref().is_none_or(|editor| !editor.open)
+        && app.error.is_none()
+        && !app.result.visible
+        && app.dialog_title().is_none()
+        && (app.preview.is_none() || app.environment_review_open());
+    let overview_more = overview_page && more_allowed;
+    let mut anchors: Vec<_> = available
+        .iter()
+        .copied()
+        .filter(|a| matches!(a.key, "Esc" | "F1"))
+        .collect();
+    anchors.sort_by_key(|a| match a.key {
+        "Esc" => 0,
+        "F1" => 1,
+        _ => 2,
+    });
+    available.retain(|a| !matches!(a.key, "Esc" | "F1"));
+    let anchor_width = |a: &ui::ActionButton| {
+        let label = if width < 80 {
+            compact(a.label)
+        } else {
+            a.label
+        };
+        ratatui::text::Line::raw(format!(" {} {} ", a.key, label)).width() + 1
+    };
+    let base_reserved: usize = anchors.iter().map(anchor_width).sum();
+    let reserved = base_reserved
+        + if overview_more {
+            ratatui::text::Line::raw(" F2 More ").width() + 1
+        } else {
+            0
+        };
     let mut shown: Vec<ui::ActionButton> = Vec::new();
     let mut hidden: Vec<ui::ActionButton> = Vec::new();
     let mut used = 0usize;
@@ -517,7 +538,7 @@ pub(super) fn strip_actions(
                 ))
             && enabled
             && !overflowed
-            && shown.len() + anchors.len() < 8
+            && shown.len() + anchors.len() + usize::from(overview_more) < 8
             && !shown.iter().any(|a| a.key == action.key)
             && used + cells + reserved <= usize::from(footer_width)
         {
@@ -531,8 +552,8 @@ pub(super) fn strip_actions(
     if !hidden.is_empty() {
         let more_width = " F2 More ".len();
         while !shown.is_empty()
-            && (shown.len() + anchors.len() >= 8
-                || used + reserved + 1 + more_width > usize::from(footer_width))
+            && (shown.len() + anchors.len() >= 7
+                || used + base_reserved + 1 + more_width > usize::from(footer_width))
         {
             let action = shown.pop().expect("nonempty");
             let label = if width < 80 {
@@ -562,7 +583,7 @@ pub(super) fn strip_actions(
             primary: primary(&a),
         })
         .collect();
-    if !hidden.is_empty() {
+    if !hidden.is_empty() || overview_more {
         output.push(StripAction {
             key: "F2",
             label: "More",
@@ -1137,6 +1158,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 }
                 Tab::Files => super::files::draw(frame, body, app),
                 Tab::Git => {
+                    app.git_view.draw(frame, body, app.is_busy(), &app.hits);
                     if !app.git_view.text_entry() {
                         for action in [
                             Action::OpenExternal(Tool::Lazygit),
@@ -1153,7 +1175,6 @@ pub fn draw(frame: &mut Frame, app: &App) {
                             }
                         }
                     }
-                    app.git_view.draw(frame, body, app.is_busy(), &app.hits);
                 }
                 Tab::Tools if app.tools_view.landing() => {
                     super::declared_tools::draw(frame, body, app)
