@@ -1574,8 +1574,11 @@ def run():
             session.wait(b"STAGED-PATCH")
             session.wait(b"PRIVATE-PATCH\\x1b[31m")
             rows = session.screen.text().splitlines()
-            preview_row = next(row for row in rows if b"PRIVATE-PATCH" in row)
-            assert preview_row.index(b"PRIVATE-PATCH") >= 50, "Patch was not in the right pane"
+            preview_row = next(i for i, row in enumerate(rows) if b"PRIVATE-PATCH" in row)
+            details_row = next(i for i, row in enumerate(rows) if b"Git details" in row)
+            assert rows[preview_row].index(b"PRIVATE-PATCH") >= 50
+            assert preview_row < details_row and rows[details_row].index(b"Git details") >= 50
+            assert b"F3" not in rows[-1]
             session.send(b"/not-present\r")
             session.wait(b"No matches")
             assert b"PRIVATE-PATCH" not in session.screen.text()
@@ -1615,11 +1618,11 @@ def run():
             session.settle()  # identical summaries can otherwise match the prior frame
             session.wait(b"1 entries")
             session.wait(b"PATH")
-            session.send(b"\x1bOR")
+            session.send(b"\r")
             session.wait(b"Git details")
             session.send(b"\x1b[6~" * 2)
             session.wait(b"Git-only root:")
-            assert b"PRIVATE-PATCH" not in session.screen.text(), "Scope details showed patch content"
+            assert b"PRIVATE-PATCH" not in session.screen.text(), "Untracked entry showed patch content"
             session.send(b"q")
             session.finish()
         assert not list(home.iterdir()) and not list(git_only.iterdir())

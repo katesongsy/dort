@@ -1045,7 +1045,7 @@ fn git_status_table_has_typed_columns_focus_and_selected_styles_at_all_sizes() {
     }
 }
 #[test]
-fn git_metadata_full_paths_branch_and_limits_are_reachable_using_real_scroll_keys() {
+fn git_details_show_full_paths_and_branch_when_scrolled() {
     use dort_core::git::{Status, StatusEntry};
     let path = format!("{}path-end\u{202e}", "long-path/".repeat(20));
     let original = format!("{}old\nname", "original/".repeat(20));
@@ -1111,6 +1111,7 @@ fn git_metadata_full_paths_branch_and_limits_are_reachable_using_real_scroll_key
             );
         }
         assert!(!all.contains('\u{202e}') && !all.contains('\u{1b}'));
+        assert!(!all.contains("Git needs a trusted executable"));
         app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), w, h);
         assert_eq!(first, render(&app, w, h));
     }

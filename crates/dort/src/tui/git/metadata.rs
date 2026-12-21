@@ -1,4 +1,4 @@
-use super::{Reader, preview};
+use super::{DetailFocus, preview};
 use crate::tui::input::{Target, Wheel};
 use crate::tui::workspace::{Region, Scope, Workspace};
 use crate::tui::{components as ui, inventory::Search};
@@ -23,7 +23,7 @@ pub(super) struct View<'a> {
     pub visible: &'a [usize],
     pub selected: usize,
     pub viewport: &'a crate::tui::navigation::ListViewport,
-    pub reader: Reader,
+    pub detail_focus: DetailFocus,
     pub active: Region,
     pub preview: &'a preview::State,
     pub scroll: u16,
@@ -49,7 +49,6 @@ fn xy_tone(xy: &str) -> Tone {
 }
 fn details(view: &View<'_>, fallback: Option<&str>) -> Text<'static> {
     let mut lines = Vec::new();
-    let mut entry_facts = Vec::new();
     if view.visible.contains(&view.selected) {
         if let Some(entry) = view
             .status
@@ -65,7 +64,7 @@ fn details(view: &View<'_>, fallback: Option<&str>) -> Text<'static> {
                 ));
             }
             if let Some(xy) = &entry.xy {
-                entry_facts.push(field("Staged / unstaged", xy, xy_tone(xy)));
+                lines.push(field("Staged / unstaged", xy, xy_tone(xy)));
             }
         }
     } else {
@@ -97,7 +96,6 @@ fn details(view: &View<'_>, fallback: Option<&str>) -> Text<'static> {
         },
         Tone::Neutral,
     ));
-    lines.extend(entry_facts);
     if let Some(status) = view.status {
         lines.push(field(
             "Entries",
@@ -117,8 +115,6 @@ fn details(view: &View<'_>, fallback: Option<&str>) -> Text<'static> {
     } else {
         lines.push(field("Entries", "Unknown", Tone::Neutral));
     }
-    lines.push(Line::default());
-    lines.push(Line::raw("Git needs a trusted executable and an exact non-bare root. No manifest or registration needed."));
     Text::from(lines)
 }
 fn filter(frame: &mut Frame, area: Rect, view: &View<'_>) {
@@ -166,47 +162,49 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     let content = sections[3];
     let workspace = Workspace::new(Scope::Git, content, view.active, !view.visible.is_empty());
-    let wide = workspace.is_split();
     workspace.bind(view.hits);
+    let has_patch = view.preview.available();
+    let reading = view.active == Region::Details;
+    let patch_focused = reading && view.detail_focus == DetailFocus::Patch;
+    let enter = Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
     let action = if view.search.editing {
-        Some((
-            "Done",
-            "Enter",
-            crate::tui::input::Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
-        ))
-    } else if view.active == Region::Details {
-        Some(("Back", "Esc", crate::tui::input::Target::Back))
-    } else if !view.visible.is_empty() {
-        Some((
-            match (view.preview.available(), wide) {
-                (true, true) => "Focus patch",
-                (true, false) => "Open patch",
-                _ => "Details",
+        Some(("Done", enter))
+    } else if reading {
+        view.hits.present(ui::ActionButton {
+            label: "Back",
+            key: "Esc",
+            target: Target::Back,
+        });
+        has_patch.then_some((
+            if patch_focused {
+                "Focus details"
+            } else {
+                "Focus patch"
             },
-            "Enter",
-            crate::tui::input::Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            enter,
         ))
+    } else if !view.visible.is_empty() {
+        let label = match (has_patch, workspace.is_split()) {
+            (true, true) => "Focus patch",
+            (true, false) => "Open patch",
+            _ => "Details",
+        };
+        Some((label, enter))
     } else if view.status.is_none() {
         Some((
             "Choose Git scope",
-            "Enter",
-            crate::tui::input::Target::Action(crate::tui::shell::Action::GitRoot),
+            Target::Action(crate::tui::shell::Action::GitRoot),
         ))
     } else {
         None
     };
-    if let Some((label, key, target)) = action {
-        view.hits.present(ui::ActionButton { label, key, target });
+    if let Some((label, target)) = action {
+        view.hits.present(ui::ActionButton {
+            label,
+            key: "Enter",
+            target,
+        });
     }
-    view.hits.present(ui::ActionButton {
-        label: if view.reader == Reader::Metadata && view.active == Region::Details {
-            "Entries"
-        } else {
-            "Scope details"
-        },
-        key: "F3",
-        target: crate::tui::input::Target::Key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE)),
-    });
     view.hits
         .click(sections[1], crate::tui::input::Target::Filter);
     if let Some(branch) = branch {
@@ -216,10 +214,21 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) {
         );
     }
     if let Some(pane) = workspace.details {
-        let focused = workspace.active == Region::Details;
-        if view.reader == Reader::Metadata || !view.preview.draw(frame, pane, view.hits, focused) {
-            draw_details(frame, pane, &view, view.preview.fallback(), focused);
-        }
+        let details = if has_patch {
+            let parts = Layout::vertical([Constraint::Percentage(60), Constraint::Percentage(40)])
+                .split(pane);
+            view.preview.draw(frame, parts[0], view.hits, patch_focused);
+            parts[1]
+        } else {
+            pane
+        };
+        draw_details(
+            frame,
+            details,
+            &view,
+            view.preview.fallback(),
+            reading && (!has_patch || !patch_focused),
+        );
     }
     let Some(list) = workspace.queue else { return };
     let title = view

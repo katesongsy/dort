@@ -12,7 +12,7 @@ Inspect changes in the checkout, or check incoming commits for pinned files. Sta
 
 ## How to get to it (user POV)
 
-TUI: `g`. Highlight a change with ↑/↓ or click it. In a narrow terminal, press Enter to open the patch. Use `F3` for scope details.
+TUI: `g`. Select a change to see its patch and details on the right. In a narrow terminal, press Enter to open them. Details appear below the patch. Press Enter while reading the patch to focus the details.
 
 CLI:
 

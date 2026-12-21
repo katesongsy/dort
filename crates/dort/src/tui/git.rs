@@ -34,9 +34,9 @@ impl Read {
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Reader {
+enum DetailFocus {
     #[default]
-    Auto,
+    Patch,
     Metadata,
 }
 
@@ -52,7 +52,7 @@ pub struct State {
     selected: usize,
     pub viewport: super::navigation::ListViewport,
     scroll: u16,
-    reader: Reader,
+    detail_focus: DetailFocus,
     pub region: super::workspace::Region,
     preview: preview::State,
     awaiting_summary: bool,
@@ -71,7 +71,7 @@ impl State {
         self.editing_root = false;
         self.root_details = false;
         self.search.editing = false;
-        self.reader = Reader::Auto;
+        self.detail_focus = DetailFocus::Patch;
         self.region = Region::Queue;
         self.discard_preview();
     }
@@ -89,7 +89,7 @@ impl State {
         self.discard_preview();
         self.status = None;
         self.selected = 0;
-        self.reader = Reader::Auto;
+        self.detail_focus = DetailFocus::Patch;
         self.region = Region::Queue;
         self.scroll = 0;
     }
@@ -222,18 +222,6 @@ impl State {
             }
             return Some(None);
         }
-        if key.code == KeyCode::F(3) {
-            self.search.editing = false;
-            if self.region == Region::Details && self.reader == Reader::Metadata {
-                self.region = Region::Queue;
-                self.reader = Reader::Auto;
-            } else {
-                self.region = Region::Details;
-                self.reader = Reader::Metadata;
-            }
-            self.scroll = 0;
-            return Some(None);
-        }
         if self.search.editing {
             self.scroll = 0;
             self.search.key(key);
@@ -246,23 +234,21 @@ impl State {
                     self.region = Region::Queue;
                     return Some(None);
                 }
-                KeyCode::Enter => return Some(None),
-                code if self.reader == Reader::Auto
-                    && self.preview.available()
-                    && self.preview.scroll(code) =>
-                {
+                KeyCode::Enter => {
+                    if self.preview.available() {
+                        self.detail_focus = match self.detail_focus {
+                            DetailFocus::Patch => DetailFocus::Metadata,
+                            DetailFocus::Metadata => DetailFocus::Patch,
+                        };
+                    }
                     return Some(None);
                 }
-                KeyCode::Left | KeyCode::Right
-                    if self.reader == Reader::Auto && self.preview.available() =>
-                {
-                    return Some(None);
+                code if self.reading_patch() => {
+                    if self.preview.scroll(code) || matches!(code, KeyCode::Left | KeyCode::Right) {
+                        return Some(None);
+                    }
                 }
-                code if super::components::reader::ScrollKeys::DETAILS
-                    .apply(&mut self.scroll, code) =>
-                {
-                    return Some(None);
-                }
+                code if self.scroll_details(code) => return Some(None),
                 _ => (),
             }
         }
@@ -274,7 +260,7 @@ impl State {
                 if self.status.is_none() {
                     self.editing_root = true;
                 } else if self.has_selection() {
-                    self.reader = Reader::Auto;
+                    self.detail_focus = DetailFocus::Patch;
                     self.region = Region::Details;
                 }
                 self.scroll = 0;
@@ -290,7 +276,9 @@ impl State {
         self.region == Region::Details
     }
     pub(super) fn reading_patch(&self) -> bool {
-        self.browsing_details() && self.reader == Reader::Auto && self.preview.available()
+        self.browsing_details()
+            && self.detail_focus == DetailFocus::Patch
+            && self.preview.available()
     }
     pub fn browsing_entries(&self) -> bool {
         self.region == Region::Queue && !self.editing_root
@@ -320,13 +308,13 @@ impl State {
     }
     pub fn edit_filter(&mut self) {
         self.search.editing = true;
-        self.reader = Reader::Auto;
+        self.detail_focus = DetailFocus::Patch;
         self.region = Region::Queue;
         self.scroll = 0;
     }
     pub fn inspect_metadata(&mut self) {
         if !self.editing_root {
-            self.reader = Reader::Metadata;
+            self.detail_focus = DetailFocus::Metadata;
             self.region = Region::Details;
             self.scroll = 0;
         }
@@ -334,7 +322,7 @@ impl State {
     pub fn select_metadata(&mut self, index: usize) {
         if !self.editing_root && self.visible().contains(&index) {
             self.selected = index;
-            self.reader = Reader::Auto;
+            self.detail_focus = DetailFocus::Patch;
             self.region = Region::Queue;
             self.scroll = 0;
         }
@@ -354,10 +342,15 @@ impl State {
             self.select_metadata(index);
         }
     }
-    pub fn scroll_metadata_details(&mut self, code: KeyCode) -> bool {
+    fn scroll_details(&mut self, code: KeyCode) -> bool {
         super::components::reader::ScrollKeys::DETAILS.apply(&mut self.scroll, code)
     }
+    pub fn scroll_metadata_details(&mut self, code: KeyCode) {
+        self.detail_focus = DetailFocus::Metadata;
+        self.scroll_details(code);
+    }
     pub fn scroll_patch(&mut self, code: KeyCode) {
+        self.detail_focus = DetailFocus::Patch;
         self.preview.scroll(code);
     }
     pub fn draw(&self, frame: &mut Frame, area: Rect, busy: bool, hits: &super::input::Hits) {
@@ -424,7 +417,7 @@ impl State {
                     visible: &visible,
                     selected: self.selected,
                     viewport: &self.viewport,
-                    reader: self.reader,
+                    detail_focus: self.detail_focus,
                     active: self.region,
                     preview: &self.preview,
                     scroll: self.scroll,

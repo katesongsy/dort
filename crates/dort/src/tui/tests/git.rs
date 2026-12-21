@@ -407,6 +407,18 @@ fn wide_git_preview_follows_keyboard_mouse_and_filter_without_confirmation() {
     f.run(&mut app, preview);
     let screen = render(&app, 140, 32);
     assert!(screen.contains("Selected patch") && screen.contains("Focus patch"));
+    let patch_heading = screen
+        .lines()
+        .position(|row| row.contains("Selected patch"));
+    let details_heading = screen.lines().position(|row| row.contains("Git details"));
+    assert!(
+        patch_heading
+            .zip(details_heading)
+            .is_some_and(|(patch, details)| patch < details),
+        "{screen}"
+    );
+    assert!(screen.contains("Path: \"alpha*\""), "{screen}");
+    assert!(!screen.lines().last().unwrap().contains("F3"), "{screen}");
     assert!(screen.contains("ALPHA-UNSTAGED\\x1b[31m") && !screen.contains("BETA-UNSTAGED"));
     assert!(!screen.contains('\x1b') && !screen.contains("View patch"));
 
@@ -434,6 +446,7 @@ fn wide_git_preview_follows_keyboard_mouse_and_filter_without_confirmation() {
     f.run(&mut app, preview);
     let screen = render(&app, 140, 32);
     assert!(screen.contains("› beta") && screen.contains("BETA-UNSTAGED"));
+    assert!(screen.contains("Path: \"beta\"") && !screen.contains("Path: \"alpha*\""));
     assert!(
         app.mouse(
             ratatui::crossterm::event::MouseEvent {
@@ -469,7 +482,7 @@ fn wide_git_preview_follows_keyboard_mouse_and_filter_without_confirmation() {
 }
 
 #[test]
-fn compact_status_opens_both_tracked_changes_and_f3_opens_metadata() {
+fn compact_status_opens_patch_with_details_below_it() {
     let f = Fixture::new();
     fs::write(f.root.join("tracked"), "").unwrap();
     let mut app = f.app();
@@ -480,14 +493,11 @@ fn compact_status_opens_both_tracked_changes_and_f3_opens_metadata() {
     f.run(&mut app, preview);
     let list = render(&app, 80, 24);
     assert!(list.contains("Open patch") && !list.contains("ALPHA-STAGED"));
-    let footer = list.lines().last().unwrap();
-    assert!(
-        footer.contains("F3") && footer.contains("Scope details") && !footer.contains("Details"),
-        "{list}"
-    );
+    assert!(!list.lines().last().unwrap().contains("F3"), "{list}");
     key(&mut app, KeyCode::Enter);
     let start = render(&app, 80, 24);
-    assert!(start.contains("Selected patch") && start.contains("ALPHA-STAGED"));
+    assert!(start.contains("Selected patch [Active]") && start.contains("ALPHA-STAGED"));
+    assert!(start.contains("Git details") && start.contains("Staged / unstaged: MM"));
     key(&mut app, KeyCode::End);
     let end = render(&app, 80, 24);
     assert!(end.contains("ALPHA-UNSTAGED-END"));
@@ -495,10 +505,12 @@ fn compact_status_opens_both_tracked_changes_and_f3_opens_metadata() {
     let help = render(&app, 80, 24);
     assert!(help.contains("Help") && !help.contains("ALPHA-UNSTAGED"));
     key(&mut app, KeyCode::Esc);
-    key(&mut app, KeyCode::F(3));
+    key(&mut app, KeyCode::Enter);
     let details = render(&app, 80, 24);
-    assert!(details.contains("Git details") && details.contains("Staged / unstaged: MM"));
-    assert!(!details.contains("ALPHA-STAGED"));
+    assert!(details.contains("Git details [Active]") && details.contains("Selected patch"));
+    key(&mut app, KeyCode::PageDown);
+    let scrolled = render(&app, 80, 24);
+    assert!(scrolled.contains("Git-only root:") && scrolled.contains("ALPHA-UNSTAGED-END"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Up);
     key(&mut app, KeyCode::Enter);

@@ -19,7 +19,7 @@ const TOOL_DEPENDENCIES: &str = "Press F4 for Dependencies. Press Space or click
 const TOOL_PACKAGE: &str = "Press Space or click to open Package manager. Choose Homebrew or npm. Package is the formula name, such as ripgrep, or npm package name, such as @scope/name. Leave Version blank for the package manager's default. Both accept latest. Only npm accepts an exact version such as 1.2.3.";
 const SEARCH_FOLDERS: &str = "Enter absolute folder paths separated by colons, such as /opt/homebrew/bin:/usr/bin. Dort searches them for commands.";
 const REVIEW_TAIL: &str = "Scroll to the end to see the approval action. If the review is blocked or Preview only, read the reason and go back to change the inputs.";
-const GIT_PATCH: &str = "Select an entry and press Enter to open or focus its patch. Use F3 for metadata such as the path or rename. Dort reads only the selected preview and drops it when you leave. Git inspection makes no changes.";
+const GIT_PATCH: &str = "Details for the selected entry appear below its patch. Press Enter to open or focus the patch. Press Enter again to focus the details.";
 
 impl Topic {
     pub(super) fn guide(self) -> &'static Guide {
@@ -199,7 +199,7 @@ impl Topic {
             }
             Self::GitPatch => {
                 guide!("Git patch", "Read the changes for the selected path. In the change lines, + means added and - means removed.";
-                    "Navigate" => "Use the arrows or page keys to scroll. Press F3 for metadata or Esc to return to the entries. The temporary patch is not included in Help or saved reports.",
+                    "Navigate" => "Use the arrows or page keys to scroll. Press Enter to focus the details below the patch, or Esc to return to the entries.",
                 )
             }
             Self::GitMetadata => {
