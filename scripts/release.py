@@ -277,14 +277,14 @@ Dort manages local dotfiles and tools from the terminal or command line.
 
 ## What's new
 
-- Pin an installed link to an exact Git commit. Fetch and review incoming changes before deciding when they reach the pinned files.
-- Switch a pin back to live, restore a previous version, or review and remove unused copies.
-- Fetch from private repositories using your SSH agent and trusted server keys.
-- See staged and unstaged changes together on Git Status. Press `l` to open Lazygit in the selected repository. Install Lazygit separately.
+- Browse operation history, compare a saved copy with the current file, and restore verified originals. Use **Copy to new path** to keep a backup outside automatic cleanup.
+- Recover interrupted operations, inspect damaged local configuration and history with `dort doctor`, and resolve blocked records after review.
+- Review tool install attempts in Tools History, open Yazi from a repository Overview, and reload externally edited manifests without reopening Dort.
+- Page long views with `Ctrl-F` and `Ctrl-B`, and follow action logs and progress for blocking operations.
 
 ## Upgrade notes
 
-Existing links stay live until you pin them. Use Git or Lazygit to stage, commit, pull, and push. Dort activates pinned versions separately. Use Dort 0.6.0 or later to manage pinned files.
+0.7.0 uses a new local `state.db` format and does not migrate earlier SQLite files. Before upgrading, finish Recovery, switch pinned links back to live sources, and move the old state directory aside. Start with a new state directory and use only 0.7.0 or later with it.
 
 ## Installation
 Choose the archive matching your CPU and OS. Linux binaries require Ubuntu 24.04+ (glibc 2.39+); macOS binaries require macOS 15+. Verify its SHA-256 against `SHA256SUMS`, extract into an empty directory and run `./dort --version`. Checksums detect corruption, not an independent publisher signature. Each archive includes the MIT license, third-party dependency and Rust standard-library notices, and build provenance.

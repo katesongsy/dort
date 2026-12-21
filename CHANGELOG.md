@@ -3,6 +3,521 @@
 Generated with git-cliff from committed Git history. Do not edit entries by hand.
 Uncommitted changes are not included. Untagged history appears under Unreleased.
 
+## v0.7.0 — 2026-12-21
+
+### Documentation
+
+- describe recovery exits, confirmations and State checks ([3cd59be](https://github.com/katesongsy/dort/commit/3cd59bee71272d78adcca807c00aef4dccca3d3d))
+
+- **history:** explain saved copies, event search and contextual undo ([0335486](https://github.com/katesongsy/dort/commit/03354861877817f122baf8e0555a56dfc7d82696))
+
+- **handoff:** document repository handoff and verification recipe ([8134251](https://github.com/katesongsy/dort/commit/8134251df44e8ff63be43d8b46cc15f3ab4acc0e))
+
+- **verify-dort:** exercise path editing and folder selection ([137eb73](https://github.com/katesongsy/dort/commit/137eb734a480d101a24e9146d79baeeba090b98e))
+
+- **user:** manage an existing dotfile first ([c9a642f](https://github.com/katesongsy/dort/commit/c9a642f1188315df34adb5e837e925eff6cf238a))
+
+- **user:** lead with verified Dort workflows ([b7521e3](https://github.com/katesongsy/dort/commit/b7521e3d121d4ed5028722795ead7b840251f5b1))
+
+- **website:** refresh the Files capture after the status fix ([c0a186a](https://github.com/katesongsy/dort/commit/c0a186aae37e299516d54a4f31d412b74ca72708))
+
+### Features
+
+- **sync:** release marked pins to live in one transaction ([0fbf9fb](https://github.com/katesongsy/dort/commit/0fbf9fbf2de4a999cc613b2dcc015e0c20f94251))
+
+- **tui:** open host values from Files Templates ([3c6e559](https://github.com/katesongsy/dort/commit/3c6e559ff2f9793c3b41208ed501cd080356ab8a))
+
+- **tui:** open diagnostics directly after the setup check ([6bf7085](https://github.com/katesongsy/dort/commit/6bf70851272ce1e7d26a24a8eadd776fcf6a9287))
+
+- **tui:** drop manifest repair from the Manifest page ([f7a713d](https://github.com/katesongsy/dort/commit/f7a713d852d4394687e5eae7ad800115bde525f6))
+
+- **tui:** drop the standalone manifest check from Tools ([027cf2c](https://github.com/katesongsy/dort/commit/027cf2c9074a7a736cc198fccda4b290bc52b96b))
+
+- **sync:** switch reviewed pins to live when forgetting a repository ([0124d50](https://github.com/katesongsy/dort/commit/0124d50cd25c98484c6e8c5ef1aa289705456b79))
+
+- **local:** diagnose and repair invalid local configuration and history ([ad14b34](https://github.com/katesongsy/dort/commit/ad14b34087bb3f14ae22f50b51d0ac5d7ebdf368))
+
+- **recovery:** keep current files and archive conflicted generated operations ([1fc827e](https://github.com/katesongsy/dort/commit/1fc827ef934dafac85ae9eb8d6156c481d64c126))
+
+- **recovery:** resolve and archive blocked operation records ([d583b29](https://github.com/katesongsy/dort/commit/d583b296f2450e57e414c2aa346bbf9ad607b387))
+
+- **files:** confirm sensitive-looking destination names per mapping ([f2ff742](https://github.com/katesongsy/dort/commit/f2ff7428e150497aa7a07940224b1cbb34e3477e))
+
+- **sync:** switch reviewed pins to live when forgetting a repository ([59510d8](https://github.com/katesongsy/dort/commit/59510d838529b1a29834a81534f8195ec6b2835b))
+
+- **history:** index saved event and copy searches ([8af7f44](https://github.com/katesongsy/dort/commit/8af7f44dc3698f922567096b1f8beb520777ff8a))
+
+- **state:** store local records in one fresh state.db ([dc68efc](https://github.com/katesongsy/dort/commit/dc68efc74c4159090b7c78340be2744c4dd94af2))
+
+- **state:** create one fresh shared database ([b7ea449](https://github.com/katesongsy/dort/commit/b7ea449ed8f802822654f2d563066a2fa261c6c1))
+
+- **recovery:** use the fast gate for automatic TUI refresh ([0641491](https://github.com/katesongsy/dort/commit/064149114d85fece70621021dd0b878c820278bb))
+
+- **recovery:** cache verified journals for the write gate ([c1baa45](https://github.com/katesongsy/dort/commit/c1baa45882756058808fd614e048177ad56ac18c))
+
+- **tools:** make install attempts informational ([88d972f](https://github.com/katesongsy/dort/commit/88d972f46b9171816dc50bce40504210871a200b))
+
+- **tools:** store install attempts in SQLite with legacy import and retention ([8ec961e](https://github.com/katesongsy/dort/commit/8ec961e4fbe36b9009a22ee4c6a2f60e5afa10b7))
+
+- **history:** prune expired audit events on write ([1a7cac2](https://github.com/katesongsy/dort/commit/1a7cac2f6b3e17417d58bb6caa207a9b616830d3))
+
+- **tui:** reload externally edited manifests ([e8bb305](https://github.com/katesongsy/dort/commit/e8bb305e01e1898bb9d7e734acee83c9b28413a1))
+
+- **tui:** open Yazi from repository Overview ([4c90445](https://github.com/katesongsy/dort/commit/4c904459bb20fd7c1e96869f0dcd2f6ad2fa64a5))
+
+- **tui:** support .gitignore in repo checking ([4ec8f10](https://github.com/katesongsy/dort/commit/4ec8f1084aa48d7b73d6ebccc413c645ff1601d6))
+
+- **backups:** compare and restore saved versions ([abeaf0e](https://github.com/katesongsy/dort/commit/abeaf0e24d08b9e1a56ecd33a17447df2ce31a11))
+
+- **backups:** review and restore verified original files ([5df15e0](https://github.com/katesongsy/dort/commit/5df15e0c581a883267fd1a3be6c916d2c86ac9c2))
+
+- **tui:** show saved copies in History and Backups ([6e7f6e6](https://github.com/katesongsy/dort/commit/6e7f6e630a78a387aa136da094e7a56d1fc6d8f4))
+
+- **backups:** expose indexed metadata reads ([d04472d](https://github.com/katesongsy/dort/commit/d04472d0b17d0c51d1d264ec983245fa26379698))
+
+- **tui:** show saved copies in History event details ([976edc2](https://github.com/katesongsy/dort/commit/976edc2c65adf167684e72237fd45ea8f8ade725))
+
+- **history:** index backups and history reads ([2323f40](https://github.com/katesongsy/dort/commit/2323f40d7c63177b823986152b39ea9e4cdc1dee))
+
+- **tui:** browse outcomes and follow backup links from History ([f7b4808](https://github.com/katesongsy/dort/commit/f7b4808aee23929e46061b570484418b2fe8bd87))
+
+- **history:** identify secret and template actions and distinguish backup copies ([aeec834](https://github.com/katesongsy/dort/commit/aeec83474ed7a86f7fa0c33620b7a881b5399228))
+
+- **history:** record approved writes and add CLI history ([8aa4b3e](https://github.com/katesongsy/dort/commit/8aa4b3eddf375b525275fe267af4ae93ab7c0cea))
+
+- **history:** store independent private action records ([fbcb0a2](https://github.com/katesongsy/dort/commit/fbcb0a281607116ec39bb7c1f8254abad938ad39))
+
+- **tui:** expose remaining action log phases ([8c314d9](https://github.com/katesongsy/dort/commit/8c314d93d400b40d26c50e85bc96e6ace114cb6a))
+
+- **tui:** stream manifest save phases in action log ([25a69e7](https://github.com/katesongsy/dort/commit/25a69e789a65865e575e5ee07eafaa2b9ec51b95))
+
+- **tui:** keep finished operations on an activity log screen ([474ac22](https://github.com/katesongsy/dort/commit/474ac222b81391e5626f2128499d5762d68b4d69))
+
+- **tui:** stream task action log and progress bar ([b68b662](https://github.com/katesongsy/dort/commit/b68b6622e48a2c6eb81c83a77246fb43b21d85f8))
+
+- **apply:** force takeover from blocked apply review ([abdd559](https://github.com/katesongsy/dort/commit/abdd5595c606a724f39489b1b8c51c48a5b849a5))
+
+- **tui:** add repository handoff reviews and routes ([8f15c30](https://github.com/katesongsy/dort/commit/8f15c30113c680f4ad545df5398c67ad8397f6ea))
+
+- **core:** identify handoff approvals and recovery history ([26a9cf4](https://github.com/katesongsy/dort/commit/26a9cf4edb94e62c9a3b4a55fd4267c6dbee9995))
+
+- **core:** add guarded repository handoff and rollback ([cc10eff](https://github.com/katesongsy/dort/commit/cc10eff9ffdbd0ba68376189a58d960a518cf595))
+
+- **backups:** keep recent copies automatically (#57) ([ffea7e3](https://github.com/katesongsy/dort/commit/ffea7e3b8e310b23a718107a9eb5b3ce4a1b757e))
+
+- **recovery:** show undo availability and describe each file change ([6002651](https://github.com/katesongsy/dort/commit/6002651f909c8cbc425ab464b1ec138f7e716a5d))
+
+- **recovery:** review interruptions and copy retained backups ([fdece1b](https://github.com/katesongsy/dort/commit/fdece1bb73611b1127c0475a17ec16c3ff2015d3))
+
+- **tui:** expand home paths and complete or browse local paths ([44818b6](https://github.com/katesongsy/dort/commit/44818b64b562e55a9c13b983748b15cfc254987c))
+
+- **tui:** edit single-line fields at the cursor ([490ab17](https://github.com/katesongsy/dort/commit/490ab1728507a9e22fde59206a4eed2cb6ce744d))
+
+- **tui:** clarify reviews and progress ([19a2932](https://github.com/katesongsy/dort/commit/19a293253a3291549f08cc97c271bfb4ab3636f2))
+
+- **tui:** improve file workflows and operation feedback ([925cb50](https://github.com/katesongsy/dort/commit/925cb501c41142a4c7240d2b32df0aaa7e89da76))
+
+- **platform:** support s390x Linux ([0893d30](https://github.com/katesongsy/dort/commit/0893d3051c9e634e25bb23d07d00b5978dc260d7))
+
+- **website:** group the user guide by task ([d14d931](https://github.com/katesongsy/dort/commit/d14d931b28ee4a5f7fadebc0d6db1b05acc6fcff))
+
+- **website:** show Dort’s terminal UI in the hero ([f413f13](https://github.com/katesongsy/dort/commit/f413f13f2f22d47d222e997223fb3c4a6f943125))
+
+- **website:** publish the user guide as static pages ([524dcd8](https://github.com/katesongsy/dort/commit/524dcd857cdcd3546d2ef16b778b8a424a8d12be))
+
+- **website:** add the Dort landing page ([c9fff95](https://github.com/katesongsy/dort/commit/c9fff95c455558c5d9ffbed5b55eb246b7fe6f62))
+
+### Fixes
+
+- **tui:** use two-row wheel for task surfaces over retained previews ([bcf851a](https://github.com/katesongsy/dort/commit/bcf851a255c3ef7e4bb02822599b8ea602a52e06))
+
+- **tui:** keep two-row wheel step on task panels ([bc6bd58](https://github.com/katesongsy/dort/commit/bc6bd5843a066b4342dbea3fed06b79f53479dee))
+
+- **tui:** page remaining view scroll states by rendered height ([db0dcbf](https://github.com/katesongsy/dort/commit/db0dcbf65f34f3cf1320aa15564dd7ee7f597391))
+
+- **tui:** page details and overlays by rendered viewport ([abd2516](https://github.com/katesongsy/dort/commit/abd251635a0a088a8b1e6699d30796fa5160b6b1))
+
+- **tui:** page review readers by visible height ([5d00606](https://github.com/katesongsy/dort/commit/5d00606fa24102decc3c4780286f8b8d772e3120))
+
+- **tui:** show installed-tool check and name environment actions ([11433d5](https://github.com/katesongsy/dort/commit/11433d531f24dde65305a23b37689030451651c1))
+
+- **tui:** style environment result IDs as typed fields ([978be36](https://github.com/katesongsy/dort/commit/978be36340e0ba79974ff29964572729a9ced2b8))
+
+- **tui:** page active views with Ctrl-F and Ctrl-B ([3e694cb](https://github.com/katesongsy/dort/commit/3e694cb345545ea77b60aa68d0a8020995cee62b))
+
+- **tui:** show Git details below the selected patch ([a9b807b](https://github.com/katesongsy/dort/commit/a9b807b24622bd288e7c0693fcd3f4e313d28df6))
+
+- **tui:** align action keys and footer hints ([4e3a4f4](https://github.com/katesongsy/dort/commit/4e3a4f40d2a33dedfcf89b2c627bd7bf4d26fc7f))
+
+- **tui:** make unmapped state labels loud in tests ([3a04db9](https://github.com/katesongsy/dort/commit/3a04db91475fd06b87848945e10c419d264b27fd))
+
+- **tui:** tone tool statuses and minor state columns ([3e149ac](https://github.com/katesongsy/dort/commit/3e149acd796ce2eec833d65fc00b0fed490247b8))
+
+- **tui:** tone recovery rows and keep narrow status visible ([e37d16a](https://github.com/katesongsy/dort/commit/e37d16a272afc9545c820ae07c2d856e1fdc7691))
+
+- **tui:** style Git XY codes and widen kind column ([65a9faa](https://github.com/katesongsy/dort/commit/65a9faa5a7ce243d18581e4ec481f4c8d59d752c))
+
+- **tui:** cover managed states and size state column ([3452409](https://github.com/katesongsy/dort/commit/345240990d61b31e11b62b3c4ad3cb0617b8910d))
+
+- **tui:** hint Space for form choice actions ([ae4c7e1](https://github.com/katesongsy/dort/commit/ae4c7e1776a949c3b48f0404226b7af75cc97802))
+
+- **tui:** normalize seeded declaration tool IDs ([1a1006c](https://github.com/katesongsy/dort/commit/1a1006c00b70a99f20a4794294ea3d0c6ffb8529))
+
+- **manifest:** keep parse error state content-free ([08ac9bb](https://github.com/katesongsy/dort/commit/08ac9bba0438dba4249954727406648db1e3084d))
+
+- **manifest:** unify check errors and keep checks structural ([92c8d49](https://github.com/katesongsy/dort/commit/92c8d49c7babf158ef168d76aebdbb100bef9ecc))
+
+- **files:** explain safe paths and how to recover history ([2edc84e](https://github.com/katesongsy/dort/commit/2edc84ebc81d29ef3a62e9ab74a0ae6faf1414c4))
+
+- **adopt:** check sensitive source names relative to the repository ([18ff63e](https://github.com/katesongsy/dort/commit/18ff63e142bc653607309cfcd0cd7179d07daa6d))
+
+- explain how to choose a safe parent folder ([dab4b32](https://github.com/katesongsy/dort/commit/dab4b32d3f715c5257818ea1bf0a42c7bcd9b379))
+
+- report the Dort process holding the write lock ([e480f31](https://github.com/katesongsy/dort/commit/e480f31d80572fc60355bc74434cf91a793f24fd))
+
+- **tools:** trust package-manager reports for tool status ([27f80cf](https://github.com/katesongsy/dort/commit/27f80cfff5b7e8253377cbdade9a71d619a77f3b))
+
+- **backups:** replay interrupted index writes by key ([fd2cf84](https://github.com/katesongsy/dort/commit/fd2cf845fc727d4589774e42c46c42a34605bb22))
+
+- **tui:** style failure cause as a blocker ([c315922](https://github.com/katesongsy/dort/commit/c315922be723c01750fe2c9415415bbdbe6a4a4b))
+
+- **backups:** explain saved copies without a Home file ([4c0feb2](https://github.com/katesongsy/dort/commit/4c0feb2ab04c97345bcc19718472877315bd7258))
+
+- **pins:** ignore newly created state parents in review checks ([124d7cf](https://github.com/katesongsy/dort/commit/124d7cfb18c6d88e45b8044c2ef40191e031efad))
+
+- **backups:** rebuild copies across shared configurations ([1d11f55](https://github.com/katesongsy/dort/commit/1d11f558a770f1f44257b259aefdabb764cc0d64))
+
+- **recovery:** bound unfinished operation checks ([bfe22ab](https://github.com/katesongsy/dort/commit/bfe22ab36beceb9b3cd0b55335bb9f36843115c5))
+
+- **history:** index exact backup lookups ([7d6b28e](https://github.com/katesongsy/dort/commit/7d6b28e6f129cbd850f56b1e697e813ccef3a30c))
+
+- **tui:** drop the stale static limits from diagnostics ([771e0f3](https://github.com/katesongsy/dort/commit/771e0f35294f5cf8badcb8fbafdae2aab02b3faf))
+
+- **recovery:** remove the full history scan limit ([a2a0f4a](https://github.com/katesongsy/dort/commit/a2a0f4a9bda16ced77895018ca2a410334413d21))
+
+- **files:** ignore ancestor churn when binding shared sources ([2ac0634](https://github.com/katesongsy/dort/commit/2ac0634b08e8e9074588dafb95c2b0229cf4a04a))
+
+- **storage:** bound expired history and attempt pruning ([ab53946](https://github.com/katesongsy/dort/commit/ab5394661705464ed0163c4d2ac593a62d3bf3ed))
+
+- **pins:** index active owners across local configurations ([1669e8c](https://github.com/katesongsy/dort/commit/1669e8c4ba37858405a7f514b65df269b7bb57dd))
+
+- **files:** report one required-tool blocker (#76) ([0ddfd50](https://github.com/katesongsy/dort/commit/0ddfd50e3833097e4037756334d13c002923f70f))
+
+- **tui:** warn only after install process runs and allow dismissal ([751157a](https://github.com/katesongsy/dort/commit/751157aa28b1401663c53fc860c84f9ed74081a8))
+
+- **brew:** accept canonical formulas with aliases ([e18dd77](https://github.com/katesongsy/dort/commit/e18dd77f39449ac803dd7afe9999047470858ea4))
+
+- **conversion:** remove the old link source ([cd7c856](https://github.com/katesongsy/dort/commit/cd7c85617210e970db1b28d808e102c0263de420))
+
+- **templates:** list only declared template files ([926a007](https://github.com/katesongsy/dort/commit/926a007acfb5aa219b7a30804ebb7f9f7b3d423b))
+
+- **tui:** hide Lazygit when it is not installed ([27ef4e3](https://github.com/katesongsy/dort/commit/27ef4e3501f31bd4dafc62f7d724793ca7d670d1))
+
+- **backups:** restore the source of verified live links ([8c57253](https://github.com/katesongsy/dort/commit/8c57253e7dd56f65ede7ef2aeef568a6bfdb9dcd))
+
+- **backups:** repair catalog after interrupted writes ([460e62e](https://github.com/katesongsy/dort/commit/460e62ed773f95262c1584ce8ccf26152746892b))
+
+- **tui:** load History while startup reads run ([6dbbe66](https://github.com/katesongsy/dort/commit/6dbbe666ccef5d6f0f41a4d61c21f08bbd439928))
+
+- **history:** link backups of removed repository files ([a143fb9](https://github.com/katesongsy/dort/commit/a143fb99993882e460123b0e6a4e8876bb3e9bdf))
+
+- **files:** handle drift and remove unused sources ([643baf2](https://github.com/katesongsy/dort/commit/643baf26ed806ae21201f1380642dc6b34f1a822))
+
+- **tui:** style result details as metadata ([f228425](https://github.com/katesongsy/dort/commit/f22842589335c75ae9eb99fa601e784c6a88bb5a))
+
+- **tui:** center finished check and install screens ([228c37b](https://github.com/katesongsy/dort/commit/228c37bba4b9d369a8dfc47686e56eb8a1f28b50))
+
+- **tui:** keep operation id below actions and band height stable ([f021122](https://github.com/katesongsy/dort/commit/f02112281d31fe97fb7e300613ba21dd4cffb572))
+
+- **tui:** keep finished screens from shifting the progress band ([3926b42](https://github.com/katesongsy/dort/commit/3926b424803d90f5edb6d4834c929c50d6b8cda9))
+
+- **tui:** keep progress band on finished screens ([246fcb8](https://github.com/katesongsy/dort/commit/246fcb8d80218780eee38543fbb0849c5ddbd7ec))
+
+- **tui:** show concrete actions before the first write step ([23c2138](https://github.com/katesongsy/dort/commit/23c2138b7bd15e207f2e182981d42199c8cc8628))
+
+- **tui:** name the concrete action and object in operation logs ([9a64cbb](https://github.com/katesongsy/dort/commit/9a64cbbdf2f42dd9c883ca7532a2c2a25828ff79))
+
+- **tui:** show an indeterminate progress bar for every busy operation ([b5846a8](https://github.com/katesongsy/dort/commit/b5846a8978fb4261b9da6b861e586da960d256c5))
+
+- **tui:** name the action at the start of every remaining operation ([1d1149d](https://github.com/katesongsy/dort/commit/1d1149d81892be662ce076764006c624dddbd973))
+
+- **tui:** hide single-step progress and group task observers ([2814d66](https://github.com/katesongsy/dort/commit/2814d665f820a1376abd5bfeba8c5ecbe4c7ef36))
+
+- **tui:** stream work progress for blocking task operations ([a4d0e4e](https://github.com/katesongsy/dort/commit/a4d0e4e0f37bc2faee2485e8c96cd479b3b12c6b))
+
+- **tui:** clarify takeover review labels ([7b21947](https://github.com/katesongsy/dort/commit/7b219473ba5ab1fcec0428a24951fd3f70ffb5de))
+
+- **tui:** allow marked takeover from blocked apply ([bb8842a](https://github.com/katesongsy/dort/commit/bb8842aa22d1f99fd599c055a2c6b25ba5609ec8))
+
+- **handoff:** harden recovery and ownership history ([2a4e6fc](https://github.com/katesongsy/dort/commit/2a4e6fc1fd4e06bbf44a236868bf36a83fb84814))
+
+- **recovery:** use numbered view keys (#56) ([7f4a318](https://github.com/katesongsy/dort/commit/7f4a318eae8855f37e48ab8a224142d4c567c826))
+
+- **backups:** protect managed paths and identify saved versions ([2ecc238](https://github.com/katesongsy/dort/commit/2ecc2383180337bfb028cdb6d783e7c8ff8dcc77))
+
+- **tui:** mark shortened Git paths and simplify their details ([b98d8e3](https://github.com/katesongsy/dort/commit/b98d8e327a3537f94e382e300980feeff250cad2))
+
+- **tui:** show readable profile lists and paths in Checks ([e54edea](https://github.com/katesongsy/dort/commit/e54edeab26d23a835bb0224210de6f5546d8cbf9))
+
+- **tui:** wrap report text at words and mark shortened statuses ([cdfa564](https://github.com/katesongsy/dort/commit/cdfa564407d8b0ffc14dc3dd33ecd8bd91c527b1))
+
+- **tui:** use Space to open form dropdowns ([82b81f9](https://github.com/katesongsy/dort/commit/82b81f93b4ebb05b685cdc2da6410722ec37b1a2))
+
+- **platform:** preserve s390x process-start errors ([76de064](https://github.com/katesongsy/dort/commit/76de0646f03116efd7fd89f0bda489ac8554987b))
+
+- **ci:** trust the mounted source checkout ([6352cb9](https://github.com/katesongsy/dort/commit/6352cb902e9101f229ef95382429a2b0e6e7cc8a))
+
+- **ci:** preserve s390x emulated file timestamps ([e212d23](https://github.com/katesongsy/dort/commit/e212d2308dd82ef82b9aa8b1c5ff6c2f9eb3cd1b))
+
+- **tui:** fix brew tools inspection ([f222c62](https://github.com/katesongsy/dort/commit/f222c62bbefbcd18f0298d080a779658783d6139))
+
+- **tui:** render the live link status separator ([862eb9a](https://github.com/katesongsy/dort/commit/862eb9a4d89842c29eab3158e2a6b5df6cca6e95))
+
+- verify the last conversion step and report cleanup errors ([2e714b6](https://github.com/katesongsy/dort/commit/2e714b66ccaeaa5ff5f32d92e7a983aa88adb4ee))
+
+- guard conversion recovery and isolate smoke runs ([add5cde](https://github.com/katesongsy/dort/commit/add5cde6ecb03615ec44a6883e6c604ce15cc97f))
+
+### Maintenance
+
+- Merge pull request #87 from katesongsy/fix/tui-paging-systematic ([ddd05b6](https://github.com/katesongsy/dort/commit/ddd05b69375ba3c6f13d773738c5e976eb7519d1))
+
+- Merge pull request #86 from katesongsy/perf/environment-run ([701c8e3](https://github.com/katesongsy/dort/commit/701c8e345029a7442fd6c64a949e42d6763a1e75))
+
+- Merge pull request #85 from katesongsy/fix/tui-paging-aliases ([877ed60](https://github.com/katesongsy/dort/commit/877ed609a2da0af1362b4c14377330159d0215b6))
+
+- Merge pull request #84 from katesongsy/fix/keybinding-consistency-gaps ([ddf95dd](https://github.com/katesongsy/dort/commit/ddf95dded9cc98eea6bc36128fa55476cfd3898f))
+
+- Merge pull request #83 from katesongsy/fix/status-column-styling ([bc22e95](https://github.com/katesongsy/dort/commit/bc22e95c4d84aeb37bbe96ddba40ae57389fa6f4))
+
+- Merge pull request #82 from katesongsy/fix/declaration-seed-choice-hints ([25c7559](https://github.com/katesongsy/dort/commit/25c7559092dc6a10563a27dbd55a1a1d261e86df))
+
+- Merge pull request #81 from katesongsy/feat/tui-overview-tools-diagnostics-tweaks ([bf49dd2](https://github.com/katesongsy/dort/commit/bf49dd2e40cb275ba811ae1d6e7e9bcafc02c9f9))
+
+- Merge pull request #80 from katesongsy/feat/tui-overview-tools-diagnostics-tweaks ([a842f8b](https://github.com/katesongsy/dort/commit/a842f8b243456f3251acbd1e70d7c82b34bb9e90))
+
+- Merge pull request #79 from katesongsy/fix/recovery-stuck-states ([ab7f859](https://github.com/katesongsy/dort/commit/ab7f859dee66785d8a72456f1af00357ba8084a3))
+
+- Merge branch 'pi-subagents/task-5-21551b9-852a-s0-t0' into fix/recovery-stuck-states ([36fcd7f](https://github.com/katesongsy/dort/commit/36fcd7f835c58f91f31db338442182a78ee0eebe))
+
+- Merge branch 'pi-subagents/task-4-22a4f20-b1db-s0-t0' into fix/recovery-stuck-states ([431514e](https://github.com/katesongsy/dort/commit/431514ec967010341ea8878e63617b55ba23f33d))
+
+- Merge branch 'pi-subagents/task-2-ea79515-3a22-s0-t0' into fix/recovery-stuck-states ([3f8f9da](https://github.com/katesongsy/dort/commit/3f8f9da79e6b460b7e1f6fc95c0fd0275230da6f))
+
+- Merge branch 'pi-subagents/task-1-8cbd326-6c00-s0-t0' into fix/recovery-stuck-states ([c7df1d8](https://github.com/katesongsy/dort/commit/c7df1d83fab5296f99613c4fdffed876cf292ff0))
+
+- Merge branch 'pi-subagents/task-3-86db486-21fa-s0-t0' into fix/recovery-stuck-states ([969cf5e](https://github.com/katesongsy/dort/commit/969cf5ea873ef914e8b98802aba701fa012c4660))
+
+- Merge pull request #78 from katesongsy/fix/tool-checks-package-status ([d56c18c](https://github.com/katesongsy/dort/commit/d56c18cbac35453b6ae80b11d8d11cedcc569f27))
+
+- Merge pull request #77 from katesongsy/fix/local-state-scaling ([907bca1](https://github.com/katesongsy/dort/commit/907bca16db4de4281783debfa0cee97ccde28414))
+
+- Index recovery history and bound history views ([0a0d5c7](https://github.com/katesongsy/dort/commit/0a0d5c79eb3bcf665fe90f95165769a17ac59cbb))
+
+- Scope pin index records to the host paths ([a92b6ea](https://github.com/katesongsy/dort/commit/a92b6ea73cfa006e83b0d098e4136faec5654db8))
+
+- Cache verified pin history and handoff protection ([3017432](https://github.com/katesongsy/dort/commit/3017432792f2e6c10c8357db65957674d05481d7))
+
+- Cache verified active pin records ([45a551f](https://github.com/katesongsy/dort/commit/45a551f1f47a4938fcbdbccc8c59be64a6c14175))
+
+- Merge pull request #75 from katesongsy/feat/recovery-write-gate ([274f0a6](https://github.com/katesongsy/dort/commit/274f0a6b5ff8d2ac67c37e7fc6f0b60eb413437c))
+
+- Merge pull request #74 from katesongsy/feat/tool-attempts-sqlite-retention ([c7ec51a](https://github.com/katesongsy/dort/commit/c7ec51ad280f3e5f8e962c707911bec551c7860f))
+
+- Merge pull request #73 from katesongsy/feat/tui-action-keys ([4c94dee](https://github.com/katesongsy/dort/commit/4c94dee70a5bd0e6c1d65265f9b65335f6e9b3d8))
+
+- Merge pull request #72 from katesongsy/feat/backup-retention-index ([a75a192](https://github.com/katesongsy/dort/commit/a75a192cf1aea8f68d428f1685bdfa33cda1ca84))
+
+- Merge pull request #71 from katesongsy/fix/brew-formula-write-warning ([bb217d4](https://github.com/katesongsy/dort/commit/bb217d43e145bc6a2c5b9af2c047918845471e6d))
+
+- Merge pull request #70 from katesongsy/fix/conversion-source-cleanup ([2375a16](https://github.com/katesongsy/dort/commit/2375a16653a89998df6a20eef480b5c67ca24771))
+
+- Merge pull request #69 from katesongsy/feature/manifest-template-list ([1968ebc](https://github.com/katesongsy/dort/commit/1968ebc14891416d8457db55d3835865b6742293))
+
+- Merge pull request #68 from katesongsy/feature/manifest-stale-reload ([df2cf56](https://github.com/katesongsy/dort/commit/df2cf56c891e408d00d4a854b9d6914dcacba2d2))
+
+- Merge pull request #67 from katesongsy/feature/history-saved-copies ([40fd706](https://github.com/katesongsy/dort/commit/40fd7067f67cba84da60b000c42b679d244148e6))
+
+- Merge pull request #66 from katesongsy/feature/sqlite-state ([e7decbd](https://github.com/katesongsy/dort/commit/e7decbdf7ca7da218593a91324c6a3bdd0b828c3))
+
+- Merge pull request #65 from katesongsy/feature/history-backups ([6cb7511](https://github.com/katesongsy/dort/commit/6cb7511bf55b04b169d56f619ce45a7e89ef8448))
+
+- Merge remote-tracking branch 'origin/main' into feature/history-backups ([c42cac9](https://github.com/katesongsy/dort/commit/c42cac9c6bdcad8f850bf9d17e9cfa40c8bbdb6a))
+
+- Merge pull request #63 from davdai01/fix/file-drift-cleanup ([c633805](https://github.com/katesongsy/dort/commit/c6338052729e2bcfca34d671e84366cf6b54999a))
+
+- Merge pull request #62 from katesongsy/feat/tui-operation-log ([6bb696c](https://github.com/katesongsy/dort/commit/6bb696ccc4812a1ab52dc7997b09bfd555521056))
+
+- **tui:** drop restated motion comments ([2c8e90b](https://github.com/katesongsy/dort/commit/2c8e90b01d47bb633cb1e5c268ae297fa5e40c3e))
+
+- Merge pull request #61 from katesongsy/fix/takeover-review-label ([c582486](https://github.com/katesongsy/dort/commit/c5824866cc21e017c7e01fe1d732d4f8692b4bea))
+
+- Merge pull request #60 from katesongsy/feat/apply-force-takeover ([7f6107d](https://github.com/katesongsy/dort/commit/7f6107d0a619b7ac284cf97c242ce21b938bc3d9))
+
+- Merge pull request #59 from katesongsy/pi-subagents/Build-repository-handoff-1b04a9de-ba14d4f-db0f-s0-t0 ([6ec0e08](https://github.com/katesongsy/dort/commit/6ec0e08ef5709e2be3f36cb68252335bcd27d2d5))
+
+- **release:** require s390x only on release tags (#58) ([1a78b1f](https://github.com/katesongsy/dort/commit/1a78b1f6c7e121c9583dd49dd49891d40817a998))
+
+- Merge pull request #55 from katesongsy/feat/recovery-and-backup-copies ([b35719d](https://github.com/katesongsy/dort/commit/b35719df20362d72a19595dca3a95d4984a2dbeb))
+
+- Merge pull request #54 from katesongsy/feat/tui-visual-hierarchy ([3c28071](https://github.com/katesongsy/dort/commit/3c2807111c4d703d14d26f7362cbea7585eded8b))
+
+- **tui:** unify table labels and preserve status colors on selected rows ([4a6ffc7](https://github.com/katesongsy/dort/commit/4a6ffc7dd1b53e9164c10998c0dc8146cd5b1145))
+
+- **tui:** clarify the repository overview ([905cf37](https://github.com/katesongsy/dort/commit/905cf37a3c1326f731fc42222e957e3a27925241))
+
+- **tui:** adopt the high-contrast Harbor palette ([76bd93a](https://github.com/katesongsy/dort/commit/76bd93a4bbc943e7430825e6e1674cdc70cf789f))
+
+- Merge pull request #53 from katesongsy/feat/tui-path-input ([2eb8af9](https://github.com/katesongsy/dort/commit/2eb8af9bc5b0627ce4b15def296e5a9a3f843a8c))
+
+- Merge pull request #52 from katesongsy/fix/tui-dropdown-enter ([b32a685](https://github.com/katesongsy/dort/commit/b32a6853ee2ce8fa7bdd84634292bd93db390813))
+
+- Merge main into fix/tui-dropdown-enter ([7d6b7bf](https://github.com/katesongsy/dort/commit/7d6b7bfa4e7acabb0296693197f2b1577708c45a))
+
+- Merge pull request #51 from katesongsy/perf/tui-refresh ([d8283c2](https://github.com/katesongsy/dort/commit/d8283c2f8dcf46021d20649345ddb4edc1b8690e))
+
+- Merge pull request #49 from katesongsy/feat/repository-tui-cleanup ([2214f62](https://github.com/katesongsy/dort/commit/2214f62f81e631b1ed1560b326d0b66c6507b724))
+
+- Merge pull request #48 from davdai01/feat/s390x-support ([5c5f89a](https://github.com/katesongsy/dort/commit/5c5f89a606ae5f614c29115f599701442ab77738))
+
+- Merge pull request #46 from katesongsy/fix/batch-adoption-latency ([14aa93b](https://github.com/katesongsy/dort/commit/14aa93b8abcfbd6d37cb06bd28b3c1361967771d))
+
+- Merge pull request #47 from davdai01/bugfix-tool-inspection ([52989ea](https://github.com/katesongsy/dort/commit/52989eadeecf845f0f660e880c6fc6ef64c6a816))
+
+- Udpate README.md ([74c787c](https://github.com/katesongsy/dort/commit/74c787c5271fdee51b8aa3b5d264e4108ece6c6f))
+
+- Add GitHub community health files ([5ff44d5](https://github.com/katesongsy/dort/commit/5ff44d5f2cae58f0e46770d3bb5c97c72a04fefe))
+
+- Merge pull request #44 from katesongsy/fix/file-status-separator ([6f9f550](https://github.com/katesongsy/dort/commit/6f9f55088593b662248993b345a13a5b96ef0a3a))
+
+- Merge pull request #43 from katesongsy/feat/dort-website ([b52eb89](https://github.com/katesongsy/dort/commit/b52eb89b65e06406bd038160ef179b01a9e0e927))
+
+- **website:** remove the hero eyebrow ([16a0194](https://github.com/katesongsy/dort/commit/16a0194ba8b44b84d0fdd94f30151976c560cba7))
+
+- Merge the real first-file workflow into the website ([7b1ce56](https://github.com/katesongsy/dort/commit/7b1ce562240cb1bb76b4a7849000c3315273b987))
+
+- Merge the task-based user guide into the website ([f39b242](https://github.com/katesongsy/dort/commit/f39b2425d2be8713a556f94f6951f22edfa31f0c))
+
+- **website:** migrate tooling to pnpm ([935c950](https://github.com/katesongsy/dort/commit/935c9506a4e89f44aa0148cc22258e018cce2f22))
+
+- Merge pull request #42 from katesongsy/fix/conversion-recovery ([7a20206](https://github.com/katesongsy/dort/commit/7a2020659653f2cd48d3e91bd7ff4b2cbb7655d7))
+
+### Performance
+
+- **environment:** batch checks for already-satisfied steps ([f7d7e8f](https://github.com/katesongsy/dort/commit/f7d7e8fa8598edf628aed6cd1c763bfb995ab53a))
+
+- **sync:** reuse private objects for incoming fetches ([c014cbe](https://github.com/katesongsy/dort/commit/c014cbe26ee6092fec3fd3596d71979d2d950dfb))
+
+- **sync:** page pinned versions without reading journals ([93c6c70](https://github.com/katesongsy/dort/commit/93c6c709a13522f67345388152db9a0b25d3b114))
+
+- **tools:** page install records and seek by ID ([1e78b8b](https://github.com/katesongsy/dort/commit/1e78b8b0d57659c5d9e6d357523fa3192de2029a))
+
+- **backups:** select retention from catalog index ([4d18677](https://github.com/katesongsy/dort/commit/4d186779e999cacd16d19ff98769ef2e3f439179))
+
+- **tui:** load and update session data incrementally ([39ad48c](https://github.com/katesongsy/dort/commit/39ad48c0e62df126c93e204db606864cf5505fd3))
+
+- **tools:** return to installed packages after declaration ([3aa1eae](https://github.com/katesongsy/dort/commit/3aa1eaec760324ebaea44e4ecab454f09661798c))
+
+- **files:** reuse checked observations and discovery paths ([2fb4b5d](https://github.com/katesongsy/dort/commit/2fb4b5d9a27ce501923f885f2606dfc3f12e7150))
+
+- **tui:** finish manifest checks without redundant work ([51f8e9f](https://github.com/katesongsy/dort/commit/51f8e9f5e022c0fb908a70e0a3f2619bab4d062e))
+
+- **manifest:** index destinations by path component ([0c1b66b](https://github.com/katesongsy/dort/commit/0c1b66bd57c51466e1168b43116136bbb7d91070))
+
+- **discovery:** reuse directory handles for sibling entries ([6399eec](https://github.com/katesongsy/dort/commit/6399eeceb3a4f7c5d142726308edf79ac179a19a))
+
+- **batch:** reuse the checked staging directory per layout pass ([402f5dc](https://github.com/katesongsy/dort/commit/402f5dc96b4dd252f294aa7ac3cbc9ce067bfa65))
+
+### Refactoring
+
+- **tui:** name titled pane rows helper ([a821eb4](https://github.com/katesongsy/dort/commit/a821eb41bcd959c5c43c0bb218dea59184df30fb))
+
+- **tui:** drop exact-ID actions, preview-only toggle and check limits ([48132da](https://github.com/katesongsy/dort/commit/48132dad479870015a9b0eef0750813b194db2c8))
+
+- remove redundant comments ([a6abc73](https://github.com/katesongsy/dort/commit/a6abc739921eec74f13b62b0dea4c090cb3bda20))
+
+- **tools:** drop declared command name ([c1ee2da](https://github.com/katesongsy/dort/commit/c1ee2da2299c1261575b7ffec9999683810f65fa))
+
+- **history:** use the shared state database ([c4f1253](https://github.com/katesongsy/dort/commit/c4f12537eeaa3671392bf97a7edf8daaa73679cf))
+
+- **state:** share backup retention window ([d148bb1](https://github.com/katesongsy/dort/commit/d148bb1d95b2223535b180596f47b6baa5ecb9d0))
+
+- **tui:** project action keys from page context ([9193e6f](https://github.com/katesongsy/dort/commit/9193e6f554536c53c2198045c3e6ddda72cd4d0b))
+
+- **history:** store events in SQLite ([bd1d61a](https://github.com/katesongsy/dort/commit/bd1d61a3c50ed860e9e6d0deff630237eb61cf6a))
+
+- **tui:** simplify repository and managed file views ([4dc91d7](https://github.com/katesongsy/dort/commit/4dc91d7daa27d657bec75a8127cf5a03efce7e65))
+
+- split task completion and carry review repository paths ([49c8fb1](https://github.com/katesongsy/dort/commit/49c8fb1da868abde9251e0aa4f4bdcc068a52099))
+
+- finish codebase review follow-ups ([b5de35b](https://github.com/katesongsy/dort/commit/b5de35be9f22f03dc8c769a638b5378c49f72110))
+
+- address codebase review findings ([a99952b](https://github.com/katesongsy/dort/commit/a99952b072ab3dbb46182ea84111177869cec5b8))
+
+### Tests
+
+- **tui:** align terminal gates with current workflows ([e9b8229](https://github.com/katesongsy/dort/commit/e9b8229e6673b825b15c5a326fab2cb0bb17a066))
+
+- **tui:** reproduce short review page step ([240df51](https://github.com/katesongsy/dort/commit/240df514235abc547964d856c67bba508a1646cb))
+
+- **tui:** reproduce inconsistent environment result styling ([22d4783](https://github.com/katesongsy/dort/commit/22d47833d239fc229cb399acdd921939fee154d0))
+
+- **tui:** drop narration comments ([c42b2af](https://github.com/katesongsy/dort/commit/c42b2af05cc38ce9b61300cbbee88d44d88fe3cb))
+
+- **tui:** guard state labels and status tones ([c11faa9](https://github.com/katesongsy/dort/commit/c11faa9e25c6aa0937ac216eb5d0b3373a9546a6))
+
+- **history:** corrupt an indexed event without breaking constraints ([95e0d8f](https://github.com/katesongsy/dort/commit/95e0d8f71b6fa6b7c6adbcfa7910f9d4a45715bf))
+
+- **sync:** cover pinned repository forget and partial failure ([a8ea93f](https://github.com/katesongsy/dort/commit/a8ea93f9a96ca5a753b2db9c706747673419749c))
+
+- **recovery:** cover archiving damaged generated records ([d143c14](https://github.com/katesongsy/dort/commit/d143c148a18730f4f3e1eb8c48dc4fa1d9ec23d9))
+
+- **recovery:** reproduce damaged journal lockout ([bdeb1ce](https://github.com/katesongsy/dort/commit/bdeb1cefe7862ee77692d58d0a82d2a1dc9c6eb8))
+
+- **files:** reproduce sensitive-name false positives ([bb6179a](https://github.com/katesongsy/dort/commit/bb6179ad516151417a836b65f943cf98cf1d5265))
+
+- require the lock holder in contention diagnostics ([dcec326](https://github.com/katesongsy/dort/commit/dcec3264fa163311b080c429af2f23c3faed6686))
+
+- **tools:** cover package-only environment proof and symlinked Homebrew npm detection ([06f9cc0](https://github.com/katesongsy/dort/commit/06f9cc05d8d34f3d8298569c2703d8c1699211cd))
+
+- **history:** assert v3 and v4 post-migration search ([44fb2fe](https://github.com/katesongsy/dort/commit/44fb2fe3784f93299c49eb1eaad234bca2ee1f6e))
+
+- **backups:** reproduce shared catalog data loss ([5369a67](https://github.com/katesongsy/dort/commit/5369a670e83b449807f853fc3c6c63315b1b57aa))
+
+- **history:** reproduce exact backup lookup with damaged history ([f1821f2](https://github.com/katesongsy/dort/commit/f1821f25caf820f8ef6c9d362032a32de1022952))
+
+- **pins:** reproduce planning with old repository state ([c174d5f](https://github.com/katesongsy/dort/commit/c174d5fa3f3a456f3674ff8a33b9d2fc32d804cf))
+
+- **tui:** align terminal proof and docs with action keys ([b68f90e](https://github.com/katesongsy/dort/commit/b68f90edd10dd1de62622a559fa0f903a9cf9b3d))
+
+- **history:** assert failed writes through indexed history ([b771fb7](https://github.com/katesongsy/dort/commit/b771fb73bb70880f4ff52c90514a6f3971857a80))
+
+- **tui:** reproduce History waiting for startup ([c08ae92](https://github.com/katesongsy/dort/commit/c08ae9209c1d2c6a66fd189865f43d39cbb0a6e8))
+
+- **tui:** follow Results in terminal lifecycle checks ([e7ef3b1](https://github.com/katesongsy/dort/commit/e7ef3b15b5208e27ba0d40205b8f71cf563d8f23))
+
+- align unmanage checks with history layout ([4b3227c](https://github.com/katesongsy/dort/commit/4b3227c13e01526adda8ba0c3efc68ddd9564ac0))
+
+- **files:** cover unmanage after a deleted link ([d377451](https://github.com/katesongsy/dort/commit/d3774511ff26839405c39fa0ed9b7c48a5331617))
+
+- **tui:** require Actions starting line for silent busy operations ([505a23a](https://github.com/katesongsy/dort/commit/505a23a7988a77dac1df2951a92a8aefe87eaf1d))
+
+- **tui:** handle wrapped host values ([1952a12](https://github.com/katesongsy/dort/commit/1952a124b9a95e3ab49d35afa411471e83744474))
+
+- **tui:** reproduce Enter reopening a focused dropdown ([16c4288](https://github.com/katesongsy/dort/commit/16c42881729f28bdb44daebdda3efb3aeff12344))
+
+- **tui:** measure startup and batch discovery in a PTY ([66934cd](https://github.com/katesongsy/dort/commit/66934cd4fe48f6d1b6d26e447ab1771063a40a0e))
+
+- **environment:** wait for provider startup ([7e18cc0](https://github.com/katesongsy/dort/commit/7e18cc0c0beb8a939d39de89ebf47343d52d9e33))
+
+- **tui:** cover live link status in file details ([3624ace](https://github.com/katesongsy/dort/commit/3624ace7360771e4358691ae0658aa287543d0e8))
+
+- **website:** cover the existing-file guide ([0199c7d](https://github.com/katesongsy/dort/commit/0199c7ddf7f1d5cfbfa6ad5d721695607df1d4b9))
+
+- check smoke cleanup failures in CI ([20b1921](https://github.com/katesongsy/dort/commit/20b1921e695a37e91454d6ba7dc7e9064dc88a05))
+
+- reproduce recovery after a completed mapping changes ([42eb27e](https://github.com/katesongsy/dort/commit/42eb27e09f835e0300281305639912dcbd662900))
+
+- reproduce conversion recovery and smoke regressions ([80d63b6](https://github.com/katesongsy/dort/commit/80d63b6f3c1fa3df13a62abda2f0fc9e38f5a743))
 ## v0.6.0 — 2026-12-03
 
 ### Documentation

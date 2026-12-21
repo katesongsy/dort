@@ -567,7 +567,7 @@ dependencies = [
 
 [[package]]
 name = "dort"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "assert_cmd",
  "clap",
@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "dort-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "age",
  "libc",
