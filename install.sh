@@ -5,8 +5,6 @@ set -euo pipefail
 VERSION="1.0.0"
 REPOSITORY="katesongsy/dort"
 BREW_INSTALLER="https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh"
-NVM_VERSION="v0.40.0"
-NVM_INSTALLER="https://raw.githubusercontent.com/nvm-sh/nvm/${NVM_VERSION}/install.sh"
 HOMEBREW_TARGETS="aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu"
 SUPPORTED_TARGETS="$HOMEBREW_TARGETS s390x-unknown-linux-gnu"
 
@@ -255,8 +253,11 @@ manual_command() {
       fi
       ;;
     node)
-      printf 'curl -fsSL %s | bash\n' "$NVM_INSTALLER"
-      printf '. "$NVM_DIR/nvm.sh" && nvm install --lts\n'
+      if homebrew_host; then
+        printf 'brew install node\n'
+      else
+        printf 'sudo apt-get install nodejs npm\n'
+      fi
       ;;
     *) printf 'unknown prerequisite %s\n' "$1" ;;
   esac
@@ -268,7 +269,7 @@ install_prerequisites() {
   while [ "$index" -lt "$MISSING_COUNT" ]; do
     name="${MISSING_NAMES[$index]}"
     manual="$(manual_command "$name")"
-    if [ "$SKIP_DEPS" -eq 1 ] || { [ "$name" = git ] && ! homebrew_host; }; then
+    if [ "$SKIP_DEPS" -eq 1 ] || { needs_homebrew "$name" && ! homebrew_host; }; then
       printf 'Missing %s: %s. Install it with: %s\n' "$name" "${MISSING_REASONS[$index]}" "$manual"
     elif confirm "Missing $name: ${MISSING_REASONS[$index]}. Install $name now?"; then
       if install_prerequisite "$name"; then
@@ -309,6 +310,13 @@ install_brew() {
   command -v brew >/dev/null 2>&1
 }
 
+needs_homebrew() {
+  case "$1" in
+    git|node) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 install_git() {
   if ! command -v brew >/dev/null 2>&1; then
     printf 'Homebrew is missing, so this script cannot install Git.\n'
@@ -319,23 +327,12 @@ install_git() {
 }
 
 install_node() {
-  local restore status
-  NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
-  export NVM_DIR
-  if [ ! -s "$NVM_DIR/nvm.sh" ]; then
-    fetch "$NVM_INSTALLER" >"$WORK/nvm-install.sh" || return 1
-    run_with_tty /bin/bash "$WORK/nvm-install.sh" || return 1
+  if ! command -v brew >/dev/null 2>&1; then
+    printf 'Homebrew is missing, so this script cannot install Node.js.\n'
+    return 1
   fi
-  [ -s "$NVM_DIR/nvm.sh" ] || return 1
-  printf 'Installing the Node.js LTS release with nvm.\n'
-  restore="$(set +o)"
-  set +eu
-  # shellcheck disable=SC1091
-  . "$NVM_DIR/nvm.sh" && nvm install --lts
-  status=$?
-  eval "$restore"
-  [ "$status" -eq 0 ] || return 1
-  prerequisite_present "node npm"
+  printf 'Installing Node.js with Homebrew.\n'
+  brew install node
 }
 
 resolve_install_dir() {
