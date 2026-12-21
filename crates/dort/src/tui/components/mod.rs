@@ -226,7 +226,7 @@ pub fn field_page(
     hits: &super::input::Hits,
     field_target: impl Fn(usize) -> super::input::Target,
     controls: FormActions<'_>,
-) {
+) -> u16 {
     let cursor = controls.cursor;
     let choices = controls.choices;
     let toggles = controls.toggles;
@@ -267,6 +267,7 @@ pub fn field_page(
             field_target(i),
         );
     }
+    count.min(fields.len().max(1)) as u16
 }
 /// Register foreground actions, without allocating another toolbar or hint row.
 pub fn action_bar(

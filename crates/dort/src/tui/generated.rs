@@ -618,7 +618,7 @@ impl Draft {
         }))
     }
 
-    pub fn draw_template(&self, frame: &mut Frame, area: Rect, hits: &super::input::Hits) {
+    pub fn draw_template(&self, frame: &mut Frame, area: Rect, hits: &super::input::Hits) -> u16 {
         use super::input::Target;
         let content = self.content_value();
         let mut fields: Vec<(&str, &str)> = if self.before.is_some() {
@@ -636,6 +636,7 @@ impl Draft {
         let focus = hits.input_focus_allowed();
         let body = area;
         let mut y = area.y;
+        let mut rendered_fields = 0u16;
         let limit = usize::from(body.height.saturating_sub(2));
         for (index, &(label, value)) in fields.iter().enumerate() {
             if index != self.focus() && limit < fields.len() {
@@ -671,10 +672,11 @@ impl Draft {
             }
             hits.click(rect, Target::FormControl(index, false));
             y += 1;
+            rendered_fields += 1;
         }
         let outer = Rect::new(area.x, y, area.width, body.bottom().saturating_sub(y));
         if outer.is_empty() {
-            return;
+            return rendered_fields;
         }
         if self.content_is_file() {
             self.draw_source(frame, outer);
@@ -697,6 +699,7 @@ impl Draft {
             self.template.draw(frame, inner, active);
         }
         hits.click(outer, Target::FormControl(self.template_field(), false));
+        rendered_fields
     }
 
     /// The chosen file answers for the text. The draft only saves its path.
@@ -802,7 +805,7 @@ impl Draft {
         Some(&mut self.target)
     }
 
-    pub fn key(&mut self, key: KeyEvent) -> Result<()> {
+    pub fn key(&mut self, key: KeyEvent, page_rows: u16) -> Result<()> {
         if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
             self.step_focus(
                 key.code == KeyCode::BackTab || key.modifiers.contains(KeyModifiers::SHIFT),
@@ -816,8 +819,12 @@ impl Draft {
             KeyCode::Char(' ') if key.modifiers.is_empty() && self.toggle_declaration() => (),
             KeyCode::Down => self.focus_at(self.focus() + 1),
             KeyCode::Up => self.focus_at(self.focus().saturating_sub(1)),
-            KeyCode::PageDown => self.focus_at(self.focus() + 5),
-            KeyCode::PageUp => self.focus_at(self.focus().saturating_sub(5)),
+            KeyCode::PageDown => {
+                self.focus_at(self.focus().saturating_add(usize::from(page_rows.max(1))))
+            }
+            KeyCode::PageUp => {
+                self.focus_at(self.focus().saturating_sub(usize::from(page_rows.max(1))))
+            }
             KeyCode::Char(c)
                 if !c.is_control()
                     && !key

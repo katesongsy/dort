@@ -496,14 +496,18 @@ impl RepairEditor {
         }
     }
 
-    pub fn key(&mut self, key: ratatui::crossterm::event::KeyEvent) {
+    pub fn key(&mut self, key: ratatui::crossterm::event::KeyEvent, page_rows: u16) {
         use ratatui::crossterm::event::KeyCode;
         let key = super::input::page_alias(key).unwrap_or(key);
         match key.code {
             KeyCode::Up | KeyCode::BackTab => self.focus = self.focus.saturating_sub(1),
             KeyCode::Down | KeyCode::Tab => self.focus_at(self.focus + 1),
-            KeyCode::PageUp => self.focus = self.focus.saturating_sub(5),
-            KeyCode::PageDown => self.focus_at(self.focus + 5),
+            KeyCode::PageUp => {
+                self.focus = self.focus.saturating_sub(usize::from(page_rows.max(1)))
+            }
+            KeyCode::PageDown => {
+                self.focus_at(self.focus.saturating_add(usize::from(page_rows.max(1))))
+            }
             KeyCode::Delete if self.lines.len() > 1 => {
                 self.lines.remove(self.focus);
                 self.focus_at(self.focus);

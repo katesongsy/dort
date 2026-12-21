@@ -217,8 +217,7 @@ impl App {
             if key.modifiers.is_empty() && matches!(key.code, KeyCode::Enter | KeyCode::Esc) {
                 return self.dismiss_feedback();
             }
-            crate::tui::components::reader::ScrollKeys::DETAILS
-                .apply(&mut self.details_scroll, key.code);
+            self.scroll_details(key.code);
             return None;
         }
         if width < 48 || height < 14 {
@@ -292,9 +291,7 @@ impl App {
                     return self.activate(action);
                 }
             }
-            if crate::tui::components::reader::ScrollKeys::DETAILS
-                .apply(&mut self.details_scroll, key.code)
-            {
+            if self.scroll_details(key.code) {
                 return None;
             }
         }
@@ -312,10 +309,11 @@ impl App {
                 self.interaction_notice = Some(reason);
                 self.status = reason.into();
             }
+            let page = self.hits.page_rows();
             match key.code {
                 KeyCode::Home => self.details_scroll = 0,
-                KeyCode::PageDown => self.details_scroll = self.details_scroll.saturating_add(2),
-                KeyCode::PageUp => self.details_scroll = self.details_scroll.saturating_sub(2),
+                KeyCode::PageDown => self.details_scroll = self.details_scroll.saturating_add(page),
+                KeyCode::PageUp => self.details_scroll = self.details_scroll.saturating_sub(page),
                 _ => (),
             }
             return None;
@@ -699,9 +697,7 @@ impl App {
                     KeyCode::Char('k') => KeyCode::Up,
                     other => other,
                 };
-                if crate::tui::components::reader::ScrollKeys::DETAILS
-                    .apply(&mut self.details_scroll, scroll)
-                {
+                if self.scroll_details(scroll) {
                     return None;
                 }
             }
@@ -787,9 +783,7 @@ impl App {
                     _ => (),
                 }
             }
-            if crate::tui::components::reader::ScrollKeys::DETAILS
-                .apply(&mut self.details_scroll, key.code)
-            {
+            if self.scroll_details(key.code) {
                 return None;
             }
         }
@@ -806,16 +800,19 @@ impl App {
             && !self.text_entry()
         {
             match key.code {
-                KeyCode::Down | KeyCode::PageDown | KeyCode::Char('j') => {
-                    self.details_scroll = self.details_scroll.saturating_add(2);
-                    return None;
-                }
-                KeyCode::Up | KeyCode::PageUp | KeyCode::Char('k') => {
-                    self.details_scroll = self.details_scroll.saturating_sub(2);
-                    return None;
-                }
-                KeyCode::Home => {
-                    self.details_scroll = 0;
+                KeyCode::PageDown
+                | KeyCode::PageUp
+                | KeyCode::Down
+                | KeyCode::Up
+                | KeyCode::Char('j')
+                | KeyCode::Char('k')
+                | KeyCode::Home => {
+                    let code = match key.code {
+                        KeyCode::Char('j') => KeyCode::Down,
+                        KeyCode::Char('k') => KeyCode::Up,
+                        other => other,
+                    };
+                    self.scroll_details(code);
                     return None;
                 }
                 KeyCode::Esc => {
@@ -973,9 +970,9 @@ impl App {
             }
         }
         match key.code {
-            KeyCode::PageDown => self.details_scroll = self.details_scroll.saturating_add(2),
-            KeyCode::PageUp => self.details_scroll = self.details_scroll.saturating_sub(2),
-            KeyCode::Home => self.details_scroll = 0,
+            KeyCode::PageDown | KeyCode::PageUp | KeyCode::Home => {
+                self.scroll_details(key.code);
+            }
             KeyCode::Left if self.tab == Tab::Files => crate::tui::tree::fold(self, true),
             KeyCode::Char('l') if self.tab == Tab::Files => crate::tui::tree::fold(self, false),
             KeyCode::Right if self.tab == Tab::Files => crate::tui::tree::expand(self),
@@ -1101,6 +1098,11 @@ impl App {
         self.clamp_file_selection();
         self.clamp_history_selection();
         None
+    }
+    fn scroll_details(&mut self, code: KeyCode) -> bool {
+        let page = self.hits.page_rows();
+        crate::tui::components::reader::ScrollKeys::new(1, page)
+            .apply(&mut self.details_scroll, code)
     }
     fn archive_confirmation_active(&self) -> bool {
         self.preview

@@ -30,6 +30,7 @@ pub fn draw(frame: &mut Frame, area: Rect, hits: &Hits, view: View<'_>) {
             .get(view.selected)
             .map(|(name, scope)| format!("{name}\n\n{scope}"))
             .unwrap_or_else(|| view.note.unwrap_or("No choice available.").into());
+        hits.set_page_rows(super::reader::pane_rows(area));
         ui::report(
             frame,
             area,
@@ -61,6 +62,7 @@ pub fn draw(frame: &mut Frame, area: Rect, hits: &Hits, view: View<'_>) {
         area.height - feedback_height - note_height,
     );
     let capacity = design::pair_capacity(table).max(1);
+    hits.set_page_rows(capacity as u16);
     let offset = view.selected.saturating_sub(capacity - 1);
     let rows: Vec<_> = view
         .rows

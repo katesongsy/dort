@@ -648,6 +648,7 @@ impl App {
         }
     }
     pub(super) fn choice_key(&mut self, code: KeyCode) -> Option<super::actions::Task> {
+        let page_rows = usize::from(self.hits.page_rows());
         let Some(choice) = &mut self.choice else {
             return None;
         };
@@ -683,10 +684,18 @@ impl App {
         if choice.details {
             match code {
                 KeyCode::Esc => choice.details = false,
-                KeyCode::Down | KeyCode::PageDown => {
-                    choice.scroll = choice.scroll.saturating_add(2)
+                KeyCode::Down => choice.scroll = choice.scroll.saturating_add(1),
+                KeyCode::PageDown => {
+                    choice.scroll = choice
+                        .scroll
+                        .saturating_add(page_rows.min(usize::from(u16::MAX)) as u16)
                 }
-                KeyCode::Up | KeyCode::PageUp => choice.scroll = choice.scroll.saturating_sub(2),
+                KeyCode::Up => choice.scroll = choice.scroll.saturating_sub(1),
+                KeyCode::PageUp => {
+                    choice.scroll = choice
+                        .scroll
+                        .saturating_sub(page_rows.min(usize::from(u16::MAX)) as u16)
+                }
                 KeyCode::Home => choice.scroll = 0,
                 _ => (),
             }
@@ -703,9 +712,9 @@ impl App {
             KeyCode::Home => choice.selected = 0,
             KeyCode::End => choice.selected = count.saturating_sub(1),
             KeyCode::PageDown => {
-                choice.selected = (choice.selected + 3).min(count.saturating_sub(1))
+                choice.selected = (choice.selected + page_rows).min(count.saturating_sub(1))
             }
-            KeyCode::PageUp => choice.selected = choice.selected.saturating_sub(3),
+            KeyCode::PageUp => choice.selected = choice.selected.saturating_sub(page_rows),
             KeyCode::F(2) | KeyCode::Char('k') => {
                 choice.feedback = Some("Choose a value or cancel before opening another menu.")
             }

@@ -157,7 +157,7 @@ fn workflow_gallery(kind: &str, width: u16, height: u16, ascii: bool, mono: bool
             "Dashboard" => ui::dashboard::draw(frame, areas.body, "Scope facts", &[
                 ui::dashboard::Metric { label: "Linked", value: "4 linked".into(), compact: "4 linked".into(), style: ui::success() },
                 ui::dashboard::Metric { label: "Unavailable", value: "1 unavailable".into(), compact: "1 unavailable".into(), style: ui::warning() },
-            ], ui::review_text("Repository: /fixture/repository\nProfiles: default\nUnavailable is not an empty observation."), 0),
+            ], ui::review_text("Repository: /fixture/repository\nProfiles: default\nUnavailable is not an empty observation."), 0, &hits),
             "Reader" => ui::report(frame, areas.body, "Operation details", ui::review_text(
                 "Repository: /fixture/repository\nOperation: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nState: unresolved\nClosing does not repair or roll back effects."
             ), 0, true),

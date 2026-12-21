@@ -10,6 +10,88 @@ fn key(app: &mut App, code: KeyCode, w: u16, h: u16) -> Option<Task> {
     app.key(KeyEvent::new(code, KeyModifiers::NONE), w, h)
 }
 #[test]
+fn choice_and_more_selection_page_by_the_rendered_rows() {
+    use crate::tui::components::{ActionButton, menu::Item};
+    use crate::tui::input::Target;
+    use crate::tui::more::More;
+
+    let mut app = App::new(false);
+    let long = "segment/".repeat(24);
+    let ids: Vec<String> = (0..20).map(|i| format!("id-{i:02}-{long}")).collect();
+    app.open_sensitive_name_choice(ids);
+    render(&app, 48, 14);
+    let page = usize::from(app.hits.page_rows());
+    assert!(page > 3, "choice pages by rendered rows");
+    let first = render(&app, 48, 14);
+    assert!(key(&mut app, KeyCode::PageDown, 48, 14).is_none());
+    let second = render(&app, 48, 14);
+    assert_ne!(first, second);
+    assert!(key(&mut app, KeyCode::PageUp, 48, 14).is_none());
+    assert_eq!(render(&app, 48, 14), first);
+    app.choice = None;
+
+    let items = (0..20)
+        .map(|_| Item {
+            action: ActionButton {
+                label: "Action",
+                key: "a",
+                target: Target::Back,
+            },
+            reason: None,
+        })
+        .collect();
+    app.more = Some(More::new("More actions", items));
+    render(&app, 48, 14);
+    let page = usize::from(app.hits.page_rows());
+    assert!(page > 3, "menu pages by rendered rows");
+    let first = render(&app, 48, 14);
+    assert!(key(&mut app, KeyCode::PageDown, 48, 14).is_none());
+    assert_eq!(app.more.as_ref().unwrap().selected, page);
+    let second = render(&app, 48, 14);
+    assert_ne!(first, second);
+    assert!(key(&mut app, KeyCode::PageUp, 48, 14).is_none());
+    assert_eq!(app.more.as_ref().unwrap().selected, 0);
+    assert_eq!(render(&app, 48, 14), first);
+}
+#[test]
+fn local_inputs_metadata_pages_by_the_rendered_details_height() {
+    use crate::tui::local_inputs::Panel;
+    use crate::tui::shell::Overlay;
+    use dort_core::generated::local_inputs::Row;
+
+    let rows = (0..12)
+        .map(|i| Row {
+            name: format!("input-{i}"),
+            value: Some("value-".repeat(80)),
+        })
+        .collect();
+    let mut app = App::new(false);
+    app.shell.local_inputs = Some(Panel::new("fixture".into(), rows));
+    app.shell.overlay = Some(Overlay::Form(Form::LocalInputs));
+    render(&app, 48, 14);
+    let page = app.shell.page_rows.get();
+    assert!(page > 2, "metadata pages by the rendered details height");
+    let first = render(&app, 48, 14);
+    assert!(key(&mut app, KeyCode::PageDown, 48, 14).is_none());
+    let second = render(&app, 48, 14);
+    assert_ne!(first, second);
+    let ctrl = |app: &mut App, ch| {
+        assert!(
+            app.key(
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL),
+                48,
+                14
+            )
+            .is_none()
+        );
+    };
+    ctrl(&mut app, 'b');
+    assert_eq!(render(&app, 48, 14), first);
+    ctrl(&mut app, 'f');
+    assert_eq!(render(&app, 48, 14), second);
+}
+
+#[test]
 fn local_shortcuts_keep_guards() {
     for (w, h) in [(48, 14), (80, 24), (140, 40)] {
         let mut app = App::new(false);
@@ -54,7 +136,8 @@ fn form_pages_keep_controls_draft_focus_and_explicit_metadata_at_all_sizes() {
         assert!(app.shell.form_details);
         for code in [KeyCode::PageDown, KeyCode::PageDown, KeyCode::PageUp] {
             let old = app.shell.scroll;
-            let rows = 2; // Read-only metadata detail scrolling, never field traversal.
+            let rows = app.shell.page_rows.get();
+            assert!(rows > 2, "metadata pages by the rendered viewport");
             assert!(key(&mut app, code, w, h).is_none());
             assert_eq!(
                 app.shell.scroll,
@@ -221,10 +304,13 @@ fn active_task_pages_scroll_activity_instead_of_the_retained_form() {
     app.shell.adoption.target = "~/.retained".into();
     app.start(false);
     app.shell.scroll = 9;
+    render(&app, 48, 14);
+    let page = app.hits.page_rows();
+    assert!(page > 1, "activity pages by the visible panel height");
     key(&mut app, KeyCode::PageDown, 48, 14);
-    assert_eq!(app.details_scroll, 2);
+    assert_eq!(app.details_scroll, page);
     assert_eq!(app.shell.scroll, 9);
-    for (ch, offset) in [('b', 0), ('f', 2)] {
+    for (ch, offset) in [('b', 0), ('f', page)] {
         assert!(
             app.key(
                 KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL),

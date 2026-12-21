@@ -191,11 +191,13 @@ impl<'a> Reader<'a> {
         focus: impl Into<PaneFocus>,
     ) {
         self.hits.wheel(area, self.wheel);
+        self.hits.set_page_rows(pane_rows(area));
         report(frame, area, title, body, offset, focus);
     }
 
     pub fn wrapped(&self, frame: &mut Frame, area: Rect, body: Text<'static>, offset: u16) {
         self.hits.wheel(area, self.wheel);
+        self.hits.set_page_rows(area.height);
         text_view(frame, area, body, offset);
     }
 
@@ -321,6 +323,11 @@ impl ScrollKeys {
         };
         true
     }
+}
+
+/// Visible inner rows of a titled report pane.
+pub fn pane_rows(area: Rect) -> u16 {
+    area.height.saturating_sub(1).max(1)
 }
 
 /// Scroll a report by wrapped terminal rows.

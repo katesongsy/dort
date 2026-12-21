@@ -588,7 +588,8 @@ impl Shell {
                 } else if let Some(intent) = self.unignore_key(key.code) {
                     return Some(intent);
                 } else {
-                    ScrollKeys::DETAILS.apply(&mut self.scroll, key.code);
+                    ScrollKeys::new(1, self.page_rows.get().max(1))
+                        .apply(&mut self.scroll, key.code);
                 }
                 return None;
             }
@@ -608,7 +609,8 @@ impl Shell {
                 if key.code == KeyCode::Esc {
                     self.form_details = false;
                 } else {
-                    ScrollKeys::DETAILS.apply(&mut self.scroll, key.code);
+                    ScrollKeys::new(1, self.page_rows.get().max(1))
+                        .apply(&mut self.scroll, key.code);
                 }
                 return None;
             }
@@ -766,7 +768,7 @@ impl Shell {
             Overlay::Form(Form::Repair) => match key.code {
                 KeyCode::Esc => self.back(),
                 KeyCode::Enter => return Some(Intent::Submit(Form::Repair)),
-                _ => self.repair.as_mut()?.key(key),
+                _ => self.repair.as_mut()?.key(key, self.page_rows.get().max(1)),
             },
             Overlay::Form(Form::TemplateFile) => {
                 if key.code == KeyCode::Esc {
@@ -796,7 +798,7 @@ impl Shell {
                         return self.form_action(super::forms::Command::OpenTemplateEditor);
                     }
                     _ if focused => {
-                        if let Err(error) = draft.key(key) {
+                        if let Err(error) = draft.key(key, self.page_rows.get().max(1)) {
                             self.form_feedback = Some((Form::Generated, error.to_string()));
                         }
                     }
@@ -815,7 +817,7 @@ impl Shell {
                     KeyCode::F(6) if !panel.editing() => return Some(Intent::ClearLocalInput),
                     _ => {
                         self.form_feedback = panel
-                            .key(key)
+                            .key(key, self.page_rows.get().max(1))
                             .err()
                             .map(|e| (Form::LocalInputs, e.to_string()));
                     }

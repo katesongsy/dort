@@ -40,6 +40,7 @@ pub fn draw(
             Line::raw("Discovery hides this path and its descendants on this machine."),
             Line::raw("Unignore opens a review. Parent rules and safety limits still apply."),
         ];
+        app.shell.page_rows.set(ui::reader::pane_rows(area).max(1));
         ui::reader::Reader::new(&app.hits)
             .with_wheel(Wheel::Overlay)
             .report(

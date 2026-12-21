@@ -292,6 +292,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
     let workspace = Workspace::new(scope, content, active, paired);
     workspace.bind(&app.hits);
     if let Some(pane) = workspace.details {
+        app.shell.page_rows.set(ui::reader::pane_rows(pane).max(1));
         ui::reader::Reader::new(&app.hits)
             .with_wheel(Wheel::Overlay)
             .report(
@@ -304,9 +305,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
             );
     }
     let Some(list) = workspace.queue else { return };
-    app.shell
-        .page_rows
-        .set(list.height.saturating_sub(2).max(1));
+    if !app.shell.picker_details {
+        app.shell
+            .page_rows
+            .set(list.height.saturating_sub(2).max(1));
+    }
     match overlay {
         Overlay::Profiles(picker) => {
             let choices = &picker.report.choices;
