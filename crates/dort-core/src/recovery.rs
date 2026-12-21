@@ -1,4 +1,3 @@
-//! Recovery reviews and single-use approvals.
 mod resolve;
 use crate::{Error, Result, adoption, context::HostContext, journal, lifecycle, state::WriterLock};
 pub use resolve::{ResolveApproval, ResolvePreview, can_resolve, resolve_preview};

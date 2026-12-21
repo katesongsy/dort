@@ -86,7 +86,6 @@ fn invalid_source(
     }
     source.sha256 = Some(journal::digest(&bytes));
     if let Ok(text) = std::str::from_utf8(&bytes) {
-        // A newer Dort may have written a valid file this version cannot read.
         if let Ok(value) = toml::from_str::<toml::Table>(text)
             && value
                 .get("schema")
