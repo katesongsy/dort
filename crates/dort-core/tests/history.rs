@@ -491,7 +491,7 @@ fn database_check_finds_unreadable_history_rows_without_changing_state() {
     let path = f.host.state_dir.join("state.db");
     let connection = rusqlite::Connection::open(&path).unwrap();
     connection
-        .execute("UPDATE events SET event = 'damaged'", [])
+        .execute_batch("DROP TRIGGER timeline_update; UPDATE events SET event = 'damaged';")
         .unwrap();
     drop(connection);
     let before = fs::read(&path).unwrap();
