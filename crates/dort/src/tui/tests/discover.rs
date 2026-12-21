@@ -263,6 +263,10 @@ fn content_focus_uses_wrapped_viewport_without_selection_changes_or_rereads() {
     assert_eq!(app.content.scroll, 1);
     key(&mut app, KeyCode::Char('k'));
     assert_eq!(app.content.scroll, 0);
+    key(&mut app, KeyCode::PageDown);
+    assert_eq!(app.content.scroll, page);
+    key(&mut app, KeyCode::PageUp);
+    assert_eq!(app.content.scroll, 0);
     for (code, expected) in [('f', page), ('d', page + page / 2), ('u', page), ('b', 0)] {
         assert!(
             app.key(

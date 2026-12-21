@@ -124,12 +124,6 @@ impl State {
                 && self.installation.mode == super::tools_install::Mode::Attempts
                 && self.installation.close_preview.is_none()
     }
-    pub fn collection_visible(&self) -> bool {
-        self.workspace_visible()
-            && !(self.landing() && self.declared_details
-                || self.installed_open && self.installed.details
-                || self.install_open && self.installation.details)
-    }
     pub fn text_entry(&self) -> bool {
         self.installed_open && self.installed.searching
             || self.settings_open

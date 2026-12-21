@@ -146,6 +146,23 @@ fn secrets_public_key_form_masks_input_and_reviews_without_writing() {
     let task = app.activate(Action::Secrets).unwrap();
     run_task(&mut app, &fixture, task);
     key(&mut app, KeyCode::Char('k'));
+    let keys = render(&app, 48, 14);
+    assert!(
+        app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE), 48, 14)
+            .is_none()
+    );
+    let scrolled = render(&app, 48, 14);
+    assert_ne!(scrolled, keys);
+    assert!(
+        app.key(KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE), 48, 14)
+            .is_none()
+    );
+    assert_eq!(render(&app, 48, 14), keys);
+    for (ch, screen) in [('f', scrolled), ('b', keys)] {
+        let alias = KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
+        assert!(app.key(alias, 48, 14).is_none());
+        assert_eq!(render(&app, 48, 14), screen);
+    }
     key(&mut app, KeyCode::Char('p'));
     assert!(render(&app, 80, 24).contains("Public key (starts with age1)"));
     assert!(key(&mut app, KeyCode::Enter).is_none());

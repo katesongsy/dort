@@ -498,6 +498,7 @@ impl RepairEditor {
 
     pub fn key(&mut self, key: ratatui::crossterm::event::KeyEvent) {
         use ratatui::crossterm::event::KeyCode;
+        let key = super::input::page_alias(key).unwrap_or(key);
         match key.code {
             KeyCode::Up | KeyCode::BackTab => self.focus = self.focus.saturating_sub(1),
             KeyCode::Down | KeyCode::Tab => self.focus_at(self.focus + 1),

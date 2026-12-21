@@ -264,6 +264,34 @@ fn template_files_delete_refuses_referenced_files_and_leaves_read_only_rows_alon
 }
 
 #[test]
+fn template_draft_page_keys_move_the_buffer_cursor_without_changing_text() {
+    let mut f = Fixture::new("schema=1\n");
+    f.run_key(KeyCode::Char('5'));
+    f.press(KeyCode::Char('n'));
+    f.app.paste_generated("new.jinja", 80, 24);
+    f.press(KeyCode::Tab);
+    let text: String = (0..80).map(|i| format!("line-{i:02}\n")).collect();
+    f.app.paste_generated(&text, 80, 24);
+    let bottom = f.screen();
+    assert!(bottom.contains("line-79"));
+    f.press(KeyCode::PageUp);
+    let previous = f.screen();
+    assert_ne!(previous, bottom);
+    f.press(KeyCode::PageDown);
+    assert_eq!(f.screen(), bottom);
+    for (ch, screen) in [('b', previous), ('f', bottom)] {
+        let alias = KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
+        assert!(f.app.key(alias, 80, 24).is_none());
+        assert_eq!(f.screen(), screen);
+    }
+    f.press(KeyCode::Esc);
+    let Some(Task::ReviewTemplate(_, _, actual)) = f.key(KeyCode::Enter) else {
+        panic!("expected a template review");
+    };
+    assert_eq!(actual, text);
+}
+
+#[test]
 fn template_file_draft_edits_through_the_external_editor_and_keeps_the_repository_file() {
     use crate::tui::template_editor::Edit;
     for (w, h) in [(48, 14), (80, 24)] {

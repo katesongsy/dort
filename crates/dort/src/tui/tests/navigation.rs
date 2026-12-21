@@ -49,8 +49,24 @@ fn vim_pages_use_the_rendered_viewport_and_filters_keep_text() {
     assert_eq!(app.selected, 1);
     key(&mut app, KeyCode::Char('k'));
     assert_eq!(app.selected, 0);
+    key(&mut app, KeyCode::PageDown);
+    assert_eq!(app.selected, page);
+    key(&mut app, KeyCode::PageUp);
+    assert_eq!(app.selected, 0);
     ctrl(&mut app, 'f');
     assert_eq!(app.selected, page);
+    for (ch, modifiers) in [
+        ('f', KeyModifiers::CONTROL | KeyModifiers::ALT),
+        ('b', KeyModifiers::CONTROL | KeyModifiers::SHIFT),
+        ('F', KeyModifiers::CONTROL),
+        ('B', KeyModifiers::CONTROL),
+    ] {
+        assert!(
+            app.key(KeyEvent::new(KeyCode::Char(ch), modifiers), 140, 40)
+                .is_none()
+        );
+        assert_eq!(app.selected, page);
+    }
     ctrl(&mut app, 'd');
     assert_eq!(app.selected, page + page / 2);
     ctrl(&mut app, 'u');

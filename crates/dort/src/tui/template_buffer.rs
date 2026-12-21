@@ -121,6 +121,7 @@ impl TemplateBuffer {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> Result<()> {
+        let key = super::input::page_alias(key).unwrap_or(key);
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let page = self.view.get().rows.max(1) as isize;
         let vertical = match key.code {

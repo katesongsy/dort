@@ -577,7 +577,7 @@ fn automatic_recovery_refresh_skips_action_checks_while_history_loads_them() {
 }
 
 #[test]
-fn malformed_completed_journal_is_rejected_by_verification_and_rollback() {
+fn malformed_completed_journal_rejects_rollback_and_protects_operation_id_input() {
     let fixture = Fixture::new(true);
     let mut app = App::new(false);
     app.repository = Some(fixture.root.clone());
@@ -619,6 +619,27 @@ fn malformed_completed_journal_is_rejected_by_verification_and_rollback() {
         fs::read_to_string(transaction.join("999999.json")).unwrap(),
         "deliberately malformed fixture tail"
     );
+
+    key(&mut app, KeyCode::Esc);
+    let row = &rows[0];
+    run_task(
+        &mut app,
+        &fixture,
+        Task::Resolve(row.repository_id.clone(), row.transaction_id.clone()),
+    );
+    let press = |app: &mut App, code, modifiers| {
+        assert!(app.key(KeyEvent::new(code, modifiers), 48, 14).is_none());
+    };
+    let top = render(&app, 48, 14);
+    assert!(top.contains("Keep current files"), "{top}");
+    press(&mut app, KeyCode::PageDown, KeyModifiers::NONE);
+    let paged = render(&app, 48, 14);
+    assert_ne!(paged, top);
+    press(&mut app, KeyCode::Char('b'), KeyModifiers::CONTROL);
+    assert_eq!(render(&app, 48, 14), paged);
+    press(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+    press(&mut app, KeyCode::Char('f'), KeyModifiers::CONTROL);
+    assert_eq!(render(&app, 48, 14), top);
 }
 
 #[test]

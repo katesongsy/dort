@@ -3,8 +3,24 @@ use super::{
     components::reader::{ReviewStage, VisibleRows},
     shell::Action,
 };
-use ratatui::layout::{Position, Rect};
+use ratatui::{
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
+    layout::{Position, Rect},
+};
 use std::cell::{Cell, RefCell};
+
+pub(super) fn page_alias(key: KeyEvent) -> Option<KeyEvent> {
+    let code = match (key.code, key.modifiers) {
+        (KeyCode::Char('f'), KeyModifiers::CONTROL) => KeyCode::PageDown,
+        (KeyCode::Char('b'), KeyModifiers::CONTROL) => KeyCode::PageUp,
+        _ => return None,
+    };
+    Some(KeyEvent {
+        code,
+        modifiers: KeyModifiers::NONE,
+        ..key
+    })
+}
 
 #[derive(Clone, Copy)]
 pub enum Target {
@@ -19,7 +35,7 @@ pub enum Target {
     Action(Action),
     NavigationBlocked,
     DismissDialog,
-    Key(ratatui::crossterm::event::KeyEvent),
+    Key(KeyEvent),
     More,
     MoreRow(usize),
     ChoiceRow(usize),

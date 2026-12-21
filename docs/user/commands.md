@@ -30,10 +30,12 @@ Run `dort` or `dort tui`.
 - `q` / `Ctrl-C`: quit. Active work finishes first.
 
 Wide lists show details for the selected row on the right. Press `Enter` to read the details, `Tab` to move focus, and `Esc` to go back. `F3` also opens details in Ignored paths, the repository picker and the standalone profile picker.
-In Files, History, Recovery, Git and Tools lists, `Ctrl-F` and `Ctrl-B` work like `PgDn` and `PgUp`. They move selection. Use `/` where a filter is offered.
+`Ctrl-F` and `Ctrl-B` work like `PgDn` and `PgUp` to scroll or move the selection in the active view. They do not page while a filter, single-line field, secret field, or operation ID field has focus. Use `/` where a filter is offered.
 Named actions start checks, installs or reviews. Numbers switch collection tabs; in fields and filters they are text.
 
 Press `Tab` to enter a form. In a text field, use Left and Right to move the cursor, and Home and End to jump to either end. In a path field, `~` means your home folder when the field accepts a home path. Repository source paths stay relative to the repository.
+
+In the template editor and the manifest repair editor, `Ctrl-F` and `Ctrl-B` page through the text just like `PgDn` and `PgUp`.
 
 Press `Tab` on a partial path to complete it. If several names match, choose one with the arrow keys and Enter. Use Down or `Shift-Tab` to leave a focused path field without completing it. Press `F7` to browse. Enter opens a folder or picks a file, Space uses the current folder, and Left goes up one folder. Esc cancels without changing the field. A chosen path fills the field for you to review.
 
