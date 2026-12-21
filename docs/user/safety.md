@@ -11,7 +11,7 @@ Dort is experimental. Keep a backup outside the repository before [adopting your
 | An install stopped or its result is uncertain | Check **Tools → History** and inspect the record. An unresolved install record does not block a later install. Use **Close record** when offered to review a fresh package check. If an environment run stopped, open **Environment run** in **Recovery**. Do not repeat the install until you know what changed. |
 | You lost a secret or its key | Follow [Secrets recovery](secrets.md#save-a-recovery-copy). Recover encrypted backups with a matching private key. Treat the recovered readable copy as private. |
 
-A failed or interrupted file write can leave a private record and block later writes. Never delete recovery state to bypass a warning. Use **Recovery** or `dort recovery list` to inspect the record and review the options it offers. Recovery checks the current files before it acts and refuses files that no longer match. Dort never resumes on its own.
+A failed or interrupted file write can block later writes. Use **Recovery** or `dort recovery list` to inspect the operation. If you cannot finish or undo it, review the option to keep the current files. This keeps the operation record for later inspection. See [History and recovery](commands-recovery.md#recover-or-undo-an-operation).
 
 Open **History** to undo an eligible file or tool declaration change. To [copy an earlier file](commands-recovery.md#copy-a-backup), select a version in the event's **Saved copies** or search **Backups** (`2`). Reviewing an interrupted generated update checks what happened without replacing the file.
 
@@ -76,7 +76,8 @@ Keep these folders and any backups private. Secret backups are encrypted and use
 | Homebrew folder refused | A required folder is missing or has unsafe permissions | Fix the folder or choose another Homebrew prefix |
 | npm prefix refused | The prefix is outside HOME or overlaps Node or the npm CLI | Choose a safe global prefix |
 | Installation needs attention | No tool is ready to install | Read the reason, fix it, then check again |
-| Changes blocked | An earlier operation is unfinished or Dort cannot verify its record | Open **Recovery** |
+| Changes blocked | An earlier operation is unfinished or Dort cannot verify its record | Open **Recovery** to review how to finish, undo, or keep the current files |
+| Another Dort process is making changes | Another process holds the write lock | Wait for it to finish, then try again. Dort shows the reported process ID when available. |
 | Version differs | The installed version does not match the declaration | Review the declaration or change the package outside Dort |
 
 ## Reporting a problem
