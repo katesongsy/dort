@@ -156,7 +156,7 @@ impl App {
                 .shell
                 .configuration
                 .as_ref()?
-                .change(self.git.as_ref().ok(), self.local_paths())
+                .change(self.local_paths())
             {
                 Ok(change) => Some(Task::Configuration(Box::new(change))),
                 Err(error) => {

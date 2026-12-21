@@ -50,7 +50,6 @@ pub fn shortcut(action: Action) -> &'static str {
         Action::DismissWarning => "d",
         Action::CheckCurrent => "c",
         Action::CheckStandalone => "v",
-        Action::Configure(super::configuration::Kind::Repair) => "e",
         Action::Diagnostics | Action::Refresh | Action::GitRefresh => "F5",
         Action::GitRoot => "w",
         Action::ExpandAll => "=",

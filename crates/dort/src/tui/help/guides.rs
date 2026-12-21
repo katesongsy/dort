@@ -410,11 +410,6 @@ impl Topic {
                     "Before saving" => "Choose Review changes to verify the new location and see the local registration change. Reconnect does not move files or repair links pointing at the old location. Check Files afterward.",
                 )
             }
-            Self::OpenRepair => {
-                guide!("Open a manifest repair draft", "Enter the Exact unregistered Git repository path. Use the full path to the folder with the broken dort.toml. Git must be available.";
-                    "What happens next" => "Open repair draft loads editable lines. Review the diff before saving. If you want to attach the repaired repository, review that separately afterward.",
-                )
-            }
             Self::Repair => {
                 guide!("Repair manifest", "Edit the numbered Line fields to fix dort.toml. Tab moves between lines and F4 inserts a line. Choose Review manifest diff to check the changes before saving.";
                     "Before saving" => "Check the diff, including any sections that were not meant to change. Saving changes the manifest only. Attaching the repository is a separate review.",

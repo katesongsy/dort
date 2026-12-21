@@ -20,7 +20,6 @@ pub enum Kind {
     Startup,
     Forget,
     Reconnect,
-    Repair,
 }
 
 pub enum Request {
@@ -107,7 +106,6 @@ impl Kind {
             Self::Startup => "Set startup repository",
             Self::Forget => "Forget repository",
             Self::Reconnect => "Reconnect moved repository",
-            Self::Repair => "Repair unregistered manifest",
         }
     }
 
@@ -146,7 +144,6 @@ impl Kind {
             Self::EditFile => &Self::FILE_FIELDS[1..],
             Self::Startup | Self::Forget => &["Registered repository path"],
             Self::Reconnect => &["Previous registered path", "New repository path"],
-            Self::Repair => &["Exact unregistered Git repository path"],
         }
     }
 
@@ -200,10 +197,8 @@ impl Draft {
                     .map_or_else(String::new, |p| p.display().to_string()),
             ];
         }
-        if matches!(
-            kind,
-            Kind::Startup | Kind::Forget | Kind::Reconnect | Kind::Repair
-        ) && let Some(root) = root
+        if matches!(kind, Kind::Startup | Kind::Forget | Kind::Reconnect)
+            && let Some(root) = root
         {
             fields[0] = root.display().to_string();
         }
@@ -238,7 +233,7 @@ impl Draft {
     ) -> Option<(super::path_picker::Base, super::path_picker::Kind)> {
         use super::path_picker::{Base, Kind as PathKind};
         match self.kind {
-            Kind::Startup | Kind::Forget | Kind::Reconnect | Kind::Repair => {
+            Kind::Startup | Kind::Forget | Kind::Reconnect => {
                 Some((Base::Absolute, PathKind::Folder))
             }
             Kind::File | Kind::EditFile => {
@@ -362,18 +357,10 @@ impl Draft {
     }
 
     pub fn primary(&self) -> &'static str {
-        if self.kind == Kind::Repair {
-            "Open repair draft"
-        } else {
-            "Review changes"
-        }
+        "Review changes"
     }
 
-    pub fn change(
-        &self,
-        git: Option<&PathBuf>,
-        paths: super::local_paths::LocalPaths<'_>,
-    ) -> Result<Request> {
+    pub fn change(&self, paths: super::local_paths::LocalPaths<'_>) -> Result<Request> {
         let value = |i: usize| self.fields[i].trim();
         let required = |index: usize| -> Result<&str> {
             let text = value(index);
@@ -386,18 +373,6 @@ impl Draft {
                 Ok(text)
             }
         };
-        if self.kind == Kind::Repair {
-            required(0)?;
-            let git = git.ok_or_else(|| {
-                Error::Invalid(
-                    "Install Git separately and restart Dort before opening this draft.".into(),
-                )
-            })?;
-            return Ok(Request::OpenRepair(
-                paths.expand_home(&self.fields[0]),
-                git.clone(),
-            ));
-        }
         let registry = match self.kind {
             Kind::Startup => Some(registry_edit::Change::Startup(
                 paths.expand_home(required(0)?),
@@ -415,7 +390,7 @@ impl Draft {
             return Ok(Request::Registry(change));
         }
         Ok(Request::Manifest(match self.kind {
-            Kind::Startup | Kind::Forget | Kind::Reconnect | Kind::Repair | Kind::DeleteProfile => {
+            Kind::Startup | Kind::Forget | Kind::Reconnect | Kind::DeleteProfile => {
                 unreachable!()
             }
             Kind::RenameProfile => Change::RenameProfile {

@@ -137,11 +137,6 @@ fn configuration_help_explains_what_each_form_changes() {
             "Reconnect moved repository",
             "Previous registered path",
         ),
-        (
-            Kind::Repair,
-            "Open a manifest repair draft",
-            "Open repair draft loads editable lines",
-        ),
     ] {
         let mut app = App::new(false);
         app.shell.overlay = Some(Overlay::Form(Form::Configure));

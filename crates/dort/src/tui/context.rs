@@ -138,11 +138,7 @@ pub fn entries(app: &App) -> Vec<Entry> {
         ),
         Tab::Checks if app.showing_diagnostics => (vec![view(Diagnostics, Some(0))], vec![]),
         Tab::Checks => (
-            vec![
-                view(CheckCurrent, Some(0)),
-                view(CheckStandalone, Some(1)),
-                view(Configure(super::configuration::Kind::Repair), Some(2)),
-            ],
+            vec![view(CheckCurrent, Some(0)), view(CheckStandalone, Some(1))],
             vec![view(StandaloneProfiles, None), view(Refresh, None)],
         ),
         Tab::Git => (
