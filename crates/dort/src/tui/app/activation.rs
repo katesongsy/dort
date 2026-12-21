@@ -479,7 +479,13 @@ impl App {
                     git,
                 });
             }
-            Action::EnvironmentRecord => return Some(Task::EnvironmentRecord),
+            Action::EnvironmentRecord => {
+                if self.environment_review_open() {
+                    self.preview = None;
+                    self.hits.invalidate_review();
+                }
+                return Some(Task::EnvironmentRecord);
+            }
             Action::EnvironmentAbandon => {
                 self.result.next = None;
                 return Some(Task::EnvironmentAbandon(
