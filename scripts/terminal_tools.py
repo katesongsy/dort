@@ -190,8 +190,7 @@ def batch_guards(Session, binary, base, env):
         text = path.read_text()
         path.write_text(text + text[text.index('[[tools]]'):].replace("id='demo'", "id='other'").replace("package='demo'", "package='other'"))
         if mode == 'attention':
-            for binary_name in ('demo', 'other'):
-                program(bin_dir / binary_name, 'exit 0')
+            path.write_text(path.read_text().replace("package='demo'", "package='tap/demo'").replace("package='other'", "package='tap/other'"))
         if mode == 'failure':
             (home / 'fail').write_text('fixture')
         if mode == 'preflight':
@@ -224,7 +223,9 @@ def batch_guards(Session, binary, base, env):
             session.send(b'i')
             if mode == 'attention':
                 session.wait(b'Installation needs attention')
-                session.wait(b'A command exists')
+                session.settle()
+                flat = b' '.join(session.screen.text().split())
+                assert b'The package name is outside the supported install scope.' in flat, flat
                 assert b'Runs package-manager' not in session.screen.text() and b'root hooks' not in session.screen.text()
                 session.send(b'e')
                 session.wait(b'Edit tool')
@@ -289,7 +290,7 @@ def discovery_declarations(Session, binary, base, env):
         assert calls(home) == before == 'Q'
         session.send(b'a')
         session.wait(b'Tool ID')
-        session.send(b'\t\t\t\t ')
+        session.send(b'\t\t\t ')
         session.wait(b'CHOICE')
         session.wait(b'Package manager')
         session.send(b'\r')
@@ -313,7 +314,7 @@ def discovery_declarations(Session, binary, base, env):
         session.wait(b'observed')
         session.send(b'e')
         session.wait(b'Edit tool')
-        session.send(b'\t\t\x15changed-package\r')
+        session.send(b'\t\t\t\x15changed-package\r')
         session.wait(b'Edit tool declaration')
         session.ready_review()
         session.send(b'y')
@@ -415,6 +416,7 @@ def blocked_operation_error(Session, binary, base, env):
     payload = 'PRIVATE_MALFORMED_RECOVERY_RECORD'
     record.write_text(payload)
     record.chmod(0o600)
+    (home / '.local/state/dort/state.db').unlink()
     original = (repo / 'dort.toml').read_bytes()
     with Session([binary, 'tui'], scoped, (14, 48)) as session:
         session.wait(b'loaded.')

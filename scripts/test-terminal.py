@@ -710,7 +710,7 @@ def history_copies(binary):
             assert b"Saved copies" not in session.screen.text()
             session.resize((24, 110))
             session.wait(b"Saved copies")
-            session.press(b"\x1b[B", b"Original file     home/.history-proof")
+            session.press(b"\x1b[B", b"Original file          home/.history-proof")
             screen = session.stable()
             right = b"\n".join(line[56:] for line in screen.splitlines())
             assert b".history-proof" in right and b".other-proof" not in right, screen
@@ -1100,7 +1100,6 @@ def run():
                 session.send(b'z')
                 session.wait(b'Manifest')
                 session.send(b'2')
-                session.done()
                 session.wait(b'Manifest / Diagnostics')
                 session.send(b'o')
                 session.wait(b'Dort / Overview')
@@ -1309,7 +1308,6 @@ def run():
             session.edit_fields('Manifest path')
             session.send(os.fsencode(standalone) + b"\r")
             session.wait(b"Declarations are valid")
-            session.done()
             session.wait(b"Manifest")
             session.wait(b"Valid")
             session.wait(b"Declarations are valid")
@@ -1318,7 +1316,6 @@ def run():
             session.send(b"\x1b[H")
             session.wait(b"Manifest check")
             session.send(b"j")
-            session.done()
             session.wait(b"Manifest / Diagnostics")
             session.send(b"m")
             session.wait(b"Manifest")
@@ -1361,7 +1358,7 @@ def run():
             session.settle()
             reached = False
             for _ in range(40):
-                if b"Effective union" in session.screen.text():
+                if b"Profile sources" in session.screen.text():
                     reached = True
                     break
                 session.send(b"\x1b[6~")
@@ -1395,11 +1392,9 @@ def run():
         with Session([binary, "tui"], env) as session:
             session.wait(b"loaded.")
             session.navigate("Manifest", "Diagnostics [j]")
-            session.done()
             session.wait(b"Manifest / Diagnostics")
             session.wait(b"Registered repositories: 0")
             session.send(b'\x1b[15~')
-            session.done()
             session.wait(b"Diagnostics | Dort")
             session.navigate("Session", "About")
             session.wait(b"About")
@@ -1418,7 +1413,6 @@ def run():
         with Session([binary, "tui"], env, (14, 48)) as session:
             session.wait(b"loaded.")
             session.navigate("Manifest", "Diagnostics [j]")
-            session.done()
             session.wait(b"Registered repositories: Unknown")
             session.wait(b"Operations: 0")
             session.wait(b"Blocked writes: 0")
@@ -1936,7 +1930,7 @@ def run():
             session.destination("Recovery")
             session.send(b"1")
             session.wait(b"OUTCOME")
-            session.send(b"/q?/\x1b")
+            session.send(b"/q?/\r")
             session.wait(b"No matches")
             session.send(b"\x1b[3~")  # clear display filter, no ID transcription
             session.wait(b"2 events")
@@ -1947,6 +1941,7 @@ def run():
             session.send(b"\x1b[6~" * 16)
             session.wait(b"Repository ID:")
             session.wait(b"Operation ID:")
+            session.wait(b"Available for review")
             session.send(b"b")
             session.wait(b"Undo: Apply files")
             session.wait(b"Remove link")
@@ -2199,6 +2194,9 @@ def run():
             batch_heads(batch_home, 1)
             session.send(b"h")
             session.wait(b"OUTCOME")
+            session.send(b"\r")
+            session.wait(b"Event details")
+            session.wait(b"Available for review")
             session.send(b'b')
             session.wait(b'Undo: Adopt files')
             session.ready_review(b'y Undo operation')
