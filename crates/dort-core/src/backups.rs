@@ -341,11 +341,27 @@ pub fn catalog(host: &HostContext) -> Result<Catalog> {
 }
 
 pub fn page(host: &HostContext, after: Option<&Cursor>) -> Result<Catalog> {
+    read_page(host, None, after)
+}
+
+pub fn search(
+    host: &HostContext,
+    query: &crate::search::Query,
+    after: Option<&Cursor>,
+) -> Result<Catalog> {
+    read_page(host, Some(query), after)
+}
+
+fn read_page(
+    host: &HostContext,
+    query: Option<&crate::search::Query>,
+    after: Option<&Cursor>,
+) -> Result<Catalog> {
     let index = Index::open(host)?;
-    let mut catalog = index
-        .store
-        .as_ref()
-        .map_or_else(|| Ok(Catalog::empty()), |store| store.page(host, after))?;
+    let mut catalog = index.store.as_ref().map_or_else(
+        || Ok(Catalog::empty()),
+        |store| store.page(host, query, after),
+    )?;
     catalog.stale = index.is_stale()?;
     Ok(catalog)
 }

@@ -6,6 +6,7 @@ use dort_core::{
     backups,
     journal::{Diagnosis, Phase},
     recovery::{Eligibility, Operation},
+    search::Query,
 };
 use ratatui::{
     Frame,
@@ -43,6 +44,8 @@ impl Page {
 pub(super) struct State {
     pub(super) page: Page,
     pub(super) search: super::inventory::Search,
+    pub(super) event_query: Option<Query>,
+    pub(super) search_results: Option<crate::services::history::Snapshot>,
     pub(super) region: Region,
     pub(super) viewport: super::navigation::ListViewport,
     pub(super) copy_read: CopyRead,
@@ -70,18 +73,17 @@ pub(super) struct EventCopies {
 pub(super) struct BackupsPage {
     pub(super) catalog: Option<backups::Catalog>,
     pub(super) search: super::inventory::Search,
+    pub(super) query: Option<Query>,
     pub(super) selected: usize,
     pub(super) viewport: super::navigation::ListViewport,
 }
 
 impl BackupsPage {
     pub(super) fn visible_rows(&self) -> Vec<usize> {
-        self.catalog
-            .iter()
-            .flat_map(|catalog| &catalog.rows)
-            .enumerate()
-            .filter(|(_, row)| backup_matches(&self.search, row))
-            .map(|(index, _)| index)
+        (0..self
+            .catalog
+            .as_ref()
+            .map_or(0, |catalog| catalog.rows.len()))
             .collect()
     }
 
@@ -98,6 +100,8 @@ impl Default for State {
         Self {
             page: Page::Interruptions,
             search: Default::default(),
+            event_query: None,
+            search_results: None,
             region: Region::Queue,
             viewport: Default::default(),
             copy_read: CopyRead::Idle,
@@ -145,12 +149,6 @@ pub fn matches(search: &super::inventory::Search, row: &Diagnosis) -> bool {
                 Eligibility::Unavailable(reason) => search.matches(reason),
                 Eligibility::NotChecked => false,
             })
-}
-
-pub fn backup_matches(search: &super::inventory::Search, row: &backups::Backup) -> bool {
-    search.matches(row.kind().label())
-        || search.matches(row.context())
-        || search.matches(&row.source().to_string_lossy())
 }
 
 fn kind(row: &Diagnosis) -> &'static str {
@@ -482,7 +480,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     };
     let topline = if page == Page::History {
         let mut status = format!("{} {}", visible.len(), event_noun(visible.len()));
-        if let Some(history) = data.and_then(|d| d.operation_history.as_ref()) {
+        if let Some(history) = app.operation_history() {
             if history.skipped != 0 {
                 status.push_str(&format!(" | {} unreadable", history.skipped));
             }
@@ -603,7 +601,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         frame,
         rows[5],
         if page == Page::History {
-            "Filter history"
+            "Search history"
         } else {
             "Filter operations"
         },
@@ -614,7 +612,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     app.hits.click(rows[5], Target::Filter);
     if app.history.search.editing {
         app.presented(
-            "Done",
+            if page == Page::History {
+                "Search"
+            } else {
+                "Done"
+            },
             "Enter",
             Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
         );
@@ -674,8 +676,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         let inner = block.inner(list);
         frame.render_widget(block, list);
         let empty = match page {
-            _ if !app.history.search.query.is_empty() => "No matches. Clear the filter.",
+            Page::History if app.is_busy() => "Loading history…",
+            Page::History if app.history.event_query.is_some() => "No matches. Clear the search.",
             Page::History => "No saved events.",
+            _ if !app.history.search.query.is_empty() => "No matches. Clear the filter.",
             _ => "No interrupted file or setup operations. Open History for earlier changes.",
         };
         ui::text_view(frame, inner, Text::raw(empty), 0);
@@ -715,10 +719,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let window = collection.window(list, &app.history.viewport, visible.len(), selected);
     let rows = visible[window.range].iter().map(|&i| {
         let cells = if page == Page::History {
-            let entry = &data
-                .and_then(|d| d.operation_history.as_ref())
-                .expect("loaded history")
-                .entries[i];
+            let entry = &app.operation_history().expect("loaded history").entries[i];
             let target = entry
                 .items
                 .first()
@@ -916,7 +917,7 @@ fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
     ui::design::filter_cursor(
         frame,
         filter,
-        "Filter saved copies",
+        "Search saved copies",
         &backups.search.query,
         (backups.search.editing && app.hits.input_focus_allowed() && !app.is_busy())
             .then(|| backups.search.query.cursor()),
@@ -924,7 +925,7 @@ fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
     app.hits.click(filter, Target::Filter);
     if backups.search.editing {
         app.presented(
-            "Done",
+            "Search",
             "Enter",
             Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
         );
@@ -965,10 +966,10 @@ fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
         },
     );
     if visible.is_empty() && backups.catalog.is_some() {
-        let message = if backups.search.query.is_empty() {
-            "No saved copies found."
+        let message = if backups.query.is_some() {
+            "No matches. Clear the search."
         } else {
-            "No matches. Clear the filter."
+            "No saved copies found."
         };
         ui::text_view(
             frame,

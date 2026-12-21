@@ -1453,6 +1453,70 @@ fn action_history_links_exact_backups_without_replaying_or_disclosing_content() 
 }
 
 #[test]
+fn history_search_defaults_to_one_page_and_all_lists_only_matches() {
+    use dort_core::{
+        context::HostContext,
+        history::{Action, Item, Outcome, Recorder},
+        platform::{Architecture, Platform},
+    };
+    let s = Sandbox::new();
+    let host = HostContext::new(
+        s.home.clone(),
+        None,
+        None,
+        Platform::detect().unwrap(),
+        Architecture::detect().unwrap(),
+    )
+    .unwrap();
+    for _ in 0..102 {
+        Recorder::start(
+            &host,
+            Action::FileChange,
+            None,
+            vec![Item::Path("/work/CAFÉ \"%_ settings".into())],
+        )
+        .finish(Outcome::Succeeded);
+    }
+    for _ in 0..101 {
+        Recorder::start(&host, Action::Sync, None, Vec::new()).finish(Outcome::Succeeded);
+    }
+    assert!(s.events().iter().all(|event| event["action"] == "sync"));
+    let run = |all| {
+        let mut cmd = s.cmd();
+        cmd.args(["--json", "history", "--search", "fé \"%_"]);
+        if all {
+            cmd.arg("--all");
+        }
+        let output = cmd.assert().success();
+        serde_json::from_slice::<serde_json::Value>(&output.get_output().stdout).unwrap()
+    };
+    let page = run(false);
+    let all = run(true);
+    let every = all["events"].as_array().unwrap();
+    assert_eq!(every.len(), 102);
+    assert!(every.iter().all(|event| event["action"] == "file_change"));
+    assert_eq!(page["events"].as_array().unwrap(), &every[..100]);
+    assert_eq!(page["older_available"], true);
+    assert_eq!(all["older_available"], false);
+    let more = s
+        .cmd()
+        .args(["history", "--search", "fé \"%_"])
+        .assert()
+        .success();
+    assert!(String::from_utf8_lossy(&more.get_output().stderr).contains("Add `--all`"));
+    let short = s
+        .cmd()
+        .args(["history", "--search", "é🙂"])
+        .assert()
+        .code(2);
+    assert!(String::from_utf8_lossy(&short.get_output().stderr).contains("at least 3 characters"));
+    s.cmd()
+        .args(["--json", "history", every[101]["id"].as_str().unwrap()])
+        .assert()
+        .success();
+}
+
+#[test]
 fn exact_backup_history_migrates_version_three_links() {
     let s = Sandbox::new();
     s.init();
@@ -1478,6 +1542,9 @@ fn exact_backup_history_migrates_version_three_links() {
     let db = rusqlite::Connection::open(state.join("state.db")).unwrap();
     db.execute_batch(
         "DROP TRIGGER event_links_delete;
+         DROP TRIGGER history_search_delete;
+         DROP TABLE history_search;
+         DROP TABLE history_documents;
          DROP TABLE event_backups;
          DROP TABLE event_journals;
          UPDATE state_components SET version = 3 WHERE component = 'history';",
@@ -1524,7 +1591,7 @@ fn exact_backup_history_migrates_version_three_links() {
             |row| row.get::<_, i32>(0)
         )
         .unwrap(),
-        4
+        5
     );
 
     db.execute(
@@ -1555,6 +1622,8 @@ fn earlier_journal_history_is_imported_once_and_can_be_found_by_id() {
     let db = rusqlite::Connection::open(state.join("state.db")).unwrap();
     db.execute_batch(
         "DROP TABLE events;
+         DROP TABLE history_search;
+         DROP TABLE history_documents;
          DROP TABLE history_meta;
          DROP TABLE past_journals;
          DROP TABLE journal_import;
@@ -1588,6 +1657,13 @@ fn earlier_journal_history_is_imported_once_and_can_be_found_by_id() {
         .unwrap();
     assert_eq!(adoption["legacy"], true);
     assert_eq!(adoption["outcome"], "succeeded");
+    let matched = s
+        .cmd()
+        .args(["--json", "history", "--search", "doPt fil"])
+        .assert()
+        .success();
+    let matched: serde_json::Value = serde_json::from_slice(&matched.get_output().stdout).unwrap();
+    assert_eq!(matched["events"], serde_json::json!([adoption]));
     assert_eq!(unarchived["events"], serde_json::json!([adoption]));
     assert_eq!(exact(), unarchived);
     fs::create_dir(state.join("repositories").join("unrelated-invalid-id")).unwrap();

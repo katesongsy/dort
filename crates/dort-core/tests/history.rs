@@ -97,6 +97,77 @@ fn history_pages_are_bounded_and_continue_after_the_last_seen_event() {
 }
 
 #[test]
+fn indexed_search_paginates_literal_unicode_matches_past_newer_events() {
+    use dort_core::search::Query;
+
+    let f = support::TestHome::new();
+    for _ in 0..103 {
+        Recorder::start(
+            &f.host,
+            Action::FileChange,
+            None,
+            vec![Item::Path("/work/CAFÉ \"%_ config".into())],
+        )
+        .finish(Outcome::Succeeded);
+    }
+    for _ in 0..101 {
+        record(&f.host, "other").finish(Outcome::Succeeded);
+    }
+    let ordinary = history::page(&f.host, None).unwrap();
+    assert!(
+        ordinary
+            .log
+            .events
+            .iter()
+            .all(|event| event.items == [Item::Id("other".into())])
+    );
+    let query = Query::parse("fé \"%_").unwrap().unwrap();
+    let first = history::search(&f.host, &query, None).unwrap();
+    let second = history::search(&f.host, &query, first.next.as_ref()).unwrap();
+    assert_eq!((first.log.events.len(), second.log.events.len()), (100, 3));
+    assert!(second.next.is_none());
+    let expected = history::read(&f.host)
+        .unwrap()
+        .events
+        .into_iter()
+        .filter(|event| event.items == [Item::Path("/work/CAFÉ \"%_ config".into())])
+        .map(|event| event.id)
+        .collect::<Vec<_>>();
+    let matched = first
+        .log
+        .events
+        .into_iter()
+        .chain(second.log.events)
+        .map(|event| event.id)
+        .collect::<Vec<_>>();
+    assert_eq!(matched, expected);
+
+    let db = rusqlite::Connection::open(f.host.state_dir.join("state.db")).unwrap();
+    db.execute("DELETE FROM events WHERE id = ?1", [&matched[0]])
+        .unwrap();
+    assert!(
+        !history::search(&f.host, &query, None)
+            .unwrap()
+            .log
+            .events
+            .iter()
+            .any(|event| event.id == matched[0])
+    );
+    for literal in ["\" OR \"", "change succeeded", "unfinished"] {
+        let query = Query::parse(literal).unwrap().unwrap();
+        assert!(
+            history::search(&f.host, &query, None)
+                .unwrap()
+                .log
+                .events
+                .is_empty()
+        );
+    }
+    assert!(Query::parse("é🙂").is_err());
+    assert!(Query::parse("ab\0cd").is_err());
+}
+
+#[test]
 fn empty_reads_create_no_state_or_database() {
     let f = support::TestHome::new();
     assert!(history::read(&f.host).unwrap().events.is_empty());

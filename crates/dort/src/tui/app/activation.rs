@@ -739,9 +739,7 @@ impl App {
                 }));
             }
             Action::ClearFilter if self.tab == Tab::Recovery => {
-                self.history.search.query.clear();
-                self.clamp_history_selection();
-                self.status = "Filter cleared.".into();
+                return self.apply_history_search(None);
             }
             Action::ClearFilter if self.tab == Tab::Git => self.git_view.clear_filter(),
             Action::ClearFilter => {

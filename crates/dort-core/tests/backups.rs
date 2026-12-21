@@ -304,6 +304,96 @@ fn catalog_imports_a_backup_folder_past_the_old_listing_limit() {
 }
 
 #[test]
+fn indexed_copy_search_backfills_pages_and_omits_detached_copies() {
+    use dort_core::search::Query;
+
+    let f = support::TestHome::new();
+    drop(WriterLock::acquire(&f.host).unwrap());
+    let repairs = f.host.state_dir.join("manifest-repairs");
+    fs::create_dir(&repairs).unwrap();
+    fs::set_permissions(&repairs, fs::Permissions::from_mode(0o700)).unwrap();
+    let modified = std::time::SystemTime::now();
+    for n in 1..=103 {
+        let slot = repairs.join(format!("{n:064x}"));
+        fs::create_dir(&slot).unwrap();
+        fs::set_permissions(&slot, fs::Permissions::from_mode(0o700)).unwrap();
+        let saved = slot.join("before.toml");
+        fs::write(&saved, "private content needle").unwrap();
+        fs::set_permissions(&saved, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::File::open(&saved)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
+    let expected = backups::rebuild(&f.host).unwrap().rows;
+    assert_eq!(expected.len(), 103);
+    let db = rusqlite::Connection::open(f.host.state_dir.join("state.db")).unwrap();
+    db.execute_batch(
+        "DROP TRIGGER backup_search_delete;
+        DROP TABLE backup_search;
+        DROP TABLE backup_documents;
+        UPDATE state_components SET version = 4 WHERE component = 'backups';",
+    )
+    .unwrap();
+    drop(db);
+
+    let query = Query::parse("VIOUS MANI").unwrap().unwrap();
+    let first = backups::search(&f.host, &query, None).unwrap();
+    let second = backups::search(&f.host, &query, first.next.as_ref()).unwrap();
+    assert_eq!((first.rows.len(), second.rows.len()), (100, 3));
+    assert!(second.next.is_none());
+    let sources = |rows: Vec<backups::Backup>| {
+        rows.into_iter()
+            .map(|row| row.source().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let oldest = expected.last().unwrap().reference();
+    let id = oldest
+        .path
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap();
+    let query = Query::parse(id).unwrap().unwrap();
+    assert!(!first.rows.iter().any(|row| row.reference() == oldest));
+    assert_eq!(
+        sources(first.rows.into_iter().chain(second.rows).collect()),
+        sources(expected)
+    );
+    assert_eq!(
+        sources(backups::search(&f.host, &query, None).unwrap().rows),
+        vec![oldest.path.clone()]
+    );
+    let content = Query::parse("PRIVATE CONTENT NEEDLE").unwrap().unwrap();
+    assert!(
+        backups::search(&f.host, &content, None)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    fs::remove_file(&oldest.path).unwrap();
+    assert_eq!(
+        Index::open(&f.host).unwrap().status(&oldest).unwrap(),
+        Availability::Missing
+    );
+    assert!(
+        backups::search(&f.host, &query, None)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    backups::rebuild(&f.host).unwrap();
+    assert!(
+        backups::search(&f.host, &query, None)
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+}
+
+#[test]
 fn catalog_marks_legacy_interrupted_writes_stale_until_explicit_repair() {
     let f = support::TestHome::new();
     drop(WriterLock::acquire(&f.host).unwrap());

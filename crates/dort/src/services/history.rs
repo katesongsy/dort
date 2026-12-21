@@ -111,7 +111,8 @@ pub fn deployed(result: &dort_core::generated::Published) {
 use dort_core::{
     backups::{Backup, Index, Reference},
     history::{JournalRef, PastJournal},
-    journal::{Diagnosis, Phase},
+    journal::Diagnosis,
+    search::Query,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -158,6 +159,17 @@ impl Snapshot {
             Err(error) => Self::project(Err(error), None),
         }
     }
+    pub fn read_search(host: &HostContext, query: &Query, after: Option<&history::Cursor>) -> Self {
+        match history::search(host, query, after) {
+            Ok(page) => {
+                let mut snapshot = Self::project(Ok(page.log), Some(&page.archive));
+                snapshot.next = page.next;
+                snapshot
+            }
+            Err(error) => Self::project(Err(error), None),
+        }
+    }
+
     pub fn read_saved(host: &HostContext) -> Self {
         let log = history::read(host);
         let journals = if log.is_ok() {
@@ -281,8 +293,7 @@ impl Snapshot {
                 continue;
             }
             let summary = row.summary.as_ref();
-            let operation =
-                summary.map_or_else(|| legacy_label(row.schema), |s| s.operation.label());
+            let operation = row.operation_label();
             entries.push(Entry {
                 id: row.key.transaction_id.clone(),
                 started_unix_millis: summary.and_then(|s| {
@@ -295,11 +306,7 @@ impl Snapshot {
                 }),
                 action: None,
                 operation,
-                outcome: match row.phase {
-                    Some(Phase::Completed) => Outcome::Succeeded,
-                    Some(Phase::RolledBack) => Outcome::RolledBack,
-                    _ => Outcome::Interrupted,
-                },
+                outcome: row.outcome(),
                 repository: summary.map(|s| s.repository.clone()),
                 items: summary.into_iter().flat_map(Item::from_summary).collect(),
                 backups: vec![],
@@ -317,16 +324,6 @@ impl Snapshot {
             legacy_unavailable,
             next: None,
         }
-    }
-}
-
-fn legacy_label(schema: Option<u32>) -> &'static str {
-    match schema {
-        Some(1 | 2 | 4) => "File change",
-        Some(3) => "Repository setup",
-        Some(5 | 6) => "Tool declaration",
-        Some(7 | 8) => "Sync",
-        _ => "Earlier operation",
     }
 }
 

@@ -429,6 +429,27 @@ pub struct PastJournal {
 }
 
 impl PastJournal {
+    pub fn operation_label(&self) -> &'static str {
+        self.summary.as_ref().map_or_else(
+            || match self.schema {
+                Some(1 | 2 | 4) => "File change",
+                Some(3) => "Repository setup",
+                Some(5 | 6) => "Tool declaration",
+                Some(7 | 8) => "Sync",
+                _ => "Earlier operation",
+            },
+            |summary| summary.operation.label(),
+        )
+    }
+
+    pub fn outcome(&self) -> Outcome {
+        match self.phase {
+            Some(journal::Phase::Completed) => Outcome::Succeeded,
+            Some(journal::Phase::RolledBack) => Outcome::RolledBack,
+            _ => Outcome::Interrupted,
+        }
+    }
+
     fn started(&self) -> u64 {
         self.summary
             .as_ref()
@@ -497,6 +518,22 @@ pub struct Page {
 }
 
 pub fn page(host: &HostContext, after: Option<&Cursor>) -> Result<Page> {
+    read_page(host, None, after)
+}
+
+pub fn search(
+    host: &HostContext,
+    query: &crate::search::Query,
+    after: Option<&Cursor>,
+) -> Result<Page> {
+    read_page(host, Some(query), after)
+}
+
+fn read_page(
+    host: &HostContext,
+    query: Option<&crate::search::Query>,
+    after: Option<&Cursor>,
+) -> Result<Page> {
     if match store::Store::open(host, false)? {
         Some(store) => !store.archive_ready()?,
         None => true,
@@ -504,7 +541,7 @@ pub fn page(host: &HostContext, after: Option<&Cursor>) -> Result<Page> {
         archive(host)?;
     }
     match store::Store::open(host, false)? {
-        Some(store) => store.page(after),
+        Some(store) => store.page(query, after),
         None => Ok(Page {
             log: Log {
                 events: Vec::new(),

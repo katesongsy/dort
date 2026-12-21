@@ -65,7 +65,9 @@ dort --json recovery list
 dort recovery list --verify
 ```
 
-`history` lists recent local events and their outcomes. Use `--all` to list all saved events. Add an event ID for its saved copy IDs and locations. `--backup` lists events for a saved copy ID, even when the copy is unavailable. `--json` includes event IDs, outcomes, and saved copy availability. `backups diff` shows the differences without changing files. `backups restore` requires approval. `recovery list` shows recent recovery records and whether writes are blocked. Use `--all` to include earlier records or `--verify` to check every saved record against the files on disk.
+`history` lists recent local events and their outcomes. `--search` finds matches of at least three characters across saved events. Add `--all` to list every match. In History and Backups, press `/`, enter your search, then press Enter. Press F6 to load older matches or Delete to clear the search.
+
+Use `--all` without a search to list all saved events. Add an event ID for its saved copy IDs and locations. `--backup` lists events for a saved copy ID, even when the copy is unavailable. `--json` includes event IDs, outcomes, and saved copy availability. `backups diff` shows the differences without changing files. `backups restore` requires approval. `recovery list` shows recent recovery records and whether writes are blocked. Use `--all` to include earlier records or `--verify` to check every saved record against the files on disk.
 
 ```sh
 dort rollback REPOSITORY_ID OPERATION_ID --dry-run

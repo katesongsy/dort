@@ -4,6 +4,7 @@ use super::{
     Availability, Backup, Catalog, Kind, Reference,
     retention::{SecretOrigin, SecretVariant, SlotRecord, Timestamp, VersionKey, valid_timestamp},
 };
+use crate::search::{self, Query};
 use crate::{
     Error, Result,
     context::HostContext,
@@ -16,7 +17,7 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 
 const COMPONENT: &str = "backups";
-const VERSION: i32 = 4;
+const VERSION: i32 = 5;
 const WORK_SCHEMA: &str = "
     CREATE TABLE backup_work (
         id TEXT PRIMARY KEY, item TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0
@@ -90,6 +91,21 @@ const PAGE_SCHEMA: &str = "
     END;
     CREATE TRIGGER count_backup_delete AFTER DELETE ON backups WHEN OLD.availability != 0 BEGIN
         UPDATE backup_counts SET detached = detached - 1;
+    END;
+";
+const SEARCH_SCHEMA: &str = "
+    CREATE TABLE backup_documents (
+        rowid INTEGER PRIMARY KEY,
+        source TEXT NOT NULL UNIQUE
+    ) STRICT;
+    CREATE VIRTUAL TABLE backup_search USING fts5(text,
+        tokenize = 'trigram case_sensitive 1');
+    INSERT INTO backup_search(backup_search, rank) VALUES ('secure-delete', 1);
+    CREATE TRIGGER backup_search_delete AFTER DELETE ON backups BEGIN
+        DELETE FROM backup_search WHERE rowid = (
+            SELECT rowid FROM backup_documents WHERE source = OLD.path
+        );
+        DELETE FROM backup_documents WHERE source = OLD.path;
     END;
 ";
 const COLUMNS: &str = "path, id, kind, context, modified_seconds, modified_nanos, fingerprint, parents, expected, repository_id, transaction_id, availability";
@@ -357,20 +373,22 @@ impl Store {
     }
 
     pub(super) fn catalog(&self, host: &HostContext) -> Result<Catalog> {
-        self.catalog_rows(host, None, None)
+        self.catalog_rows(host, None, None, None)
     }
 
     pub(super) fn page(
         &self,
         host: &HostContext,
+        query: Option<&Query>,
         after: Option<&super::Cursor>,
     ) -> Result<Catalog> {
-        self.catalog_rows(host, after, Some(100))
+        self.catalog_rows(host, query, after, Some(100))
     }
 
     fn catalog_rows(
         &self,
         host: &HostContext,
+        query: Option<&Query>,
         after: Option<&super::Cursor>,
         limit: Option<usize>,
     ) -> Result<Catalog> {
@@ -383,26 +401,25 @@ impl Store {
         let mut out = Catalog::empty();
         out.skipped =
             skipped.saturating_add(usize::try_from(detached).map_err(|_| invalid(&self.path))?);
-        let predicate = if after.is_some() {
-            "AND (modified_seconds, modified_nanos, path) < (?2, ?3, ?4)"
-        } else {
-            ""
-        };
-        let mut select = self.sql(self.db.prepare(&format!(
-            "SELECT {COLUMNS} FROM backups WHERE availability = 0 {predicate}
-             ORDER BY modified_seconds DESC, modified_nanos DESC, path DESC LIMIT ?1",
-        )))?;
+        let mut select = self.sql(
+            self.db
+                .prepare(&catalog_sql(query.is_some(), after.is_some())),
+        )?;
         let requested = limit.map_or(-1_i64, |n| n as i64 + 1);
-        let mut rows = if let Some(after) = after {
-            self.sql(select.query(params![
-                requested,
-                after.modified.0,
-                after.modified.1,
-                after.path.to_str()
-            ]))?
-        } else {
-            self.sql(select.query([requested]))?
-        };
+        let mut args: Vec<&dyn rusqlite::ToSql> = vec![&requested];
+        let phrase = query.map(Query::phrase);
+        let source = after.and_then(|cursor| cursor.path.to_str());
+        if let Some(after) = after {
+            args.extend([
+                &after.modified.0 as &dyn rusqlite::ToSql,
+                &after.modified.1,
+                &source,
+            ]);
+        }
+        if let Some(phrase) = &phrase {
+            args.push(phrase);
+        }
+        let mut rows = self.sql(select.query(rusqlite::params_from_iter(args)))?;
         while let Some(row) = self.sql(rows.next())? {
             let backup = self.decode(host, row)?.0;
             if limit == Some(out.rows.len()) {
@@ -460,14 +477,7 @@ impl Store {
     }
 
     fn reference(&self, row: &Row<'_>) -> Result<Reference> {
-        let kind = match self.sql(row.get::<_, i64>(2))? {
-            0 => Kind::OriginalFile,
-            1 => Kind::Manifest,
-            2 => Kind::Template,
-            3 => Kind::Generated,
-            4 => Kind::EncryptedSecret,
-            _ => return Err(invalid(&self.path)),
-        };
+        let kind = kind(self.sql(row.get(2))?, &self.path)?;
         let reference = Reference {
             path: self.sql(row.get::<_, String>(0))?.into(),
             id: self.sql(row.get(1))?,
@@ -615,6 +625,76 @@ impl Store {
     }
 }
 
+fn catalog_sql(searching: bool, continuing: bool) -> String {
+    let cursor = if continuing {
+        "AND (modified_seconds, modified_nanos, path) < (?2, ?3, ?4)"
+    } else {
+        ""
+    };
+    const ORDER: &str = "ORDER BY modified_seconds DESC, modified_nanos DESC, path DESC";
+    if searching {
+        let phrase = if continuing { "?5" } else { "?2" };
+        format!("WITH matches AS MATERIALIZED (
+             SELECT path AS source FROM backup_search
+             CROSS JOIN backup_documents d ON d.rowid = backup_search.rowid
+             CROSS JOIN backups ON backups.path = d.source
+             WHERE availability = 0 AND backup_search MATCH {phrase} {cursor} {ORDER} LIMIT ?1
+         ) SELECT {COLUMNS} FROM matches CROSS JOIN backups ON backups.path = matches.source {ORDER}")
+    } else {
+        format!("SELECT {COLUMNS} FROM backups WHERE availability = 0 {cursor} {ORDER} LIMIT ?1")
+    }
+}
+
+fn kind(value: i64, path: &Path) -> Result<Kind> {
+    match value {
+        0 => Ok(Kind::OriginalFile),
+        1 => Ok(Kind::Manifest),
+        2 => Ok(Kind::Template),
+        3 => Ok(Kind::Generated),
+        4 => Ok(Kind::EncryptedSecret),
+        _ => Err(invalid(path)),
+    }
+}
+
+fn index_document(
+    db: &Connection,
+    path: &Path,
+    source: &str,
+    kind: Kind,
+    context: &str,
+) -> Result<()> {
+    let rowid: i64 = state_db::sql(
+        path,
+        db.query_row(
+            "INSERT INTO backup_documents (source) VALUES (?1)
+         ON CONFLICT(source) DO UPDATE SET source = excluded.source RETURNING rowid",
+            [source],
+            |row| row.get(0),
+        ),
+    )?;
+    let text = search::document([kind.label(), context, source]);
+    state_db::sql(
+        path,
+        db.execute(
+            "INSERT OR REPLACE INTO backup_search(rowid, text) VALUES (?1, ?2)",
+            params![rowid, text],
+        ),
+    )?;
+    Ok(())
+}
+
+fn backfill_search(db: &Connection, path: &Path) -> Result<()> {
+    let mut select = state_db::sql(path, db.prepare("SELECT path, kind, context FROM backups"))?;
+    let mut rows = state_db::sql(path, select.query([]))?;
+    while let Some(row) = state_db::sql(path, rows.next())? {
+        let source: String = state_db::sql(path, row.get(0))?;
+        let kind = kind(state_db::sql(path, row.get(1))?, path)?;
+        let context: String = state_db::sql(path, row.get(2))?;
+        index_document(db, path, &source, kind, &context)?;
+    }
+    Ok(())
+}
+
 fn remove(db: &Connection, db_path: &Path, source: &Path) -> Result<()> {
     state_db::sql(
         db_path,
@@ -642,7 +722,13 @@ fn upsert(db: &Connection, path: &Path, row: &Backup) -> Result<()> {
             row.fingerprint.modified.0, row.fingerprint.modified.1, fingerprint, parents,
             &row.expected, repository, transaction],
     ))?;
-    Ok(())
+    index_document(
+        db,
+        path,
+        &row.reference.path.to_string_lossy(),
+        row.kind(),
+        &row.context,
+    )
 }
 
 struct SlotFields<'a> {
@@ -730,7 +816,7 @@ fn schema_state(db: &Connection, path: &Path) -> Result<SchemaState> {
     let version = state_db::component_version(db, path, COMPONENT)?;
     match version {
         0 => Ok(SchemaState::Init),
-        1..=3 => Ok(SchemaState::Migrate(version)),
+        1..=4 => Ok(SchemaState::Migrate(version)),
         version if version == VERSION => Ok(SchemaState::Ready),
         _ => Err(invalid(path)),
     }
@@ -740,6 +826,7 @@ fn create_schema(db: &Connection, path: &Path) -> Result<()> {
     state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
     state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
     state_db::sql(path, db.execute_batch(WORK_SCHEMA))?;
+    state_db::sql(path, db.execute_batch(SEARCH_SCHEMA))?;
     state_db::set_component_version(db, path, COMPONENT, VERSION)
 }
 fn migrate_schema(db: &Connection, path: &Path, version: i32) -> Result<()> {
@@ -747,10 +834,14 @@ fn migrate_schema(db: &Connection, path: &Path, version: i32) -> Result<()> {
         state_db::sql(path, db.execute_batch(RETENTION_SCHEMA))?;
         invalidate_summary(db, path)?;
     }
-    if version <= 2 {
+    if version < 3 {
         state_db::sql(path, db.execute_batch(PAGE_SCHEMA))?;
     }
-    state_db::sql(path, db.execute_batch(WORK_SCHEMA))?;
+    if version < 4 {
+        state_db::sql(path, db.execute_batch(WORK_SCHEMA))?;
+    }
+    state_db::sql(path, db.execute_batch(SEARCH_SCHEMA))?;
+    backfill_search(db, path)?;
     state_db::set_component_version(db, path, COMPONENT, VERSION)
 }
 fn invalidate_summary(db: &Connection, path: &Path) -> Result<()> {
@@ -759,4 +850,27 @@ fn invalidate_summary(db: &Connection, path: &Path) -> Result<()> {
 }
 fn invalid(path: &Path) -> Error {
     Error::Invalid(format!("Invalid backup catalog: {}", path.display()))
+}
+
+#[cfg(test)]
+#[test]
+fn backup_search_plan_uses_match_and_key_lookups() {
+    let db = Connection::open_in_memory().unwrap();
+    for schema in [SCHEMA, RETENTION_SCHEMA, PAGE_SCHEMA, SEARCH_SCHEMA] {
+        db.execute_batch(schema).unwrap();
+    }
+    let first = search::explain(&db, &catalog_sql(true, false), params![101, "\"abc\""]);
+    let older = search::explain(
+        &db,
+        &catalog_sql(true, true),
+        params![101, 0, 0, "/copy", "\"abc\""],
+    );
+    for plan in [first, older] {
+        assert!(plan.contains("backup_search VIRTUAL TABLE INDEX") && plan.contains(":M"));
+        assert!(
+            plan.contains("SEARCH backups USING INDEX sqlite_autoindex_backups_1"),
+            "{plan}"
+        );
+        assert!(!plan.contains("SCAN backups"), "{plan}");
+    }
 }

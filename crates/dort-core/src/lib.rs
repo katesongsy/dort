@@ -35,6 +35,7 @@ pub mod profiles;
 pub mod recovery;
 mod recovery_index;
 pub mod repository_files;
+pub mod search;
 pub mod secrets;
 pub mod state;
 mod state_db;

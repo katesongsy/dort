@@ -168,11 +168,13 @@ impl App {
             Ok(Output::OlderHistory(page)) => {
                 if page.events_unavailable || page.legacy_unavailable {
                     self.status = "Older history could not be read.".into();
-                } else if let Some(history) = self
-                    .data
-                    .as_mut()
-                    .and_then(|data| data.operation_history.as_mut())
-                {
+                } else if let Some(history) = if self.history.event_query.is_some() {
+                    self.history.search_results.as_mut()
+                } else {
+                    self.data
+                        .as_mut()
+                        .and_then(|data| data.operation_history.as_mut())
+                } {
                     history.entries.extend(page.entries);
                     history.skipped = page.skipped;
                     history.next = page.next;
@@ -183,9 +185,13 @@ impl App {
             Ok(Output::OperationHistory(history)) => {
                 let selected = self.event_selection().map(|entry| entry.id.clone());
                 let incomplete = history.events_unavailable || history.legacy_unavailable;
-                self.data
-                    .get_or_insert_with(Default::default)
-                    .operation_history = Some(*history);
+                if self.history.event_query.is_some() {
+                    self.history.search_results = Some(*history);
+                } else {
+                    self.data
+                        .get_or_insert_with(Default::default)
+                        .operation_history = Some(*history);
+                }
                 self.restore_history_selection(selected.as_deref());
                 self.status = if incomplete {
                     "Some history could not be read."
@@ -208,7 +214,9 @@ impl App {
                 None
             }
             Ok(Output::BackupRestored(restored, history, catalog)) => {
-                if let Some(catalog) = catalog {
+                if let Some(catalog) = catalog
+                    && self.history.backups.query.is_none()
+                {
                     let selected = self
                         .backup_selection()
                         .map(dort_core::backups::Backup::reference);
@@ -502,9 +510,7 @@ impl App {
     fn restore_history_selection(&mut self, id: Option<&str>) {
         if self.tab == Tab::Recovery && self.history.page == crate::tui::recovery::Page::History {
             let position = self
-                .data
-                .as_ref()
-                .and_then(|data| data.operation_history.as_ref())
+                .operation_history()
                 .and_then(|history| {
                     history
                         .entries

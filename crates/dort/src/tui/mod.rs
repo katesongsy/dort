@@ -622,7 +622,7 @@ fn apply_events(app: &mut App, events: Vec<task_surfaces::LogEntry>) {
     }
 }
 fn waits_for_startup(app: &App, task: &Task) -> bool {
-    if matches!(task, Task::OperationHistory) {
+    if matches!(task, Task::OperationHistory | Task::SearchHistory(..)) {
         return false;
     }
     app.loading_repository()

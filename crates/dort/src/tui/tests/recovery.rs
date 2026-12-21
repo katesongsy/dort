@@ -143,14 +143,16 @@ fn recovery_digits_switch_views_only_outside_the_filter() {
     }
     let screen = render(&app, 48, 14);
     assert!(
-        screen.contains("History") && screen.contains("Filter history [123"),
+        screen.contains("1 event") && screen.contains("Search history [123"),
         "{screen}"
     );
-    assert!(screen.contains("No matches"), "{screen}");
-
-    key(&mut app, KeyCode::Enter);
+    assert!(matches!(
+        key(&mut app, KeyCode::Enter),
+        Some(Task::SearchHistory(_, None))
+    ));
+    assert!(app.event_selection().is_none());
     assert!(key(&mut app, KeyCode::Char('v')).is_none());
-    assert!(render(&app, 48, 14).contains("Filter history [123"));
+    assert!(render(&app, 48, 14).contains("Search history [123"));
     assert!(matches!(
         key(&mut app, KeyCode::Char('2')),
         Some(Task::Backups)
@@ -159,9 +161,10 @@ fn recovery_digits_switch_views_only_outside_the_filter() {
     for digit in "12".chars() {
         assert!(key(&mut app, KeyCode::Char(digit)).is_none());
     }
-    assert!(render(&app, 48, 14).contains("Filter saved copies [12"));
-    key(&mut app, KeyCode::Enter);
-    assert!(key(&mut app, KeyCode::F(5)).is_none());
+    assert!(render(&app, 48, 14).contains("Search saved copies [12"));
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    assert!(render(&app, 80, 24).contains("at least 3 characters"));
+    key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('3'));
     let screen = render(&app, 48, 14);
     assert!(
@@ -172,7 +175,7 @@ fn recovery_digits_switch_views_only_outside_the_filter() {
         key(&mut app, KeyCode::Char('2')),
         Some(Task::Backups)
     ));
-    assert!(render(&app, 48, 14).contains("Filter saved copies [12"));
+    assert!(!render(&app, 48, 14).contains("Search saved copies [12"));
 }
 #[test]
 fn recovery_search_preserves_raw_identity_and_never_hides_global_blockers() {
@@ -270,7 +273,6 @@ fn compact_long_history_keeps_selected_row_and_global_blockers_visible() {
     let screen = render(&app, 48, 14);
     assert!(screen.contains("129 events") && screen.contains("Blocked writes: 1"));
     assert!(screen.contains("ACTION") && screen.contains("TARGET"));
-    app.history.search.query = "00000078".into();
     assert!(render(&app, 48, 14).contains("Blocked writes: 1"));
     assert!(
         matches!(key(&mut app, KeyCode::Char('b')), Some(Task::Rollback(_, t)) if t.starts_with("00000078"))

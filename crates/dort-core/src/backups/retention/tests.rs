@@ -630,7 +630,11 @@ fn upgrading_a_warm_v3_catalog_keeps_indexed_copies_without_scanning() {
     let page = crate::backups::page(&host, None).unwrap();
     let reference = page.rows[0].reference();
     let (db, _) = crate::state_db::shared(&host, true).unwrap().unwrap();
-    db.execute_batch("DROP TABLE backup_work; UPDATE state_components SET version = 3 WHERE component = 'backups'").unwrap();
+    db.execute_batch(
+        "DROP TRIGGER backup_search_delete; DROP TABLE backup_search; DROP TABLE backup_documents;
+         DROP TABLE backup_work; UPDATE state_components SET version = 3 WHERE component = 'backups'",
+    )
+    .unwrap();
     drop(db);
     let unindexed = manifest(&root, 2, (2, 0), "previous-entry.toml");
 

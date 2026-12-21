@@ -1439,9 +1439,11 @@ pub enum Task {
     History,
     OperationHistory,
     OlderHistory(dort_core::history::Cursor),
+    SearchHistory(dort_core::search::Query, Option<dort_core::history::Cursor>),
     EventCopies(Box<action_history::Entry>),
     Backups,
     OlderBackups(dort_core::backups::Cursor),
+    SearchBackups(dort_core::search::Query, Option<dort_core::backups::Cursor>),
     ReviewBackup(Box<dort_core::backups::Backup>, PathBuf),
     ReviewBackupVersion(Box<dort_core::backups::Backup>),
     Diagnostics,
@@ -2051,6 +2053,15 @@ pub fn perform_scoped_with_install_progress(
             work_observer("Reading older saved copies", None);
             dort_core::backups::page(host, Some(&after)).map(Output::OlderBackups)
         }
+        Task::SearchBackups(query, after) => {
+            work_observer("Searching saved copies", None);
+            let page = dort_core::backups::search(host, &query, after.as_ref())?;
+            Ok(if after.is_some() {
+                Output::OlderBackups(page)
+            } else {
+                Output::Backups(page)
+            })
+        }
         Task::EventCopies(entry) => {
             let copies = entry.read_copies(host);
             let diagnosis = match entry.journals.as_slice() {
@@ -2072,6 +2083,19 @@ pub fn perform_scoped_with_install_progress(
             Ok(Output::OlderHistory(Box::new(
                 action_history::Snapshot::read_page(host, Some(&after)),
             )))
+        }
+        Task::SearchHistory(query, after) => {
+            work_observer("Searching history", None);
+            let page = Box::new(action_history::Snapshot::read_search(
+                host,
+                &query,
+                after.as_ref(),
+            ));
+            Ok(if after.is_some() {
+                Output::OlderHistory(page)
+            } else {
+                Output::OperationHistory(page)
+            })
         }
         Task::ReviewBackupVersion(backup) => {
             work_observer("Comparing saved and current files", None);

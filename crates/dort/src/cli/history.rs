@@ -88,16 +88,32 @@ pub(super) fn list(
     all: bool,
 ) -> Result<ExitCode> {
     require_host_scope(cli)?;
+    let query = search
+        .map(dort_core::search::Query::parse)
+        .transpose()?
+        .flatten();
     let mut index = backup_id.map(|_| backups::Index::open_existing(host).ok().flatten());
     let history = match (backup_id, id) {
         (Some(backup), _) => {
             Snapshot::read_backup(host, backup, index.as_ref().and_then(Option::as_ref))?
         }
         (None, Some(id)) => Snapshot::read_id(host, id)?,
-        _ if all || search.is_some() => Snapshot::read_saved(host),
-        _ => Snapshot::read_page(host, None),
+        _ => match &query {
+            Some(query) => {
+                let mut snapshot = Snapshot::read_search(host, query, None);
+                while all && let Some(after) = &snapshot.next {
+                    let page = Snapshot::read_search(host, query, Some(after));
+                    snapshot.entries.extend(page.entries);
+                    snapshot.events_unavailable |= page.events_unavailable;
+                    snapshot.legacy_unavailable |= page.legacy_unavailable;
+                    snapshot.next = page.next;
+                }
+                snapshot
+            }
+            None if all => Snapshot::read_saved(host),
+            None => Snapshot::read_page(host, None),
+        },
     };
-    let search = search.map(str::to_lowercase);
     #[derive(serde::Serialize)]
     struct Row<'a> {
         #[serde(flatten)]
@@ -112,9 +128,10 @@ pub(super) fn list(
     let mut entries = vec![];
     for entry in &history.entries {
         if id.is_some_and(|id| id != entry.id)
-            || search
-                .as_ref()
-                .is_some_and(|query| !entry.matches(|value| value.to_lowercase().contains(query)))
+            || ((id.is_some() || backup_id.is_some())
+                && query
+                    .as_ref()
+                    .is_some_and(|query| !entry.matches(|value| query.matches(value))))
         {
             continue;
         }
@@ -185,7 +202,11 @@ pub(super) fn list(
         )?;
     } else {
         if history.next.is_some() {
-            eprintln!("Older events are available. Run `dort history --all` to list them.");
+            if query.is_some() {
+                eprintln!("Older matches are available. Add `--all` to list them.");
+            } else {
+                eprintln!("Older events are available. Run `dort history --all` to list them.");
+            }
         }
         if history.skipped != 0 || history.events_unavailable || history.legacy_unavailable {
             eprintln!("Some history entries could not be read.");

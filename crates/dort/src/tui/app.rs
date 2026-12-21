@@ -647,12 +647,9 @@ impl App {
             .unwrap_or(self.inventory.generated_selected);
         let old_id = self.data.as_ref().and_then(|old| match self.tab {
             Tab::Files => old.files.get(self.selected).map(|row| row.0.clone()),
-            Tab::Recovery if self.history.page == super::recovery::Page::History => old
-                .operation_history
-                .as_ref()?
-                .entries
-                .get(self.selected)
-                .map(|entry| entry.id.clone()),
+            Tab::Recovery if self.history.page == super::recovery::Page::History => {
+                self.event_selection().map(|entry| entry.id.clone())
+            }
             Tab::Recovery if self.history.page == super::recovery::Page::Interruptions => old
                 .history
                 .get(self.selected)
@@ -662,12 +659,14 @@ impl App {
         let had_selection = old_id.is_some();
         let position = old_id.and_then(|id| match self.tab {
             Tab::Files => data.files.iter().position(|row| row.0 == id),
-            Tab::Recovery if self.history.page == super::recovery::Page::History => data
-                .operation_history
-                .as_ref()?
-                .entries
-                .iter()
-                .position(|entry| entry.id == id),
+            Tab::Recovery if self.history.page == super::recovery::Page::History => {
+                let history = if self.history.event_query.is_some() {
+                    self.history.search_results.as_ref()
+                } else {
+                    data.operation_history.as_ref()
+                }?;
+                history.entries.iter().position(|entry| entry.id == id)
+            }
             Tab::Recovery if self.history.page == super::recovery::Page::Interruptions => data
                 .history
                 .iter()
@@ -1068,7 +1067,13 @@ impl App {
             Task::Discover
         } else if self.tab == Tab::Recovery {
             match self.history.page {
-                super::recovery::Page::History => Task::OperationHistory,
+                super::recovery::Page::History => self
+                    .history
+                    .event_query
+                    .clone()
+                    .map_or(Task::OperationHistory, |query| {
+                        Task::SearchHistory(query, None)
+                    }),
                 super::recovery::Page::Backups => return None,
                 super::recovery::Page::Interruptions => Task::History,
             }
@@ -1117,9 +1122,8 @@ impl App {
     fn row_count(&self) -> usize {
         self.data.as_ref().map_or(0, |data| match self.tab {
             Tab::Files => data.files.len(),
-            Tab::Recovery if self.history.page == super::recovery::Page::History => data
-                .operation_history
-                .as_ref()
+            Tab::Recovery if self.history.page == super::recovery::Page::History => self
+                .operation_history()
                 .map_or(0, |history| history.entries.len()),
             Tab::Recovery => data.history.len(),
             _ => 0,

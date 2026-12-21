@@ -16,7 +16,7 @@ Inspect every local operation record and act on an interrupted one. Recovery is 
 
 ## How to get to it (user POV)
 
-Press `h` to open History or `r` to open Interruptions. Use `1` for History, `2` for Backups, and `3` for Interruptions. Press `/` to edit the filter. Digits enter filter text until you press `Enter` or `Esc`.
+Press `h` to open History or `r` to open Interruptions. Use `1` for History, `2` for Backups, and `3` for Interruptions. In History and Backups, press `/`, enter at least three characters, then press `Enter`. Press `Esc` to cancel the draft, `F6` to load older matches, or `Delete` to clear the search.
 
 CLI:
 
@@ -51,7 +51,9 @@ python3 .pi/skills/verify-dort/drive.py tui my-proof --label history \
 python3 .pi/skills/verify-dort/drive.py cli my-proof --label history -- --json history
 ```
 
-Check that the new file contains the pre-adoption bytes, has mode `0600`, and leaves the adopted path as a symlink. Dismiss the result. Press `2` for **Backups** and filter by file or path with `/`. Press `3` for **Interruptions** and `1` for **History**.
+Check that the new file contains the pre-adoption bytes, has mode `0600`, and leaves the adopted path as a symlink. Dismiss the result. Press `2` for **Backups** and search for the adopted path with `/` and `Enter`. Press `3` for **Interruptions** and `1` for **History**.
+
+Run `cargo test -p dort history_and_backups_search_match_unloaded_rows_and_reset_the_cursor` to seed more than a page of results and verify that both searches find unloaded rows.
 
 Rolling back the adoption from `files.md`:
 

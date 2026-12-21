@@ -1,6 +1,104 @@
 use super::*;
 
 #[test]
+fn history_and_backups_search_match_unloaded_rows_and_reset_the_cursor() {
+    use dort_core::history::{Action, Item, Outcome, Recorder};
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new(true);
+    for n in 0..102 {
+        Recorder::start(
+            &f.host,
+            Action::FileChange,
+            None,
+            vec![Item::Path(format!("/old/Café-{n}").into())],
+        )
+        .finish(Outcome::Succeeded);
+    }
+    for _ in 0..101 {
+        Recorder::start(&f.host, Action::Sync, None, Vec::new()).finish(Outcome::Succeeded);
+    }
+    let mut app = App::new(false);
+    app.tab = crate::tui::app::Tab::Recovery;
+    let task = key(&mut app, KeyCode::Char('1')).unwrap();
+    run_task(&mut app, &f, task);
+    assert!(
+        app.operation_history()
+            .unwrap()
+            .entries
+            .iter()
+            .all(|row| matches!(row.action, Some(Action::Sync)))
+    );
+
+    key(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, "CAFÉ");
+    let task = key(&mut app, KeyCode::Enter).unwrap();
+    assert!(app.event_selection().is_none());
+    assert!(key(&mut app, KeyCode::F(6)).is_none());
+    run_task(&mut app, &f, task);
+    assert!(render(&app, 100, 30).contains("100 events"));
+    let task = key(&mut app, KeyCode::F(6)).unwrap();
+    run_task(&mut app, &f, task);
+    assert_eq!(app.operation_history().unwrap().entries.len(), 102);
+    assert!(key(&mut app, KeyCode::F(6)).is_none());
+    key(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, "-101");
+    let task = key(&mut app, KeyCode::Enter).unwrap();
+    run_task(&mut app, &f, task);
+    assert!(render(&app, 100, 30).contains("Café-101"));
+    assert_eq!(app.operation_history().unwrap().entries.len(), 1);
+    let task = key(&mut app, KeyCode::Delete).unwrap();
+    run_task(&mut app, &f, task);
+    assert!(matches!(
+        app.event_selection().unwrap().action,
+        Some(Action::Sync)
+    ));
+
+    let repairs = f.host.state_dir.join("manifest-repairs");
+    fs::create_dir(&repairs).unwrap();
+    fs::set_permissions(&repairs, fs::Permissions::from_mode(0o700)).unwrap();
+    let modified = std::time::SystemTime::now();
+    for n in 1..=102 {
+        let slot = repairs.join(format!("{n:064x}"));
+        fs::create_dir(&slot).unwrap();
+        fs::set_permissions(&slot, fs::Permissions::from_mode(0o700)).unwrap();
+        let save = slot.join("before.toml");
+        fs::write(&save, "private saved contents").unwrap();
+        fs::set_permissions(&save, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::File::open(save)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    }
+    dort_core::backups::rebuild(&f.host).unwrap();
+    let task = key(&mut app, KeyCode::Char('2')).unwrap();
+    run_task(&mut app, &f, task);
+    let oldest = repairs.join(format!("{:064x}", 1)).join("before.toml");
+    assert!(
+        app.history
+            .backups
+            .catalog
+            .as_ref()
+            .unwrap()
+            .rows
+            .iter()
+            .all(|row| row.source() != oldest)
+    );
+    key(&mut app, KeyCode::Char('/'));
+    type_text(&mut app, &format!("{:064x}", 1));
+    let task = key(&mut app, KeyCode::Enter).unwrap();
+    assert!(key(&mut app, KeyCode::F(6)).is_none());
+    run_task(&mut app, &f, task);
+    assert_eq!(app.backup_selection().unwrap().source(), oldest);
+    assert!(render(&app, 100, 30).contains("1 saved copy"));
+    assert!(key(&mut app, KeyCode::F(6)).is_none());
+    let task = key(&mut app, KeyCode::Delete).unwrap();
+    run_task(&mut app, &f, task);
+    assert_ne!(app.backup_selection().unwrap().source(), oldest);
+    assert!(key(&mut app, KeyCode::F(6)).is_some());
+}
+
+#[test]
 fn backups_copy_review_never_replaces_the_live_file_or_an_existing_copy() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -45,7 +143,8 @@ fn backups_copy_review_never_replaces_the_live_file_or_an_existing_copy() {
     assert!(key(&mut app, KeyCode::F(5)).is_none());
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, "templates/older.jinja");
-    key(&mut app, KeyCode::Enter);
+    let search = key(&mut app, KeyCode::Enter).unwrap();
+    run_task(&mut app, &f, search);
     let screen = render(&app, 80, 24);
     assert!(
         screen.contains("1 saved copy shown") && screen.contains("Previous template"),
@@ -90,7 +189,8 @@ fn backups_copy_review_never_replaces_the_live_file_or_an_existing_copy() {
     run_task(&mut app, &f, load);
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, "my-copy");
-    key(&mut app, KeyCode::Enter);
+    let search = key(&mut app, KeyCode::Enter).unwrap();
+    run_task(&mut app, &f, search);
     assert_eq!(app.visible_history_rows().len(), 1);
     let event = app.event_selection().unwrap();
     assert!(event.journals.is_empty() && event.backups.is_empty());
@@ -215,7 +315,8 @@ fn all_repository_recovery_survives_bad_configuration_and_selected_root() {
     key(&mut app, KeyCode::Char('1'));
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, &rows[1].transaction_id);
-    key(&mut app, KeyCode::Enter);
+    let search = key(&mut app, KeyCode::Enter).unwrap();
+    run_task(&mut app, &fixture, search);
     key(&mut app, KeyCode::Enter);
     assert_eq!(
         app.history_selection().unwrap().transaction_id,
@@ -559,7 +660,8 @@ fn history_details_select_and_review_exact_copies_without_changing_event() {
     assert!(!super::super::tests::has_action(&app, "Copy to new path"));
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, ".history-proof");
-    key(&mut app, KeyCode::Enter);
+    let search = key(&mut app, KeyCode::Enter).unwrap();
+    run_task(&mut app, &f, search);
     let id = app.event_selection().unwrap().id.clone();
     app.data.as_mut().unwrap().history.clear();
     assert!(app.history_selection().is_none());
@@ -633,12 +735,14 @@ fn history_details_select_and_review_exact_copies_without_changing_event() {
     run_task(&mut app, &f, load);
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, ".history-proof");
-    key(&mut app, KeyCode::Enter);
+    let search = key(&mut app, KeyCode::Enter).unwrap();
+    run_task(&mut app, &f, search);
     key(&mut app, KeyCode::Enter);
     render(&app, 80, 24);
     let stale_read = app.next_event_copies().unwrap();
     key(&mut app, KeyCode::Esc);
-    key(&mut app, KeyCode::Delete);
+    let clear = key(&mut app, KeyCode::Delete).unwrap();
+    run_task(&mut app, &f, clear);
     key(&mut app, KeyCode::Home);
     key(&mut app, KeyCode::Enter);
     assert_ne!(app.event_selection().unwrap().id, id);
@@ -650,7 +754,8 @@ fn history_details_select_and_review_exact_copies_without_changing_event() {
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('/'));
     type_text(&mut app, ".history-proof");
-    key(&mut app, KeyCode::Enter);
+    let search = key(&mut app, KeyCode::Enter).unwrap();
+    run_task(&mut app, &f, search);
     key(&mut app, KeyCode::Enter);
     render(&app, 80, 24);
     let read = app.next_event_copies().unwrap();

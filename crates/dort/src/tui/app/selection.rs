@@ -7,6 +7,7 @@ use crate::tui::{
     shell::{Form, Overlay},
     workspace::{Region, Scope},
 };
+use dort_core::search::Query;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::Arc;
 
@@ -109,18 +110,19 @@ impl App {
             crate::tui::tree::select(self, node.key);
         }
     }
+    pub(in crate::tui) fn operation_history(&self) -> Option<&crate::services::history::Snapshot> {
+        if self.history.event_query.is_some() {
+            self.history.search_results.as_ref()
+        } else {
+            self.data.as_ref()?.operation_history.as_ref()
+        }
+    }
+
     pub fn visible_history_rows(&self) -> Vec<usize> {
         match self.history.page {
-            Page::History => self
-                .data
-                .as_ref()
-                .and_then(|d| d.operation_history.as_ref())
-                .into_iter()
-                .flat_map(|log| &log.entries)
-                .enumerate()
-                .filter(|(_, row)| row.matches(|value| self.history.search.matches(value)))
-                .map(|(i, _)| i)
-                .collect(),
+            Page::History => {
+                (0..self.operation_history().map_or(0, |log| log.entries.len())).collect()
+            }
             Page::Interruptions => self
                 .data
                 .as_ref()
@@ -140,16 +142,7 @@ impl App {
         if self.history.page != Page::History {
             return None;
         }
-        let entry = self
-            .data
-            .as_ref()?
-            .operation_history
-            .as_ref()?
-            .entries
-            .get(self.selected)?;
-        entry
-            .matches(|value| self.history.search.matches(value))
-            .then_some(entry)
+        self.operation_history()?.entries.get(self.selected)
     }
     pub fn history_selection(&self) -> Option<&dort_core::journal::Diagnosis> {
         let data = self.data.as_ref()?;
@@ -285,10 +278,10 @@ impl App {
         }
         if self.history.page == Page::Backups {
             let backups = &self.history.backups;
-            let backup = backups.catalog.as_ref()?.rows.get(backups.selected)?;
-            return (!backups.search.editing
-                && crate::tui::recovery::backup_matches(&backups.search, backup))
-            .then_some(backup);
+            if backups.search.editing {
+                return None;
+            }
+            return backups.catalog.as_ref()?.rows.get(backups.selected);
         }
         if self.history.region != Region::Details || self.history.search.editing {
             return None;
@@ -321,25 +314,90 @@ impl App {
         }
     }
 
-    pub(super) fn backups_key(&mut self, key: KeyEvent) {
+    pub(super) fn history_search_key(&mut self, key: KeyEvent) -> Option<Task> {
+        let (search, applied) = if self.history.page == Page::Backups {
+            (
+                &mut self.history.backups.search,
+                &self.history.backups.query,
+            )
+        } else {
+            (&mut self.history.search, &self.history.event_query)
+        };
+        match key.code {
+            KeyCode::Enter => match Query::parse(&search.query) {
+                Ok(query) => self.apply_history_search(query),
+                Err(error) => {
+                    self.status = error.to_string().into();
+                    None
+                }
+            },
+            KeyCode::Esc => {
+                search.query = applied.as_ref().map_or("", Query::as_str).into();
+                search.editing = false;
+                self.status = "".into();
+                None
+            }
+            _ => {
+                search.key(key);
+                None
+            }
+        }
+    }
+
+    pub(super) fn apply_history_search(&mut self, query: Option<Query>) -> Option<Task> {
+        match self.history.page {
+            Page::Backups => {
+                let backups = &mut self.history.backups;
+                backups.search.query = query.as_ref().map_or("", Query::as_str).into();
+                backups.search.editing = false;
+                backups.query = query.clone();
+                backups.catalog = None;
+                backups.selected = 0;
+                backups.viewport = Default::default();
+                Some(query.map_or(Task::Backups, |query| Task::SearchBackups(query, None)))
+            }
+            Page::History => {
+                self.history.search.query = query.as_ref().map_or("", Query::as_str).into();
+                self.history.search.editing = false;
+                self.history.event_query = query.clone();
+                self.history.search_results = None;
+                if query.is_none()
+                    && let Some(data) = &mut self.data
+                {
+                    data.operation_history = None;
+                }
+                self.selected = 0;
+                self.details_scroll = 0;
+                self.history.copy_read = CopyRead::Idle;
+                self.history.viewport = Default::default();
+                self.focus_history(Region::Queue);
+                Some(query.map_or(Task::OperationHistory, |query| {
+                    Task::SearchHistory(query, None)
+                }))
+            }
+            Page::Interruptions => {
+                self.history.search.query.clear();
+                self.clamp_history_selection();
+                self.status = "Filter cleared.".into();
+                None
+            }
+        }
+    }
+
+    pub(super) fn backups_key(&mut self, key: KeyEvent) -> Option<Task> {
         let backups = &mut self.history.backups;
         if backups.search.editing {
-            backups.search.key(key);
-            backups.clamp_selection();
-            return;
+            return self.history_search_key(key);
         }
         if key
             .modifiers
             .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            return;
+            return None;
         }
         match key.code {
             KeyCode::Char('/') => backups.search.editing = true,
-            KeyCode::Delete => {
-                backups.search.query.clear();
-                backups.clamp_selection();
-            }
+            KeyCode::Delete => return self.apply_history_search(None),
             Approval::CODE => self.open_backup_copy(),
             KeyCode::Up
             | KeyCode::Down
@@ -366,15 +424,25 @@ impl App {
             }
             _ => (),
         }
+        None
     }
 
     pub(in crate::tui) fn open_history_page(&mut self, page: Page) {
         self.history.page = page;
         self.history.search = Default::default();
+        self.history.event_query = None;
+        self.history.search_results = None;
         self.history.viewport = Default::default();
         self.history.region = Region::Queue;
         self.history.copy_read = CopyRead::Idle;
         self.history.backups.search.editing = false;
+        self.history.backups.search.query = self
+            .history
+            .backups
+            .query
+            .as_ref()
+            .map_or("", Query::as_str)
+            .into();
         self.history.copy_draft = None;
         self.details_scroll = 0;
         self.selected = self.visible_history_rows().first().copied().unwrap_or(0);

@@ -679,7 +679,13 @@ impl App {
             self.open_history_page(page);
             return match page {
                 Page::History => Some(Task::OperationHistory),
-                Page::Backups => Some(Task::Backups),
+                Page::Backups => Some(
+                    self.history
+                        .backups
+                        .query
+                        .clone()
+                        .map_or(Task::Backups, |query| Task::SearchBackups(query, None)),
+                ),
                 Page::Interruptions => None,
             };
         }
@@ -735,22 +741,21 @@ impl App {
         {
             use crate::tui::recovery::Page;
             return match self.history.page {
-                Page::History => self
-                    .data
-                    .as_ref()?
-                    .operation_history
-                    .as_ref()?
-                    .next
-                    .clone()
-                    .map(Task::OlderHistory),
-                Page::Backups => self
-                    .history
-                    .backups
-                    .catalog
-                    .as_ref()?
-                    .next
-                    .clone()
-                    .map(Task::OlderBackups),
+                Page::History => {
+                    let after = self.operation_history()?.next.clone()?;
+                    Some(match self.history.event_query.clone() {
+                        Some(query) => Task::SearchHistory(query, Some(after)),
+                        None => Task::OlderHistory(after),
+                    })
+                }
+                Page::Backups => {
+                    let backups = &self.history.backups;
+                    let after = backups.catalog.as_ref()?.next.clone()?;
+                    Some(match backups.query.clone() {
+                        Some(query) => Task::SearchBackups(query, Some(after)),
+                        None => Task::OlderBackups(after),
+                    })
+                }
                 Page::Interruptions => None,
             };
         }
@@ -761,8 +766,7 @@ impl App {
             {
                 return self.review_backup_version();
             }
-            self.backups_key(key);
-            return None;
+            return self.backups_key(key);
         }
         if self.tab == Tab::Recovery
             && self.history.region == Region::Details
@@ -896,6 +900,9 @@ impl App {
             }
         }
         if self.tab == Tab::Recovery && self.history.search.editing {
+            if self.history.page == crate::tui::recovery::Page::History {
+                return self.history_search_key(key);
+            }
             self.history.search.key(key);
             self.clamp_history_selection();
             self.details_scroll = 0;
@@ -983,10 +990,7 @@ impl App {
             }
             Approval::CODE if self.tab == Tab::Recovery => self.open_backup_copy(),
             KeyCode::Char('/') if self.tab == Tab::Recovery => self.edit_history_filter(),
-            KeyCode::Delete if self.tab == Tab::Recovery => {
-                self.history.search.query.clear();
-                self.clamp_history_selection();
-            }
+            KeyCode::Delete if self.tab == Tab::Recovery => return self.apply_history_search(None),
             KeyCode::Enter if self.tab == Tab::Recovery => self.focus_history(Region::Details),
             KeyCode::Down if self.tab == Tab::Recovery => self.move_history_selection(false),
             KeyCode::Up if self.tab == Tab::Recovery => self.move_history_selection(true),

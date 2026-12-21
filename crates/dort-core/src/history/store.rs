@@ -1,4 +1,5 @@
-use super::{Event, JournalRef, Log, PastJournal};
+use super::{Event, Item, JournalRef, Log, PastJournal};
+use crate::search::{self, Query};
 use crate::{Error, Result, context::HostContext, error::io_error, state::PrivateDir, state_db};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use rustix::fs::Dir;
@@ -8,7 +9,7 @@ use std::{
 };
 
 const COMPONENT: &str = "history";
-const VERSION: i32 = 4;
+const VERSION: i32 = 5;
 const PRUNE_BATCH_SIZE: i64 = 100;
 const SCHEMA: &str = "
     CREATE TABLE events (
@@ -71,6 +72,23 @@ const BACKUP_LOOKUP_SCHEMA: &str = "
     CREATE TRIGGER event_links_delete AFTER DELETE ON events BEGIN
         DELETE FROM event_backups WHERE event_id = OLD.id;
         DELETE FROM event_journals WHERE event_id = OLD.id;
+    END;
+";
+const SEARCH_SCHEMA: &str = "
+    CREATE TABLE history_documents (
+        rowid INTEGER PRIMARY KEY,
+        repository TEXT NOT NULL,
+        id TEXT NOT NULL,
+        UNIQUE(repository, id)
+    ) STRICT;
+    CREATE VIRTUAL TABLE history_search USING fts5(text,
+        tokenize = 'trigram case_sensitive 1');
+    INSERT INTO history_search(history_search, rank) VALUES ('secure-delete', 1);
+    CREATE TRIGGER history_search_delete AFTER DELETE ON events BEGIN
+        DELETE FROM history_search WHERE rowid = (
+            SELECT rowid FROM history_documents WHERE repository = '' AND id = OLD.id
+        );
+        DELETE FROM history_documents WHERE repository = '' AND id = OLD.id;
     END;
 ";
 const INSERT: &str = "INSERT INTO events (id, started, event) VALUES (?1, ?2, ?3)";
@@ -152,6 +170,7 @@ impl Store {
             ],
         ))?;
         index_event(&tx, &self.path, event)?;
+        index_event_search(&tx, &self.path, event)?;
         self.sql(tx.commit())
     }
 
@@ -171,6 +190,7 @@ impl Store {
                 [&event.id],
             ))?;
             index_event(&tx, &self.path, event)?;
+            index_event_search(&tx, &self.path, event)?;
         }
         self.sql(tx.commit())
     }
@@ -198,22 +218,26 @@ impl Store {
         archive_ready(&self.db, &self.path)
     }
 
-    pub(super) fn page(&self, after: Option<&super::Cursor>) -> Result<super::Page> {
-        let predicate = after.map_or(
-            "",
-            |_| "WHERE (t.started, t.id, t.repository) < (?1, ?2, ?3)",
-        );
-        let mut select = self.sql(self.db.prepare(&format!(
-            "SELECT t.id, t.started, e.event, t.repository, p.entry FROM timeline t
-             LEFT JOIN events e ON t.repository = '' AND e.id = t.id
-             LEFT JOIN past_journals p ON p.repository_id = t.repository AND p.transaction_id = t.id
-             {predicate} ORDER BY t.started DESC, t.id DESC, t.repository DESC LIMIT 101",
-        )))?;
-        let mut rows = if let Some(after) = after {
-            self.sql(select.query(params![&after.started[..], after.id, after.repository]))?
-        } else {
-            self.sql(select.query([]))?
-        };
+    pub(super) fn page(
+        &self,
+        query: Option<&Query>,
+        after: Option<&super::Cursor>,
+    ) -> Result<super::Page> {
+        let mut select = self.sql(self.db.prepare(&page_sql(query.is_some(), after.is_some())))?;
+        let mut args: Vec<&dyn rusqlite::ToSql> = Vec::new();
+        let phrase = query.map(Query::phrase);
+        let started = after.map(|cursor| &cursor.started[..]);
+        if let Some(phrase) = &phrase {
+            args.push(phrase);
+        }
+        if let Some(after) = after {
+            args.extend([
+                &started as &dyn rusqlite::ToSql,
+                &after.id,
+                &after.repository,
+            ]);
+        }
+        let mut rows = self.sql(select.query(rusqlite::params_from_iter(args)))?;
         let mut page = super::Page {
             log: Log {
                 events: Vec::new(),
@@ -352,6 +376,7 @@ impl Store {
                             text
                         ]),
                     )?;
+                    index_archive_search(&tx, path, entry)?;
                 }
             }
             index_archive(&tx, path, entries)?;
@@ -444,10 +469,148 @@ fn initialize(db: &mut Connection, host: &HostContext, path: &Path) -> Result<()
             .collect::<Result<Vec<_>>>()?;
         index_archive(&tx, path, &archived)?;
     }
-    if current < VERSION {
+    if current < 5 {
+        state_db::sql(path, tx.execute_batch(SEARCH_SCHEMA))?;
+        backfill_search(&tx, path)?;
         state_db::set_component_version(&tx, path, COMPONENT, VERSION)?;
     }
     state_db::sql(path, tx.commit())
+}
+
+fn page_sql(searching: bool, continuing: bool) -> String {
+    const JOIN_ENTRIES: &str = "LEFT JOIN events e ON page.repository = '' AND e.id = page.id
+         LEFT JOIN past_journals p ON p.repository_id = page.repository AND p.transaction_id = page.id";
+    const ORDER: &str = "ORDER BY page.started DESC, page.id DESC, page.repository DESC";
+    let cursor = if continuing {
+        "(t.started, t.id, t.repository) < (?, ?, ?)"
+    } else {
+        ""
+    };
+    if searching {
+        let older = if continuing {
+            format!("AND {cursor}")
+        } else {
+            String::new()
+        };
+        format!(
+            "WITH matches AS MATERIALIZED (
+            SELECT t.* FROM history_search
+            CROSS JOIN history_documents d ON d.rowid = history_search.rowid
+            CROSS JOIN timeline t ON t.repository = d.repository AND t.id = d.id
+            WHERE history_search MATCH ? {older}
+            ORDER BY t.started DESC, t.id DESC, t.repository DESC LIMIT 101
+         ) SELECT page.id, page.started, e.event, page.repository, p.entry FROM matches page
+         {JOIN_ENTRIES} {ORDER}"
+        )
+    } else {
+        let older = if continuing {
+            "WHERE (page.started, page.id, page.repository) < (?, ?, ?)"
+        } else {
+            ""
+        };
+        format!(
+            "SELECT page.id, page.started, e.event, page.repository, p.entry FROM timeline page
+            {JOIN_ENTRIES} {older} {ORDER} LIMIT 101"
+        )
+    }
+}
+
+fn index_event_search(db: &Connection, path: &Path, event: &Event) -> Result<()> {
+    let labels = [
+        event.id.as_str(),
+        event.action.label(),
+        event.outcome.label(),
+        event.operation.as_ref().map_or("", |op| op.label()),
+    ];
+    let fields = labels
+        .into_iter()
+        .chain(event.repository.as_deref().and_then(Path::to_str))
+        .chain(
+            event
+                .items
+                .iter()
+                .filter(|item| item.valid())
+                .filter_map(item_text),
+        )
+        .chain(
+            event
+                .journals
+                .iter()
+                .flat_map(|key| [key.repository_id.as_str(), key.transaction_id.as_str()]),
+        );
+    index_document(db, path, "", &event.id, search::document(fields))
+}
+
+fn index_archive_search(db: &Connection, path: &Path, entry: &PastJournal) -> Result<()> {
+    let key = &entry.key;
+    let items: Vec<_> = entry.summary.iter().flat_map(Item::from_summary).collect();
+    let labels = [
+        key.transaction_id.as_str(),
+        &key.repository_id,
+        entry.operation_label(),
+        entry.outcome().label(),
+    ];
+    let fields = labels
+        .into_iter()
+        .chain(entry.summary.as_ref().and_then(|s| s.repository.to_str()))
+        .chain(items.iter().filter_map(item_text));
+    index_document(
+        db,
+        path,
+        &key.repository_id,
+        &key.transaction_id,
+        search::document(fields),
+    )
+}
+
+fn item_text(item: &Item) -> Option<&str> {
+    match item {
+        Item::Path(path) => path.to_str(),
+        Item::Id(id) => Some(id),
+    }
+}
+
+fn index_document(
+    db: &Connection,
+    path: &Path,
+    repository: &str,
+    id: &str,
+    text: String,
+) -> Result<()> {
+    let rowid: i64 = state_db::sql(
+        path,
+        db.query_row(
+            "INSERT INTO history_documents (repository, id) VALUES (?1, ?2)
+         ON CONFLICT(repository, id) DO UPDATE SET id = excluded.id RETURNING rowid",
+            params![repository, id],
+            |row| row.get(0),
+        ),
+    )?;
+    state_db::sql(
+        path,
+        db.execute(
+            "INSERT OR REPLACE INTO history_search(rowid, text) VALUES (?1, ?2)",
+            params![rowid, text],
+        ),
+    )?;
+    Ok(())
+}
+
+fn backfill_search(db: &Connection, path: &Path) -> Result<()> {
+    let mut events = state_db::sql(path, db.prepare("SELECT id, started, event FROM events"))?;
+    let mut rows = state_db::sql(path, events.query([]))?;
+    while let Some(row) = state_db::sql(path, rows.next())? {
+        if let Some(event) = state_db::sql(path, decode_event(row))? {
+            index_event_search(db, path, &event)?;
+        }
+    }
+    let mut archive = state_db::sql(path, db.prepare("SELECT entry FROM past_journals"))?;
+    let mut rows = state_db::sql(path, archive.query([]))?;
+    while let Some(row) = state_db::sql(path, rows.next())? {
+        let text: String = state_db::sql(path, row.get(0))?;
+        index_archive_search(db, path, &decode_past(&text)?)?;
+    }
+    Ok(())
 }
 
 fn decode_event(row: &Row<'_>) -> rusqlite::Result<Option<Event>> {
@@ -586,6 +749,29 @@ fn import_legacy(db: &Connection, dir: &PrivateDir, path: &Path) -> Result<i64> 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn history_search_plan_uses_match_and_key_lookups() {
+        use super::*;
+        let db = Connection::open_in_memory().unwrap();
+        for schema in [SCHEMA, ARCHIVE_SCHEMA, PAGE_SCHEMA, SEARCH_SCHEMA] {
+            db.execute_batch(schema).unwrap();
+        }
+        let first = search::explain(&db, &page_sql(true, false), ["\"abc\""]);
+        let older = search::explain(
+            &db,
+            &page_sql(true, true),
+            params!["\"abc\"", &[0u8; 8][..], "id", ""],
+        );
+        for plan in [first, older] {
+            assert!(plan.contains("history_search VIRTUAL TABLE INDEX") && plan.contains(":M"));
+            assert!(
+                plan.contains("SEARCH t USING COVERING INDEX timeline_id"),
+                "{plan}"
+            );
+            assert!(!plan.contains("SCAN t"), "{plan}");
+        }
+    }
+
     use super::*;
     use crate::{
         history::{Action, Outcome, Recorder},

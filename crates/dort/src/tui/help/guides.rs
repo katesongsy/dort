@@ -154,7 +154,8 @@ impl Topic {
                 )
             }
             Self::Recovery => {
-                guide!("History and recovery", "Press h to open History. Use 1 for History, 2 for Backups, or 3 for Interruptions. Press / to filter the list.";
+                guide!("History and recovery", "Press h to open History. Use 1 for History, 2 for Backups, or 3 for Interruptions.";
+                    "Search saved records" => "In History or Backups, press /, type at least three characters, then press Enter. Press F6 to load older matches." ,
                     "Review an operation" => "Press Enter to focus the details. Review the effects before approving Undo, Resume, or Abandon.",
                     "Find an older copy" => "Select an event to see its saved copies on the right. On a narrow screen, press Enter. Open Backups (2) to search all saved copies by file or path.",
                     "Copy a saved version" => "Choose Copy to new path (y). Enter a new path, then review and approve the copy. Existing files stay in place.",
