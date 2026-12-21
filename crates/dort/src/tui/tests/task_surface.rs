@@ -162,6 +162,62 @@ fn read_failure_done_keeps_draft_without_retrying() {
     assert!(app.should_quit(), "an error panel is not a text editor");
 }
 #[test]
+fn task_panel_wheel_moves_two_rows_while_keys_page_by_rendered_height() {
+    use ratatui::crossterm::event::{MouseEvent, MouseEventKind};
+    let mut app = App::new(false);
+    begin(&mut app, &Task::Refresh, true);
+    for index in 0..12 {
+        app.activity
+            .as_mut()
+            .unwrap()
+            .record(LogEntry::from_work(&format!("Checking item {index}"), None));
+    }
+    let initial = render(&app, 48, 14);
+    let page = app.hits.page_rows();
+    assert!(page > 2, "task panel pages by rendered height, got {page}");
+    let wheel = |app: &mut App, kind| {
+        render(app, 48, 14);
+        assert!(
+            app.mouse(
+                MouseEvent {
+                    kind,
+                    column: 10,
+                    row: 6,
+                    modifiers: KeyModifiers::NONE,
+                },
+                48,
+                14,
+            )
+            .is_none()
+        );
+        render(app, 48, 14)
+    };
+    let wheeled = wheel(&mut app, MouseEventKind::ScrollDown);
+    assert_eq!(app.details_scroll, 2);
+    assert_ne!(wheeled, initial);
+    assert_eq!(wheel(&mut app, MouseEventKind::ScrollUp), initial);
+    assert_eq!(app.details_scroll, 0);
+
+    assert!(
+        app.key(
+            KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL),
+            48,
+            14
+        )
+        .is_none()
+    );
+    assert_eq!(app.details_scroll, page);
+    let paged = render(&app, 48, 14);
+    assert_ne!(paged, initial);
+    assert_ne!(paged, wheeled);
+
+    key(&mut app, KeyCode::Home);
+    assert_eq!(render(&app, 48, 14), initial);
+    assert!(key(&mut app, KeyCode::PageDown).is_none());
+    assert_eq!(app.details_scroll, page);
+    assert_eq!(render(&app, 48, 14), paged);
+}
+#[test]
 fn failed_install_warns_only_when_package_manager_process_ran() {
     for (process_executed, warning) in [(false, false), (true, true)] {
         let mut app = App::new(false);

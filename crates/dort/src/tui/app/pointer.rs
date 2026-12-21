@@ -95,6 +95,12 @@ impl App {
                 }
                 return None;
             }
+            if matches!(wheel, Wheel::Preview) && self.preview.is_none() {
+                self.hits.clear();
+                crate::tui::components::reader::ScrollKeys::DETAILS
+                    .apply(&mut self.details_scroll, code);
+                return None;
+            }
             if matches!(wheel, Wheel::SavedCopies) && !self.is_busy() {
                 self.hits.clear();
                 if self.history.page == crate::tui::recovery::Page::Backups {
