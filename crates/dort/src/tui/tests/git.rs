@@ -341,7 +341,7 @@ fn git_selection_uses_raw_identity_across_refresh_and_compact_search_is_visible(
             entries: names
                 .iter()
                 .map(|name| dort_core::git::StatusEntry {
-                    kind: "renamed".into(),
+                    kind: "rename_or_copy".into(),
                     xy: Some("R.".into()),
                     path: (*name).into(),
                     original_path: Some("old\nname".into()),

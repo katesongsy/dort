@@ -31,9 +31,20 @@ pub(super) struct View<'a> {
 }
 fn status_tone(kind: &str) -> Tone {
     match kind {
+        "ordinary" => Tone::Neutral,
         "unmerged" => Tone::Error,
-        "untracked" | "renamed" => Tone::Attention,
-        _ => Tone::Neutral,
+        "rename_or_copy" | "untracked" => Tone::Attention,
+        _ => Tone::Attention,
+    }
+}
+
+fn xy_tone(xy: &str) -> Tone {
+    if xy == "??" {
+        Tone::Attention
+    } else if xy.contains('U') || xy == "AA" || xy == "DD" {
+        Tone::Error
+    } else {
+        Tone::Neutral
     }
 }
 fn details(view: &View<'_>, fallback: Option<&str>) -> Text<'static> {
@@ -54,7 +65,7 @@ fn details(view: &View<'_>, fallback: Option<&str>) -> Text<'static> {
                 ));
             }
             if let Some(xy) = &entry.xy {
-                entry_facts.push(field("Staged / unstaged", xy, Tone::Neutral));
+                entry_facts.push(field("Staged / unstaged", xy, xy_tone(xy)));
             }
         }
     } else {
@@ -227,7 +238,7 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) {
         };
         ui::text_view(frame, inner, Text::raw(text), 0);
     } else if let Some(status) = view.status {
-        let kind_width = 11;
+        let kind_width = 14;
         let xy_width = 2;
         let path_width = list.width.saturating_sub(kind_width + xy_width + 4);
         let widths = [
@@ -246,7 +257,8 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) {
                 Row::new([
                     Cell::from(ui::clip(&entry.path, path_width)),
                     Cell::from(ui::inline(&entry.kind)).style(status_tone(&entry.kind).style()),
-                    Cell::from(ui::inline(entry.xy.as_deref().unwrap_or("-"))),
+                    Cell::from(ui::inline(entry.xy.as_deref().unwrap_or("-")))
+                        .style(xy_tone(entry.xy.as_deref().unwrap_or("-")).style()),
                 ]),
             )
         });

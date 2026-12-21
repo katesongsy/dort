@@ -1024,7 +1024,7 @@ fn git_status_table_has_typed_columns_focus_and_selected_styles_at_all_sizes() {
                 original_path: None,
             },
             StatusEntry {
-                kind: "renamed".into(),
+                kind: "rename_or_copy".into(),
                 xy: Some("R.".into()),
                 path: "new-name".into(),
                 original_path: Some("old-name".into()),
@@ -1039,7 +1039,7 @@ fn git_status_table_has_typed_columns_focus_and_selected_styles_at_all_sizes() {
         }
         let selected = locate(&b, "› new-name");
         let row: String = (0..w).map(|x| b[(x, selected.1)].symbol()).collect();
-        let byte = row.find("renamed").unwrap();
+        let byte = row.find("rename_or_copy").unwrap();
         let status = (row[..byte].chars().count() as u16, selected.1);
         assert_eq!(b[status].fg, WARNING);
         assert_eq!(b[status].bg, SELECTION);
@@ -1062,7 +1062,7 @@ fn git_metadata_full_paths_branch_and_limits_are_reachable_using_real_scroll_key
         read_only: true,
         branch: vec!["branch.oid (initial)".into(), "branch.head main".into()],
         entries: vec![StatusEntry {
-            kind: "renamed".into(),
+            kind: "rename_or_copy".into(),
             xy: Some("R.".into()),
             path: path.clone(),
             original_path: Some(original.clone()),
@@ -1074,7 +1074,10 @@ fn git_metadata_full_paths_branch_and_limits_are_reachable_using_real_scroll_key
         .lines()
         .find(|line| line.contains("› long-path"))
         .unwrap();
-    assert!(row.contains("...") && row.contains("renamed"), "{compact}");
+    assert!(
+        row.contains("...") && row.contains("rename_or_copy"),
+        "{compact}"
+    );
     for (w, h) in [(48, 14), (80, 24), (110, 24), (140, 40)] {
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), w, h);
         app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), w, h);

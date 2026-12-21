@@ -366,7 +366,7 @@ fn retained_review_viewports_keep_action_rows_aligned_for_recovery_git_and_ignor
         branch: vec![],
         entries: (0..80)
             .map(|i| dort_core::git::StatusEntry {
-                kind: "renamed".into(),
+                kind: "rename_or_copy".into(),
                 xy: Some("R.".into()),
                 path: format!("file-{i:03}"),
                 original_path: Some(format!("old-{i:03}")),
