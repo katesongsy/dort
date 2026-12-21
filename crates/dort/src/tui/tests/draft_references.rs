@@ -182,9 +182,8 @@ fn add_and_edit_mapping_use_declared_tools_and_preserve_saved_references() {
     click(&mut add, "Required tools");
     click(&mut add, "formatter");
     press(&mut add, KeyCode::Enter);
-    assert!(render(&add, 80, 24).contains("F2 More"));
-    press(&mut add, KeyCode::F(2));
-    click(&mut add, "Review changes");
+    let screen = render(&add, 80, 24);
+    assert!(screen.contains("Enter Review changes"), "{screen}");
     let new = file_review(key(&mut add, KeyCode::Enter));
     assert!(new.before.is_none());
     assert_eq!(new.mapping.id, "new-file");

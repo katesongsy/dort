@@ -2,6 +2,82 @@ use super::{Fixture, KeyCode, Task, fs, key, render};
 use crate::tui::tests::click_label;
 
 #[test]
+fn seeded_tool_id_normalizes_package_while_package_stays_exact() {
+    use crate::services::installed_tools::Seed;
+    use crate::tui::tool_declaration::State;
+    use dort_core::tools::inspection::Query;
+
+    let seed = |query, package: &str| Seed {
+        query,
+        package: package.into(),
+        version: "1.0.0".into(),
+        runtime: None,
+    };
+    let mut brew = State::default();
+    brew.seed_installed(seed(Query::BrewFormulae, "python@3.15"));
+    assert_eq!(brew.fields[0], "python-3.15");
+    assert_eq!(brew.fields[4], "python@3.15");
+
+    let mut npm = State::default();
+    npm.seed_installed(seed(Query::NpmGlobals, "@scope/name"));
+    assert_eq!(npm.fields[0], "scope-name");
+    assert_eq!(npm.fields[4], "@scope/name");
+
+    let mut blank = State::default();
+    blank.seed_installed(seed(Query::BrewFormulae, "@@"));
+    assert_eq!(blank.fields[0], "");
+    assert_eq!(blank.fields[4], "@@");
+}
+
+#[test]
+fn focused_choice_action_hints_space_and_keeps_enter_for_review() {
+    use crate::tui::{
+        app::{App, Tab},
+        configuration::{Draft, Kind},
+        shell::{AdoptionDraft, Form, Overlay},
+        workbench,
+    };
+
+    fn check(app: &mut App, review: &str) {
+        let screen = render(app, 160, 40);
+        let (shown, _) = workbench::strip_actions(app, 160);
+        let actions: Vec<_> = shown.iter().map(|a| (a.key, a.label)).collect();
+        let choice = shown
+            .iter()
+            .find(|action| action.label == "Choose profiles")
+            .unwrap_or_else(|| panic!("choice action missing from {actions:?}\n{screen}"));
+        assert_eq!(choice.key, "Space");
+        assert!(
+            shown
+                .iter()
+                .any(|action| action.key == "Enter" && action.label == review),
+            "review action missing from {actions:?}\n{screen}"
+        );
+        assert!(click_label(app, 160, 40, "Choose profiles").is_none());
+        assert!(app.choice.is_some());
+    }
+
+    let f = Fixture::new();
+    let mut declaration = f.app(false);
+    declaration.tools_view.declaration.focus = 1;
+    check(&mut declaration, "Review declaration");
+
+    let mut adopt = App::new(false);
+    adopt.shell.overlay = Some(Overlay::Form(Form::Adopt));
+    crate::tui::tests::focus_form(&mut adopt);
+    adopt.shell.adoption.focused = AdoptionDraft::PROFILES_FIELD;
+    check(&mut adopt, "Review read-only preview");
+
+    let mut mapping = App::new(false);
+    mapping.tab = Tab::Files;
+    mapping.shell.overlay = Some(Overlay::Form(Form::Configure));
+    let mut draft = Draft::new(Kind::File, None, None);
+    draft.focus_at(3);
+    mapping.shell.configuration = Some(draft);
+    crate::tui::tests::focus_form(&mut mapping);
+    check(&mut mapping, "Review changes");
+}
+#[test]
 fn provider_dropdown_opens_by_click_or_space_and_enter_reviews() {
     let f = Fixture::new();
     let original = fs::read(f.repo.join("dort.toml")).unwrap();

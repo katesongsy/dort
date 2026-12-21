@@ -37,10 +37,24 @@ fn list(s: &str) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
+fn tool_id_suggestion(package: &str) -> String {
+    package
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_start_matches(|c: char| !c.is_ascii_alphanumeric())
+        .to_owned()
+}
 impl State {
     pub(super) fn seed_installed(&mut self, seed: crate::services::installed_tools::Seed) {
         use dort_core::tools::inspection::Query;
-        self.fields[0] = seed.package.clone().into();
+        self.fields[0] = tool_id_suggestion(&seed.package).into();
         let i = PROVIDER_FIELD;
         self.fields[i] = match seed.query {
             Query::BrewFormulae => "brew",
