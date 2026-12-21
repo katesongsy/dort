@@ -480,6 +480,11 @@ fn compact_status_opens_both_tracked_changes_and_f3_opens_metadata() {
     f.run(&mut app, preview);
     let list = render(&app, 80, 24);
     assert!(list.contains("Open patch") && !list.contains("ALPHA-STAGED"));
+    let footer = list.lines().last().unwrap();
+    assert!(
+        footer.contains("F3") && footer.contains("Scope details") && !footer.contains("Details"),
+        "{list}"
+    );
     key(&mut app, KeyCode::Enter);
     let start = render(&app, 80, 24);
     assert!(start.contains("Selected patch") && start.contains("ALPHA-STAGED"));

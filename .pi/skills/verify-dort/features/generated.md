@@ -11,7 +11,7 @@ Preview how a repository template will render for this computer.
 
 ## How to get to it (user POV)
 
-In **Files → Generated (`4`)**, choose **New generated file** (`s`). Enter an ID, destination, and template. Enter adds a line in Template. Use **Open in editor** (`F5`) to edit outside Dort. Press Esc to leave the field, then Enter to continue. Fill in the named inputs, then review and save. Select a saved template and choose **Preview generated file** (`v`). For an inline template, choose **Edit generated file** (`e`).
+In **Files → Generated (`4`)**, choose **New generated file** (`n`). Enter an ID, destination, and template. Enter adds a line in Template. Use **Open in editor** (`F5`) to edit outside Dort. Press Esc to leave the field, then Enter to continue. Fill in the named inputs, then review and save. Select a saved template and choose **Preview generated file** (`v`). For an inline template, choose **Edit generated file** (`e`).
 
 ## Driving it with drive.py
 
@@ -81,7 +81,7 @@ python3 "$drive" new generated-setup-proof
   cp "$HOME/.editor.conf" "$DORT_EVIDENCE/home-before.txt"
 )
 python3 "$drive" tui generated-setup-proof --label cancel \
-  'wait:loaded.' "send:'f'" "wait:Managed" "send:'4'" 'wait:New generated file' "send:'s'" \
+  'wait:loaded.' "send:'f'" "wait:Managed" "send:'4'" 'wait:New generated file' "send:'n'" \
   'wait:Open in editor' "send:'editor\t~/.editor.conf\tfont-size = {{ size }}'" \
   'wait:font-size' "send:'\x1b'" 'wait:Enter Continue' "send:'\r'" \
   'wait:Input: size' "send:'18'" "send:'\x1b'" 'wait:Enter Review' "send:'\r'" \
@@ -95,7 +95,7 @@ python3 "$drive" tui generated-setup-proof --label cancel \
   cmp "$DORT_EVIDENCE/home-before.txt" "$HOME/.editor.conf"
 )
 python3 "$drive" tui generated-setup-proof --label save \
-  'wait:loaded.' "send:'f'" "wait:Managed" "send:'4'" 'wait:New generated file' "send:'s'" \
+  'wait:loaded.' "send:'f'" "wait:Managed" "send:'4'" 'wait:New generated file' "send:'n'" \
   'wait:Open in editor' "send:'editor\t~/.editor.conf\tfont-size = {{ size }}\r'" \
   'wait:font-size' "send:'\x1b[200~color = dark\n\x1b[201~'" 'wait:color = dark' \
   "send:'\x1b'" 'wait:Enter Continue' "send:'\r'" 'wait:Input: size' \
@@ -218,7 +218,7 @@ In a disposable repository, create `templates/editor.jinja` with 40 lines and de
 
 Open `templates/editor.jinja`, choose **Edit template file**, and append a line. Press Esc to leave the field. Try to quit and choose **Keep editing**. Open review, read to the end, and approve. Compare the edited file and both retained copies in the result against the expected bytes. Check that `dort.toml` and the Home destination did not change.
 
-Choose **New template file** (`s`). Create `templates/new.jinja`, then compare the approved text and mode `0644` on disk. Check that the path is absent from **Templates**, **Existing template file** in the generated-file draft, and `dort files templates list`. Check that `dort manifest check` names it as unreferenced and `dort files templates show templates/new.jinja` reads it by path. Clean up the run.
+Choose **New template file** (`n`). Create `templates/new.jinja`, then compare the approved text and mode `0644` on disk. Check that the path is absent from **Templates**, **Existing template file** in the generated-file draft, and `dort files templates list`. Check that `dort manifest check` names it as unreferenced and `dort files templates show templates/new.jinja` reads it by path. Clean up the run.
 
 Run this once against a repository with no `templates/` folder. The review names `Create folder: templates | permissions 0755` before the file, and approval makes both. The folder is `drwxr-xr-x`. For the refusal, open the review and create `templates/` from another shell before pressing `y`; Dort refuses without writing the file. The test harness cannot inject that step, so the unit test holds it.
 

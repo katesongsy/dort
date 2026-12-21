@@ -39,18 +39,11 @@ pub(super) fn eligible(app: &App, action: &ui::ActionButton) -> bool {
 fn session_actions(app: &App) -> Vec<ui::ActionButton> {
     use super::app::Tab;
     use super::shell::Action;
-    let mut actions = vec![
-        ui::ActionButton {
-            label: "Toggle preview-only mode",
-            key: "",
-            target: Target::Action(Action::PreviewOnly),
-        },
-        ui::ActionButton {
-            label: "About Dort",
-            key: "",
-            target: Target::Action(Action::About),
-        },
-    ];
+    let mut actions = vec![ui::ActionButton {
+        label: "About Dort",
+        key: "",
+        target: Target::Action(Action::About),
+    }];
     use super::configuration::Kind;
     let configurations: &[Kind] = match app.tab {
         Tab::Overview => &[Kind::Startup, Kind::Forget, Kind::Reconnect],

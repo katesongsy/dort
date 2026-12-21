@@ -1436,7 +1436,7 @@ fn marked_switch_to_live_releases_every_marked_pin_in_one_transaction() {
     assert_eq!(applied.review.action, sync::Action::SwitchToLive);
     for name in ["live", "pin"] {
         assert_eq!(fs::read_link(f.target(name)).unwrap(), checkout);
-        assert_eq!(fs::read(&f.target(name)).unwrap(), b"checkout edits\n");
+        assert_eq!(fs::read(f.target(name)).unwrap(), b"checkout edits\n");
     }
     assert!(sync::status(host, &f.repo).unwrap().is_empty());
 }

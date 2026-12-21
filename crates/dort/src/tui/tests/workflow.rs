@@ -826,12 +826,9 @@ fn bootstrap_approval_staleness_and_lock_failure_are_visible_without_retry() {
 }
 
 #[test]
-fn dry_run_bootstrap_can_never_execute_even_after_mode_toggle() {
+fn dry_run_bootstrap_can_never_execute() {
     let fixture = Fixture::new(false);
     let mut app = onboarding_app(&fixture, true);
-    assert!(app.activate(super::shell::Action::PreviewOnly).is_none());
-    assert!(app.dry_run && app.interaction_notice.is_some());
-    assert!(app.status.contains("--dry-run keeps"));
     key(&mut app, KeyCode::Esc); // dismiss the notice; no task or approval
     key(&mut app, KeyCode::Char('n'));
     type_text(&mut app, "new");
@@ -1304,15 +1301,6 @@ fn standalone_check_is_independent_and_preserves_path_profile_drafts_on_errors()
     assert!(!fixture.host.config_dir.exists() && !fixture.host.state_dir.exists());
 }
 
-fn choose_action(app: &mut App, query: &str) {
-    let action = match query {
-        "delete file: enter" => super::shell::Action::RemoveId,
-        "unmanage file: enter" => super::shell::Action::KeepId,
-        other => panic!("unknown action {other}"),
-    };
-    assert!(app.activate(action).is_none());
-}
-
 #[test]
 fn apply_review_leads_with_counts_and_keeps_blockers_and_link_details_visible() {
     let fixture = Fixture::new(true);
@@ -1426,8 +1414,7 @@ fn file_search_is_text_only_and_never_narrows_approved_apply() {
 }
 
 #[test]
-fn exact_id_forms_can_keep_or_delete_a_mapping_outside_the_display_filter() {
-    use super::shell::{Form, Overlay};
+fn row_level_keep_and_delete_require_a_visible_selected_mapping() {
     for remove in [false, true] {
         let fixture = Fixture::new(true);
         let mut app = App::new(false);
@@ -1438,23 +1425,13 @@ fn exact_id_forms_can_keep_or_delete_a_mapping_outside_the_display_filter() {
         key(&mut app, KeyCode::Char('/'));
         type_text(&mut app, "not-editor");
         key(&mut app, KeyCode::Esc);
-        assert!(key(&mut app, KeyCode::Char('k')).is_none()); // no hidden selected operation
+        let operation = if remove { 'd' } else { 'u' };
+        assert!(key(&mut app, KeyCode::Char(operation)).is_none());
         assert!(app.preview.is_none());
-        choose_action(
-            &mut app,
-            if remove {
-                "delete file: enter"
-            } else {
-                "unmanage file: enter"
-            },
-        );
-        assert!(matches!(
-            app.shell.overlay,
-            Some(Overlay::Form(Form::KeepId | Form::RemoveId))
-        ));
-        type_text(&mut app, "editor");
-        key(&mut app, KeyCode::Enter);
-        let task = key(&mut app, KeyCode::Enter).unwrap();
+        assert!(app.status.contains("Select a managed file"));
+        key(&mut app, KeyCode::Delete);
+        assert!(app.inventory.managed.query.is_empty());
+        let task = key(&mut app, KeyCode::Char(operation)).unwrap();
         run_task(&mut app, &fixture, task);
         let task = approve(&mut app);
         assert!(run_task(&mut app, &fixture, task).is_none());
@@ -1512,7 +1489,7 @@ fn invalid_inventory_is_not_empty_success() {
 }
 
 #[test]
-fn structural_check_reports_dependencies_and_capability_limits_without_observing_sources() {
+fn structural_check_reports_dependencies_without_observing_sources() {
     let fixture = Fixture::new(false);
     fs::write(
         fixture.root.join("dort.toml"),
@@ -1553,9 +1530,10 @@ fn structural_check_reports_dependencies_and_capability_limits_without_observing
     assert!(!app.result.visible && app.result.receipt.is_none());
     let screen = super::tests::render(&app, 160, 40);
     assert!(screen.contains("Declarations are valid"));
-    assert!(screen.contains("generated file"), "{screen}");
-    assert!(screen.contains("Generated"), "{screen}");
-    assert!(screen.contains("Secret"), "{screen}");
+    assert!(
+        !screen.contains("Limits") && !screen.contains("Not covered here"),
+        "{screen}"
+    );
     assert!(!fixture.root.join("templates").exists() && !fixture.root.join("secrets").exists());
     assert!(!fixture.host.config_dir.exists() && !fixture.host.state_dir.exists());
 }

@@ -15,8 +15,6 @@ pub enum Form {
     Repair,
     Adopt,
     Check,
-    KeepId,
-    RemoveId,
     BackupCopy,
 }
 
@@ -197,8 +195,6 @@ pub enum Action {
     Apply,
     Keep,
     Remove,
-    KeepId,
-    RemoveId,
     ClearFilter,
     Inspect,
     Rollback,
@@ -206,7 +202,6 @@ pub enum Action {
     Abandon,
     ResolveOperation,
     DismissWarning,
-    PreviewOnly,
     Diagnostics,
     ResetLocalConfiguration,
     About,
@@ -287,8 +282,6 @@ impl Action {
             Self::Apply => "Preview apply (requires repository)",
             Self::Keep => "Unmanage file (select in Files)",
             Self::Remove => "Delete file (select in Files)",
-            Self::KeepId => "Unmanage file: enter exact mapping ID",
-            Self::RemoveId => "Delete file: enter exact mapping ID",
             Self::ClearFilter => "Clear current display filter (not execution scope)",
             Self::Inspect => "Inspect selected file, operation or Git entry",
             Self::Rollback => "Undo selected operation",
@@ -296,7 +289,6 @@ impl Action {
             Self::Abandon => "Preview setup abandon (select in Recovery)",
             Self::ResolveOperation => "Keep current files (select in Recovery)",
             Self::DismissWarning => "Dismiss write warning after reviewing Recovery",
-            Self::PreviewOnly => "Toggle preview-only mode",
             Self::ResetLocalConfiguration => "Repair local configuration",
             Self::Diagnostics => "Diagnostics: host, paths and blocked writes",
             Self::About => "About Dort: version, features and limits",
@@ -328,9 +320,7 @@ pub struct Shell {
     pub manifest_draft: LineEdit,
     pub manifest_focused: usize,
     pub check_profiles: Vec<String>,
-    pub unmanage_id: LineEdit,
     pub backup_path: LineEdit,
-    pub unmanage_focused: usize,
 }
 pub enum Intent {
     Unignore(std::path::PathBuf),
@@ -374,9 +364,7 @@ impl Shell {
             manifest_draft: LineEdit::default(),
             manifest_focused: 0,
             check_profiles: vec![],
-            unmanage_id: LineEdit::default(),
             backup_path: LineEdit::default(),
-            unmanage_focused: 0,
         }
     }
     /// Page the currently visible inline metadata viewport.
@@ -417,10 +405,6 @@ impl Shell {
             || (matches!(self.overlay, Some(Overlay::Form(Form::Check)))
                 && self.manifest_focused == 0)
             || matches!(self.overlay, Some(Overlay::Form(Form::BackupCopy)))
-            || (matches!(
-                self.overlay,
-                Some(Overlay::Form(Form::KeepId | Form::RemoveId))
-            ) && self.unmanage_focused == 0)
     }
     pub fn back(&mut self) {
         self.scroll = 0;
@@ -468,7 +452,6 @@ impl Shell {
             Form::Check => self.manifest_draft.cursor(),
             Form::Clone => self.clone_fields[self.path_focused].cursor(),
             Form::Incoming => self.incoming_fields[self.path_focused].cursor(),
-            Form::KeepId | Form::RemoveId => self.unmanage_id.cursor(),
             Form::BackupCopy => self.backup_path.cursor(),
             Form::Adopt => self.adoption.field_ref(self.adoption.focused).cursor(),
             Form::Configure => self.configuration.as_ref()?.cursor()?,
@@ -489,7 +472,6 @@ impl Shell {
             | Form::TemplateFile => "",
             Form::Adopt => &self.adoption.target,
             Form::Check => &self.manifest_draft,
-            Form::KeepId | Form::RemoveId => &self.unmanage_id,
             Form::BackupCopy => &self.backup_path,
         }
     }
@@ -749,21 +731,6 @@ impl Shell {
                 KeyCode::Enter => return Some(Intent::Submit(Form::BackupCopy)),
                 _ => self.backup_path.key(key),
             },
-            Overlay::Form(Form::KeepId | Form::RemoveId) => {
-                let Some(Overlay::Form(form)) = self.overlay else {
-                    unreachable!()
-                };
-                match key.code {
-                    KeyCode::Esc => self.overlay = None,
-                    KeyCode::Tab | KeyCode::BackTab => {
-                        self.unmanage_focused = 0;
-                        self.scroll = 0;
-                    }
-                    KeyCode::Enter => return Some(Intent::Submit(form)),
-                    _ if self.unmanage_focused == 0 => self.unmanage_id.key(key),
-                    _ => (),
-                }
-            }
             Overlay::Form(Form::Check) => match key.code {
                 KeyCode::Esc => self.overlay = None,
                 KeyCode::Tab | KeyCode::BackTab => {
@@ -885,8 +852,6 @@ impl Shell {
                     | Form::Incoming
                     | Form::Adopt
                     | Form::Check
-                    | Form::KeepId
-                    | Form::RemoveId
                     | Form::BackupCopy => {
                         unreachable!()
                     }

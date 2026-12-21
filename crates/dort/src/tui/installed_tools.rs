@@ -483,8 +483,11 @@ impl State {
             action("Add declaration", "a", KeyCode::Char('a'));
         }
         action("Check installed", "F5", KeyCode::F(5));
-        action("Filter packages", "/", KeyCode::Char('/'));
-        action("Clear filter", "Delete", KeyCode::Delete);
+        if self.filter.is_empty() {
+            action("Filter packages", "/", KeyCode::Char('/'));
+        } else {
+            action("Clear filter", "Delete", KeyCode::Delete);
+        }
         action("Back", "Esc", KeyCode::Esc);
     }
 }

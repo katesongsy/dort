@@ -78,7 +78,7 @@ impl Topic {
             }
             Self::TemplateFiles => {
                 guide!("Template files", "Browse repository template paths and mapping counts. Wide terminals read the selected source beside the list. Press Enter to read it full screen.";
-                    "Create or edit" => "Press s for a new file. In a source view, press Enter to edit an editable .jinja file under templates/. Create any missing folders in the repository first.",
+                    "Create or edit" => "Press n for a new file. In a source view, press Enter to edit an editable .jinja file under templates/. Create any missing folders in the repository first.",
                     "Host values" => "Press i for the six host values this computer supplies. Esc returns to Templates.",
                     "Read beside the list" => "Tab moves focus to the source beside the list. The arrows and page keys scroll it. Esc returns to the list. Narrow terminals show the source after Enter instead.",
                     "Open in editor" => "In the template field of a draft, press F5 to use VISUAL or EDITOR. The editor gets a temporary copy. Save and exit to return to the draft; the repository file stays unchanged until you review and save.",
@@ -87,7 +87,7 @@ impl Topic {
                 )
             }
             Self::GeneratedFiles => {
-                guide!("Generated files", "Press s for New generated file. Select a template to see its destination and source.";
+                guide!("Generated files", "Press n for New generated file. Select a template to see its destination and source.";
                     "Preview" => "Press Enter or v for rendered output and current destination status.",
                     "Host values" => "Press i for the six host values this computer supplies. Esc returns to Generated.",
                     "Edit" => "Press e to edit the template in dort.toml or its inputs. Open Files / Templates to edit a template file.",
@@ -112,11 +112,11 @@ impl Topic {
             Self::Secrets => {
                 guide!("Secrets", "Keep an encrypted copy in your repository.";
                     "Add a secret" => "Choose Add secret (n). Enter a unique name and a local file path under Home, then review and save.",
-                    "Set up this computer" => "Choose Set up key (k) and confirm. Then choose Add this key (a) so this computer can unlock new saves.",
+                    "Set up this computer" => "Choose Keys (k), then choose Set up key (k) and confirm. Then choose Add this key (a) so this computer can unlock new saves.",
                     "Import or create" => "Select a secret and press Enter. Import existing file keeps the local file unchanged. Create new secret opens your terminal editor. Enter content before closing it.",
                     "Edit or deploy a saved secret" => "Edit encrypted copy (e) opens VISUAL or EDITOR. Turn off swap, backups and history. Review deploy (Enter) lets you check before writing a private local copy.",
                     "Delete a secret" => "Choose Review deletion (d). Confirm to remove the entry and encrypted copy. Dort keeps an encrypted backup and leaves the local file alone.",
-                    "Keys" => "Choose Keys (s) to see the public keys and find your private key file. Keep a private backup.",
+                    "Keys" => "Choose Keys (k) to see the public keys and find your private key file. Keep a private backup.",
                 )
             }
             Self::SecretAdd => {
@@ -174,7 +174,7 @@ impl Topic {
             }
             Self::CheckResults => {
                 guide!("Manifest check results", "Valid means Dort accepted the declarations. Selected files and Selected tools count what your active profiles include. Press F5 to recheck after changing the manifest or profiles.";
-                    "Read the results" => "Check Scope to see which manifest was checked. Effective profiles lists the groups in use. Not covered here lists features handled in other sections.",
+                    "Read the results" => "Check Scope to see which manifest was checked. Effective profiles lists the groups in use.",
                     "Next steps" => "Open Files for live link status. Choose Review environment to see proposed changes on this machine.",
                 )
             }
@@ -434,18 +434,6 @@ impl Topic {
             Self::Init => {
                 guide!("Create or attach a repository", "Enter the repository folder in Path. To create one, give an unused path with an existing parent folder. To attach one, choose a Git repository with a valid dort.toml.";
                     "Review before creating" => "Git must be available. Relative paths start where you launched Dort. Choose Review read-only preview to see what setup will create or register. Use Repo (Ctrl-R) to choose a different repository instead.",
-                )
-            }
-            Self::KeepId => {
-                guide!("Unmanage and keep a local file", "In Exact ID, type the mapping name as shown in Managed. Choose Review read-only preview to check the destination before taking it out of Dort.";
-                    "What stays" => "Dort leaves a regular local file at the destination, even if the link was deleted. It backs up and removes the repository file unless another mapping uses it.",
-                    "Changed destination" => "If a regular file replaced the link, choose Keep local copy (k) to leave it exactly as it is, or Use source copy (s) to back it up and restore the repository copy. View diff (v) compares the two copies first. Dort never follows another link.",
-                )
-            }
-            Self::RemoveId => {
-                guide!("Delete a file", "In Exact ID, type the mapping name as shown in Managed. Choose Review read-only preview to check the exact local destination to remove.";
-                    "What goes" => "Dort deletes the local destination, the mapping and the repository file unless another mapping uses it. Each is backed up first. Use Unmanage if you want a local copy.",
-                    "Changed destination" => "If something else replaced the link, choose Back up and delete (b) to remove it. Dort removes another link itself, never what it points to. Folders stay blocked; move them aside.",
                 )
             }
             Self::CreateProfile => {

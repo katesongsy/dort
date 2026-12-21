@@ -294,7 +294,7 @@ impl App {
                     || self.files_page != FilesPage::Managed
                     || !self.visible_file_rows().contains(&self.selected) =>
             {
-                Some("Select a managed file, or use the exact-ID form.")
+                Some("Select a managed file.")
             }
             Action::Inspect if self.tab == Tab::Files && self.file_rows_empty() => {
                 Some("Select a file first, or clear the filter.")
@@ -313,9 +313,6 @@ impl App {
             }
             Action::ClearFilter if !matches!(self.tab, Tab::Files | Tab::Recovery | Tab::Git) => {
                 Some("Filters are available in Files, Recovery and Git.")
-            }
-            Action::PreviewOnly if self.preview_only_locked => {
-                Some("--dry-run keeps this session preview-only. Approval is off.")
             }
             Action::AdoptSelected if self.tab != Tab::Files || !self.discovering() => {
                 Some("Select an eligible regular file first.")

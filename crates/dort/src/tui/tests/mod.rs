@@ -314,11 +314,6 @@ fn compact_forms_and_profile_picker_always_show_focused_control() {
                 && text.contains("F1 Help")
         );
     }
-    app.shell.overlay = Some(Overlay::Form(Form::RemoveId));
-    super::tests::focus_form(&mut app);
-    app.shell.unmanage_focused = 0;
-    assert!(render(&app, 48, 14).contains("Exact ID"));
-    assert!(render(&app, 48, 14).contains("Review"));
     app.shell.overlay = None;
     app.tab = Tab::Overview;
     app.key(key(KeyCode::Left), 80, 24);

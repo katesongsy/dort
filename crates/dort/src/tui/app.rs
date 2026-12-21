@@ -133,7 +133,6 @@ pub struct App {
     pub(super) loading_files: Option<super::startup::Loading>,
     pub(super) loading_history: bool,
     pub dry_run: bool,
-    preview_only_locked: bool,
     pub status: super::components::StatusText,
     pub interaction_notice: Option<&'static str>,
     pub error: Option<String>,
@@ -272,7 +271,6 @@ impl App {
             loading_files: None,
             loading_history: false,
             dry_run,
-            preview_only_locked: dry_run,
             status: "".into(),
             error: None,
             failed_write: false,
@@ -801,8 +799,6 @@ impl App {
                 }
                 Form::LocalInputs if self.shell.local_inputs.as_ref()?.editing() => "local inputs",
                 Form::LocalInputs => return None,
-                Form::KeepId => "keep",
-                Form::RemoveId => "remove",
                 Form::BackupCopy => "backup copy",
             });
         }
@@ -848,7 +844,6 @@ impl App {
         match self.form_page() {
             Some("choose" | "init" | "clone") => self.shell.path_focused = 0,
             Some("check") => self.shell.manifest_focused = 0,
-            Some("keep" | "remove") => self.shell.unmanage_focused = 0,
             Some("adopt") => self.shell.adoption.focused = 0,
             Some("batch item") => {
                 if let Some(editor) = &mut self.batch_editor {

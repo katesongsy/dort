@@ -25,9 +25,6 @@ fn local_shortcuts_keep_guards() {
             Some(Task::IgnoredPaths)
         ));
         assert!(app.preview.is_none());
-        let mut dry = App::new(true);
-        assert!(dry.activate(Action::PreviewOnly).is_none());
-        assert!(dry.dry_run && dry.interaction_notice.is_some());
     }
 }
 #[test]
@@ -98,6 +95,24 @@ fn compact_list_pages_never_open_details_and_x_clears_marks_without_marking() {
     assert!(!app.page_actions().contains(&Action::Inspect));
     key(&mut app, KeyCode::Enter, 48, 14);
     assert!(app.inventory.details);
+}
+#[test]
+fn x_clears_discover_marks_and_footer_presents_it() {
+    let mut app = App::new(false);
+    app.tab = Tab::Files;
+    app.files_page = super::inventory::Page::Discover;
+    app.inventory.candidate_marks =
+        std::collections::BTreeSet::from([std::path::PathBuf::from("/synthetic/home/file")]);
+    render(&app, 100, 30);
+    let actions = super::workbench::actions(&app);
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.key == "x" && a.label == "Clear marks"),
+        "missing x Clear marks"
+    );
+    assert!(key(&mut app, KeyCode::Char('x'), 100, 30).is_none());
+    assert!(app.inventory.candidate_marks.is_empty());
 }
 #[test]
 fn marked_editor_pages_keep_table_review_controls_and_drafts_inline() {
@@ -185,13 +200,7 @@ fn paging_copy_describes_scrolling_instead_of_opening_details() {
                 key(&mut app, KeyCode::PageDown, w, h);
             }
         }
-        for form in [
-            Form::Init,
-            Form::Adopt,
-            Form::Check,
-            Form::KeepId,
-            Form::RemoveId,
-        ] {
+        for form in [Form::Init, Form::Adopt, Form::Check] {
             app.shell.overlay = Some(Overlay::Form(form));
             super::tests::focus_form(&mut app);
             key(&mut app, KeyCode::Home, w, h);

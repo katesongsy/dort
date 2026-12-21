@@ -20,7 +20,7 @@ Start the ID with a letter or number. Use letters, numbers, dots, dashes, or und
 
 Your private key unlocks files and stays on this computer. The repository's public keys determine which computers can unlock new saves.
 
-In **Files → Secrets**, choose **Set up key** and confirm. Then choose **Add this key** so this computer can unlock new saves. **Keys** shows public keys and the paths to your private key and the repository's public keys file.
+In **Files → Secrets** (`6`), choose **Keys** (`k`), then **Set up key** (`k`) and confirm. Choose **Add this key** (`a`) so this computer can unlock new saves. **Keys** shows public keys and the paths to your private key and the repository's public keys file.
 
 In the CLI, set up your private key and add its public key:
 

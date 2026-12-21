@@ -101,8 +101,6 @@ pub fn entries(app: &App) -> Vec<Entry> {
                 ]
             };
             let mut other = vec![
-                view(KeepId, None),
-                view(RemoveId, None),
                 marked(ClearMarks, None),
                 view(ExpandAll, None),
                 view(CollapseAll, None),

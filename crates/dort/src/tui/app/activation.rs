@@ -51,23 +51,6 @@ impl App {
                     PathBuf::from(self.shell.backup_path.as_str()),
                 ))
             }
-            Intent::Submit(form @ (Form::KeepId | Form::RemoveId)) => {
-                if self.shell.unmanage_id.is_empty() {
-                    self.shell.form_feedback =
-                        Some((form, "Enter the exact mapping ID to review.".into()));
-                    self.status = "Exact mapping ID required.".into();
-                    return None;
-                }
-                Some(Task::Files(Request::Unmanage {
-                    id: self.shell.unmanage_id.to_string(),
-                    mode: if form == Form::KeepId {
-                        UnmanageMode::Keep
-                    } else {
-                        UnmanageMode::Remove
-                    },
-                    drift: DriftPolicy::Refuse,
-                }))
-            }
             Intent::Known(index) => self
                 .data
                 .as_ref()?
@@ -200,8 +183,6 @@ impl App {
                     | Form::Repair
                     | Form::Adopt
                     | Form::Check
-                    | Form::KeepId
-                    | Form::RemoveId
                     | Form::BackupCopy => {
                         unreachable!()
                     }
@@ -385,21 +366,12 @@ impl App {
             self.status = reason.into();
             return None;
         }
-        if let Some(form) = self.template_form() {
-            match action {
-                Action::About => {
-                    self.hits.invalidate_review();
-                    self.shell.overlay = Some(Overlay::DraftAbout(form));
-                    return None;
-                }
-                Action::PreviewOnly => {
-                    self.hits.invalidate_review();
-                    self.preview = None;
-                    self.toggle_preview_only();
-                    return None;
-                }
-                _ => (),
-            }
+        if let Some(form) = self.template_form()
+            && action == Action::About
+        {
+            self.hits.invalidate_review();
+            self.shell.overlay = Some(Overlay::DraftAbout(form));
+            return None;
         }
         if self.defer_draft_exit(DraftExit::Open(action)) {
             return None;
@@ -723,15 +695,6 @@ impl App {
                         "Open Files > Discover and select an eligible regular file.".into();
                 }
             }
-            Action::KeepId | Action::RemoveId => {
-                self.go_files_page(FilesPage::Managed);
-                self.shell.unmanage_focused = 0;
-                self.shell.overlay = Some(Overlay::Form(if matches!(action, Action::KeepId) {
-                    Form::KeepId
-                } else {
-                    Form::RemoveId
-                }));
-            }
             Action::ClearFilter if self.tab == Tab::Recovery => {
                 return self.apply_history_search(None);
             }
@@ -780,7 +743,6 @@ impl App {
                 }
                 return Some(task);
             }
-            Action::PreviewOnly => self.toggle_preview_only(),
             Action::ResetLocalConfiguration => {
                 return Some(Task::Configuration(Box::new(
                     super::super::configuration::Request::ResetLocal,
@@ -842,9 +804,7 @@ impl App {
                 if self.tab == Tab::Files && self.files_page == FilesPage::Managed =>
             {
                 if !self.visible_file_rows().contains(&self.selected) {
-                    self.status =
-                        "No displayed mapping selected. Use Enter exact mapping ID in Actions."
-                            .into();
+                    self.status = "No displayed mapping selected. Clear the filter.".into();
                     return None;
                 }
                 if let Some((id, _)) = self
@@ -907,15 +867,6 @@ impl App {
         self.clamp_file_selection();
         self.clamp_history_selection();
         None
-    }
-    fn toggle_preview_only(&mut self) {
-        if self.preview_only_locked {
-            self.status = "--dry-run locks this session to preview-only.".into();
-        } else {
-            self.dry_run = !self.dry_run;
-            self.status =
-                "Preview-only mode changed; approval always requires a fresh preview.".into();
-        }
     }
     pub(super) fn approve_preview(&mut self) -> Option<Task> {
         let ids = self.preview.as_ref()?.pending.sensitive_name_ids();

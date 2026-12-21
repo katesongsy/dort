@@ -334,17 +334,6 @@ pub fn checks(frame: &mut Frame, area: Rect, app: &App) {
         lines.push(Line::raw(
             "Review the environment to see changes to Home files.",
         ));
-        start_section(&mut lines, "Limits");
-        if report.unsupported_capabilities.is_empty() {
-            lines.push(note(
-                "These declarations are supported. Files shows live state.",
-                Tone::Neutral,
-            ));
-        } else {
-            for capability in &report.unsupported_capabilities {
-                lines.push(field("Not covered here", capability, Tone::Attention));
-            }
-        }
         if let Some(files) = &report.repository_files {
             start_section(&mut lines, "Unreferenced files");
             if files.unreferenced.is_empty() {

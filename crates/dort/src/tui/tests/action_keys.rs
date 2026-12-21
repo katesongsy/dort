@@ -263,6 +263,25 @@ fn shared_keys_resolve_canonical_hidden_marks_instead_of_the_selected_row() {
 }
 
 #[test]
+fn managed_more_has_no_exact_id_entries() {
+    let mut app = managed_app(true);
+    render(&app, 100, 30);
+    assert!(key(&mut app, KeyCode::F(2)).is_none());
+    let menu = app.more.as_ref().expect("More opens");
+    assert!(
+        menu.items
+            .iter()
+            .all(|item| !item.action.label.contains("exact mapping ID")
+                && !item.action.label.starts_with("Unmanage file:")
+                && !item.action.label.starts_with("Delete file:")),
+        "{:?}",
+        menu.items
+            .iter()
+            .map(|item| item.action.label)
+            .collect::<Vec<_>>()
+    );
+}
+#[test]
 fn blocked_marked_actions_do_not_fall_through_to_the_selected_item() {
     let mut app = managed_app(true);
     app.inventory.managed_marks = (0..=dort_core::batch::MAX_FILES)

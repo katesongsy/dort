@@ -1304,7 +1304,7 @@ def run():
             session.wait(b"Valid")
             session.wait(b"Declarations are valid")
             session.send(b"\x1b[6~" * 6)
-            session.wait(b"Limits")
+            session.wait(b"Format")
             session.send(b"\x1b[H")
             session.wait(b"Manifest check")
             session.send(b"j")
@@ -2091,11 +2091,10 @@ def run():
         with Session([binary, "tui"], env) as session:
             session.wait(b"loaded.")
             session.destination("Files")
-            session.send(b"/notconfig\x1b")
+            session.send(b"/config\x1b")
             session.settle()
-            session.more_action('Delete file: enter exact mapping ID')
-            session.edit_fields('Exact ID')
-            session.send(b"config\r")
+            session.wait(b"config")
+            session.send(b"d")
             session.ready_review()
             session.wait(b"config")
             assert candidate.is_symlink(), "Preview executed without activation"
@@ -2107,7 +2106,7 @@ def run():
         assert not candidate.exists() and not candidate.is_symlink()
         assert not (repo / "files/config").exists(), "Unused repository file was kept"
         assert target.is_symlink()
-        print("PASS selected-ID file deletion outside display filter with simple confirmation")
+        print("PASS row-level file deletion with simple confirmation")
 
         # Each batch scenario has its own canonical disposable home and registry.
         def batch_fixture(name, managed):
