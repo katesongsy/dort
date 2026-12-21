@@ -313,6 +313,86 @@ fn adoption_json_and_human_previews_do_not_write_any_files_or_print_contents() {
 }
 
 #[test]
+fn adoption_checks_source_names_relative_to_the_repository() {
+    let sandbox = Sandbox::new();
+    let original = sandbox.manifest("schema=1\n");
+    let root = sandbox.root.join("secrets/repository");
+    fs::create_dir_all(root.parent().unwrap()).unwrap();
+    fs::rename(original.parent().unwrap(), &root).unwrap();
+    let target = sandbox.home.join(".editorrc");
+    fs::write(&target, "theme=light\n").unwrap();
+
+    for (source, code) in [("files/editorrc", 0), ("files/secrets/editorrc", 4)] {
+        sandbox
+            .command()
+            .arg("--repo")
+            .arg(&root)
+            .args(["files", "plan", "adopt"])
+            .arg(&target)
+            .args(["--id", "editor", "--source", source])
+            .assert()
+            .code(code);
+    }
+    assert!(!root.join("files").exists());
+}
+
+#[test]
+fn apply_name_only_risk_requires_each_id_and_never_overrides_sensitive_bytes() {
+    let sandbox = Sandbox::new();
+    let manifest = sandbox.manifest(
+        "schema=1\n[[files]]\nid='session'\nsource='one'\ntarget='~/.session.conf'\nmode='link'\n\
+         [[files]]\nid='parser'\nsource='two'\ntarget='~/.token-parser'\nmode='link'\n",
+    );
+    let root = manifest.parent().unwrap();
+    let local = sandbox.home.join(".session.conf");
+    let other = sandbox.home.join(".token-parser");
+    fs::write(root.join("one"), "theme=light\n").unwrap();
+    fs::write(root.join("two"), "theme=dark\n").unwrap();
+    fs::write(&local, "DORT-BENIGN-CONTENT-SENTINEL\n").unwrap();
+    let invoke = || {
+        let mut command = sandbox.command();
+        command
+            .arg("--repo")
+            .arg(root)
+            .args(["--json", "--yes", "files", "apply"]);
+        command
+    };
+
+    let preview = invoke().arg("--dry-run").assert().success();
+    let report = String::from_utf8_lossy(&preview.get_output().stdout);
+    assert!(!report.contains("DORT-BENIGN-CONTENT-SENTINEL"));
+    let json: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert!(json["files"].as_array().unwrap().iter().all(|file| {
+        file["outcome"] == "change" && file["requires_sensitive_name_confirmation"] == true
+    }));
+    for args in [vec![], vec!["--confirm-sensitive-name", "session"]] {
+        let refusal = invoke().args(args).assert().code(2);
+        let error = String::from_utf8_lossy(&refusal.get_output().stderr);
+        assert!(error.contains("--confirm-sensitive-name"));
+        assert!(error.contains("parser"));
+        assert!(!local.is_symlink());
+        assert!(!other.exists());
+    }
+
+    fs::write(&local, "PRIVATE KEY DORT-SECRET-CONTENT-SENTINEL").unwrap();
+    let refusal = invoke()
+        .args([
+            "--confirm-sensitive-name",
+            "session",
+            "--confirm-sensitive-name",
+            "parser",
+        ])
+        .assert()
+        .code(4);
+    let output = refusal.get_output();
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(!report.contains("DORT-SECRET-CONTENT-SENTINEL"));
+    assert!(output.stderr.is_empty());
+    assert!(!local.is_symlink());
+    assert!(!other.exists());
+}
+
+#[test]
 fn blocked_preview_uses_exit_four_with_complete_json_on_stdout() {
     let sandbox = Sandbox::new();
     let manifest = sandbox.manifest(

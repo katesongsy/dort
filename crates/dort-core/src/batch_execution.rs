@@ -596,7 +596,7 @@ pub fn execute_with_metadata(
             &mut observer,
         )?;
         let op = &j.record.operations[id];
-        let after = inspect(&op.before.path, op.role)?;
+        let after = inspect_live(&j, &op.before.path, op.role)?;
         let ok = if op.mutation == Mutation::Withdraw {
             after.kind == Kind::Missing
         } else {
@@ -668,8 +668,17 @@ fn check_parents(j: &Journal, entry: &Entry) -> Result<()> {
     }
     Ok(())
 }
+fn inspect_live(j: &Journal, path: &Path, role: Role) -> Result<Entry> {
+    match (j.record.header.action, role) {
+        (Action::Apply, Role::Destination) => observation::inspect_apply_destination(path),
+        (Action::Adopt, Role::Source) => {
+            observation::inspect_adoption_source(&j.record.header.repository, path)
+        }
+        _ => inspect(path, role),
+    }
+}
 fn applied(j: &Journal, op: &Operation, stages: &PrivateDirectorySnapshot) -> Result<bool> {
-    let live = inspect(&op.before.path, op.role)?;
+    let live = inspect_live(j, &op.before.path, op.role)?;
     check_parents(j, &live)?;
     let stage = inspect_in(&stage_path(j, op.id), op.role, Some(stages))?;
     let strict = op.progress == Progress::Pending;
@@ -716,7 +725,7 @@ fn validate_layout(host: &HostContext, j: &Journal) -> Result<()> {
             check_parents(j, &source)?;
         }
         if !wire::mutates_destination(h, w) {
-            let current = observation::inspect_link_file(&w.destination.path, true)?;
+            let current = inspect_live(j, &w.destination.path, Role::Destination)?;
             if !same(&w.destination, &current, true) {
                 return Err(Error::Invalid(format!(
                     "The destination {:?} changed. Review it in Files before continuing.",
@@ -784,7 +793,7 @@ fn mutate(j: &Journal, id: usize, undo: bool) -> Result<()> {
     if live.missing {
         return Err(Error::Invalid("operation parent is missing".into()));
     }
-    let current = inspect(&op.before.path, op.role)?;
+    let current = inspect_live(j, &op.before.path, op.role)?;
     check_parents(j, &current)?;
     if live.parents.len() != current.parents.len()
         || live

@@ -754,6 +754,9 @@ impl Pending {
         })
     }
     pub fn confirmation_label(&self) -> &'static str {
+        if !self.sensitive_name_ids().is_empty() {
+            return "Review sensitive names";
+        }
         match self {
             Self::Sync(preview) => preview.label(),
             Self::Handoff(preview) => preview.action().label(),
@@ -844,7 +847,21 @@ impl Pending {
             _ => false,
         }
     }
-    pub fn approve(self, removal: Option<&str>) -> Result<Approved> {
+    pub fn sensitive_name_ids(&self) -> Vec<String> {
+        match self {
+            Self::Files(plan) => plan.sensitive_name_ids().map(str::to_owned).collect(),
+            Self::Batch(plan) => plan.sensitive_name_ids().map(str::to_owned).collect(),
+            Self::ApplyTakeover(preview) => preview
+                .apply
+                .iter()
+                .flat_map(dort_core::batch::Plan::sensitive_name_ids)
+                .map(str::to_owned)
+                .collect(),
+            _ => vec![],
+        }
+    }
+
+    pub fn approve(self, removal: Option<&str>, confirmed_names: &[String]) -> Result<Approved> {
         match self {
             Self::Sync(preview) => preview.approve().map(Approved::Sync),
             Self::Handoff(preview) => handoff::Approval::from_preview(*preview)
@@ -852,7 +869,9 @@ impl Pending {
             Self::ApplyTakeover(preview) => {
                 let ApplyTakeoverPreview { handoff, apply } = *preview;
                 let apply = apply
-                    .map(dort_core::batch::Approval::from_plan)
+                    .map(|plan| {
+                        dort_core::batch::Approval::from_sensitive_name_plan(plan, confirmed_names)
+                    })
                     .transpose()?
                     .map(Box::new);
                 let handoff = handoff::Approval::from_preview(handoff)?;
@@ -906,13 +925,15 @@ impl Pending {
                 let approval = if plan.requires_plain_text_confirmation() {
                     dort_core::batch::Approval::from_plain_text_plan(*plan)
                 } else {
-                    dort_core::batch::Approval::from_plan(*plan)
+                    dort_core::batch::Approval::from_sensitive_name_plan(*plan, confirmed_names)
                 };
                 approval.map(|a| Approved::Batch(Box::new(a)))
             }
             Self::Files(plan) => {
                 let approval = if plan.requires_plain_text_confirmation() {
                     FileApproval::from_plain_text_plan(*plan)
+                } else if matches!(plan.inputs.request, Request::Apply) {
+                    FileApproval::from_sensitive_name_plan(*plan, confirmed_names)
                 } else {
                     FileApproval::from_plan(*plan, removal)
                 };

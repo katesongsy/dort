@@ -263,6 +263,10 @@ enum Choices {
     References(References),
     Sources(Sources),
     Paths(super::path_fields::Field, super::path_picker::Picker),
+    SensitiveNames {
+        ids: Vec<String>,
+        confirmed: Vec<String>,
+    },
 }
 pub(super) struct Choice {
     pub title: &'static str,
@@ -315,6 +319,7 @@ impl Choice {
             Choices::References(references) => references.options.len(),
             Choices::Sources(sources) => sources.rows.len(),
             Choices::Paths(_, picker) => picker.count(),
+            Choices::SensitiveNames { ids, .. } => ids.len(),
         }
     }
     pub(super) fn edits_draft(&self) -> bool {
@@ -324,13 +329,28 @@ impl Choice {
         )
     }
     pub(super) fn can_toggle(&self) -> bool {
-        matches!(&self.choices, Choices::References(r) if r.field.multiple() && !r.options.is_empty())
+        self.confirms_sensitive_names()
+            || matches!(&self.choices, Choices::References(r) if r.field.multiple() && !r.options.is_empty())
+    }
+    pub(super) fn confirms_sensitive_names(&self) -> bool {
+        matches!(self.choices, Choices::SensitiveNames { .. })
     }
     fn toggle(&mut self) {
-        if let Choices::References(references) = &mut self.choices
-            && references.field.multiple()
-        {
-            references.toggle(self.selected);
+        match &mut self.choices {
+            Choices::References(references) if references.field.multiple() => {
+                references.toggle(self.selected);
+            }
+            Choices::SensitiveNames { ids, confirmed } => {
+                if let Some(id) = ids.get(self.selected) {
+                    if confirmed.contains(id) {
+                        confirmed.retain(|value| value != id);
+                    } else {
+                        confirmed.push(id.clone());
+                    }
+                }
+                self.feedback = None;
+            }
+            _ => (),
         }
     }
     pub(super) fn click_row(&mut self, index: usize) {
@@ -391,6 +411,24 @@ impl Choice {
                     None,
                 ),
                 Choices::References(references) => (references.rows(), "STATUS", references.note),
+                Choices::SensitiveNames { ids, confirmed } => (
+                    ids.iter()
+                        .map(|id| {
+                            (
+                                id.as_str(),
+                                if confirmed.contains(id) {
+                                    "Confirmed"
+                                } else {
+                                    "Not confirmed"
+                                },
+                            )
+                        })
+                        .collect(),
+                    "STATUS",
+                    Some(
+                        "Confirm each mapping only if it is safe to link. Space toggles confirmation.",
+                    ),
+                ),
                 Choices::Paths(_, picker) => (picker.rows(), "TYPE", picker.note()),
                 Choices::Sources(sources) => (
                     source_rows
@@ -419,6 +457,19 @@ impl Choice {
     }
 }
 impl App {
+    pub(in crate::tui) fn open_sensitive_name_choice(&mut self, ids: Vec<String>) {
+        self.choice = Some(Choice::new(
+            "Confirm sensitive-looking destination names",
+            Topic::Managed,
+            Choices::SensitiveNames {
+                ids,
+                confirmed: vec![],
+            },
+            0,
+        ));
+        self.hits.clear();
+    }
+
     /// Explicit list of where a generated draft's template text comes from.
     pub(super) fn open_content_choice(&mut self) {
         let Some(draft) = &self.shell.generated else {
@@ -622,6 +673,9 @@ impl App {
             }
         }
         if code == KeyCode::F(3) {
+            if choice.confirms_sensitive_names() {
+                return None;
+            }
             choice.details = !choice.details;
             choice.scroll = 0;
             return None;
@@ -656,6 +710,13 @@ impl App {
                 choice.feedback = Some("Choose a value or cancel before opening another menu.")
             }
             KeyCode::Enter => {
+                if let Choices::SensitiveNames { ids, confirmed } = &choice.choices
+                    && ids.len() != confirmed.len()
+                {
+                    choice.feedback =
+                        Some("Confirm every listed mapping, or press Esc to go back.");
+                    return None;
+                }
                 if let Some(choice) = &mut self.choice
                     && matches!(&choice.choices, Choices::Sources(sources) if sources.rows.is_empty())
                 {
@@ -667,6 +728,9 @@ impl App {
                 let value = match choice.choices {
                     Choices::Commands(items) => items.get(choice.selected)?.value.clone(),
                     Choices::Paths(..) => unreachable!("path picker handles Enter"),
+                    Choices::SensitiveNames { confirmed, .. } => {
+                        return self.approve_preview_with_names(&confirmed);
+                    }
                     Choices::Content(items) => {
                         let Some(Item {
                             value: Value::ContentSource(kind),

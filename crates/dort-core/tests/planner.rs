@@ -371,15 +371,15 @@ fn active_profiles_overrides_collisions_and_protected_targets_are_enforced() {
 }
 
 #[test]
-fn missing_sensitive_destinations_and_link_or_hardlinked_sources_are_blocked() {
+fn unsafe_sources_stay_blocked_and_sensitive_names_require_confirmation() {
     let home = TestHome::new();
     let repo = home.repository("repo");
     fs::write(repo.join("source"), "safe").unwrap();
-    manifest(&repo, &[("file", "source", "~/.ssh/id_ed25519")]);
-    assert!(
-        planner::plan(planner::observe(&home.host, &repo, &[], Request::Apply).unwrap())
-            .has_blockers()
-    );
+    manifest(&repo, &[("file", "source", "~/.session.conf")]);
+    let plan = planner::plan(planner::observe(&home.host, &repo, &[], Request::Apply).unwrap());
+    assert!(!plan.has_blockers());
+    assert_eq!(plan.sensitive_name_ids().collect::<Vec<_>>(), ["file"]);
+    assert!(dort_core::lifecycle::Approval::from_plan(plan).is_err());
     manifest(&repo, &[("file", "alias", "~/.file")]);
     symlink("source", repo.join("alias")).unwrap();
     assert!(

@@ -155,7 +155,9 @@ pub fn actions(app: &App) -> Vec<ui::ActionButton> {
             actions.insert(
                 0,
                 ui::ActionButton {
-                    label: if choice.edits_draft() {
+                    label: if choice.confirms_sensitive_names() {
+                        "Apply links"
+                    } else if choice.edits_draft() {
                         "Apply to draft"
                     } else {
                         "Choose"
@@ -172,11 +174,13 @@ pub fn actions(app: &App) -> Vec<ui::ActionButton> {
                 target: Target::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
             });
         }
-        actions.push(ui::ActionButton {
-            label: if choice.details { "Choices" } else { "Details" },
-            key: "F3",
-            target: Target::Key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE)),
-        });
+        if !choice.confirms_sensitive_names() {
+            actions.push(ui::ActionButton {
+                label: if choice.details { "Choices" } else { "Details" },
+                key: "F3",
+                target: Target::Key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE)),
+            });
+        }
         return actions;
     }
     if let Some(menu) = &app.more {
