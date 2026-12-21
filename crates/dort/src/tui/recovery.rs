@@ -329,12 +329,20 @@ fn recovery_options(app: &App, row: &Diagnosis, lines: &mut Vec<Line<'static>>, 
         (&row.actions.undo, "Undo", "b", Action::Rollback),
         (&row.actions.resume, "Resume", "s", Action::Resume),
         (&row.actions.abandon, "Abandon", "x", Action::Abandon),
+        (
+            &row.actions.resolve,
+            "Keep current files",
+            "k",
+            Action::ResolveOperation,
+        ),
     ];
     if let Some(reason) = &row.problem {
         lines.push(field("Blocked", reason, Tone::Error));
-        lines.push(Line::raw(
-            "Keep the saved files. Refresh, or use Backups to copy other available versions.",
-        ));
+        if !row.actions.resolve.available() {
+            lines.push(Line::raw(
+                "Keep the saved files. Refresh to check recovery options.",
+            ));
+        }
     } else if options
         .iter()
         .all(|(eligibility, ..)| matches!(eligibility, Eligibility::NotChecked))

@@ -96,7 +96,12 @@ impl Work {
                     return Err(bad_work());
                 }
                 let path = journal::transactions(host, repository)?.join(transaction);
-                if let Some(dir) = PrivateDir::open(&path, false)? {
+                let directory = PrivateDir::open(&path, false)?;
+                if directory.is_none() && journal::is_archived(host, repository, transaction)? {
+                    store.retire_journal(key, repository, transaction)?;
+                    return Ok(Vec::new());
+                }
+                if let Some(dir) = directory {
                     use rustix::{fs, io::Errno};
                     match fs::statat(&dir.file, "000000.json", fs::AtFlags::SYMLINK_NOFOLLOW) {
                         Err(Errno::NOENT) => (),

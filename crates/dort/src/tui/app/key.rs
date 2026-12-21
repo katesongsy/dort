@@ -1,4 +1,4 @@
-use super::{App, DraftExit, Tab};
+use super::{App, DraftExit, Preview, Tab};
 use crate::tui::actions::{Data, Pending, Task};
 use crate::tui::choice::ControlChoice;
 use crate::tui::components::{approval::Approval, reader::ReviewStage};
@@ -402,6 +402,24 @@ impl App {
                 }
                 return None;
             }
+            if !self.dry_run
+                && key.modifiers == KeyModifiers::NONE
+                && let Pending::Resolve(review, input) = &mut preview.pending
+            {
+                match key.code {
+                    KeyCode::Char(c @ ('0'..='9' | 'a'..='f'))
+                        if input.len() < review.operation_id().len() =>
+                    {
+                        input.push(c);
+                        return None;
+                    }
+                    KeyCode::Backspace => {
+                        input.pop();
+                        return None;
+                    }
+                    _ => (),
+                }
+            }
             match key.code {
                 KeyCode::Esc => {
                     let back = match &preview.pending {
@@ -686,7 +704,7 @@ impl App {
                         .clone()
                         .map_or(Task::Backups, |query| Task::SearchBackups(query, None)),
                 ),
-                Page::Interruptions => None,
+                Page::Interruptions => self.interruption_actions(),
             };
         }
         if self.tab == Tab::Files && self.files_page == FilesPage::Templates {
@@ -1075,6 +1093,9 @@ impl App {
             KeyCode::Char('x') if self.tab == Tab::Recovery => {
                 return self.activate(Action::Abandon);
             }
+            KeyCode::Char('k') if self.tab == Tab::Recovery => {
+                return self.activate(Action::ResolveOperation);
+            }
             KeyCode::Char('d')
                 if self.tab == Tab::Recovery
                     && self.history.page == crate::tui::recovery::Page::Interruptions
@@ -1096,8 +1117,30 @@ impl App {
             && !self.is_busy()
             && self.error.is_none()
             && !self.result.visible
-            && self.preview.is_none()
-            && self.text_entry()
+            && self.preview.as_ref().map_or_else(
+                || self.text_entry(),
+                |preview| matches!(preview.pending, Pending::Resolve(..)),
+            )
+    }
+    pub(in crate::tui) fn paste_resolution(&mut self, text: &str) -> bool {
+        if self.dry_run || !self.key_text_entry() {
+            return false;
+        }
+        let Some(Preview {
+            pending: Pending::Resolve(review, input),
+            ..
+        }) = &mut self.preview
+        else {
+            return false;
+        };
+        if text.len() <= review.operation_id().len()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            *input = text.to_owned();
+        }
+        true
     }
     pub(in crate::tui) fn paste_generated(&mut self, text: &str, width: u16, height: u16) {
         self.resize(width, height);

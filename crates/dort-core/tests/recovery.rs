@@ -250,6 +250,59 @@ fn gate_keeps_observed_non_terminal_or_damaged_transactions_blocking() {
 }
 
 #[test]
+fn resolve_refuses_a_changed_record_and_keeps_later_file_edits() {
+    let t = support::TestHome::new();
+    let (tx, repo, id) = apply_transaction(&t);
+    let host = &t.host;
+    assert!(recovery::resolve_preview(host, &repo, &id).is_err());
+    let lock = WriterLock::acquire(host).unwrap();
+    let preview = recovery::preview(host, &repo, &id).unwrap();
+    assert!(
+        recovery::execute_with_observer(
+            host,
+            &lock,
+            recovery::Approval::from_preview(preview).unwrap(),
+            |_| Err(Error::Invalid("interrupt undo".into())),
+        )
+        .is_err()
+    );
+    let home_file = host.home.join(".a");
+    fs::remove_file(&home_file).unwrap();
+    fs::write(&home_file, "later edit\n").unwrap();
+    assert!(recovery::preview(host, &repo, &id).is_err());
+    let approval = recovery::resolve_preview(host, &repo, &id)
+        .unwrap()
+        .approve(&id)
+        .unwrap();
+    let checkpoint = tx.join("000000.json");
+    let saved = fs::read(&checkpoint).unwrap();
+    let replacement = tx.join("replacement");
+    fs::copy(&checkpoint, &replacement).unwrap();
+    fs::rename(replacement, &checkpoint).unwrap();
+    assert!(matches!(
+        approval.execute(host, &lock),
+        Err(Error::Invalid(_))
+    ));
+    assert!(checkpoint.exists());
+    let report = recovery::resolve_preview(host, &repo, &id).unwrap();
+    let archive = report.approve(&id).unwrap().execute(host, &lock).unwrap();
+    assert_eq!(fs::read(archive.join("000000.json")).unwrap(), saved);
+    assert_eq!(fs::read(&home_file).unwrap(), b"later edit\n");
+    assert!(
+        !journal::diagnose_gate(host)
+            .unwrap()
+            .iter()
+            .any(journal::Diagnosis::blocks_writes)
+    );
+    assert!(
+        !journal::indexed_diagnoses(host)
+            .unwrap()
+            .iter()
+            .any(|row| row.transaction_id == id)
+    );
+}
+
+#[test]
 fn recent_recovery_bounds_known_blockers_without_forgetting_them() {
     let t = support::TestHome::new();
     let (tx, repository, _) = apply_transaction(&t);

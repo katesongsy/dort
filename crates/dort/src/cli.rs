@@ -250,6 +250,14 @@ enum RecoveryCommand {
         repository_id: String,
         transaction_id: String,
     },
+    /// Archive an unfinished or damaged operation record and keep current files.
+    Resolve {
+        repository_id: String,
+        transaction_id: String,
+        /// Exact operation ID, required with --yes.
+        #[arg(long, value_name = "OPERATION_ID")]
+        confirm_operation: Option<String>,
+    },
     /// Resolve an interrupted generated file change without writing the destination.
     RecoverUpdate,
     /// Finish an interrupted conversion of a link mapping into a generated file.
@@ -641,6 +649,7 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
                     command: RecoveryCommand::Rollback { .. }
                         | RecoveryCommand::Resume { .. }
                         | RecoveryCommand::Abandon { .. }
+                        | RecoveryCommand::Resolve { .. }
                 }
         )
     {

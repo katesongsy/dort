@@ -448,6 +448,21 @@ impl App {
         self.selected = self.visible_history_rows().first().copied().unwrap_or(0);
     }
 
+    pub(super) fn interruption_actions(&self) -> Option<Task> {
+        (!self.loading_history
+            && self.data.as_ref().is_some_and(|data| {
+                data.history.iter().any(|row| {
+                    (row.problem.is_none() && row.summary.is_none())
+                        || (dort_core::recovery::can_resolve(row)
+                            && matches!(
+                                row.actions.resolve,
+                                dort_core::recovery::Eligibility::NotChecked
+                            ))
+                })
+            }))
+        .then_some(Task::History)
+    }
+
     pub(super) fn clamp_history_selection(&mut self) {
         if self.tab != Tab::Recovery {
             return;

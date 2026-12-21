@@ -1,6 +1,7 @@
 use super::files::{conversion_result, generated_update_result, print_update_review};
 use super::{
-    Cli, RecoveryCommand, approve, mutation_report, print_ascii_json, print_git_json, print_json,
+    Cli, RecoveryCommand, answer, approve, interactive, mutation_report, print_ascii_json,
+    print_git_json, print_json,
 };
 use crate::services::history::{self, record};
 use crate::services::{generated_convert, generated_update, presentation, recovery::Status};
@@ -43,6 +44,17 @@ pub(super) fn run(
             repository_id,
             transaction_id,
             bootstrap::RecoveryAction::Abandon,
+        ),
+        RecoveryCommand::Resolve {
+            repository_id,
+            transaction_id,
+            confirm_operation,
+        } => resolve(
+            cli,
+            host,
+            repository_id,
+            transaction_id,
+            confirm_operation.as_deref(),
         ),
         RecoveryCommand::RecoverUpdate => recover_generated_update(cli, host),
         RecoveryCommand::RecoverConversion => recover_generated_conversion(cli, host),
@@ -107,6 +119,46 @@ fn recovery_bootstrap(
     Ok(ExitCode::SUCCESS)
 }
 
+fn resolve(
+    cli: &Cli,
+    host: &HostContext,
+    repository_id: &str,
+    transaction_id: &str,
+    confirm_operation: Option<&str>,
+) -> dort_core::Result<ExitCode> {
+    let preview = recovery::resolve_preview(host, repository_id, transaction_id)?;
+    if cli.json {
+        if cli.dry_run {
+            print_git_json(&preview)?;
+        }
+    } else {
+        println!("Keep current files\n\n{}", preview.changes().join("\n"));
+    }
+    if cli.dry_run {
+        return Ok(ExitCode::SUCCESS);
+    }
+    let entered;
+    let confirmed = if cli.yes {
+        confirm_operation.ok_or_else(|| {
+            Error::Invalid(
+                "Use --dry-run to review, then pass the exact ID with --confirm-operation.".into(),
+            )
+        })?
+    } else if interactive(cli) {
+        entered = answer("Type the exact operation ID to keep current files: ")?;
+        &entered
+    } else {
+        return Err(Error::Invalid(
+            "Use --dry-run to review before approving with --yes and --confirm-operation.".into(),
+        ));
+    };
+    let approval = preview.approve(confirmed)?;
+    let lock = WriterLock::acquire(host)?;
+    approval.execute(host, &lock)?;
+    mutation_report("resolve_operation", Some(transaction_id.to_owned()))?;
+    Ok(ExitCode::SUCCESS)
+}
+
 pub(super) fn list(
     cli: &Cli,
     host: &HostContext,
@@ -140,6 +192,12 @@ pub(super) fn list(
             );
             if let Some(problem) = &transaction.problem {
                 println!("  BLOCKED: {problem}");
+            }
+            if recovery::can_resolve(transaction) {
+                println!(
+                    "  Review keeping current files: dort recovery resolve {} {} --dry-run",
+                    transaction.repository_id, transaction.transaction_id
+                );
             }
         }
         if let Some(location) = generated {

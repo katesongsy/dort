@@ -224,6 +224,7 @@ impl Activity {
             Task::Files(_) => "Prepare file review",
             Task::Batch(request) => batch_label(request.action()),
             Task::Rollback(..) => "Review undo",
+            Task::Resolve(..) => "Review keeping current files",
             Task::ReviewHandoff(request) => request.review_label(),
             Task::ReviewApplyTakeover { .. } => "Review force take over and apply",
             Task::Bootstrap(..) => "Preview repository setup recovery",
@@ -292,6 +293,7 @@ impl Activity {
                     Approved::Clone(..) => "Clone and register",
                     Approved::Init(..) => "Create/attach",
                     Approved::Rollback(..) => "Undo operation",
+                    Approved::Resolve(..) => "Keep current files",
                     Approved::Backup(..) => "Create private copy",
                     Approved::BackupRestore(_) => "Restore this version",
                     Approved::Bootstrap(..) => "Repository setup recovery",
@@ -393,6 +395,7 @@ impl Activity {
                 scope.push(("Additions", requested.join(", ")));
             }
             Task::Rollback(repository, transaction)
+            | Task::Resolve(repository, transaction)
             | Task::Bootstrap(repository, transaction, _) => {
                 scope.push(("Repository ID", repository.clone()));
                 scope.push(("Operation ID", transaction.clone()));
@@ -718,6 +721,10 @@ impl Activity {
             Pending::Rollback(preview) => (
                 "Undo operation",
                 vec![("Action", preview.title().to_owned())],
+            ),
+            Pending::Resolve(preview, _) => (
+                "Keep current files",
+                vec![("Operation ID", preview.operation_id().to_owned())],
             ),
             Pending::Bootstrap(preview) => (
                 match preview.action {
@@ -1080,7 +1087,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 ui::metadata("Repository ID", &blocker.transaction.repository_id),
                 ui::metadata("Operation ID", &blocker.transaction.transaction_id),
                 Line::raw(""),
-                Line::raw("Open Recovery to inspect it and review the available actions."),
+                Line::raw("Open Recovery to inspect the operation."),
             ]);
             panel(
                 frame,
