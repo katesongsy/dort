@@ -440,45 +440,56 @@ impl Approval {
         run.problem = None;
         save(&dir, "run.json", &run)?;
         let mut check = fresh.plan.check;
+        let mut verified: Option<Plan> = None;
         for idx in 0..run.steps.len() {
             let result = (|| {
-                let current = Inputs::read(host, root, temporary)?;
-                if current.stamp != input {
-                    return Err(invalid(
-                        "Manifest or profile choices changed. Review a new plan.",
-                    ));
-                }
-                if let Some(check) = &mut check {
-                    refresh(host, &current, check)?;
-                }
-                let current =
-                    Plan::from_check(host, Inputs::read(host, root, temporary)?, check.as_ref())?;
-                if current.input.stamp != input || current.rows.len() != run.steps.len() {
-                    return Err(invalid("Environment inputs changed. Review a new plan."));
-                }
-                for (step, row) in run.steps.iter().zip(&current.rows) {
-                    verify(step, row, check.as_ref())?;
-                }
+                let current = match verified.take() {
+                    Some(plan) if plan.rows[idx].proof.is_some() => plan,
+                    _ => {
+                        let current = Inputs::read(host, root, temporary)?;
+                        if current.stamp != input {
+                            return Err(invalid(
+                                "Manifest or profile choices changed. Review a new plan.",
+                            ));
+                        }
+                        if let Some(check) = &mut check {
+                            refresh(host, &current, check)?;
+                        }
+                        let current = Plan::from_check(
+                            host,
+                            Inputs::read(host, root, temporary)?,
+                            check.as_ref(),
+                        )?;
+                        if current.input.stamp != input || current.rows.len() != run.steps.len() {
+                            return Err(invalid("Environment inputs changed. Review a new plan."));
+                        }
+                        for (step, row) in run.steps.iter().zip(&current.rows) {
+                            verify(step, row, check.as_ref())?;
+                        }
+                        current
+                    }
+                };
                 let step = &run.steps[idx];
                 let row = &current.rows[idx];
-                if matches!(step.progress, StepState::Confirmed { .. }) {
-                    return Ok(());
-                }
                 if let Some(proof) = &row.proof {
-                    if matches!(
-                        step.progress,
-                        StepState::InProgress { .. } | StepState::Uncertain { .. }
-                    ) && p.plan.rows[idx].proof.as_ref() != Some(proof)
-                    {
-                        return Err(invalid(
-                            "The checked version or file changed. Review again.",
-                        ));
+                    if !matches!(step.progress, StepState::Confirmed { .. }) {
+                        if matches!(
+                            step.progress,
+                            StepState::InProgress { .. } | StepState::Uncertain { .. }
+                        ) && p.plan.rows[idx].proof.as_ref() != Some(proof)
+                        {
+                            return Err(invalid(
+                                "The checked version or file changed. Review again.",
+                            ));
+                        }
+                        run.steps[idx].progress = StepState::Confirmed {
+                            proof: proof.clone(),
+                            operation: None,
+                        };
+                        save(&dir, "run.json", &run)?;
                     }
-                    run.steps[idx].progress = StepState::Confirmed {
-                        proof: proof.clone(),
-                        operation: None,
-                    };
-                    return save(&dir, "run.json", &run);
+                    verified = Some(current);
+                    return Ok(());
                 }
                 let check_id = check
                     .as_ref()

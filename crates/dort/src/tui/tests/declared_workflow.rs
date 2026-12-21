@@ -487,6 +487,50 @@ fn environment_check_populates_tools_without_another_query() {
 }
 
 #[test]
+fn environment_run_batches_installed_tools_before_linking() {
+    let f = Fixture::new();
+    std::fs::write(
+        f.repo.join("dort.toml"),
+        include_str!("../../../tests/support/environment.toml"),
+    )
+    .unwrap();
+    std::fs::write(f.repo.join("settings"), "editor settings\n").unwrap();
+    for tool in ["a", "b"] {
+        std::fs::write(f.host.home.join(tool), "installed").unwrap();
+    }
+    let mut app = app(&f, false);
+    key(&mut app, KeyCode::Char('o'));
+    let plan = key(&mut app, KeyCode::Char('3')).unwrap();
+    run(&f, &mut app, plan);
+    let Some(Task::EnvironmentCheck {
+        mut detection,
+        resume,
+    }) = key(&mut app, KeyCode::Char('c'))
+    else {
+        panic!("Check environment")
+    };
+    detection.search_dirs = vec![f.bin.clone()];
+    run(&f, &mut app, Task::EnvironmentCheck { detection, resume });
+    let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    run(&f, &mut app, approved);
+    let check_calls = f.calls();
+    assert_eq!(check_calls, "Q");
+    super::tools_tests::done(&mut app);
+
+    let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    run(&f, &mut app, approved);
+    let record = dort_core::environment::Run::latest(&f.host, &f.repo)
+        .unwrap()
+        .unwrap();
+    assert!(record.complete(), "{}", record.human());
+    assert_eq!(
+        std::fs::read_link(f.host.home.join(".editor")).unwrap(),
+        f.repo.join("settings")
+    );
+    assert_eq!(f.calls().strip_prefix(&check_calls), Some("QQ"));
+}
+
+#[test]
 fn environment_review_and_resume_check_tools_before_touching_editor() {
     let f = Fixture::new();
     f.program(
