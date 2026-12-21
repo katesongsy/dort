@@ -226,20 +226,12 @@ pub fn actions(app: &App) -> Vec<ui::ActionButton> {
         return vec![*done];
     }
     if let Some(field) = app.focused_reference() {
-        for action in &mut result {
-            if matches!(
-                action.target,
-                Target::FormAction(super::forms::Command::Submit) | Target::ToolDeclarationReview
-            ) {
-                action.key = "";
-            }
-        }
         result.insert(
             0,
             ui::ActionButton {
                 label: field.action(),
-                key: "Enter",
-                target: Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+                key: "Space",
+                target: Target::Key(KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)),
             },
         );
     }
@@ -462,6 +454,7 @@ pub(super) fn strip_actions(
             target: Target::Action(Action::Help),
         });
     }
+    let choice_action = app.focused_reference().map(|field| field.action());
     let click_continue = |a: &ui::ActionButton| {
         app.template_form().is_some()
             && a.key.is_empty()
@@ -514,6 +507,7 @@ pub(super) fn strip_actions(
         if (!action.key.is_empty() || click_continue(&action))
             && !(app.key_text_entry()
                 && (action.key.chars().count() == 1 || action.key == "Space")
+                && choice_action != Some(action.label)
                 && !matches!(
                     action.target,
                     Target::FormAction(
