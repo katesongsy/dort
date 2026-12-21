@@ -161,7 +161,6 @@ pub fn entries(app: &App) -> Vec<Entry> {
                 view(ToolsInstallMissing, Some(1)),
             ],
             vec![
-                view(ToolsStandaloneCheck, None),
                 view(ToolDeclaration, None),
                 view(ToolsInstalled, None),
                 view(ToolAttempts, None),

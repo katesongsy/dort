@@ -252,11 +252,6 @@ impl Topic {
                     "Save on this host" => "Saving affects tools that share this Node runtime in this repository on this machine. Validate paths in dry run checks the inputs without saving.",
                 )
             }
-            Self::ToolManifest => {
-                guide!("Check tools in a manifest", "Enter an Absolute manifest path, such as /home/you/dotfiles/dort.toml. Choose Review checks to see which packages Dort will look for.";
-                    "Independent check" => "The result does not select a repository or prepare installs. To install tools, return to Declared tools in the correct repository and check that repository instead.",
-                )
-            }
             Self::ToolCheck => {
                 guide!("Review installed checks", "Read the tool list and the package manager programs and paths. Choose Run checks when the review shows the scope you want to check.";
                     "What runs" => CHECK_EFFECTS,

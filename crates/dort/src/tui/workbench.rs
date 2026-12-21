@@ -17,7 +17,6 @@ use ratatui::{
 
 pub fn shortcut(action: Action) -> &'static str {
     match action {
-        Action::ToolsStandaloneCheck => "m",
         Action::ToolsCheck => "c",
         Action::ToolsInstallMissing => "i",
         Action::ToolsConfigure => "s",

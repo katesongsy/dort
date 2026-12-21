@@ -24,7 +24,6 @@ pub(super) enum Page {
     Details,
     Declaration,
     Settings,
-    Manifest,
     History,
     Installed,
 }
@@ -74,9 +73,6 @@ pub struct State {
     declaration_key: Option<String>,
     saved_declarations: BTreeMap<String, super::tool_declaration::State>,
     pub settings_open: bool,
-    pub manifest_open: bool,
-    pub(super) manifest_path: LineEdit,
-    pub(super) manifest_error: Option<String>,
     pub settings: Settings,
     settings_key: Option<(PathBuf, String)>,
     settings_drafts: BTreeMap<(PathBuf, String), Settings>,
@@ -91,8 +87,6 @@ impl State {
             Page::Declaration
         } else if self.settings_open {
             Page::Settings
-        } else if self.manifest_open {
-            Page::Manifest
         } else if self.installed_open {
             Page::Installed
         } else if self.install_open {
@@ -110,11 +104,7 @@ impl State {
         self.parents.push(self.page());
     }
     pub fn landing(&self) -> bool {
-        !self.declaration_open
-            && !self.settings_open
-            && !self.manifest_open
-            && !self.install_open
-            && !self.installed_open
+        !self.declaration_open && !self.settings_open && !self.install_open && !self.installed_open
     }
     pub fn at_root(&self) -> bool {
         self.landing()
@@ -143,7 +133,6 @@ impl State {
     pub fn text_entry(&self) -> bool {
         self.installed_open && self.installed.searching
             || self.settings_open
-            || self.manifest_open
             || self.declaration_open && self.declaration.change != Some(Change::Remove)
             || self.install_open && self.installation.text_entry()
     }
@@ -155,7 +144,6 @@ impl State {
         self.declared_details = false;
         self.declaration_open = false;
         self.settings_open = false;
-        self.manifest_open = false;
         self.install_open = false;
         self.installation.clear_approvals();
         self.installed.clear_review();
@@ -172,26 +160,11 @@ impl State {
             Page::Details => self.declared_details = true,
             Page::Declaration => self.declaration_open = true,
             Page::Settings => self.settings_open = true,
-            Page::Manifest => self.manifest_open = true,
             Page::History => self.install_open = true,
             Page::Installed => self.installed_open = true,
             Page::List => (),
         }
         None
-    }
-    pub fn open_manifest(&mut self) {
-        self.remember();
-        self.leave();
-        self.manifest_open = true;
-    }
-    pub fn manifest_check(&mut self, paths: LocalPaths<'_>) -> Task {
-        self.manifest_error = None;
-        self.declared.check_waiting = true;
-        Task::ToolsStandaloneCheckPrepare(crate::services::declared_tools::Input {
-            manifest: paths.expand_home(&self.manifest_path),
-            profiles: Vec::new(),
-            detection: self.inspection_inputs(),
-        })
     }
     fn switch_declaration(&mut self, key: Option<String>) {
         self.remember();
@@ -391,17 +364,6 @@ impl State {
             }
             return Some(self.declaration.key(key));
         }
-        if self.manifest_open {
-            return Some(match key.code {
-                KeyCode::Esc => self.back(),
-                KeyCode::Enter => Some(self.manifest_check(paths)),
-                _ => {
-                    self.manifest_error = None;
-                    self.manifest_path.key(key);
-                    None
-                }
-            });
-        }
         if self.settings_open {
             let n = self.settings.count();
             return Some(match key.code {
@@ -440,44 +402,6 @@ impl State {
         }
         if self.install_open {
             self.installation.draw(frame, area, dry_run, hits);
-            return;
-        }
-        if self.manifest_open {
-            ui::field_page(
-                frame,
-                area,
-                &[("Absolute manifest path", &self.manifest_path)],
-                0,
-                hits,
-                |_| Target::ToolsControl(0, false),
-                ui::FormActions {
-                    cursor: Some(self.manifest_path.cursor()),
-                    choices: &[],
-                    toggles: &[],
-                    buttons: &[
-                        ui::ActionButton {
-                            label: "Review checks",
-                            key: "Enter",
-                            target: Target::ToolsControl(1, true),
-                        },
-                        ui::ActionButton {
-                            label: "Back",
-                            key: "Esc",
-                            target: Target::Back,
-                        },
-                    ],
-                    feedback: Some(ui::Feedback {
-                        text: self.manifest_error.as_deref().unwrap_or(
-                            "Check only. This does not select a repository or prepare installs.",
-                        ),
-                        tone: if self.manifest_error.is_some() {
-                            ui::design::Tone::Attention
-                        } else {
-                            ui::design::Tone::Neutral
-                        },
-                    }),
-                },
-            );
             return;
         }
         if self.settings_open {

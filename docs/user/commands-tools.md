@@ -9,7 +9,6 @@ Tools has three tabs: **1 Declared**, **2 Installed**, **3 History**.
 `Enter` opens details. Actions:
 
 - `c` Check installed: review detected package-manager queries, then run once.
-- `m` Check manifest file: enter its absolute path and review the check. The result does not change the selected repository or enable installs.
 - `i` Install missing: review one eligible set, then install serially.
 - `a` Add declaration, `e` Edit declaration, `d` Remove declaration.
 - `s` Tool settings, only when detection needs paths.

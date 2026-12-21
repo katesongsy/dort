@@ -657,10 +657,6 @@ impl App {
                 self.go_tab(Tab::Tools);
                 return self.tools_view.open_installed();
             }
-            Action::ToolsStandaloneCheck => {
-                self.go_tab(Tab::Tools);
-                self.tools_view.open_manifest();
-            }
             Action::EnvironmentCheck => {
                 let resume = self.preview.take().is_some_and(|review| matches!(review.pending, Pending::Environment(plan) if plan.is_resume()));
                 self.hits.invalidate_review();

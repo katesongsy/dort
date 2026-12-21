@@ -44,7 +44,6 @@ pub(super) enum Topic {
     ToolRemove,
     BrewSettings,
     NpmSettings,
-    ToolManifest,
     ToolCheck,
     StandaloneToolCheck,
     InstallReview,
@@ -163,7 +162,6 @@ impl Topic {
                     Mode::CloseReview => Self::CloseRecordReview,
                 };
             }
-            Page::Manifest => return Self::ToolManifest,
             Page::Settings => {
                 return match tools
                     .settings
@@ -181,8 +179,6 @@ impl Topic {
         if let Some(preview) = &declared.check_preview {
             if preview.is_environment_check() {
                 Self::EnvironmentCheck
-            } else if preview.standalone() {
-                Self::StandaloneToolCheck
             } else {
                 Self::ToolCheck
             }
