@@ -487,6 +487,56 @@ fn environment_check_populates_tools_without_another_query() {
 }
 
 #[test]
+fn environment_results_style_short_and_long_step_ids_as_fields() {
+    use super::design_tests::buffer;
+    use crate::tui::appearance::INK;
+    use ratatui::style::Modifier;
+
+    let f = Fixture::new();
+    let ids = ["short-config", "long-configuration-mapping-name"];
+    let mut manifest = String::from("schema = 1\n");
+    for id in ids {
+        std::fs::write(f.repo.join(id), "settings\n").unwrap();
+        manifest.push_str(&format!(
+            "\n[[files]]\nid = '{id}'\nsource = '{id}'\ntarget = '~/.{id}'\nmode = 'link'\n"
+        ));
+    }
+    std::fs::write(f.repo.join("dort.toml"), manifest).unwrap();
+    let mut app = app(&f, false);
+    key(&mut app, KeyCode::Char('o'));
+    let plan = key(&mut app, KeyCode::Char('3')).unwrap();
+    run(&f, &mut app, plan);
+    let approved = super::tests::approve_ready(&mut app, 150, 40).unwrap();
+    run(&f, &mut app, approved);
+
+    let styled = buffer(&app, 150, 40);
+    for id in ids {
+        let (row, text) = styled
+            .content
+            .chunks(150)
+            .map(|row| {
+                (
+                    row,
+                    row.iter().map(|cell| cell.symbol()).collect::<String>(),
+                )
+            })
+            .find(|(_, text)| {
+                text.trim_start().starts_with(id) && text.trim_end().ends_with("Confirmed")
+            })
+            .unwrap_or_else(|| panic!("missing Confirmed row for {id}"));
+        let label = text[..text.find(id).unwrap()].chars().count();
+        for cell in &row[label..label + id.len()] {
+            assert_eq!((cell.fg, cell.modifier), (LABEL, Modifier::BOLD), "{id}");
+        }
+        let value = text[..text.find("Confirmed").unwrap()].chars().count();
+        for cell in &row[value..value + "Confirmed".len()] {
+            assert_eq!((cell.fg, cell.modifier), (INK, Modifier::empty()), "{id}");
+        }
+        assert!(text.split_whitespace().eq([id, "Confirmed"]), "{text}");
+    }
+}
+
+#[test]
 fn environment_run_batches_installed_tools_before_linking() {
     let f = Fixture::new();
     std::fs::write(
