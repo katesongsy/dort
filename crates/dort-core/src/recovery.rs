@@ -144,7 +144,7 @@ fn check_actions_with_guard(
             }
             Some(Operation::Setup | Operation::Pin { .. }) if !row.blocks_writes() => {}
             Some(_) => {
-                if row.journal_schema != Some(7)
+                if row.journal_schema != Some(crate::pin_journal::SCHEMA)
                     && let Err(error) =
                         pin_guard.get_or_insert_with(|| crate::pin_journal::guard_pending(host))
                 {
@@ -252,7 +252,7 @@ pub fn preview(host: &HostContext, repository_id: &str, transaction_id: &str) ->
     {
         return Err(Error::Invalid(HANDOFF_REQUIRED.into()));
     }
-    if diagnosis.problem.is_none() && diagnosis.journal_schema != Some(7) {
+    if diagnosis.problem.is_none() && diagnosis.journal_schema != Some(crate::pin_journal::SCHEMA) {
         crate::pin_journal::guard_pending(host)?;
     }
     preview_row(host, &diagnosis)
@@ -274,7 +274,9 @@ fn preview_row(host: &HostContext, diagnosis: &journal::Diagnosis) -> Result<Pre
         crate::handoff_journal::SCHEMA => {
             crate::handoff_journal::rollback_preview(host, repository_id, transaction_id)?
         }
-        7 => crate::pin_journal::rollback_preview(host, repository_id, transaction_id)?,
+        crate::pin_journal::SCHEMA => {
+            crate::pin_journal::rollback_preview(host, repository_id, transaction_id)?
+        }
         5 | 6 => crate::tools::declaration::rollback_preview(host, repository_id, transaction_id)?,
         _ => {
             return Err(Error::Invalid(
@@ -380,7 +382,7 @@ pub fn execute_with_observer(
             &fresh.transaction_id,
             observer,
         ),
-        7 => crate::pin_journal::rollback(
+        crate::pin_journal::SCHEMA => crate::pin_journal::rollback(
             host,
             &fresh.repository_id,
             &fresh.transaction_id,

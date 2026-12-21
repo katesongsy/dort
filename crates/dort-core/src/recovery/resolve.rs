@@ -128,7 +128,11 @@ pub fn can_resolve(row: &Diagnosis) -> bool {
     journal::valid_id(&row.repository_id)
         && journal::valid_id(&row.transaction_id)
         && row.blocks_writes()
-        && (row.problem.is_some() || matches!(row.journal_schema, Some(1 | 2 | 4..=8)))
+        && (row.problem.is_some()
+            || matches!(
+                row.journal_schema,
+                Some(1 | 2 | 4..=crate::pin_journal::SCHEMA)
+            ))
 }
 
 fn open_operation(

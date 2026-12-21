@@ -271,6 +271,7 @@ impl Review {
             Action::Pin => "Pin version",
             Action::Activate => "Activate pinned version",
             Action::Repair => "Repair pinned link",
+            Action::SwitchToLive if self.pinned_links.len() > 1 => "Switch marked files to live",
             Action::SwitchToLive => "Switch to live",
             Action::RestoreVersion => "Restore pinned version",
         };
@@ -365,7 +366,7 @@ impl Incoming {
 enum Request {
     Pin(Vec<String>),
     Repair(String),
-    SwitchToLive(String),
+    SwitchToLive(Vec<String>),
     Activate(CommitOid),
     Restore(CommitOid),
 }
@@ -470,7 +471,26 @@ impl Preview {
             .ok_or_else(|| invalid("No link repair needed"))
     }
     pub fn switch_to_live(host: &HostContext, repository: &Path, id: &str) -> Result<Self> {
-        Self::prepare(host, repository, None, Request::SwitchToLive(id.into()))?
+        Self::prepare(
+            host,
+            repository,
+            None,
+            Request::SwitchToLive(vec![id.into()]),
+        )?
+        .ok_or_else(|| invalid("Choose a pinned file"))
+    }
+
+    pub fn switch_to_live_marked(
+        host: &HostContext,
+        repository: &Path,
+        mut ids: Vec<String>,
+    ) -> Result<Self> {
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() || ids.len() > crate::batch::MAX_FILES {
+            return Err(invalid("Mark between 1 and 32 files to switch to live"));
+        }
+        Self::prepare(host, repository, None, Request::SwitchToLive(ids))?
             .ok_or_else(|| invalid("Choose a pinned file"))
     }
     pub fn restore_version(
@@ -631,28 +651,30 @@ impl Preview {
                 }
                 targets.push((id.clone(), entry));
             }
-            Request::SwitchToLive(id) => {
+            Request::SwitchToLive(ids) => {
                 action = Action::SwitchToLive;
                 next = previous
                     .clone()
                     .ok_or_else(|| invalid("Choose a pinned file"))?;
-                let pin = next
-                    .pins
-                    .remove(id)
-                    .ok_or_else(|| invalid("Choose a pinned file"))?;
-                let entry = target_entry(&pin.target)?;
-                let retained = next.retained(host, &scope.id, &pin)?;
-                if !pins::owned_link(&entry, &retained) {
-                    return Err(invalid(
-                        "Restore the pinned Home link before switching to live. Dort will not replace a different Home entry.",
-                    ));
+                let mut sources = BTreeMap::new();
+                for id in ids {
+                    let pin = next
+                        .pins
+                        .remove(id)
+                        .ok_or_else(|| invalid("Choose a pinned file"))?;
+                    let entry = target_entry(&pin.target)?;
+                    let retained = next.retained(host, &scope.id, &pin)?;
+                    if !pins::owned_link(&entry, &retained) {
+                        return Err(invalid(
+                            "Restore the pinned Home link before switching to live. Dort will not replace a different Home entry.",
+                        ));
+                    }
+                    let source =
+                        pins::live_source(repository, &repository.join(&pin.source), &protected)?;
+                    sources.insert(id.clone(), Box::new(source));
+                    targets.push((id.clone(), entry));
                 }
-                let source =
-                    pins::live_source(repository, &repository.join(&pin.source), &protected)?;
-                transition = pin_journal::Transition::SwitchToLive {
-                    source: Box::new(source),
-                };
-                targets.push((id.clone(), entry));
+                transition = pin_journal::Transition::SwitchToLive { sources };
             }
             Request::Restore(candidate) => {
                 action = Action::RestoreVersion;
@@ -737,7 +759,8 @@ impl Preview {
         }
         if let Some(old) = &previous {
             for (id, pin) in &old.pins {
-                if matches!(&request, Request::Repair(selected) | Request::SwitchToLive(selected) if selected != id)
+                if matches!(&request, Request::Repair(selected) if selected != id)
+                    || matches!(&request, Request::SwitchToLive(selected) if !selected.contains(id))
                 {
                     continue;
                 }
@@ -776,7 +799,8 @@ impl Preview {
                         }),
                     )
                 }
-                pin_journal::Transition::SwitchToLive { source } => {
+                pin_journal::Transition::SwitchToLive { sources } => {
+                    let source = sources.get(id).expect("switch source for every marked pin");
                     let blob = &old.expect("switch requires an existing pin").blob;
                     let changed = source.sha256.as_ref() != Some(&blob.sha256)
                         || source

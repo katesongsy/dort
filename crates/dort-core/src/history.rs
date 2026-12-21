@@ -437,7 +437,7 @@ impl PastJournal {
                 Some(1 | 2 | 4) => "File change",
                 Some(3) => "Repository setup",
                 Some(5 | 6) => "Tool declaration",
-                Some(7 | 8) => "Sync",
+                Some(crate::pin_journal::SCHEMA | crate::handoff_journal::SCHEMA) => "Sync",
                 _ => "Earlier operation",
             },
             |summary| summary.operation.label(),

@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-pub(crate) const SCHEMA: u32 = 7;
+pub(crate) const SCHEMA: u32 = 9;
 const INTENT: &str = "pin-intent.json";
 const COMPLETED: &str = "completed";
 const REVERSING: &str = "rolling-back";
@@ -51,7 +51,7 @@ pub(crate) enum Transition {
     #[default]
     KeepPinned,
     SwitchToLive {
-        source: Box<Entry>,
+        sources: std::collections::BTreeMap<String, Box<Entry>>,
     },
 }
 
@@ -61,14 +61,16 @@ impl Transition {
     }
 
     pub(super) fn recheck_source(&self, host: &HostContext, repository: &Path) -> Result<()> {
-        if let Self::SwitchToLive { source } = self {
+        if let Self::SwitchToLive { sources } = self {
             let protected = ProtectedPaths::load(host, Some(repository))?;
-            if pins::live_source(repository, &source.path, &protected)
-                .as_ref()
-                .ok()
-                != Some(source.as_ref())
-            {
-                return Err(invalid("The checkout source changed. Review again."));
+            for source in sources.values() {
+                if pins::live_source(repository, &source.path, &protected)
+                    .as_ref()
+                    .ok()
+                    != Some(source.as_ref())
+                {
+                    return Err(invalid("The checkout source changed. Review again."));
+                }
             }
         }
         Ok(())
@@ -225,7 +227,7 @@ pub(crate) fn switched_links(
         return Ok(Vec::new());
     }
     validate_record(host, &directory, &record)?;
-    let Transition::SwitchToLive { source } = &record.transition else {
+    let Transition::SwitchToLive { sources } = &record.transition else {
         return Ok(Vec::new());
     };
     let links = record
@@ -233,6 +235,7 @@ pub(crate) fn switched_links(
         .iter()
         .filter_map(|step| {
             let id = step.id.clone()?;
+            let source = sources.get(&id)?;
             let after = Entry {
                 path: step.before.path.clone(),
                 parents: step.before.parents.clone(),
@@ -307,11 +310,15 @@ fn validate_record(host: &HostContext, directory: &PrivateDir, r: &Record) -> Re
             .ok_or_else(|| invalid("Duplicate pin operation target"))?;
         let (group, live_source) = match &r.transition {
             Transition::KeepPinned => (&r.next, None),
-            Transition::SwitchToLive { source } => (
+            Transition::SwitchToLive { sources } => (
                 r.previous
                     .as_ref()
                     .ok_or_else(|| invalid("Missing prior pin group"))?,
-                Some(source),
+                Some(
+                    sources
+                        .get(id)
+                        .ok_or_else(|| invalid("Invalid switch to live operation"))?,
+                ),
             ),
         };
         let pin = group
@@ -324,11 +331,7 @@ fn validate_record(host: &HostContext, directory: &PrivateDir, r: &Record) -> Re
             return Err(invalid("Invalid pin operation link replacement"));
         }
         if let Some(source) = live_source {
-            let mut expected = group.clone();
-            expected.pins.remove(id);
-            if r.steps.len() != 2
-                || r.next != expected
-                || !pins::owned_link(&step.before, &retained)
+            if !pins::owned_link(&step.before, &retained)
                 || source.path != r.repository.join(&pin.source)
                 || !pins::is_live_source(source)
             {
@@ -353,6 +356,26 @@ fn validate_record(host: &HostContext, directory: &PrivateDir, r: &Record) -> Re
                 "Pin operation does not bind the original live link",
             ));
         }
+    }
+    if let Transition::SwitchToLive { sources } = &r.transition {
+        let previous = r
+            .previous
+            .as_ref()
+            .ok_or_else(|| invalid("Missing prior pin group"))?;
+        let mut expected = previous.clone();
+        for id in &seen {
+            expected
+                .pins
+                .remove(*id)
+                .ok_or_else(|| invalid("Invalid switch to live operation"))?;
+        }
+        if r.next != expected
+            || sources.len() != seen.len()
+            || !seen.iter().all(|id| sources.contains_key(*id))
+        {
+            return Err(invalid("Invalid switch to live operation"));
+        }
+        return Ok(());
     }
     if !r.transition.is_keep_pinned() {
         return Ok(());
@@ -742,7 +765,11 @@ pub(crate) fn execute(
         if let Some(id) = &id {
             let source = match &transition {
                 Transition::KeepPinned => next.retained(host, &repository_id, &next.pins[id])?,
-                Transition::SwitchToLive { source } => source.path.clone(),
+                Transition::SwitchToLive { sources } => sources
+                    .get(id)
+                    .ok_or_else(|| invalid("Invalid switch to live operation"))?
+                    .path
+                    .clone(),
             };
             fs::symlinkat(source, &staging.file, name.as_str())
                 .map_err(|e| io_error("stage reviewed link", &before.path, e))?;

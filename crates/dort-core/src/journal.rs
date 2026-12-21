@@ -207,8 +207,8 @@ impl WriteBlocker {
             Some(2 | 4) => "File changes",
             Some(3) => "Repository setup",
             Some(5 | 6) => "Tool declaration change",
-            Some(7) => "Pinned version change",
-            Some(8) => "Repository handoff",
+            Some(crate::pin_journal::SCHEMA) => "Pinned version change",
+            Some(crate::handoff_journal::SCHEMA) => "Repository handoff",
             _ => "Unknown operation",
         }
     }
