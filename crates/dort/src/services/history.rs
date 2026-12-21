@@ -151,11 +151,7 @@ impl Snapshot {
                 snapshot.next = page.next;
                 snapshot
             }
-            Err(error) if after.is_none() => {
-                let recent = dort_core::journal::diagnose_gate(host)
-                    .map(|rows| Self::project_journals(&rows));
-                Self::project(Err(error), recent.as_deref().ok())
-            }
+            Err(error) if after.is_none() => Self::read_journals(host, Err(error)),
             Err(error) => Self::project(Err(error), None),
         }
     }
@@ -166,17 +162,29 @@ impl Snapshot {
                 snapshot.next = page.next;
                 snapshot
             }
+            Err(error) if after.is_none() => {
+                let mut snapshot = Self::read_journals(host, Err(error));
+                snapshot
+                    .entries
+                    .retain(|entry| entry.matches(|value| query.matches(value)));
+                snapshot
+            }
             Err(error) => Self::project(Err(error), None),
         }
     }
 
     pub fn read_saved(host: &HostContext) -> Self {
         let log = history::read(host);
-        let journals = if log.is_ok() {
-            history::archive(host)
-        } else {
-            dort_core::journal::indexed_diagnoses(host).map(|rows| Self::project_journals(&rows))
-        };
+        if log.is_ok()
+            && let Ok(archive) = history::archive(host)
+        {
+            return Self::project(log, Some(&archive));
+        }
+        Self::read_journals(host, log)
+    }
+
+    fn read_journals(host: &HostContext, log: Result<history::Log>) -> Self {
+        let journals = dort_core::journal::diagnose(host).map(|rows| Self::project_journals(&rows));
         Self::project(log, journals.as_deref().ok())
     }
 
@@ -192,7 +200,15 @@ impl Snapshot {
     }
 
     pub fn read_id(host: &HostContext, id: &str) -> Result<Self> {
-        let event = history::read_event(host, id)?;
+        let fallback = |error| {
+            let mut snapshot = Self::read_journals(host, Err(error));
+            snapshot.entries.retain(|entry| entry.id == id);
+            Ok(snapshot)
+        };
+        let event = match history::read_event(host, id) {
+            Ok(event) => event,
+            Err(error) => return fallback(error),
+        };
         let journals = match &event {
             Some(event) if event.operation.is_some() || event.journals.len() != 1 => {
                 Some(Vec::new())
@@ -208,11 +224,12 @@ impl Snapshot {
                 .and_then(|row| PastJournal::from_diagnosis(&row))
                 .map(|row| vec![row])
             }
-            None => match history::archived_id(host, id)? {
-                Some(archive) if !archive.is_empty() => Some(archive),
-                _ => dort_core::journal::diagnose_id(host, id)
+            None => match history::archived_id(host, id) {
+                Ok(Some(archive)) if !archive.is_empty() => Some(archive),
+                Ok(_) => dort_core::journal::diagnose_id(host, id)
                     .ok()
                     .map(|rows| Self::project_journals(&rows)),
+                Err(error) => return fallback(error),
             },
         };
         Ok(Self::project(

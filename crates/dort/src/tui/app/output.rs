@@ -356,6 +356,20 @@ impl App {
                 self.accept_clone_needs_repair(repository, reason, activity)
             }
             Ok(Output::ManifestRepaired(backup)) => self.accept_manifest_repaired(backup, activity),
+            Ok(Output::LocalConfigReset(saved)) => {
+                self.result.message = Some(format!(
+                    "Local configuration reset.\n\nOriginal saved at {}\n\nAttach your existing repositories again to continue.",
+                    crate::services::presentation::inline(&saved.display().to_string()),
+                ));
+                self.result.receipt = None;
+                self.result.next = None;
+                self.result.activity = activity;
+                self.result.activity_failed = false;
+                self.result.visible = true;
+                self.details_scroll = 0;
+                self.status = "Completed. Local configuration reset.".into();
+                Some(Task::Refresh)
+            }
             Ok(Output::Completed(completion)) => self.accept_completed(completion, activity),
         };
         if task.is_none() {

@@ -480,3 +480,21 @@ fn history_accepts_the_macos_tmp_alias_but_not_arbitrary_symlinks() {
     host.state_dir = link;
     assert!(history::read(&host).is_err());
 }
+
+#[test]
+fn database_check_finds_unreadable_history_rows_without_changing_state() {
+    let f = support::TestHome::new();
+    assert!(history::check_database(&f.host).is_ok());
+    assert!(!f.host.state_dir.exists());
+    record(&f.host, "test").finish(Outcome::Succeeded);
+    assert!(history::check_database(&f.host).is_ok());
+    let path = f.host.state_dir.join("state.db");
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute("UPDATE events SET event = 'damaged'", [])
+        .unwrap();
+    drop(connection);
+    let before = fs::read(&path).unwrap();
+    assert!(history::check_database(&f.host).is_err());
+    assert_eq!(fs::read(&path).unwrap(), before);
+}

@@ -2,7 +2,7 @@ use super::line_edit::LineEdit;
 use dort_core::{
     Error, Result,
     generated::compose,
-    local::registry_edit,
+    local::{registry_edit, repair},
     manifest_edit::{self, Change, FileChange, Profile},
     model::{FileMode, ManagedFile},
     platform::Platform,
@@ -31,6 +31,7 @@ pub enum Request {
         text: String,
     },
     Registry(registry_edit::Change),
+    ResetLocal,
     OpenRepair(PathBuf, PathBuf),
     Repair(Arc<manifest_edit::RepairDraft>, String),
 }
@@ -39,6 +40,7 @@ pub enum Preview {
     Manifest(Box<manifest_edit::Preview>),
     Compose(Box<compose::Preview>),
     Registry(Box<registry_edit::Preview>),
+    ResetLocal(Box<repair::Preview>),
     Repair(Box<manifest_edit::RepairPreview>),
 }
 
@@ -46,6 +48,7 @@ pub enum Approval {
     Manifest(Box<manifest_edit::Approval>),
     Compose(Box<compose::Approval>),
     Registry(Box<registry_edit::Approval>),
+    ResetLocal(Box<repair::Approval>),
     Repair(Box<manifest_edit::Approval>),
 }
 
@@ -64,6 +67,7 @@ impl Preview {
             ),
             Self::Compose(p) => crate::services::compose::review(&p.review()),
             Self::Registry(p) => p.human(),
+            Self::ResetLocal(p) => crate::services::config_reset_review(p),
             Self::Repair(p) => p.human(),
         }
     }
@@ -75,6 +79,7 @@ impl Preview {
             Self::Manifest(_) => "Save manifest change",
             Self::Compose(_) => "Create template file and mapping",
             Self::Registry(_) => "Save repository change",
+            Self::ResetLocal(_) => "Save original and reset local configuration",
             Self::Repair(_) => "Save repaired manifest",
         }
     }
@@ -84,6 +89,7 @@ impl Preview {
             Self::Manifest(p) => Approval::Manifest(Box::new(p.approve())),
             Self::Compose(p) => Approval::Compose(Box::new(p.approve())),
             Self::Registry(p) => Approval::Registry(Box::new(p.approve())),
+            Self::ResetLocal(p) => Approval::ResetLocal(Box::new(p.approve())),
             Self::Repair(p) => Approval::Repair(Box::new(p.approve())),
         }
     }

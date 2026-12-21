@@ -251,7 +251,11 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
             Tone::Neutral,
         ));
         if let Some(error) = &observation.configuration_error {
-            fields.push(("Config unavailable", error.clone(), Tone::Attention));
+            fields.push((
+                "Config unavailable",
+                format!("{error} See More actions → Repair local configuration."),
+                Tone::Attention,
+            ));
         }
     }
     if let Some(error) = &data.history_error {
@@ -438,13 +442,14 @@ fn diagnostics(frame: &mut Frame, area: Rect, app: &App) {
         );
         return;
     };
-    let registry = report.registry.as_ref().ok();
+    let doctor = &report.doctor;
+    let registry_count = doctor.registered_repositories;
     let history = report.history.as_ref().ok();
     let metrics = vec![
         metric(
             "Registry",
-            count(registry.map(|r| r.registered_repositories)),
-            if registry.is_some() {
+            count(registry_count),
+            if registry_count.is_some() {
                 ui::heading()
             } else {
                 ui::warning()
@@ -473,34 +478,36 @@ fn diagnostics(frame: &mut Frame, area: Rect, app: &App) {
         "Diagnostics | Dort {} | read-only",
         env!("CARGO_PKG_VERSION")
     ))];
-    lines.push(fact(
-        "Registered repositories",
-        count(registry.map(|r| r.registered_repositories)),
-    ));
+    lines.push(fact("Registered repositories", count(registry_count)));
     lines.push(fact("Operations", count(history.map(|h| h.0))));
     lines.push(fact("Blocked writes", count(history.map(|h| h.1))));
-    if let Some(registry) = registry {
+    if registry_count.is_some() {
         lines.push(fact(
             "Registered active ID",
-            registry
+            doctor
                 .active_repository
                 .as_deref()
                 .unwrap_or("Not selected"),
         ));
     }
-    if let Err(error) = &report.registry {
-        lines.push(fact("Config unavailable", error));
+    if let Some(issue) = &doctor.config_issue {
+        lines.push(fact("Config unavailable", path_text(&issue.path)));
         lines.push(note(
             "Repository list unavailable. Counts and the active repository are unknown.",
             Tone::Attention,
         ));
+        lines.push(note(issue.recommendation, Tone::Attention));
+    }
+    if let Some(issue) = &doctor.database_issue {
+        lines.push(fact("State database unavailable", path_text(&issue.path)));
+        lines.push(note(issue.recommendation, Tone::Attention));
     }
     if let Err(error) = &report.history {
         lines.push(fact("History unavailable", error));
         lines.push(note("Write status unknown.", Tone::Attention));
     }
     start_section(&mut lines, "Host & paths");
-    let host = &report.host;
+    let host = &doctor.host;
     lines.push(fact(
         "Platform",
         format!("{:?} / {:?}", host.platform, host.architecture),

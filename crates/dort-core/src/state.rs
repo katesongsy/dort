@@ -289,6 +289,11 @@ impl Drop for WriterLock {
 }
 
 impl WriterLock {
+    pub(crate) fn for_config_repair(host: &HostContext) -> Result<Self> {
+        let directory = PrivateDir::open(&host.state_dir, true)?.expect("created state directory");
+        Self::acquire_in(host, &directory)
+    }
+
     pub fn acquire(host: &HostContext) -> Result<Self> {
         let lock = Self::acquire_for_generated_recovery(host)?;
         crate::generated::ensure_writable(host)?;

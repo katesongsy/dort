@@ -506,8 +506,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                     );
                 }
             }
-            if history.events_unavailable || history.legacy_unavailable {
-                status.push_str(" | Some history unavailable");
+            if history.events_unavailable && !history.legacy_unavailable {
+                status.push_str(" | Saved records only. See Diagnostics.");
+            } else if history.events_unavailable || history.legacy_unavailable {
+                status.push_str(" | Some history unavailable. See Diagnostics.");
             }
         }
         if writes != "0" {

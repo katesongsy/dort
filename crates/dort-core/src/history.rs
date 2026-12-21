@@ -555,6 +555,10 @@ fn read_page(
     }
 }
 
+pub fn check_database(host: &HostContext) -> Result<()> {
+    store::check_database(host)
+}
+
 /// Read events newest first. The first read of legacy history imports it into private state.
 pub fn read(host: &HostContext) -> Result<Log> {
     match store::Store::open(host, false)? {
