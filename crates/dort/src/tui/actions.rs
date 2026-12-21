@@ -653,6 +653,7 @@ pub enum Pending {
     Backup(Box<dort_core::backups::Preview>),
     BackupVersion(Box<dort_core::backups::VersionReview>),
     Rollback(recovery::Preview),
+    Resolve(Box<recovery::ResolvePreview>, String),
     Bootstrap(bootstrap::RecoveryPreview),
 }
 impl Pending {
@@ -721,6 +722,7 @@ impl Pending {
                 }
             ),
             Self::BackupVersion(review) => crate::services::drift_diff::saved_version(review),
+            Self::Resolve(preview, _) => preview.changes().join("\n"),
             Self::Rollback(preview) => {
                 let mut text = preview.title().to_owned();
                 if preview.changes().is_empty() {
@@ -783,6 +785,7 @@ impl Pending {
             Self::Backup(_) => "Create private copy",
             Self::BackupVersion(_) => "Restore this version",
             Self::Rollback(_) => "Undo operation",
+            Self::Resolve(..) => "Keep current files",
             Self::Conversion(_) => crate::services::generated_convert::CONFIRMATION_LABEL,
             Self::GeneratedDelete(_) => crate::services::generated_delete::CONFIRMATION_LABEL,
             Self::ConversionRecovery(_) => crate::services::generated_convert::RECOVERY_LABEL,
@@ -952,6 +955,12 @@ impl Pending {
                 recovery::Approval::from_preview(p)
                     .map(|approval| Approved::Rollback(approval, tid))
             }
+            Self::Resolve(preview, confirmation) => {
+                let id = preview.operation_id().to_owned();
+                preview
+                    .approve(&confirmation)
+                    .map(|approval| Approved::Resolve(Box::new(approval), id))
+            }
             Self::Bootstrap(p) => {
                 let tid = p.transaction_id.clone();
                 bootstrap::RecoveryApproval::from_preview(p)
@@ -997,6 +1006,7 @@ pub enum Approved {
     Backup(Box<dort_core::backups::Approval>),
     BackupRestore(Box<dort_core::backups::RestoreApproval>),
     Rollback(recovery::Approval, String),
+    Resolve(Box<recovery::ResolveApproval>, String),
     Bootstrap(bootstrap::RecoveryApproval, String),
 }
 pub struct Completion {
@@ -1014,7 +1024,9 @@ impl Approved {
         let mut root = None;
         let mut items = vec![];
         let action = match self {
-            Self::FullCheck(_) | Self::Backup(_) | Self::BackupRestore(_) => return None,
+            Self::FullCheck(_) | Self::Backup(_) | Self::BackupRestore(_) | Self::Resolve(..) => {
+                return None;
+            }
             Self::Sync(_) | Self::Handoff(_) | Self::ApplyTakeover { .. } => A::Sync,
             Self::SecretSetup(_, super::secrets::Setup::Key) => A::SetupKey,
             Self::SecretSetup(path, _) => {
@@ -1376,6 +1388,16 @@ impl Approved {
                 recovery::execute_with_observer(host, &lock, approval, observer)?;
                 ("Undo operation", Some(tid), None)
             }
+            Self::Resolve(approval, id) => {
+                work_observer("Archiving the operation record", None);
+                let lock = WriterLock::acquire(host)?;
+                approval.execute(host, &lock)?;
+                (
+                    "Kept current files and archived the operation record",
+                    Some(id),
+                    None,
+                )
+            }
             Self::Bootstrap(approval, tid) => {
                 work_observer("Checking repository setup state", None);
                 let lock = WriterLock::acquire(host)?;
@@ -1513,6 +1535,7 @@ pub enum Task {
     Files(Request),
     Batch(dort_core::batch::Request),
     Rollback(String, String),
+    Resolve(String, String),
     ReviewHandoff(HandoffRequest),
     ReviewApplyTakeover {
         repository: PathBuf,
@@ -2397,6 +2420,11 @@ pub fn perform_scoped_with_install_progress(
         Task::Rollback(r, t) => {
             work_observer("Reviewing undo", None);
             recovery::preview(host, &r, &t).map(|p| Output::Preview(Pending::Rollback(p)))
+        }
+        Task::Resolve(repository, id) => {
+            work_observer("Reviewing the saved operation", None);
+            recovery::resolve_preview(host, &repository, &id)
+                .map(|preview| Output::Preview(Pending::Resolve(Box::new(preview), String::new())))
         }
         Task::ReviewHandoff(request) => {
             work_observer("Reviewing repository handoff", None);

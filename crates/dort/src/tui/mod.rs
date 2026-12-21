@@ -553,7 +553,7 @@ fn run_loop<'s>(
                     let size = terminal.size().map_err(terminal_error)?;
                     if app.entering_secret_input() {
                         app.paste_secret_input(&text);
-                    } else {
+                    } else if !app.paste_resolution(&text) {
                         app.paste_generated(&text, size.width, size.height);
                     }
                 }

@@ -118,13 +118,13 @@ struct Live {
 
 impl Live {
     fn diagnose(&self, host: &HostContext) -> Result<Option<Diagnosis>> {
-        if self.reserved
-            && observation::inspect(
-                &journal::transactions(host, &self.repository)?.join(&self.id),
-                false,
-            )?
-            .kind
-                == observation::Kind::Missing
+        if observation::inspect(
+            &journal::transactions(host, &self.repository)?.join(&self.id),
+            false,
+        )?
+        .kind
+            == observation::Kind::Missing
+            && (self.reserved || journal::is_archived(host, &self.repository, &self.id)?)
         {
             return Ok(None);
         }
@@ -430,7 +430,7 @@ pub(crate) fn settle(host: &HostContext) -> Result<()> {
             Some(row) => save_observed(&mut store, host, &row)?,
             None => {
                 store.sql(store.db.execute(
-                    "DELETE FROM operations WHERE repository_id = ?1 AND transaction_id = ?2 AND state = 2",
+                    "DELETE FROM operations WHERE repository_id = ?1 AND transaction_id = ?2 AND (state = 2 OR needs_check = 1)",
                     params![live.repository, live.id],
                 ))?;
             }

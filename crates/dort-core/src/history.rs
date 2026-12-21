@@ -43,6 +43,7 @@ pub enum Action {
     BackupRestore,
     Undo,
     Recovery,
+    ResolveOperation,
 }
 
 impl Action {
@@ -73,6 +74,7 @@ impl Action {
             Self::BackupRestore => "Backup restore",
             Self::Undo => "Undo",
             Self::Recovery => "Recovery",
+            Self::ResolveOperation => "Keep current files",
         }
     }
 }

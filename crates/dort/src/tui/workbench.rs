@@ -47,6 +47,7 @@ pub fn shortcut(action: Action) -> &'static str {
         Action::Rollback => "b",
         Action::Resume => "s",
         Action::Abandon => "x",
+        Action::ResolveOperation => "k",
         Action::DismissWarning => "d",
         Action::CheckCurrent => "c",
         Action::CheckStandalone => "v",
@@ -94,6 +95,7 @@ fn short(app: &App, action: Action) -> &'static str {
         Action::Rollback => "Undo",
         Action::Resume => "Resume",
         Action::Abandon => "Abandon",
+        Action::ResolveOperation => "Keep current files",
         Action::DismissWarning => "Dismiss warning",
         Action::CheckCurrent => "Check repository",
         Action::CheckStandalone => "Standalone check",
@@ -706,8 +708,29 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
         Pending::Handoff(preview) => preview.action().label(),
         Pending::ApplyTakeover(_) => "Review force take over and apply",
         Pending::BackupVersion(_) => "Compare saved version",
+        Pending::Resolve(..) => "Keep current files",
         _ => "Proposed changes",
     };
+    let mut area = area;
+    if let Pending::Resolve(review, input) = &preview.pending
+        && !app.dry_run
+        && area.height >= 4
+    {
+        area.height -= 2;
+        let instruction = if input == review.operation_id() {
+            "Operation ID matches."
+        } else if input.len() == review.operation_id().len() {
+            "ID does not match. Correct it or press Esc."
+        } else {
+            "Type or paste the exact operation ID."
+        };
+        let width = area.width.saturating_sub(4) as usize;
+        let visible = &input[input.len().saturating_sub(width)..];
+        frame.render_widget(
+            Paragraph::new(vec![Line::raw(instruction), ui::metadata("ID", visible)]),
+            Rect::new(area.x, area.bottom(), area.width, 2),
+        );
+    }
     ui::reader::Reader::new(&app.hits)
         .with_wheel(Wheel::Preview)
         .review(

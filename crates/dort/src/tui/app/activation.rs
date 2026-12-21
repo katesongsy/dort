@@ -630,15 +630,7 @@ impl App {
                 }
                 if entering_recovery {
                     self.open_history_page(crate::tui::recovery::Page::Interruptions);
-                    if !self.loading_history
-                        && self.data.as_ref().is_some_and(|data| {
-                            data.history
-                                .iter()
-                                .any(|row| row.problem.is_none() && row.summary.is_none())
-                        })
-                    {
-                        return Some(Task::History);
-                    }
+                    return self.interruption_actions();
                 }
                 if tab == Tab::Tools {
                     self.tools_view.leave_section();
@@ -865,11 +857,14 @@ impl App {
                 }
                 self.status = "Choose a managed mapping in Files first.".into();
             }
-            Action::Rollback | Action::Resume | Action::Abandon if self.tab == Tab::Recovery => {
+            Action::Rollback | Action::Resume | Action::Abandon | Action::ResolveOperation
+                if self.tab == Tab::Recovery =>
+            {
                 if let Some(row) = self.history_selection() {
                     let eligible = match action {
                         Action::Rollback => crate::tui::recovery::rollback(row),
                         Action::Resume => crate::tui::recovery::resume(row),
+                        Action::ResolveOperation => row.actions.resolve.available(),
                         _ => crate::tui::recovery::abandon(row),
                     };
                     if !eligible {
@@ -883,6 +878,7 @@ impl App {
                     return Some(match action {
                         Action::Rollback => Task::Rollback(r, t),
                         Action::Resume => Task::Bootstrap(r, t, RecoveryAction::Resume),
+                        Action::ResolveOperation => Task::Resolve(r, t),
                         _ => Task::Bootstrap(r, t, RecoveryAction::Abandon),
                     });
                 }

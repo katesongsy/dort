@@ -120,6 +120,7 @@ pub fn entries(app: &App) -> Vec<Entry> {
                 item(Rollback, Some(0)),
                 item(Resume, Some(1)),
                 item(Abandon, Some(2)),
+                item(ResolveOperation, Some(3)),
             ],
             vec![
                 view(ClearFilter, None),

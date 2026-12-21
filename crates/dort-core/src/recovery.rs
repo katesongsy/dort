@@ -1,5 +1,7 @@
-//! Read-only rollback previews and single-use approvals.
+//! Recovery reviews and single-use approvals.
+mod resolve;
 use crate::{Error, Result, adoption, context::HostContext, journal, lifecycle, state::WriterLock};
+pub use resolve::{ResolveApproval, ResolvePreview, can_resolve, resolve_preview};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -71,6 +73,7 @@ pub struct Actions {
     pub undo: Eligibility,
     pub resume: Eligibility,
     pub abandon: Eligibility,
+    pub resolve: Eligibility,
 }
 
 const HANDOFF_REQUIRED: &str = "Finish the interrupted repository handoff first.";
@@ -115,6 +118,7 @@ fn check_actions_with_guard(
     }
     let mut pin_guard = None;
     for row in rows {
+        row.actions.resolve = resolve::check(host, row);
         if row.problem.is_some() || row.phase == Some(journal::Phase::RolledBack) {
             continue;
         }

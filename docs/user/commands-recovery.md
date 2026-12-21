@@ -20,6 +20,8 @@ When an event offers **Undo** (`b`), review the effects before approving. An act
 
 If `dort.toml` changed after adding a tool, undo cannot restore the previous manifest. Select the tool under **Tools > Declared tools**, then choose **Remove declaration**. The package stays installed.
 
+For an unfinished or damaged operation, choose **Keep current files** (`k`) in **Interruptions** when offered. Review the warning and saved copy names, enter the exact operation ID, then confirm. This archives the operation record and its saved files without changing Home files, repository files, or settings. Partial changes may remain. The archived operation is no longer available for Undo. Never delete recovery state to bypass a warning.
+
 ## Copy a backup
 
 1. In **History**, select the event and press Enter to focus the details. Use Up or Down to select a row in **Saved copies**. If you do not know the event, open **Backups** (`2`) and press `/` to filter by file or path.
@@ -75,11 +77,14 @@ dort rollback REPOSITORY_ID OPERATION_ID
 
 dort recovery resume REPOSITORY_ID OPERATION_ID --dry-run
 dort recovery abandon REPOSITORY_ID OPERATION_ID --dry-run
+dort recovery resolve REPOSITORY_ID OPERATION_ID --dry-run
+dort recovery resolve REPOSITORY_ID OPERATION_ID
 ```
 
 - `rollback`: reverse an unchanged file or declaration operation, or restore an interrupted pin change.
 - `resume`: continue an intact repository setup.
 - `abandon`: mark an incomplete setup abandoned. It keeps any published repository and registration.
+- `resolve`: keep current files and archive an unfinished or damaged operation after review. In scripts, review with `--dry-run`, then pass `--yes --confirm-operation OPERATION_ID`. `--yes` alone does not approve.
 
 For an interrupted generated update, replacement or recreation, open **Recovery** and choose **Review generated recovery** (`u`), or run:
 

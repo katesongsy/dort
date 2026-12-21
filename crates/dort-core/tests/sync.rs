@@ -1310,6 +1310,55 @@ fn interrupted_switch_restores_exact_link_and_pin_record() {
 }
 
 #[test]
+fn resolve_interrupted_pin_keeps_the_current_link_and_pin_record() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    let target = f.target("pin");
+    f.pin().approve().execute().unwrap();
+    assert!(
+        f.unpin()
+            .unwrap()
+            .approve()
+            .execute_with_observer(|event| {
+                if event.sequence == 1 {
+                    Err(Error::Invalid("interrupted".into()))
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+    );
+    assert!(sync::status(host, &f.repo).is_err());
+    let pending = journal::diagnose_gate(host)
+        .unwrap()
+        .into_iter()
+        .find(journal::Diagnosis::blocks_writes)
+        .unwrap();
+    assert_eq!(pending.journal_schema, Some(7));
+    let id = pending.transaction_id;
+    fs::remove_file(&target).unwrap();
+    fs::write(&target, b"keep this local edit\n").unwrap();
+    assert!(recovery::preview(host, &f.repo_id, &id).is_err());
+    let record = fs::read(f.pin_record()).unwrap();
+    let lock = WriterLock::acquire(host).unwrap();
+    let archive = recovery::resolve_preview(host, &f.repo_id, &id)
+        .unwrap()
+        .approve(&id)
+        .unwrap()
+        .execute(host, &lock)
+        .unwrap();
+    assert!(archive.join("pin-intent.json").is_file());
+    assert_eq!(fs::read(&target).unwrap(), b"keep this local edit\n");
+    assert_eq!(fs::read(f.pin_record()).unwrap(), record);
+    assert!(
+        !journal::diagnose_gate(host)
+            .unwrap()
+            .iter()
+            .any(journal::Diagnosis::blocks_writes)
+    );
+}
+
+#[test]
 fn a_stranded_pin_blocks_switch_and_editing_its_unbound_mapping() {
     use dort_core::manifest_edit::{Change, FileChange};
     let Some(f) = Fixture::new() else { return };

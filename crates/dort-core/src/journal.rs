@@ -12,7 +12,11 @@ use crate::{
 use rustix::fs::{self, Mode};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs::File, io::Read, path::Path};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 pub(crate) const LIMIT: u64 = 16 * 1024 * 1024;
 
@@ -204,6 +208,7 @@ impl WriteBlocker {
             Some(3) => "Repository setup",
             Some(5 | 6) => "Tool declaration change",
             Some(7) => "Pinned version change",
+            Some(8) => "Repository handoff",
             _ => "Unknown operation",
         }
     }
@@ -257,6 +262,15 @@ pub(crate) fn transactions(host: &HostContext, repository_id: &str) -> Result<st
     Ok(repository_state_path(host, repository_id)?.join("transactions"))
 }
 
+pub(crate) fn discarded(host: &HostContext, repository_id: &str) -> Result<PathBuf> {
+    Ok(repository_state_path(host, repository_id)?.join("discarded"))
+}
+pub(crate) fn is_archived(host: &HostContext, repository_id: &str, id: &str) -> Result<bool> {
+    if !valid_id(id) {
+        return Err(Error::Invalid("Invalid operation ID.".into()));
+    }
+    Ok(PrivateDir::open(&discarded(host, repository_id)?.join(id), false)?.is_some())
+}
 pub(crate) fn allocate_transaction(
     host: &HostContext,
     repository_id: &str,

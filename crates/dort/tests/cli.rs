@@ -590,6 +590,83 @@ fn malformed_transaction_diagnosis_retains_intent_and_redacts_record_contents() 
 }
 
 #[test]
+fn resolve_damaged_operation_keeps_files_and_unblocks_recovery() {
+    let sandbox = Sandbox::new();
+    let state = sandbox.home.join(".local/state/dort");
+    let repository = "a".repeat(64);
+    let operation = "b".repeat(64);
+    let repo_state = state.join("repositories").join(&repository);
+    let tx = repo_state.join("transactions").join(&operation);
+    fs::create_dir_all(&tx).unwrap();
+    for directory in tx.ancestors().take_while(|p| p.starts_with(&state)) {
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let checkpoint = tx.join("000000.json");
+    let backup = tx.join("destination.backup");
+    fs::write(&checkpoint, b"MALFORMED-SENSITIVE-SENTINEL").unwrap();
+    fs::write(&backup, b"previous contents").unwrap();
+    for file in [&checkpoint, &backup] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let home_file = sandbox.home.join(".keep-me");
+    fs::write(&home_file, b"current contents").unwrap();
+    sandbox
+        .command()
+        .args(["recovery", "list"])
+        .assert()
+        .code(4);
+    let resolve = |flag| {
+        let mut command = sandbox.command();
+        command.args([flag, "recovery", "resolve", &repository, &operation]);
+        command
+    };
+    let preview = resolve("--dry-run").assert().success();
+    let preview = String::from_utf8_lossy(&preview.get_output().stdout);
+    assert!(preview.contains("Partial changes may remain"));
+    assert!(preview.contains("destination.backup"));
+    assert!(!preview.contains("MALFORMED-SENSITIVE-SENTINEL"));
+    resolve("--yes").assert().code(2);
+    resolve("--yes")
+        .args(["--confirm-operation", &repository])
+        .assert()
+        .code(2);
+    assert!(checkpoint.is_file());
+    assert!(!state.join("lock").exists());
+    resolve("--yes")
+        .args(["--confirm-operation", &operation])
+        .assert()
+        .success();
+    let archived = repo_state.join("discarded").join(&operation);
+    assert!(!tx.exists());
+    assert_eq!(
+        fs::read(archived.join("000000.json")).unwrap(),
+        b"MALFORMED-SENSITIVE-SENTINEL"
+    );
+    assert_eq!(
+        fs::read(archived.join("destination.backup")).unwrap(),
+        b"previous contents"
+    );
+    assert_eq!(fs::read(home_file).unwrap(), b"current contents");
+    for flags in [&[][..], &["--all"][..], &["--verify"][..]] {
+        let list = sandbox
+            .command()
+            .args(["--json", "recovery", "list"])
+            .args(flags)
+            .assert()
+            .success();
+        assert!(!String::from_utf8_lossy(&list.get_output().stdout).contains(&operation));
+    }
+    let history = sandbox
+        .command()
+        .args(["--json", "history"])
+        .assert()
+        .success();
+    let history = String::from_utf8_lossy(&history.get_output().stdout);
+    assert!(history.contains("resolve_operation"));
+    assert!(history.contains(&operation));
+}
+
+#[test]
 fn schema2_history_is_reported_without_locking_replaying_or_creating_checkpoints() {
     use dort_core::{
         context::HostContext,
