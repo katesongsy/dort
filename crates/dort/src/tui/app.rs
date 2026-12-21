@@ -37,6 +37,7 @@ pub struct Preview {
     pub text: String,
     pub reader: ReviewScroll,
     pub diff: Option<super::compare::Comparison>,
+    pub archive_confirmation: Option<String>,
 }
 struct RowClick {
     at: std::time::Instant,
@@ -1183,6 +1184,16 @@ impl App {
         }) {
             return Approval::ungated(self.dry_run, blocked);
         }
-        Approval::review(&self.hits, ReviewStage::Changes, self.dry_run, blocked)
+        let approval = Approval::review(&self.hits, ReviewStage::Changes, self.dry_run, blocked);
+        if matches!(approval, Approval::Ready)
+            && let Some(Preview {
+                pending: Pending::Resolve(review, input),
+                ..
+            }) = &self.preview
+            && input != review.operation_id()
+        {
+            return Approval::Disabled;
+        }
+        approval
     }
 }

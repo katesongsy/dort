@@ -781,6 +781,42 @@ fn profile_and_platform_sources_are_resolved_before_execution_and_retained() {
 }
 
 #[test]
+fn sensitive_name_confirmation_revalidates_local_contents_and_can_be_undone() {
+    let f = Fixture::new(None);
+    let host = &f.home.host;
+    let lock = f.lock.as_ref().unwrap();
+    fs::write(
+        f.repo.join("dort.toml"),
+        ORIGINAL.replace("~/.a", "~/.session.conf"),
+    )
+    .unwrap();
+    let target = host.home.join(".session.conf");
+    fs::write(&target, "theme=light\n").unwrap();
+    let observe = || planner::plan(planner::observe(host, &f.repo, &[], Request::Apply).unwrap());
+    let confirm = || Approval::from_sensitive_name_plan(observe(), &["a".into()]).unwrap();
+    let stale = confirm();
+    let sensitive = "-----BEGIN PRIVATE KEY-----\nfixture\n";
+    fs::write(&target, sensitive).unwrap();
+    assert!(lifecycle::execute(host, lock, stale, |_| Ok(())).is_err());
+    assert!(Approval::from_sensitive_name_plan(observe(), &["a".into()]).is_err());
+    assert_eq!(fs::read_to_string(&target).unwrap(), sensitive);
+    assert!(journal::diagnose(host).unwrap().is_empty());
+
+    fs::write(&target, "theme=dark\n").unwrap();
+    let transaction = lifecycle::execute(host, lock, confirm(), |_| Ok(()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read_link(&target).unwrap(), f.repo.join("files/a"));
+    assert!(
+        Approval::from_plan(observe()).is_ok(),
+        "no confirmation for unchanged links"
+    );
+    lifecycle::rollback(host, lock, &f.id, &transaction, |_| Ok(())).unwrap();
+    assert!(!target.is_symlink());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "theme=dark\n");
+}
+
+#[test]
 fn unsupported_sensitive_and_unsafe_inputs_never_reach_approval() {
     // Templates are supported elsewhere, so they are not link work at all.
     {

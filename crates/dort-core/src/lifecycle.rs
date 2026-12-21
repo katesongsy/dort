@@ -26,6 +26,10 @@ pub struct Approval {
 }
 impl Approval {
     pub fn from_plan(plan: Plan) -> Result<Self> {
+        Self::from_sensitive_name_plan(plan, &[])
+    }
+
+    pub fn from_sensitive_name_plan(plan: Plan, confirmed_ids: &[String]) -> Result<Self> {
         if !matches!(plan.inputs.request, Request::Apply)
             || plan.has_blockers()
             || plan.inputs.files.len() > 128
@@ -35,6 +39,7 @@ impl Approval {
                 "approval requires an unmodified, unblocked Apply plan".into(),
             ));
         }
+        planner::confirm_sensitive_names(plan.sensitive_name_ids(), confirmed_ids)?;
         let digest = journal::digest(canonical(&plan)?.as_bytes());
         Ok(Self { plan, digest })
     }
@@ -51,6 +56,8 @@ fn stage_path(j: &Journal, id: usize) -> PathBuf {
 fn inspect(path: &Path, role: Role) -> Result<Entry> {
     if role == Role::Manifest && observation::inspect(path, false)?.kind == Kind::Regular {
         observation::read_manifest(path).map(|(_, e)| e)
+    } else if role == Role::Destination {
+        observation::inspect_apply_destination(path)
     } else {
         observation::inspect_link_file(path, true)
     }
@@ -209,6 +216,7 @@ pub(crate) fn execute_environment(
     id: &str,
     observer: impl FnMut(&Event) -> Result<()>,
 ) -> Result<Option<String>> {
+    planner::confirm_sensitive_names(plan.sensitive_name_ids(), &[])?;
     let digest = journal::digest(canonical(&plan)?.as_bytes());
     Ok(
         execute_inner(host, lock, Approval { plan, digest }, Some(id), observer)?
@@ -644,7 +652,7 @@ fn validate_layout(host: &HostContext, j: &Journal) -> Result<()> {
         }
         check_parents(j, &source)?;
         if !wire::changed(h, w) {
-            let current = observation::inspect_link_file(&w.destination.path, true)?;
+            let current = inspect(&w.destination.path, Role::Destination)?;
             if !same(&w.destination, &current, true) {
                 return Err(Error::Invalid(format!(
                     "The destination {:?} changed. Review it in Files before continuing.",

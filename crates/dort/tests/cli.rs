@@ -313,6 +313,86 @@ fn adoption_json_and_human_previews_do_not_write_any_files_or_print_contents() {
 }
 
 #[test]
+fn adoption_checks_source_names_relative_to_the_repository() {
+    let sandbox = Sandbox::new();
+    let original = sandbox.manifest("schema=1\n");
+    let root = sandbox.root.join("secrets/repository");
+    fs::create_dir_all(root.parent().unwrap()).unwrap();
+    fs::rename(original.parent().unwrap(), &root).unwrap();
+    let target = sandbox.home.join(".editorrc");
+    fs::write(&target, "theme=light\n").unwrap();
+
+    for (source, code) in [("files/editorrc", 0), ("files/secrets/editorrc", 4)] {
+        sandbox
+            .command()
+            .arg("--repo")
+            .arg(&root)
+            .args(["files", "plan", "adopt"])
+            .arg(&target)
+            .args(["--id", "editor", "--source", source])
+            .assert()
+            .code(code);
+    }
+    assert!(!root.join("files").exists());
+}
+
+#[test]
+fn apply_name_only_risk_requires_each_id_and_never_overrides_sensitive_bytes() {
+    let sandbox = Sandbox::new();
+    let manifest = sandbox.manifest(
+        "schema=1\n[[files]]\nid='session'\nsource='one'\ntarget='~/.session.conf'\nmode='link'\n\
+         [[files]]\nid='parser'\nsource='two'\ntarget='~/.token-parser'\nmode='link'\n",
+    );
+    let root = manifest.parent().unwrap();
+    let local = sandbox.home.join(".session.conf");
+    let other = sandbox.home.join(".token-parser");
+    fs::write(root.join("one"), "theme=light\n").unwrap();
+    fs::write(root.join("two"), "theme=dark\n").unwrap();
+    fs::write(&local, "DORT-BENIGN-CONTENT-SENTINEL\n").unwrap();
+    let invoke = || {
+        let mut command = sandbox.command();
+        command
+            .arg("--repo")
+            .arg(root)
+            .args(["--json", "--yes", "files", "apply"]);
+        command
+    };
+
+    let preview = invoke().arg("--dry-run").assert().success();
+    let report = String::from_utf8_lossy(&preview.get_output().stdout);
+    assert!(!report.contains("DORT-BENIGN-CONTENT-SENTINEL"));
+    let json: serde_json::Value = serde_json::from_str(&report).unwrap();
+    assert!(json["files"].as_array().unwrap().iter().all(|file| {
+        file["outcome"] == "change" && file["requires_sensitive_name_confirmation"] == true
+    }));
+    for args in [vec![], vec!["--confirm-sensitive-name", "session"]] {
+        let refusal = invoke().args(args).assert().code(2);
+        let error = String::from_utf8_lossy(&refusal.get_output().stderr);
+        assert!(error.contains("--confirm-sensitive-name"));
+        assert!(error.contains("parser"));
+        assert!(!local.is_symlink());
+        assert!(!other.exists());
+    }
+
+    fs::write(&local, "PRIVATE KEY DORT-SECRET-CONTENT-SENTINEL").unwrap();
+    let refusal = invoke()
+        .args([
+            "--confirm-sensitive-name",
+            "session",
+            "--confirm-sensitive-name",
+            "parser",
+        ])
+        .assert()
+        .code(4);
+    let output = refusal.get_output();
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(!report.contains("DORT-SECRET-CONTENT-SENTINEL"));
+    assert!(output.stderr.is_empty());
+    assert!(!local.is_symlink());
+    assert!(!other.exists());
+}
+
+#[test]
 fn blocked_preview_uses_exit_four_with_complete_json_on_stdout() {
     let sandbox = Sandbox::new();
     let manifest = sandbox.manifest(
@@ -510,6 +590,83 @@ fn malformed_transaction_diagnosis_retains_intent_and_redacts_record_contents() 
 }
 
 #[test]
+fn resolve_damaged_operation_keeps_files_and_unblocks_recovery() {
+    let sandbox = Sandbox::new();
+    let state = sandbox.home.join(".local/state/dort");
+    let repository = "a".repeat(64);
+    let operation = "b".repeat(64);
+    let repo_state = state.join("repositories").join(&repository);
+    let tx = repo_state.join("transactions").join(&operation);
+    fs::create_dir_all(&tx).unwrap();
+    for directory in tx.ancestors().take_while(|p| p.starts_with(&state)) {
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let checkpoint = tx.join("000000.json");
+    let backup = tx.join("destination.backup");
+    fs::write(&checkpoint, b"MALFORMED-SENSITIVE-SENTINEL").unwrap();
+    fs::write(&backup, b"previous contents").unwrap();
+    for file in [&checkpoint, &backup] {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let home_file = sandbox.home.join(".keep-me");
+    fs::write(&home_file, b"current contents").unwrap();
+    sandbox
+        .command()
+        .args(["recovery", "list"])
+        .assert()
+        .code(4);
+    let resolve = |flag| {
+        let mut command = sandbox.command();
+        command.args([flag, "recovery", "resolve", &repository, &operation]);
+        command
+    };
+    let preview = resolve("--dry-run").assert().success();
+    let preview = String::from_utf8_lossy(&preview.get_output().stdout);
+    assert!(preview.contains("Partial changes may remain"));
+    assert!(preview.contains("destination.backup"));
+    assert!(!preview.contains("MALFORMED-SENSITIVE-SENTINEL"));
+    resolve("--yes").assert().code(2);
+    resolve("--yes")
+        .args(["--confirm-operation", &repository])
+        .assert()
+        .code(2);
+    assert!(checkpoint.is_file());
+    assert!(!state.join("lock").exists());
+    resolve("--yes")
+        .args(["--confirm-operation", &operation])
+        .assert()
+        .success();
+    let archived = repo_state.join("discarded").join(&operation);
+    assert!(!tx.exists());
+    assert_eq!(
+        fs::read(archived.join("000000.json")).unwrap(),
+        b"MALFORMED-SENSITIVE-SENTINEL"
+    );
+    assert_eq!(
+        fs::read(archived.join("destination.backup")).unwrap(),
+        b"previous contents"
+    );
+    assert_eq!(fs::read(home_file).unwrap(), b"current contents");
+    for flags in [&[][..], &["--all"][..], &["--verify"][..]] {
+        let list = sandbox
+            .command()
+            .args(["--json", "recovery", "list"])
+            .args(flags)
+            .assert()
+            .success();
+        assert!(!String::from_utf8_lossy(&list.get_output().stdout).contains(&operation));
+    }
+    let history = sandbox
+        .command()
+        .args(["--json", "history"])
+        .assert()
+        .success();
+    let history = String::from_utf8_lossy(&history.get_output().stdout);
+    assert!(history.contains("resolve_operation"));
+    assert!(history.contains(&operation));
+}
+
+#[test]
 fn schema2_history_is_reported_without_locking_replaying_or_creating_checkpoints() {
     use dort_core::{
         context::HostContext,
@@ -595,19 +752,17 @@ fn malformed_local_configuration_does_not_leak_variable_values() {
     let local = config.join("local.toml");
     fs::write(&local, "schema = 'SENSITIVE-SENTINEL'").unwrap();
     fs::set_permissions(&local, fs::Permissions::from_mode(0o600)).unwrap();
-    let output = sandbox
+    let report = sandbox
         .command()
         .args(["--json", "doctor"])
         .assert()
-        .code(2)
-        .get_output()
-        .stderr
-        .clone();
-    assert!(
-        !String::from_utf8(output)
-            .unwrap()
-            .contains("SENSITIVE-SENTINEL")
-    );
+        .code(4);
+    let stdout = &report.get_output().stdout;
+    assert!(!String::from_utf8_lossy(stdout).contains("SENSITIVE-SENTINEL"));
+    assert!(report.get_output().stderr.is_empty());
+    let json: serde_json::Value = serde_json::from_slice(stdout).unwrap();
+    assert_eq!(json["config_issue"]["path"], local.to_str().unwrap());
+    assert!(json["database_issue"].is_null());
     assert!(!sandbox.home.join(".local").exists());
 }
 

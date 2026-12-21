@@ -12,6 +12,8 @@ Inspect every local operation record and act on an interrupted one. Recovery is 
 - **Undo** (`b`): reverse an unchanged file or declaration operation. Refuses changed state.
 - **Resume**: continue an intact repository setup.
 - **Abandon**: mark an incomplete setup abandoned. Keeps any published repository and registration.
+- **Keep current files** (`k`): review and archive an unfinished or damaged operation without changing files. Requires the exact operation ID.
+- **Review archive** (`U` for update, `C` for conversion): keep current files and archive a pending generated operation after a conflict.
 - **Dismiss warning** (`d`): remove the session write warning from Recovery after reviewing a failed write or install.
 
 ## How to get to it (user POV)
@@ -31,6 +33,9 @@ dort --json recovery list
 dort rollback REPOSITORY_ID OPERATION_ID --dry-run
 dort recovery resume REPOSITORY_ID OPERATION_ID --dry-run
 dort recovery abandon REPOSITORY_ID OPERATION_ID --dry-run
+dort recovery resolve REPOSITORY_ID OPERATION_ID --dry-run
+dort recovery archive-generated update --dry-run
+dort --yes recovery resolve REPOSITORY_ID OPERATION_ID --confirm-operation OPERATION_ID
 ```
 
 ## Driving it with harness
@@ -89,12 +94,14 @@ Run `cargo test -p dort-core --lib backups::work` to exercise killed writers and
 - A guarded review shows `y` only after its effects reach the bottom of the pane. `Enter` opens a review and never approves.
 - A rollback that succeeds removes the mapping and restores the destination; a rollback over changed state exits nonzero with a diagnosis and touches nothing.
 - `Blocked writes: 0` after a clean teardown is the signal that nothing is left to resolve.
+- Resolving a record moves its operation folder from `repositories/<id>/transactions/<id>` to `repositories/<id>/discarded/<id>` and leaves the reviewed Home and repository files unchanged.
 - The write warning stays on every tab until you dismiss it from Recovery > Interruptions.
 
 ## Gotchas
 
 - **Changed state blocks rollback.** Editing the linked file or the manifest after the operation makes it refuse. That refusal is the correct behaviour to prove, not a bug.
 - **An unresolved record blocks new writes.** A blocked operation names its repository and action; open Recovery.
+- **Keep current files needs the exact operation ID.** `--yes` alone is refused; pass `--confirm-operation OPERATION_ID` after `--dry-run`.
 - **`F5` after a failed write only refreshes.** Open Recovery with `r` and choose the action again.
 - **Abandon keeps the repository and registration.** It is not a cleanup.
 - **`--dry-run` on every recovery verb** prints the diagnosis without changing anything. Use it first, and keep its output as evidence.

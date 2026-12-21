@@ -227,6 +227,31 @@ impl Store {
         Ok(())
     }
 
+    pub(super) fn retire_journal(
+        &mut self,
+        key: &str,
+        repository: &str,
+        operation: &str,
+    ) -> Result<()> {
+        let path = &self.path;
+        let tx = state_db::sql(
+            path,
+            self.db
+                .transaction_with_behavior(TransactionBehavior::Immediate),
+        )?;
+        state_db::sql(
+            path,
+            tx.execute(
+                "DELETE FROM backups WHERE repository_id = ?1 AND transaction_id = ?2",
+                params![repository, operation],
+            ),
+        )?;
+        state_db::sql(
+            path,
+            tx.execute("DELETE FROM backup_work WHERE id = ?1", [key]),
+        )?;
+        state_db::sql(path, tx.commit())
+    }
     pub(super) fn finish_work(
         &mut self,
         id: &str,

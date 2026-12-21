@@ -630,15 +630,7 @@ impl App {
                 }
                 if entering_recovery {
                     self.open_history_page(crate::tui::recovery::Page::Interruptions);
-                    if !self.loading_history
-                        && self.data.as_ref().is_some_and(|data| {
-                            data.history
-                                .iter()
-                                .any(|row| row.problem.is_none() && row.summary.is_none())
-                        })
-                    {
-                        return Some(Task::History);
-                    }
+                    return self.interruption_actions();
                 }
                 if tab == Tab::Tools {
                     self.tools_view.leave_section();
@@ -787,6 +779,11 @@ impl App {
                 return Some(task);
             }
             Action::PreviewOnly => self.toggle_preview_only(),
+            Action::ResetLocalConfiguration => {
+                return Some(Task::Configuration(Box::new(
+                    super::super::configuration::Request::ResetLocal,
+                )));
+            }
             Action::Diagnostics => {
                 self.go_tab(Tab::Checks);
                 self.showing_diagnostics = true;
@@ -865,11 +862,14 @@ impl App {
                 }
                 self.status = "Choose a managed mapping in Files first.".into();
             }
-            Action::Rollback | Action::Resume | Action::Abandon if self.tab == Tab::Recovery => {
+            Action::Rollback | Action::Resume | Action::Abandon | Action::ResolveOperation
+                if self.tab == Tab::Recovery =>
+            {
                 if let Some(row) = self.history_selection() {
                     let eligible = match action {
                         Action::Rollback => crate::tui::recovery::rollback(row),
                         Action::Resume => crate::tui::recovery::resume(row),
+                        Action::ResolveOperation => row.actions.resolve.available(),
                         _ => crate::tui::recovery::abandon(row),
                     };
                     if !eligible {
@@ -883,6 +883,7 @@ impl App {
                     return Some(match action {
                         Action::Rollback => Task::Rollback(r, t),
                         Action::Resume => Task::Bootstrap(r, t, RecoveryAction::Resume),
+                        Action::ResolveOperation => Task::Resolve(r, t),
                         _ => Task::Bootstrap(r, t, RecoveryAction::Abandon),
                     });
                 }
@@ -915,8 +916,21 @@ impl App {
         }
     }
     pub(super) fn approve_preview(&mut self) -> Option<Task> {
+        let ids = self.preview.as_ref()?.pending.sensitive_name_ids();
+        if !ids.is_empty() {
+            self.open_sensitive_name_choice(ids);
+            return None;
+        }
+        self.approve_preview_with_names(&[])
+    }
+
+    pub(in crate::tui) fn approve_preview_with_names(
+        &mut self,
+        confirmed_names: &[String],
+    ) -> Option<Task> {
         let removal_ids = self.batch_removal_ids();
-        let pending = self.preview.take()?.pending;
+        let preview = self.preview.take()?;
+        let pending = preview.pending;
         let adopting = pending.adoption();
         let approval = match pending {
             Pending::Batch(plan) if plan.inputs.action == dort_core::batch::Action::Remove => {
@@ -928,7 +942,10 @@ impl App {
             }
             pending => {
                 let id = pending.removal_id().map(str::to_owned);
-                pending.approve(id.as_deref())
+                pending.approve(
+                    preview.archive_confirmation.as_deref().or(id.as_deref()),
+                    confirmed_names,
+                )
             }
         };
         match approval {

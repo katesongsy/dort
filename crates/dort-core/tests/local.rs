@@ -70,7 +70,10 @@ fn xdg_layout_is_consistent_for_macos_and_linux_and_rejects_relative_roots() {
 fn writer_lock_is_exclusive_persistent_and_released_on_drop() {
     let f = support::TestHome::new();
     let lock = WriterLock::acquire(&f.host).unwrap();
-    assert!(matches!(WriterLock::acquire(&f.host), Err(Error::Locked)));
+    assert!(matches!(
+        WriterLock::acquire(&f.host),
+        Err(Error::Locked(_))
+    ));
     let path = f.host.state_dir.join("lock");
     assert!(path.is_file());
     drop(lock);

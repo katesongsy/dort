@@ -313,6 +313,12 @@ impl Plan {
             .any(planner::Plan::requires_plain_text_confirmation)
     }
 
+    pub fn sensitive_name_ids(&self) -> impl Iterator<Item = &str> {
+        self.items
+            .iter()
+            .flat_map(planner::Plan::sensitive_name_ids)
+    }
+
     pub fn human(&self) -> String {
         let mut text = format!(
             "Combined {:?} preview · {} selected files\nOne approval / one transaction; partial effects are possible on failure.\nFiltering and folding do not change this exact set.\n",
@@ -399,21 +405,25 @@ pub struct Approval {
 }
 impl Approval {
     pub fn from_plan(plan: Plan) -> Result<Self> {
-        Self::approve(plan, None, false)
+        Self::approve(plan, None, false, &[])
+    }
+    pub fn from_sensitive_name_plan(plan: Plan, confirmed_ids: &[String]) -> Result<Self> {
+        Self::approve(plan, None, false, confirmed_ids)
     }
     pub fn from_plain_text_plan(plan: Plan) -> Result<Self> {
-        Self::approve(plan, None, true)
+        Self::approve(plan, None, true, &[])
     }
     pub fn from_removal_plan(
         plan: Plan,
         acknowledgements: RemovalAcknowledgements,
     ) -> Result<Self> {
-        Self::approve(plan, Some(acknowledgements), false)
+        Self::approve(plan, Some(acknowledgements), false, &[])
     }
     fn approve(
         plan: Plan,
         ack: Option<RemovalAcknowledgements>,
         confirmed_plain_text: bool,
+        confirmed_ids: &[String],
     ) -> Result<Self> {
         if plan.requires_plain_text_confirmation() != confirmed_plain_text {
             return Err(Error::Invalid(
@@ -441,6 +451,7 @@ impl Approval {
         {
             return Err(Error::Invalid("batch approval requires an unmodified unblocked combined plan and every removal ID separately acknowledged".into()));
         }
+        planner::confirm_sensitive_names(plan.sensitive_name_ids(), confirmed_ids)?;
         let digest = binding(&plan)?;
         Ok(Self { plan, digest })
     }

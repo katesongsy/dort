@@ -40,7 +40,7 @@ fn catalog_finds_retained_adoption_template_and_secret_copies() {
                 assert!(backups::catalog(&f.host).unwrap().rows.is_empty());
                 assert!(matches!(
                     backups::rebuild(&f.host),
-                    Err(dort_core::Error::Locked)
+                    Err(dort_core::Error::Locked(_))
                 ));
             }
             Ok(())
@@ -804,7 +804,7 @@ fn restore_obeys_the_writer_lock_and_recovery_guards() {
     let lock = WriterLock::acquire(&f.host).unwrap();
     assert!(matches!(
         backups::restore_version(&f.host, approval),
-        Err(dort_core::Error::Locked)
+        Err(dort_core::Error::Locked(_))
     ));
     fs::write(f.host.home.join("interrupted.txt"), b"another original").unwrap();
     let mapping = Manifest::parse("schema=1\n[[files]]\nid='interrupted'\nsource='files/interrupted'\ntarget='~/interrupted.txt'\nmode='link'\n").unwrap().files.remove(0);

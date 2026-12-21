@@ -144,7 +144,7 @@ fn stale_approval_and_lock_contention_are_not_bypassed() {
     let _lock = WriterLock::acquire(&fixture.host).unwrap();
     assert!(matches!(
         actions::perform(approved, &fixture.host, None, |_| Ok(())),
-        Err(dort_core::Error::Locked)
+        Err(dort_core::Error::Locked(_))
     ));
 }
 #[test]

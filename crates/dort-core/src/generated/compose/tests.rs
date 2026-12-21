@@ -146,7 +146,7 @@ fn compose_cancel_writes_nothing() {
     let _lock = WriterLock::acquire(&locked.host).unwrap();
     assert!(matches!(
         preview.approve().execute(&locked.host),
-        Err(Error::Locked)
+        Err(Error::Locked(_))
     ));
     assert!(!locked.root.join("templates").exists());
 }

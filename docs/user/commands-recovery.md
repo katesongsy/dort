@@ -18,7 +18,11 @@ Press `r` to open **Interruptions** or select it from History (`3`). For an inte
 
 When an event offers **Undo** (`b`), review the effects before approving. An action can succeed and still be unavailable to undo later. To inspect an older file without changing the live path, copy a backup instead.
 
+When a generated update or conversion record conflicts with current files, choose **Review archive** (`U` for an update, `C` for a conversion). Archiving keeps the current files and preserves the record. For the normal review-and-finish path, choose **Review generated recovery** (`u`).
+
 If `dort.toml` changed after adding a tool, undo cannot restore the previous manifest. Select the tool under **Tools > Declared tools**, then choose **Remove declaration**. The package stays installed.
+
+For an unfinished or damaged operation, choose **Keep current files** (`k`) in **Interruptions** when offered. Review the warning and saved copy names, enter the exact operation ID, then confirm. This archives the operation record and its saved files without changing Home files, repository files, or settings. Partial changes may remain. The archived operation is no longer available for Undo. Do not delete Dort's state folder to bypass a warning.
 
 ## Copy a backup
 
@@ -75,11 +79,17 @@ dort rollback REPOSITORY_ID OPERATION_ID
 
 dort recovery resume REPOSITORY_ID OPERATION_ID --dry-run
 dort recovery abandon REPOSITORY_ID OPERATION_ID --dry-run
+dort recovery resolve REPOSITORY_ID OPERATION_ID --dry-run
+dort recovery resolve REPOSITORY_ID OPERATION_ID
+dort recovery archive-generated update --dry-run
+dort recovery archive-generated update
 ```
 
 - `rollback`: reverse an unchanged file or declaration operation, or restore an interrupted pin change.
 - `resume`: continue an intact repository setup.
 - `abandon`: mark an incomplete setup abandoned. It keeps any published repository and registration.
+- `resolve`: keep current files and archive an unfinished or damaged operation after review. In scripts, review with `--dry-run`, then pass `--yes --confirm-operation OPERATION_ID`. `--yes` alone does not approve.
+- `archive-generated`: keep current files and archive a pending generated update or conversion after review. Use the same `--dry-run` and `--confirm-operation OPERATION_ID` checks.
 
 For an interrupted generated update, replacement or recreation, open **Recovery** and choose **Review generated recovery** (`u`), or run:
 
@@ -88,8 +98,8 @@ dort recovery recover-update --dry-run
 dort recovery recover-update
 ```
 
-The new file may already be at the destination. Recovery checks the destination, private path and deployment record before closing the action. It never publishes a staged file. After a successful recreation the private file is absent. If recovery stops, keep any files and check the reported paths. If the destination folder moved, use the reported private folder device and inode to identify it. Dort blocks other writes across all repositories until recovery finishes.
+The new file may already be at the destination. Recovery checks the destination, private path and deployment record before closing the action. It never publishes a staged file. After a successful recreation the private file is absent. If recovery stops, keep any files and check the reported paths. If the destination folder moved, use the reported private folder device and inode to identify it. If you cannot reconcile the destination, template, and record, archive the pending operation with `dort recovery archive-generated update` or `dort recovery archive-generated conversion`. Review with `--dry-run`, then pass `--yes --confirm-operation OPERATION_ID`. Dort blocks other writes across all repositories until recovery finishes.
 
-Recovery checks current files and refuses changed state. It never runs automatically. An unresolved or damaged record can block new writes until you inspect it.
+Recovery checks current files and refuses changed state. It never runs automatically. An unresolved or damaged record can block new writes until you inspect it and either finish it, undo it, or keep the current files.
 
 This version stores local records in one `state.db` and does not migrate earlier SQLite files. Finish Recovery and switch pinned links back to live sources before moving the old state directory aside. Use only upgraded binaries with the new state directory.

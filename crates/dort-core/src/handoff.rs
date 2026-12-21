@@ -196,7 +196,7 @@ fn manifest(repo: &Path) -> Result<Option<(Manifest, Entry)>> {
 fn source_entry(path: &Path, protected: &ProtectedPaths) -> Result<Entry> {
     guard_source_path(path, protected)?;
     let parent = observation::checked_parent(path)?;
-    let entry = observation::inspect_link_file_checked(path, true, |entry| {
+    let entry = observation::inspect_link_file_checked(path, true, false, |entry| {
         if protected.entry(entry) || (entry.kind != Kind::Regular && entry.kind != Kind::Missing) {
             return Err(invalid("Checkout source must be a safe regular file."));
         }

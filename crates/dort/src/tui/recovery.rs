@@ -1,9 +1,13 @@
 use super::input::{Target, Wheel};
 use super::workspace::{Region, Scope, Workspace};
 use super::{app::App, components as ui, shell::Action};
-use crate::services::history::{SavedCopies, SavedCopy};
+use crate::services::{
+    generated_recovery::archive_label,
+    history::{SavedCopies, SavedCopy},
+};
 use dort_core::{
     backups,
+    generated::ArchiveKind,
     journal::{Diagnosis, Phase},
     recovery::{Eligibility, Operation},
     search::Query,
@@ -329,12 +333,20 @@ fn recovery_options(app: &App, row: &Diagnosis, lines: &mut Vec<Line<'static>>, 
         (&row.actions.undo, "Undo", "b", Action::Rollback),
         (&row.actions.resume, "Resume", "s", Action::Resume),
         (&row.actions.abandon, "Abandon", "x", Action::Abandon),
+        (
+            &row.actions.resolve,
+            "Keep current files",
+            "k",
+            Action::ResolveOperation,
+        ),
     ];
     if let Some(reason) = &row.problem {
         lines.push(field("Blocked", reason, Tone::Error));
-        lines.push(Line::raw(
-            "Keep the saved files. Refresh, or use Backups to copy other available versions.",
-        ));
+        if !row.actions.resolve.available() {
+            lines.push(Line::raw(
+                "Keep the saved files. Refresh to check recovery options.",
+            ));
+        }
     } else if options
         .iter()
         .all(|(eligibility, ..)| matches!(eligibility, Eligibility::NotChecked))
@@ -494,8 +506,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                     );
                 }
             }
-            if history.events_unavailable || history.legacy_unavailable {
-                status.push_str(" | Some history unavailable");
+            if history.events_unavailable && !history.legacy_unavailable {
+                status.push_str(" | Saved records only. See Diagnostics.");
+            } else if history.events_unavailable || history.legacy_unavailable {
+                status.push_str(" | Some history unavailable. See Diagnostics.");
             }
         }
         if writes != "0" {
@@ -535,9 +549,15 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             announce(
                 frame,
                 rows[2],
-                "Generated recovery unavailable",
-                "F5 refreshes",
+                "Generated update record unreadable",
+                "Review archive",
             );
+            if !app.history.search.editing {
+                app.hits.click(rows[2], key('U'));
+            }
+        }
+        if !app.history.search.editing {
+            app.presented(archive_label(ArchiveKind::Update), "U", key('U'));
         }
     }
     if let Some(pending) = conversion {
@@ -560,9 +580,15 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             announce(
                 frame,
                 rows[3],
-                "Conversion recovery unavailable",
-                "F5 refreshes",
+                "Conversion record unreadable",
+                "Review archive",
             );
+            if !app.history.search.editing {
+                app.hits.click(rows[3], key('C'));
+            }
+        }
+        if !app.history.search.editing {
+            app.presented(archive_label(ArchiveKind::Conversion), "C", key('C'));
         }
     }
     if let Some(reason) = environment {

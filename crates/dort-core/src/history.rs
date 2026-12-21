@@ -43,6 +43,7 @@ pub enum Action {
     BackupRestore,
     Undo,
     Recovery,
+    ResolveOperation,
 }
 
 impl Action {
@@ -73,6 +74,7 @@ impl Action {
             Self::BackupRestore => "Backup restore",
             Self::Undo => "Undo",
             Self::Recovery => "Recovery",
+            Self::ResolveOperation => "Keep current files",
         }
     }
 }
@@ -551,6 +553,10 @@ fn read_page(
             next: None,
         }),
     }
+}
+
+pub fn check_database(host: &HostContext) -> Result<()> {
+    store::check_database(host)
 }
 
 /// Read events newest first. The first read of legacy history imports it into private state.

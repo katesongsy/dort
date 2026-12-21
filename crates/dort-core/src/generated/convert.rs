@@ -32,8 +32,8 @@ use std::{
 mod tests;
 
 const SCHEMA: u32 = 2;
-const PENDING: &str = "generated-convert.json";
-const INTENT_LIMIT: u64 = 256 * 1024;
+pub(super) const PENDING: &str = "generated-convert.json";
+pub(super) const INTENT_LIMIT: u64 = 256 * 1024;
 const DIRECTORY: &str = "templates";
 const FOLDER_PERMISSIONS: u32 = 0o755;
 const TEMPLATE_PERMISSIONS: u32 = 0o644;
@@ -193,7 +193,7 @@ fn stale() -> Error {
 
 fn conflict() -> Error {
     invalid(
-        "The destination, template file or dort.toml changed in a way this conversion did not record. Check all three, then run recovery.",
+        "The destination, template file or dort.toml changed in a way this conversion did not record. Check all three before continuing.",
     )
 }
 
@@ -1125,7 +1125,7 @@ fn exchange(
 
 fn invalid_intent() -> Error {
     invalid(
-        "Cannot verify the recorded conversion. Keep Dort's local state and the repository for inspection.",
+        "Cannot verify the recorded conversion. Keep Dort's local state and the repository, then open Recovery.",
     )
 }
 
@@ -1139,13 +1139,18 @@ fn open_locked_state(host: &HostContext) -> Result<PrivateDir> {
 }
 
 fn load_pending(state: &PrivateDir, host: &HostContext) -> Result<Option<(Intent, Slot)>> {
-    let Some(text) = state.read(PENDING)? else {
+    let Some(text) = state.read_bounded(PENDING, INTENT_LIMIT)? else {
         return Ok(None);
     };
-    if text.len() as u64 > INTENT_LIMIT {
-        return Err(invalid_intent());
-    }
-    let intent: Intent = serde_json::from_str(&text).map_err(|_| invalid_intent())?;
+    validate_pending(host, text.as_bytes()).map(Some)
+}
+
+pub(super) fn archive_location(host: &HostContext, bytes: &[u8]) -> Result<ConversionLocation> {
+    validate_pending(host, bytes).and_then(|(intent, _)| intent.location())
+}
+
+fn validate_pending(host: &HostContext, bytes: &[u8]) -> Result<(Intent, Slot)> {
+    let intent: Intent = serde_json::from_slice(bytes).map_err(|_| invalid_intent())?;
     let slot = Slot::new(
         host,
         &intent.scope.repository_id,
@@ -1187,7 +1192,7 @@ fn load_pending(state: &PrivateDir, host: &HostContext) -> Result<Option<(Intent
     {
         return Err(invalid_intent());
     }
-    Ok(Some((intent, slot)))
+    Ok((intent, slot))
 }
 
 /// The conversion Dort recorded but has not finished. Shows a partial state.

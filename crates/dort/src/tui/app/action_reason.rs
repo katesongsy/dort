@@ -357,6 +357,15 @@ impl App {
             {
                 Some("Abandon is unavailable. Select an unfinished repository setup.")
             }
+            Action::ResolveOperation
+                if self.tab != Tab::Recovery
+                    || self.history.page != crate::tui::recovery::Page::Interruptions
+                    || self
+                        .history_selection()
+                        .is_none_or(|r| !r.actions.resolve.available()) =>
+            {
+                Some("Keep current files is unavailable. Open operation details to see why.")
+            }
             Action::DismissWarning
                 if self.tab != Tab::Recovery
                     || self.history.page != crate::tui::recovery::Page::Interruptions

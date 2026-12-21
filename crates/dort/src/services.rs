@@ -7,6 +7,7 @@ pub(crate) mod declared_tools_tests;
 pub mod drift_diff;
 pub mod generated_convert;
 pub mod generated_delete;
+pub mod generated_recovery;
 pub mod generated_update;
 pub mod history;
 pub mod inspection_defaults;
@@ -42,21 +43,57 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const STATE_RECOVERY: &str = "Keep the saved files and finish Recovery first. To start fresh, close Dort and move state.db and any state.db-* files aside. Dort creates a new database and rebuilds history from saved operation records. Tool install records saved only in the old database stay there.";
+
+#[derive(Serialize)]
+pub struct DoctorIssue {
+    pub path: PathBuf,
+    pub recommendation: &'static str,
+}
+
 /// Shared doctor metadata; never includes local variable values.
 #[derive(Serialize)]
 pub struct DoctorReport {
     pub host: HostContext,
-    pub registered_repositories: usize,
+    pub registered_repositories: Option<usize>,
     pub active_repository: Option<String>,
+    pub config_issue: Option<DoctorIssue>,
+    pub database_issue: Option<DoctorIssue>,
     pub mode: &'static str,
 }
-pub fn doctor(host: &HostContext, local: &LocalConfig) -> DoctorReport {
+pub fn doctor(host: &HostContext) -> DoctorReport {
+    let local = LocalConfig::load(host).ok();
+    let config_issue = local.is_none().then(|| DoctorIssue {
+        path: host.local_config_path(),
+        recommendation: if dort_core::local::repair::Preview::prepare(host).is_ok() {
+            "Restore a known-good local.toml or review `dort config reset` to save the original and start with default settings."
+        } else {
+            "Keep local.toml. Check its permissions, use the Dort version that wrote it, or restore a known-good copy."
+        },
+    });
+    let database_issue = dort_core::history::check_database(host)
+        .err()
+        .map(|_| DoctorIssue {
+            path: host.state_dir.join("state.db"),
+            recommendation: STATE_RECOVERY,
+        });
     DoctorReport {
         host: host.clone(),
-        registered_repositories: local.repositories.len(),
-        active_repository: local.active_repository.clone(),
+        registered_repositories: local.as_ref().map(|local| local.repositories.len()),
+        active_repository: local.and_then(|local| local.active_repository),
+        config_issue,
+        database_issue,
         mode: "read-only foundation",
     }
+}
+
+pub fn config_reset_review(review: &dort_core::local::repair::Preview) -> String {
+    use presentation::inline;
+    format!(
+        "Reset repository registrations, profile choices, and machine-local settings. Repository files, managed files, and operation records stay in place.\n\nLocal configuration: {}\nSave the original to: {}\n",
+        inline(&review.source().display().to_string()),
+        inline(&review.saved().display().to_string()),
+    )
 }
 
 pub fn observe(
@@ -387,6 +424,10 @@ pub enum FileApproval {
 impl FileApproval {
     pub fn from_plain_text_plan(plan: Plan) -> Result<Self> {
         Ok(Self::Adopt(adoption::Approval::from_plain_text_plan(plan)?))
+    }
+
+    pub fn from_sensitive_name_plan(plan: Plan, ids: &[String]) -> Result<Self> {
+        lifecycle::Approval::from_sensitive_name_plan(plan, ids).map(Self::Lifecycle)
     }
 
     pub fn from_plan(plan: Plan, removal_ack: Option<&str>) -> Result<Self> {

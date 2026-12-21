@@ -1,10 +1,11 @@
-use super::{App, DraftExit, Tab};
+use super::{App, DraftExit, Preview, Tab};
 use crate::tui::actions::{Data, Pending, Task};
 use crate::tui::choice::ControlChoice;
 use crate::tui::components::{approval::Approval, reader::ReviewStage};
 use crate::tui::inventory::Page as FilesPage;
 use crate::tui::shell::{Action, Form, Intent, Overlay};
 use crate::tui::workspace::Region;
+use dort_core::generated::ArchiveKind;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl App {
@@ -141,6 +142,18 @@ impl App {
         }
         let interrupt =
             key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
+        if !interrupt
+            && self
+                .preview
+                .as_ref()
+                .is_some_and(|p| p.archive_confirmation.is_some())
+        {
+            self.resize(width, height);
+            if width >= 48 && height >= 14 {
+                return self.archive_confirmation_key(key);
+            }
+            return None;
+        }
         if interrupt
             || (key.code == KeyCode::Char('q')
                 && self.more.is_none()
@@ -346,6 +359,13 @@ impl App {
             return None;
         }
         if self.preview_approval().accepts(key) {
+            if let Some(preview) = &mut self.preview
+                && matches!(preview.pending, Pending::GeneratedArchive(_))
+            {
+                preview.archive_confirmation = Some(String::new());
+                self.status = "Enter the exact operation ID.".into();
+                return None;
+            }
             return self.approve_preview();
         }
         if self.apply_takeover_available()
@@ -401,6 +421,24 @@ impl App {
                     diff.reader.key(&self.hits, ReviewStage::Changes, key.code);
                 }
                 return None;
+            }
+            if !self.dry_run
+                && key.modifiers == KeyModifiers::NONE
+                && let Pending::Resolve(review, input) = &mut preview.pending
+            {
+                match key.code {
+                    KeyCode::Char(c @ ('0'..='9' | 'a'..='f'))
+                        if input.len() < review.operation_id().len() =>
+                    {
+                        input.push(c);
+                        return None;
+                    }
+                    KeyCode::Backspace => {
+                        input.pop();
+                        return None;
+                    }
+                    _ => (),
+                }
             }
             match key.code {
                 KeyCode::Esc => {
@@ -686,7 +724,7 @@ impl App {
                         .clone()
                         .map_or(Task::Backups, |query| Task::SearchBackups(query, None)),
                 ),
-                Page::Interruptions => None,
+                Page::Interruptions => self.interruption_actions(),
             };
         }
         if self.tab == Tab::Files && self.files_page == FilesPage::Templates {
@@ -1066,6 +1104,21 @@ impl App {
             {
                 return Some(Task::ReviewGeneratedRecovery);
             }
+            KeyCode::Char(letter @ ('U' | 'C'))
+                if self.tab == Tab::Recovery
+                    && self.history.page == crate::tui::recovery::Page::Interruptions =>
+            {
+                let data = self.data.as_ref()?;
+                return match letter {
+                    'U' if data.generated_recovery.is_some() => {
+                        Some(Task::ReviewGeneratedArchive(ArchiveKind::Update))
+                    }
+                    'C' if data.conversion_recovery.is_some() => {
+                        Some(Task::ReviewGeneratedArchive(ArchiveKind::Conversion))
+                    }
+                    _ => None,
+                };
+            }
             KeyCode::Char('b') if self.tab == Tab::Recovery => {
                 return self.activate(Action::Rollback);
             }
@@ -1074,6 +1127,9 @@ impl App {
             }
             KeyCode::Char('x') if self.tab == Tab::Recovery => {
                 return self.activate(Action::Abandon);
+            }
+            KeyCode::Char('k') if self.tab == Tab::Recovery => {
+                return self.activate(Action::ResolveOperation);
             }
             KeyCode::Char('d')
                 if self.tab == Tab::Recovery
@@ -1096,12 +1152,83 @@ impl App {
             && !self.is_busy()
             && self.error.is_none()
             && !self.result.visible
-            && self.preview.is_none()
-            && self.text_entry()
+            && self.preview.as_ref().map_or_else(
+                || self.text_entry(),
+                |preview| matches!(preview.pending, Pending::Resolve(..)),
+            )
     }
+    pub(in crate::tui) fn paste_resolution(&mut self, text: &str) -> bool {
+        if self.dry_run || !self.key_text_entry() {
+            return false;
+        }
+        let Some(Preview {
+            pending: Pending::Resolve(review, input),
+            ..
+        }) = &mut self.preview
+        else {
+            return false;
+        };
+        if text.len() <= review.operation_id().len()
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            *input = text.to_owned();
+        }
+        true
+    }
+    fn archive_confirmation_key(&mut self, key: KeyEvent) -> Option<Task> {
+        let preview = self.preview.as_mut()?;
+        let entered = preview.archive_confirmation.as_mut()?;
+        match key.code {
+            KeyCode::Esc => {
+                preview.archive_confirmation = None;
+                self.hits.invalidate_review();
+                self.status = "Back to the review.".into();
+            }
+            KeyCode::Enter if !self.dry_run => {
+                if matches!(&preview.pending, Pending::GeneratedArchive(review) if *entered == review.operation_id)
+                {
+                    return self.approve_preview();
+                }
+                self.status = "The operation ID does not match the review.".into();
+            }
+            KeyCode::Backspace => {
+                entered.pop();
+            }
+            KeyCode::Char(c)
+                if c.is_ascii()
+                    && !c.is_ascii_control()
+                    && entered.len() < 40
+                    && !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+            {
+                entered.push(c)
+            }
+            _ => (),
+        }
+        None
+    }
+
     pub(in crate::tui) fn paste_generated(&mut self, text: &str, width: u16, height: u16) {
         self.resize(width, height);
-        if width < 48 || height < 14 || !self.form_has_focus() {
+        if width < 48 || height < 14 {
+            return;
+        }
+        if let Some(entered) = self
+            .preview
+            .as_mut()
+            .and_then(|preview| preview.archive_confirmation.as_mut())
+        {
+            if text.len() + entered.len() <= 40
+                && text.bytes().all(|b| b.is_ascii() && !b.is_ascii_control())
+            {
+                entered.push_str(text);
+            }
+            return;
+        }
+        if !self.form_has_focus() {
             return;
         }
         match self.form_page() {

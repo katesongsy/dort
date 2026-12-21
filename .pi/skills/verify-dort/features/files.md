@@ -9,7 +9,7 @@ Adopt a real file from HOME into the repository, and manage the resulting link. 
 - **Ignored paths** (`3`): exclusions.
 - **Adopt**: copy one regular file into `files/`, add a base-profile mapping, replace the destination with a symlink.
 - **Add file mapping** (`n` from Managed): save a mapping for an existing repository source, then use Apply to link it.
-- **Apply** (`a` from Managed): review the selected mapping, or all marked mappings when marks exist. On Overview, `a` reviews all active links.
+- **Apply** (`a` from Managed): review the selected mapping, or all marked mappings when marks exist. On Overview, `a` reviews all active links. A sensitive-looking destination name needs confirmation for that mapping ID; in scripts use `--confirm-sensitive-name ID`.
 - **Unmanage** (`u`): drop the selected mapping and keep the local file; with marks present, unmanage all marked mappings.
 - **Remove**: delete the managed link, keep the repository source.
 - **History**: per-operation records under `$XDG_STATE_HOME/dort/repositories/<id>/transactions/`.

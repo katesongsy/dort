@@ -427,6 +427,73 @@ fn partial_handoff_undo_ignores_changes_to_unplaced_targets() {
 }
 
 #[test]
+fn resolve_unblocks_an_interrupted_handoff_without_replaying_it() {
+    let f = Fixture::new();
+    let host = &f.home.host;
+    let lock = WriterLock::acquire(host).unwrap();
+    let mut interrupted = String::new();
+    assert!(
+        handoff::execute_with_observer(host, &lock, f.approve(f.take(&["live", "pin"])), |event| {
+            interrupted.clone_from(&event.transaction_id);
+            if event.boundary == Boundary::Mutation && event.sequence == 0 {
+                Err(Error::Invalid("interrupt after moving live".into()))
+            } else {
+                Ok(())
+            }
+        })
+        .is_err()
+    );
+    let base = host.state_dir.join("repositories").join(&f.old_id);
+    let other = "b".repeat(64);
+    let damaged = base.join("transactions").join(&other);
+    fs::DirBuilder::new().mode(0o700).create(&damaged).unwrap();
+    let checkpoint = damaged.join("000000.json");
+    fs::write(&checkpoint, b"damaged").unwrap();
+    fs::set_permissions(checkpoint, fs::Permissions::from_mode(0o600)).unwrap();
+    let other_row = recovery::details(host, &f.old_id, &other).unwrap();
+    assert!(other_row.actions.resolve.available());
+    let archive = recovery::resolve_preview(host, &f.old_id, &other)
+        .unwrap()
+        .approve(&other)
+        .unwrap()
+        .execute(host, &lock)
+        .unwrap();
+    assert!(archive.join("000000.json").is_file());
+    assert!(
+        journal::diagnose_gate(host)
+            .unwrap()
+            .iter()
+            .any(|row| row.transaction_id == interrupted && row.blocks_writes())
+    );
+    let target = f.target("live");
+    assert_eq!(fs::read_link(&target).unwrap(), f.new.join("live"));
+    fs::remove_file(&target).unwrap();
+    fs::write(&target, b"local edit\n").unwrap();
+    let pin = fs::read_link(f.target("pin")).unwrap();
+    assert!(recovery::preview(host, &f.old_id, &interrupted).is_err());
+    let archive = recovery::resolve_preview(host, &f.old_id, &interrupted)
+        .unwrap()
+        .approve(&interrupted)
+        .unwrap()
+        .execute(host, &lock)
+        .unwrap();
+    assert!(archive.join("handoff-intent.json").is_file());
+    assert_eq!(fs::read(&target).unwrap(), b"local edit\n");
+    assert_eq!(fs::read_link(f.target("pin")).unwrap(), pin);
+    assert!(
+        !journal::diagnose_gate(host)
+            .unwrap()
+            .iter()
+            .any(journal::Diagnosis::blocks_writes)
+    );
+    drop(lock);
+    assert!(!matches!(
+        handoff::preview(host, f.unmanage()),
+        Err(Error::RecoveryRequired(_))
+    ));
+}
+
+#[test]
 fn interruption_blocks_writes_and_undo_resumes_without_overwriting_later_changes() {
     let f = Fixture::new();
     let host = &f.home.host;

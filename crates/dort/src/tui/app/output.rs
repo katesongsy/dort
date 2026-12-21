@@ -145,6 +145,25 @@ impl App {
                 self.accept_generated_update(outcome, activity)
             }
             Ok(Output::ConversionDone(outcome)) => self.accept_conversion(outcome, activity),
+            Ok(Output::GeneratedArchived(kind, archive)) => {
+                let data = self.data.get_or_insert_with(Default::default);
+                match kind {
+                    dort_core::generated::ArchiveKind::Update => data.generated_recovery = None,
+                    dort_core::generated::ArchiveKind::Conversion => {
+                        data.conversion_recovery = None
+                    }
+                }
+                self.result.receipt = None;
+                self.result.activity = activity;
+                self.result.message = Some(format!(
+                    "Current files kept. Record archived at {archive:?}."
+                ));
+                self.result.visible = true;
+                self.failure = None;
+                self.details_scroll = 0;
+                self.status = "Generated record archived.".into();
+                None
+            }
             Ok(Output::GeneratedDeleted(removal, backup)) => {
                 self.accept_generated_delete(removal, backup, activity)
             }
@@ -337,6 +356,20 @@ impl App {
                 self.accept_clone_needs_repair(repository, reason, activity)
             }
             Ok(Output::ManifestRepaired(backup)) => self.accept_manifest_repaired(backup, activity),
+            Ok(Output::LocalConfigReset(saved)) => {
+                self.result.message = Some(format!(
+                    "Local configuration reset.\n\nOriginal saved at {}\n\nAttach your existing repositories again to continue.",
+                    crate::services::presentation::inline(&saved.display().to_string()),
+                ));
+                self.result.receipt = None;
+                self.result.next = None;
+                self.result.activity = activity;
+                self.result.activity_failed = false;
+                self.result.visible = true;
+                self.details_scroll = 0;
+                self.status = "Completed. Local configuration reset.".into();
+                Some(Task::Refresh)
+            }
             Ok(Output::Completed(completion)) => self.accept_completed(completion, activity),
         };
         if task.is_none() {
@@ -952,6 +985,7 @@ impl App {
                     text,
                     reader: ReviewScroll::default(),
                     diff: None,
+                    archive_confirmation: None,
                 });
             }
             Err(error) => {

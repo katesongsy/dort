@@ -11,7 +11,7 @@ Dort is experimental. Keep a backup outside the repository before [adopting your
 | An install stopped or its result is uncertain | Check **Tools → History** and inspect the record. An unresolved install record does not block a later install. Use **Close record** when offered to review a fresh package check. If an environment run stopped, open **Environment run** in **Recovery**. Do not repeat the install until you know what changed. |
 | You lost a secret or its key | Follow [Secrets recovery](secrets.md#save-a-recovery-copy). Recover encrypted backups with a matching private key. Treat the recovered readable copy as private. |
 
-A failed or interrupted file write can leave a private record and block later writes. Never delete recovery state to bypass a warning. Use **Recovery** or `dort recovery list` to inspect the record and review the options it offers. Recovery checks the current files before it acts and refuses files that no longer match. Dort never resumes on its own.
+A failed or interrupted file write can block later writes. Use **Recovery** or `dort recovery list` to inspect the operation. If you cannot finish or undo it, review the option to keep the current files. This keeps the operation record for later inspection. See [History and recovery](commands-recovery.md#recover-or-undo-an-operation).
 
 Open **History** to undo an eligible file or tool declaration change. To [copy an earlier file](commands-recovery.md#copy-a-backup), select a version in the event's **Saved copies** or search **Backups** (`2`). Reviewing an interrupted generated update checks what happened without replacing the file.
 
@@ -29,6 +29,8 @@ Review the paths, scope, and effects before approving. For a file summary, choos
 ## Sensitive content
 
 Never adopt credentials as ordinary files. Discovery can miss sensitive files. If Dort warns that a file may contain a secret, check it privately. Confirm **Adopt plain text** only if the file is safe to commit. In scripts, preview with `--dry-run`, then use `--yes` and `files add --confirm-plain-text` to confirm.
+
+Apply also blocks a destination whose name looks sensitive. If the file contains ordinary text, the review lets you confirm that mapping by ID. In scripts, pass `--confirm-sensitive-name ID` for each listed mapping. A destination whose contents look sensitive stays blocked. Adoption checks sensitive-looking source names only inside the repository, so a repository folder under a sensitive-looking ancestor folder does not block every file.
 
 Use [Secrets](secrets.md) to save an encrypted copy. Deployment writes a readable local copy with mode `0600`. Keep it and all private keys out of Git and off the command line.
 
@@ -56,6 +58,8 @@ Dort stores local configuration and records here:
 - Local records: `state.db` under the state directory. It holds History, Recovery records, tool install records and backup metadata.
 - Repository records: `repositories/<id>/` under the state directory
 
+Run `dort doctor` to check local configuration and history records. If `local.toml` is unreadable, `dort config reset` saves the original beside it and starts with default settings. If `state.db` is damaged, keep saved operation records, close Dort, and move `state.db` and any `state.db-*` files aside. Dort rebuilds history from saved operation records; tool install records saved only in the old database stay there.
+
 This version uses a new `state.db` format. Before upgrading, finish Recovery, switch pinned links back to live sources, and move the old state directory aside. Start with a new state directory; Dort does not migrate previous SQLite database files.
 
 Keep these folders and any backups private. Secret backups are encrypted and use `secret-backups/` under the state directory. Other backups are private but unencrypted. Some file operations keep a backup beside the destination. The result or recovery review names its path.
@@ -76,7 +80,8 @@ Keep these folders and any backups private. Secret backups are encrypted and use
 | Homebrew folder refused | A required folder is missing or has unsafe permissions | Fix the folder or choose another Homebrew prefix |
 | npm prefix refused | The prefix is outside HOME or overlaps Node or the npm CLI | Choose a safe global prefix |
 | Installation needs attention | No tool is ready to install | Read the reason, fix it, then check again |
-| Changes blocked | An earlier operation is unfinished or Dort cannot verify its record | Open **Recovery** |
+| Changes blocked | An earlier operation is unfinished or Dort cannot verify its record | Open **Recovery** to review how to finish, undo, or keep the current files |
+| Another Dort process is making changes | Another process holds the write lock | Wait for it to finish, then try again. Dort shows the reported process ID when available. |
 | Version differs | The installed version does not match the declaration | Review the declaration or change the package outside Dort |
 
 ## Reporting a problem

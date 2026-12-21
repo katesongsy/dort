@@ -253,7 +253,7 @@ pub fn outcome(outcome: &UpdateOutcome) -> String {
                 }
             };
             format!(
-                "{status}\n{effect}\n{}\nReason: {}\nNext: Keep any files. Open Recovery or run `dort recovery recover-update` after checking the paths. Dort blocks other writes until recovery finishes.",
+                "{status}\n{effect}\n{}\nReason: {}\nNext: Keep any files and check the paths. If recovery cannot finish, choose Review update archive in Recovery or run `dort recovery archive-generated update --dry-run`.",
                 locations(location),
                 super::presentation::inline(reason),
             )

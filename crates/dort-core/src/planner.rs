@@ -311,7 +311,7 @@ fn observe_inner(
                     .map(|(id, _)| (*id).to_owned())
                     .collect();
                 if !source.retained() && file.source_path.as_ref() != Some(&source.path) {
-                    match observer.capture(&source.path, hash) {
+                    match observer.capture(&source.path, hash, false) {
                         Ok(entry) => source.entry = Some(entry),
                         Err(error) => file
                             .blockers
@@ -515,15 +515,19 @@ impl<'a> FileObserver<'a> {
             .source_for(self.host.platform)
             .map(|p| self.repository.join(p));
         let hash = blockers.is_empty() && !requires_environment_review(&mapping, environment);
-        let mut capture = |path: &Path| match self.capture(path, hash) {
+        let mut capture = |path: &Path, review_sensitive_name| match self.capture(
+            path,
+            hash,
+            review_sensitive_name,
+        ) {
             Ok(entry) => Some(entry),
             Err(error) => {
                 blockers.push(error.to_string());
                 None
             }
         };
-        let source = source_path.as_deref().and_then(&mut capture);
-        let destination = capture(&target_path);
+        let source = source_path.as_deref().and_then(|path| capture(path, false));
+        let destination = capture(&target_path, apply && !environment);
         Ok(FileSnapshot {
             mapping,
             source_path,
@@ -536,12 +540,12 @@ impl<'a> FileObserver<'a> {
         })
     }
 
-    fn capture(&self, path: &Path, hash: bool) -> Result<Entry> {
+    fn capture(&self, path: &Path, hash: bool, review_sensitive_name: bool) -> Result<Entry> {
         let blocked = || Error::Invalid("Path overlaps a protected secret file.".into());
         if self.protected.path(path) {
             return Err(blocked());
         }
-        observation::inspect_link_file_checked(path, hash, |entry| {
+        observation::inspect_link_file_checked(path, hash, review_sensitive_name, |entry| {
             if self.protected.entry(entry) {
                 return Err(blocked());
             }
@@ -647,6 +651,8 @@ pub struct FilePlan {
     pub requires_removal_acknowledgement: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub requires_plain_text_confirmation: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub requires_sensitive_name_confirmation: bool,
     /// Unmanage found something other than the managed link at the Home path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drift: Option<Drift>,
@@ -718,7 +724,7 @@ fn check_regular(
         .is_none_or(|f| f.links != 1 || f.uid != user_id || f.mode & 0o7000 != 0)
     {
         blockers.push(format!(
-            "{label} must be owned by this user, single-link, without special permission bits"
+            "{label} must be owned by this user, single-link, without special permission bits. Fix ownership or permissions, or choose another path."
         ));
     }
     if entry.sha256.is_none() {
@@ -770,6 +776,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
             destructive: false,
             requires_removal_acknowledgement: false,
             requires_plain_text_confirmation: false,
+            requires_sensitive_name_confirmation: false,
             drift: None,
         };
         if file.pinned.is_some() || generated {
@@ -804,7 +811,12 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
         if let (Some(source_path), Some(source), Some(destination)) =
             (&file.source_path, &file.source, &file.destination)
         {
-            if !matches!(snapshot.request, Request::Adopt { .. }) && destination.sensitive {
+            let sensitive_name =
+                destination.sensitive && observation::sensitive_path(&file.target_path);
+            if destination.sensitive
+                && !matches!(snapshot.request, Request::Adopt { .. })
+                && (environment || !sensitive_name || !matches!(snapshot.request, Request::Apply))
+            {
                 result
                     .blockers
                     .push("destination appears sensitive; use Secrets in Files".into());
@@ -815,7 +827,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
             }) {
                 result
                     .blockers
-                    .push("destination must be owned by this user and not hard-linked".into());
+                    .push("destination must be owned by this user and not hard-linked. Fix ownership or permissions, or choose another path.".into());
             }
             match &snapshot.request {
                 Request::Adopt { .. } => {
@@ -825,7 +837,11 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                             .push("adoption source must not exist".into());
                     }
                     regular(destination, "destination", &mut result.blockers);
-                    if observation::sensitive_path(source_path) {
+                    if file
+                        .mapping
+                        .source_for(snapshot.host.platform)
+                        .is_some_and(observation::sensitive_path)
+                    {
                         result
                             .blockers
                             .push("adoption source path appears sensitive".into());
@@ -865,6 +881,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                     {
                         result.outcome = Outcome::NoOp;
                     } else {
+                        result.requires_sensitive_name_confirmation = sensitive_name;
                         match destination.kind {
                             Kind::Missing => {},
                             Kind::Regular => {
@@ -1074,10 +1091,32 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
             result.destructive = false;
             result.requires_removal_acknowledgement = false;
             result.requires_plain_text_confirmation = false;
+            result.requires_sensitive_name_confirmation = false;
         }
         files.push(result);
     }
     Plan { schema: 1, preview_only: true, inputs: snapshot, files, warnings: vec!["Preview only: planning creates no backups or journals. Core execution requires explicit approval, the writer lock and independent re-observation.".into(), "Backups must be durable and transaction intent persisted before destructive effects. Adoption's source copy, manifest edit and link replacement are one recoverable transaction, not independent writes.".into(), "Sensitivity checks are heuristic. Review content privately before adoption. Comparisons show file contents only on request.".into()] }
+}
+
+pub(crate) fn confirm_sensitive_names<'a>(
+    required: impl Iterator<Item = &'a str>,
+    confirmed: &[String],
+) -> Result<()> {
+    let mut required: Vec<_> = required.collect();
+    let mut confirmed: Vec<_> = confirmed.iter().map(String::as_str).collect();
+    required.sort_unstable();
+    confirmed.sort_unstable();
+    if confirmed != required {
+        return Err(crate::Error::Invalid(if required.is_empty() {
+            "No mapping needs sensitive-name confirmation in this review".into()
+        } else {
+            format!(
+                "Confirm exactly these sensitive-looking mapping IDs: {}",
+                required.join(", ")
+            )
+        }));
+    }
+    Ok(())
 }
 
 impl Plan {
@@ -1089,6 +1128,13 @@ impl Plan {
         self.files
             .iter()
             .any(|file| file.requires_plain_text_confirmation)
+    }
+
+    pub fn sensitive_name_ids(&self) -> impl Iterator<Item = &str> {
+        self.files
+            .iter()
+            .filter(|file| file.requires_sensitive_name_confirmation)
+            .map(|file| file.id.as_str())
     }
 
     pub fn human(&self) -> String {
@@ -1144,6 +1190,13 @@ impl Plan {
                         .as_ref()
                         .filter(|e| e.fingerprint.is_some())
                         .map_or("absent/unknown".into(), permissions)
+                );
+            }
+            if file.requires_sensitive_name_confirmation {
+                let _ = writeln!(
+                    text,
+                    "  The destination name looks sensitive. Confirm mapping ID {} only if it is safe to link.",
+                    file.id
                 );
             }
             if let Some(note) = file.note {

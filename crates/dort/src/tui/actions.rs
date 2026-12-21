@@ -1,6 +1,6 @@
 use crate::services::history as action_history;
 use crate::services::{
-    BootstrapApproval, BootstrapPreview, FileApproval, generated_update,
+    BootstrapApproval, BootstrapPreview, FileApproval, generated_recovery, generated_update,
     recovery::Status as RecoveryStatus, sync,
 };
 use dort_core::history::{Action as HistoryAction, Item as HistoryItem};
@@ -10,9 +10,10 @@ use dort_core::{
     bootstrap,
     context::HostContext,
     generated::{
-        ConversionLocation, Convert, ConvertApproval, ConvertOutcome, UpdateAction, UpdateApproval,
-        UpdateLocation, UpdateOutcome, pending_conversion, pending_update,
-        recover_reviewed_conversion, recover_reviewed_update,
+        ArchiveApproval, ArchiveKind, ArchiveReview, ConversionLocation, Convert, ConvertApproval,
+        ConvertOutcome, UpdateAction, UpdateApproval, UpdateLocation, UpdateOutcome,
+        pending_conversion, pending_update, preview_archive, recover_reviewed_conversion,
+        recover_reviewed_update,
     },
     handoff, journal,
     local::LocalConfig,
@@ -644,6 +645,7 @@ pub enum Pending {
     GeneratedDeployment(Box<dort_core::generated::Deployment>),
     GeneratedUpdate(Box<dort_core::generated::Update>),
     GeneratedRecovery(UpdateLocation),
+    GeneratedArchive(Box<ArchiveReview>),
     Conversion(Box<Convert>),
     ConversionRecovery(ConversionLocation),
     GeneratedDelete(Box<dort_core::manifest_edit::Preview>),
@@ -653,6 +655,7 @@ pub enum Pending {
     Backup(Box<dort_core::backups::Preview>),
     BackupVersion(Box<dort_core::backups::VersionReview>),
     Rollback(recovery::Preview),
+    Resolve(Box<recovery::ResolvePreview>, String),
     Bootstrap(bootstrap::RecoveryPreview),
 }
 impl Pending {
@@ -676,6 +679,7 @@ impl Pending {
             }
             Self::GeneratedUpdate(p) => generated_update::review(&p.review())?,
             Self::GeneratedRecovery(location) => generated_update::recovery_review(location),
+            Self::GeneratedArchive(review) => generated_recovery::archive_review(review),
             Self::Conversion(p) => crate::services::generated_convert::review(&p.review())?,
             Self::GeneratedDelete(p) => crate::services::presentation::safe(&p.human()),
             Self::ConversionRecovery(location) => {
@@ -721,6 +725,7 @@ impl Pending {
                 }
             ),
             Self::BackupVersion(review) => crate::services::drift_diff::saved_version(review),
+            Self::Resolve(preview, _) => preview.changes().join("\n"),
             Self::Rollback(preview) => {
                 let mut text = preview.title().to_owned();
                 if preview.changes().is_empty() {
@@ -754,6 +759,9 @@ impl Pending {
         })
     }
     pub fn confirmation_label(&self) -> &'static str {
+        if !self.sensitive_name_ids().is_empty() {
+            return "Review sensitive names";
+        }
         match self {
             Self::Sync(preview) => preview.label(),
             Self::Handoff(preview) => preview.action().label(),
@@ -777,9 +785,11 @@ impl Pending {
             Self::GeneratedDeployment(_) => "Deploy generated file",
             Self::GeneratedUpdate(p) => generated_update::confirmation_label(p.action()),
             Self::GeneratedRecovery(location) => generated_update::recovery_label(location.action),
+            Self::GeneratedArchive(_) => "Enter operation ID",
             Self::Backup(_) => "Create private copy",
             Self::BackupVersion(_) => "Restore this version",
             Self::Rollback(_) => "Undo operation",
+            Self::Resolve(..) => "Keep current files",
             Self::Conversion(_) => crate::services::generated_convert::CONFIRMATION_LABEL,
             Self::GeneratedDelete(_) => crate::services::generated_delete::CONFIRMATION_LABEL,
             Self::ConversionRecovery(_) => crate::services::generated_convert::RECOVERY_LABEL,
@@ -844,7 +854,21 @@ impl Pending {
             _ => false,
         }
     }
-    pub fn approve(self, removal: Option<&str>) -> Result<Approved> {
+    pub fn sensitive_name_ids(&self) -> Vec<String> {
+        match self {
+            Self::Files(plan) => plan.sensitive_name_ids().map(str::to_owned).collect(),
+            Self::Batch(plan) => plan.sensitive_name_ids().map(str::to_owned).collect(),
+            Self::ApplyTakeover(preview) => preview
+                .apply
+                .iter()
+                .flat_map(dort_core::batch::Plan::sensitive_name_ids)
+                .map(str::to_owned)
+                .collect(),
+            _ => vec![],
+        }
+    }
+
+    pub fn approve(self, removal: Option<&str>, confirmed_names: &[String]) -> Result<Approved> {
         match self {
             Self::Sync(preview) => preview.approve().map(Approved::Sync),
             Self::Handoff(preview) => handoff::Approval::from_preview(*preview)
@@ -852,7 +876,9 @@ impl Pending {
             Self::ApplyTakeover(preview) => {
                 let ApplyTakeoverPreview { handoff, apply } = *preview;
                 let apply = apply
-                    .map(dort_core::batch::Approval::from_plan)
+                    .map(|plan| {
+                        dort_core::batch::Approval::from_sensitive_name_plan(plan, confirmed_names)
+                    })
                     .transpose()?
                     .map(Box::new);
                 let handoff = handoff::Approval::from_preview(handoff)?;
@@ -885,6 +911,9 @@ impl Pending {
             }
             Self::GeneratedUpdate(p) => Ok(Approved::GeneratedUpdate(Box::new(p.approve()))),
             Self::GeneratedRecovery(location) => Ok(Approved::GeneratedRecovery(location)),
+            Self::GeneratedArchive(review) => review
+                .approve(removal.unwrap_or_default())
+                .map(|approval| Approved::GeneratedArchive(Box::new(approval))),
             Self::Conversion(p) => Ok(Approved::Conversion(Box::new(p.approve()))),
             Self::GeneratedDelete(p) => {
                 let removal = p.removal().cloned().ok_or_else(|| {
@@ -906,13 +935,15 @@ impl Pending {
                 let approval = if plan.requires_plain_text_confirmation() {
                     dort_core::batch::Approval::from_plain_text_plan(*plan)
                 } else {
-                    dort_core::batch::Approval::from_plan(*plan)
+                    dort_core::batch::Approval::from_sensitive_name_plan(*plan, confirmed_names)
                 };
                 approval.map(|a| Approved::Batch(Box::new(a)))
             }
             Self::Files(plan) => {
                 let approval = if plan.requires_plain_text_confirmation() {
                     FileApproval::from_plain_text_plan(*plan)
+                } else if matches!(plan.inputs.request, Request::Apply) {
+                    FileApproval::from_sensitive_name_plan(*plan, confirmed_names)
                 } else {
                     FileApproval::from_plan(*plan, removal)
                 };
@@ -930,6 +961,12 @@ impl Pending {
                 let tid = p.transaction_id.clone();
                 recovery::Approval::from_preview(p)
                     .map(|approval| Approved::Rollback(approval, tid))
+            }
+            Self::Resolve(preview, confirmation) => {
+                let id = preview.operation_id().to_owned();
+                preview
+                    .approve(&confirmation)
+                    .map(|approval| Approved::Resolve(Box::new(approval), id))
             }
             Self::Bootstrap(p) => {
                 let tid = p.transaction_id.clone();
@@ -964,6 +1001,7 @@ pub enum Approved {
     GeneratedDeployment(Box<dort_core::generated::Approval>),
     GeneratedUpdate(Box<UpdateApproval>),
     GeneratedRecovery(UpdateLocation),
+    GeneratedArchive(Box<ArchiveApproval>),
     Conversion(Box<ConvertApproval>),
     ConversionRecovery(ConversionLocation),
     GeneratedDelete(
@@ -976,6 +1014,7 @@ pub enum Approved {
     Backup(Box<dort_core::backups::Approval>),
     BackupRestore(Box<dort_core::backups::RestoreApproval>),
     Rollback(recovery::Approval, String),
+    Resolve(Box<recovery::ResolveApproval>, String),
     Bootstrap(bootstrap::RecoveryApproval, String),
 }
 pub struct Completion {
@@ -993,7 +1032,11 @@ impl Approved {
         let mut root = None;
         let mut items = vec![];
         let action = match self {
-            Self::FullCheck(_) | Self::Backup(_) | Self::BackupRestore(_) => return None,
+            Self::FullCheck(_)
+            | Self::Backup(_)
+            | Self::BackupRestore(_)
+            | Self::Resolve(..)
+            | Self::Configuration(super::configuration::Approval::ResetLocal(_)) => return None,
             Self::Sync(_) | Self::Handoff(_) | Self::ApplyTakeover { .. } => A::Sync,
             Self::SecretSetup(_, super::secrets::Setup::Key) => A::SetupKey,
             Self::SecretSetup(path, _) => {
@@ -1039,7 +1082,7 @@ impl Approved {
                 items.push(HistoryItem::Path(location.destination.clone()));
                 A::Recovery
             }
-            Self::EnvironmentAbandon(_) => A::Recovery,
+            Self::EnvironmentAbandon(_) | Self::GeneratedArchive(_) => A::Recovery,
             Self::Rollback(_, id) | Self::Bootstrap(_, id) => {
                 items.push(HistoryItem::Id(id.clone()));
                 if matches!(self, Self::Rollback(..)) {
@@ -1187,8 +1230,13 @@ impl Approved {
                 return setup.execute(host, &root);
             }
             Self::Configuration(super::configuration::Approval::Registry(p)) => {
-                work_observer("Registering repository", None);
-                ("Repository registration", None, p.execute(host)?)
+                let label = p.label();
+                work_observer(label, None);
+                (label, None, p.execute(host)?)
+            }
+            Self::Configuration(super::configuration::Approval::ResetLocal(p)) => {
+                work_observer("Saving the original configuration", None);
+                return p.execute(host).map(Output::LocalConfigReset);
             }
             Self::Configuration(super::configuration::Approval::Repair(p)) => {
                 let backup = p
@@ -1291,6 +1339,12 @@ impl Approved {
                 work_observer("Recovering generated file update", None);
                 return recover_reviewed_update(host, &location).map(Output::GeneratedUpdated);
             }
+            Self::GeneratedArchive(approval) => {
+                work_observer("Archiving generated record", None);
+                return approval
+                    .execute(host)
+                    .map(|review| Output::GeneratedArchived(review.kind, review.archive));
+            }
             Self::Conversion(approval) => {
                 work_observer("Converting generated file", None);
                 return approval
@@ -1355,6 +1409,16 @@ impl Approved {
                 recovery::execute_with_observer(host, &lock, approval, observer)?;
                 ("Undo operation", Some(tid), None)
             }
+            Self::Resolve(approval, id) => {
+                work_observer("Archiving the operation record", None);
+                let lock = WriterLock::acquire(host)?;
+                approval.execute(host, &lock)?;
+                (
+                    "Kept current files and archived the operation record",
+                    Some(id),
+                    None,
+                )
+            }
             Self::Bootstrap(approval, tid) => {
                 work_observer("Checking repository setup state", None);
                 let lock = WriterLock::acquire(host)?;
@@ -1372,8 +1436,7 @@ impl Approved {
 }
 
 pub struct Diagnostics {
-    pub host: HostContext,
-    pub registry: std::result::Result<crate::services::DoctorReport, String>,
+    pub doctor: crate::services::DoctorReport,
     pub history: std::result::Result<(usize, usize), String>,
 }
 
@@ -1430,6 +1493,7 @@ pub enum Task {
     ReviewGeneratedDeployment(String),
     ReviewGeneratedUpdate(String, UpdateAction),
     ReviewGeneratedRecovery,
+    ReviewGeneratedArchive(ArchiveKind),
     ReviewConversion(String),
     ReviewConversionRecovery,
     ReviewGeneratedDelete(String),
@@ -1492,6 +1556,7 @@ pub enum Task {
     Files(Request),
     Batch(dort_core::batch::Request),
     Rollback(String, String),
+    Resolve(String, String),
     ReviewHandoff(HandoffRequest),
     ReviewApplyTakeover {
         repository: PathBuf,
@@ -1558,6 +1623,7 @@ pub enum Output {
     ComposeFinished(Box<dort_core::generated::compose::Outcome>),
     GeneratedDeployed(std::result::Result<dort_core::generated::Published, String>),
     GeneratedUpdated(Option<UpdateOutcome>),
+    GeneratedArchived(ArchiveKind, PathBuf),
     ConversionDone(Option<ConvertOutcome>),
     /// Manifest backup kept after one generated mapping left dort.toml.
     GeneratedDeleted(dort_core::manifest_edit::FileRemoval, Option<PathBuf>),
@@ -1617,6 +1683,7 @@ pub enum Output {
     Preview(Pending),
     RepairDraft(Box<dort_core::manifest_edit::RepairDraft>),
     ManifestRepaired(PathBuf),
+    LocalConfigReset(PathBuf),
     CloneNeedsRepair {
         repository: PathBuf,
         reason: String,
@@ -2020,6 +2087,15 @@ pub fn perform_scoped_with_install_progress(
                 None => Output::GeneratedUpdated(None),
             })
         }
+        Task::ReviewGeneratedArchive(kind) => {
+            work_observer(generated_recovery::archive_label(kind), None);
+            let review = preview_archive(host, kind)?.ok_or_else(|| {
+                Error::Invalid(
+                    "This generated operation is no longer pending. Refresh Recovery.".into(),
+                )
+            })?;
+            Ok(Output::Preview(Pending::GeneratedArchive(Box::new(review))))
+        }
         Task::ReviewConversion(id) => {
             work_observer("Reviewing conversion", None);
             crate::services::review_generated_conversion(
@@ -2123,16 +2199,10 @@ pub fn perform_scoped_with_install_progress(
         }
         Task::Diagnostics => {
             work_observer("Checking Dort setup", None);
-            let registry = LocalConfig::load(host)
-                .map(|local| crate::services::doctor(host, &local))
-                .map_err(|e| diagnostic(&e));
+            let doctor = crate::services::doctor(host);
             work_observer("Checking operation history", None);
             let history = journal::operation_counts(host).map_err(|e| diagnostic(&e));
-            Ok(Output::Diagnostics(Diagnostics {
-                host: host.clone(),
-                registry,
-                history,
-            }))
+            Ok(Output::Diagnostics(Diagnostics { doctor, history }))
         }
         Task::HostValues => {
             work_observer("Reading host values", None);
@@ -2337,6 +2407,9 @@ pub fn perform_scoped_with_install_progress(
                 Request::Repair(draft, replacement) => {
                     Preview::Repair(Box::new(draft.review(host, replacement)?))
                 }
+                Request::ResetLocal => {
+                    Preview::ResetLocal(Box::new(dort_core::local::repair::Preview::prepare(host)?))
+                }
                 Request::Registry(change) => Preview::Registry(Box::new(
                     dort_core::local::registry_edit::Preview::prepare(host, change)?,
                 )),
@@ -2376,6 +2449,11 @@ pub fn perform_scoped_with_install_progress(
         Task::Rollback(r, t) => {
             work_observer("Reviewing undo", None);
             recovery::preview(host, &r, &t).map(|p| Output::Preview(Pending::Rollback(p)))
+        }
+        Task::Resolve(repository, id) => {
+            work_observer("Reviewing the saved operation", None);
+            recovery::resolve_preview(host, &repository, &id)
+                .map(|preview| Output::Preview(Pending::Resolve(Box::new(preview), String::new())))
         }
         Task::ReviewHandoff(request) => {
             work_observer("Reviewing repository handoff", None);

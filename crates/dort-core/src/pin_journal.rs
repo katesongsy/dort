@@ -60,7 +60,7 @@ impl Transition {
         matches!(self, Self::KeepPinned)
     }
 
-    fn recheck_source(&self, host: &HostContext, repository: &Path) -> Result<()> {
+    pub(super) fn recheck_source(&self, host: &HostContext, repository: &Path) -> Result<()> {
         if let Self::SwitchToLive { source } = self {
             let protected = ProtectedPaths::load(host, Some(repository))?;
             if pins::live_source(repository, &source.path, &protected)
@@ -666,12 +666,18 @@ fn check_after_sources(host: &HostContext, record: &Record) -> Result<()> {
     }
 }
 
+pub(crate) struct Applied {
+    pub transaction_id: String,
+    pub links: Vec<Entry>,
+    pub active: Entry,
+}
+
 pub(crate) fn execute(
     host: &HostContext,
     change: Change,
     prepare_retained_files: impl FnOnce() -> Result<()>,
     mut observer: impl FnMut(&Event) -> Result<()>,
-) -> Result<(String, Vec<Entry>)> {
+) -> Result<Applied> {
     let Change {
         repository_id,
         repository,
@@ -827,17 +833,25 @@ pub(crate) fn execute(
             }),
         })?;
     }
-    let mut links = Vec::with_capacity(record.steps.len() - 1);
-    for (index, step) in record.steps.iter().enumerate() {
-        let entry = applied_entry(&directory, step, index)?
-            .ok_or_else(|| invalid("Pin operation did not finish. Open Recovery."))?;
-        if step.id.is_some() {
-            links.push(entry);
-        }
-    }
+    let mut placements = record
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            applied_entry(&directory, step, index)?
+                .ok_or_else(|| invalid("Pin operation did not finish. Open Recovery."))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let active = placements
+        .pop()
+        .expect("last pin step writes the active record");
     check_after_sources(host, &record)?;
     directory.replace(COMPLETED, &digest)?;
-    Ok((txid, links))
+    Ok(Applied {
+        transaction_id: txid,
+        links: placements,
+        active,
+    })
 }
 
 fn recovery_open(
