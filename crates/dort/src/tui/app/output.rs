@@ -281,7 +281,7 @@ impl App {
                 self.restore_history_selection(selected_event.as_deref());
                 task
             }
-            Ok(Output::Diagnostics(report)) => self.accept_diagnostics(report, activity),
+            Ok(Output::Diagnostics(report)) => self.accept_diagnostics(report),
             Ok(Output::HostValues(values)) => self.accept_host_values(values),
             Ok(Output::ToolAttempts(result, append)) => self.accept_tool_attempts(result, append),
             Ok(Output::ToolClosePreview(preview)) => self.accept_tool_close_preview(preview),
@@ -590,25 +590,14 @@ impl App {
         None
     }
 
-    pub(super) fn accept_diagnostics(
-        &mut self,
-        report: Diagnostics,
-        activity: Option<Activity>,
-    ) -> Option<Task> {
+    pub(super) fn accept_diagnostics(&mut self, report: Diagnostics) -> Option<Task> {
         self.diagnostics = Some(report);
         self.showing_diagnostics = true;
         self.tab = Tab::Checks;
         self.shell.overlay = None;
         self.details_scroll = 0;
+        self.result.visible = false;
         self.status = "Diagnostics loaded. Unavailable items show why.".into();
-        self.show_result(
-            "Check Dort setup",
-            activity,
-            false,
-            Some(vec![ResultDetail::Note(
-                "Diagnostics loaded. Choose Done to view the report.".into(),
-            )]),
-        );
 
         None
     }

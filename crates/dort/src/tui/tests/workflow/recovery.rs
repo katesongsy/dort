@@ -235,21 +235,16 @@ fn diagnostics_share_doctor_metadata_and_keep_configuration_failure_content_free
     );
     assert_eq!(*report.history.as_ref().unwrap(), (0, 0));
     assert!(!fixture.host.state_dir.exists() && !fixture.host.config_dir.exists());
-    assert!(app.result.visible);
-    let finished = crate::tui::tests::render(&app, 100, 30);
-    assert!(finished.contains("Check Dort setup"), "{finished}");
-    assert!(finished.contains("Finished"), "{finished}");
-    assert!(finished.contains("Actions"), "{finished}");
-    assert!(finished.contains("Enter Done"), "{finished}");
-    assert!(
-        finished.contains("Diagnostics loaded. Choose Done to view the report."),
-        "{finished}"
-    );
-    assert!(key(&mut app, KeyCode::Enter).is_none());
     assert!(!app.result.visible);
     let text = crate::tui::tests::render(&app, 140, 45);
     assert!(text.contains("Diagnostics | Dort") && text.contains("Blocked writes: 0"));
     assert!(text.contains("Session file root:"));
+    assert!(
+        !text.contains("Check Dort setup")
+            && !text.contains("Finished")
+            && !text.contains("Enter Done"),
+        "{text}"
+    );
     let task = key(&mut app, KeyCode::F(5)).unwrap();
     assert!(matches!(task, Task::Diagnostics));
     run_task(&mut app, &fixture, task);
@@ -260,13 +255,12 @@ fn diagnostics_share_doctor_metadata_and_keep_configuration_failure_content_free
     )
     .unwrap();
     run_task(&mut app, &fixture, Task::Diagnostics);
-    assert!(app.result.visible);
-    let finished = crate::tui::tests::render(&app, 100, 30);
-    assert!(finished.contains("Check Dort setup"), "{finished}");
-    assert!(finished.contains("Finished"), "{finished}");
-    assert!(key(&mut app, KeyCode::Enter).is_none());
     assert!(!app.result.visible);
     let text = crate::tui::tests::render(&app, 140, 45);
+    assert!(
+        !text.contains("Check Dort setup") && !text.contains("Enter Done"),
+        "{text}"
+    );
     assert!(text.contains("Config unavailable:"));
     assert!(
         text.contains("Repository list unavailable. Counts and the active repository are unknown.")
