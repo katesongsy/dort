@@ -589,7 +589,7 @@ pub fn run() -> ExitCode {
         Err(error) => {
             let (code, kind) = match &error {
                 Error::Io { .. } => (1, "io"),
-                Error::Locked => (3, "locked"),
+                Error::Locked(_) => (3, "locked"),
                 Error::Parse(_)
                 | Error::Validation(_)
                 | Error::Invalid(_)

@@ -248,7 +248,7 @@ impl<'a> Index<'a> {
         }
         let lock = match WriterLock::for_backup_index(host) {
             Ok(lock) => lock,
-            Err(Error::Locked) if ready.is_some() => return Ok(Self { host, store: ready }),
+            Err(Error::Locked(_)) if ready.is_some() => return Ok(Self { host, store: ready }),
             Err(error) => return Err(error),
         };
         let mut store = Store::write(host)?;

@@ -190,8 +190,8 @@ fn checks_need_explicit_evidence_and_never_open_legacy_files() {
     let lock = WriterLock::acquire(&f.home.host).unwrap();
     let check = f.check();
     assert!(matches!(
-        f.observe(|| Err(Error::Locked)),
-        Err(Error::Locked)
+        f.observe(|| Err(Error::Locked(None))),
+        Err(Error::Locked(None))
     ));
     drop(lock);
     assert!(!f.records.exists());

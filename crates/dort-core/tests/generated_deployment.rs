@@ -581,7 +581,10 @@ fn held_lock_and_unresolved_recovery_block_approved_deployment() {
     let f = Fixture::new();
     let deployment = f.prepare().unwrap();
     let lock = WriterLock::acquire(&f.home.host).unwrap();
-    assert!(matches!(deployment.approve().execute(), Err(Error::Locked)));
+    assert!(matches!(
+        deployment.approve().execute(),
+        Err(Error::Locked(_))
+    ));
     let id = RepositoryRegistry::register(&f.home.host, &lock, &f.repo).unwrap();
     drop(lock);
     let approval = f.prepare().unwrap().approve();

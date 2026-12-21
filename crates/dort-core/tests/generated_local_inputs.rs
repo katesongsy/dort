@@ -280,7 +280,7 @@ fn settings_approvals_stale_on_an_intervening_setting_or_declaration_edit() {
     Fixture::error(stale.execute(), "Open a new review");
     let locked = f.setting("editor", Some("vim")).unwrap().approve();
     let _lock = WriterLock::acquire(&f.home.host).unwrap();
-    assert!(matches!(locked.execute(), Err(Error::Locked)));
+    assert!(matches!(locked.execute(), Err(Error::Locked(_))));
 }
 
 #[test]

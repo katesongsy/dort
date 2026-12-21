@@ -580,7 +580,7 @@ fn recover_after_crash(action: UpdateAction, point: &str) {
         let _lock = WriterLock::acquire_for_generated_recovery(&f.host).unwrap();
         assert!(matches!(
             recover_reviewed_update(&f.host, &where_),
-            Err(Error::Locked)
+            Err(Error::Locked(_))
         ));
     }
     match recover_reviewed_update(&f.host, &where_).unwrap().unwrap() {

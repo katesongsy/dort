@@ -8,7 +8,7 @@ use rustix::fs::{self, AtFlags, Mode, OFlags};
 use std::{
     fs::{File, TryLockError},
     io::{Read, Write},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{FileExt, MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -282,6 +282,7 @@ impl Drop for WriterLock {
         if let Some(host) = &self.recovery_host {
             let _ = crate::recovery_index::settle(host);
         }
+        let _ = self.file.set_len(0);
         // A child can inherit the descriptor until exec closes it.
         let _ = self.file.unlock();
     }
@@ -329,13 +330,25 @@ impl WriterLock {
         .map_err(|e| io_error("open application lock", host.state_dir.join("lock"), e))?;
         directory.check_file(&file, "lock")?;
         match file.try_lock() {
-            Ok(()) => Ok(Self {
-                file,
-                config_dir: host.config_dir.clone(),
-                state_dir: host.state_dir.clone(),
-                recovery_host: None,
-            }),
-            Err(TryLockError::WouldBlock) => Err(Error::Locked),
+            Ok(()) => {
+                let _ = file.set_len(0);
+                let _ = file.write_all_at(&std::process::id().to_ne_bytes(), 0);
+                Ok(Self {
+                    file,
+                    config_dir: host.config_dir.clone(),
+                    state_dir: host.state_dir.clone(),
+                    recovery_host: None,
+                })
+            }
+            Err(TryLockError::WouldBlock) => {
+                let mut pid = [0; 4];
+                let holder = file
+                    .read_exact_at(&mut pid, 0)
+                    .ok()
+                    .map(|()| u32::from_ne_bytes(pid))
+                    .filter(|&pid| pid > 0);
+                Err(Error::Locked(holder))
+            }
             Err(TryLockError::Error(e)) => Err(io_error(
                 "acquire application lock",
                 host.state_dir.join("lock"),
@@ -372,7 +385,7 @@ mod tests {
         .unwrap();
         let first = WriterLock::acquire(&host).unwrap();
         let inherited = first.file.try_clone().unwrap();
-        assert!(matches!(WriterLock::acquire(&host), Err(Error::Locked)));
+        assert!(matches!(WriterLock::acquire(&host), Err(Error::Locked(_))));
         drop(first);
         let second = WriterLock::acquire(&host).unwrap();
         drop(inherited);
