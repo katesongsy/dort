@@ -113,7 +113,13 @@ pub fn prepare_close(host: &HostContext, request: CloseRequest) -> Result<CloseP
         ProbeScope { executable: request.executable.ok_or_else(|| invalid("damaged intent needs an explicit trusted provider executable and search directories"))?,
             home: host.home.clone(), search_dirs: request.search_dirs, npm_binding: request.npm_binding, brew_prefix: request.brew_prefix }
     };
-    let preview = scope.preview()?;
+    let preview = scope
+        .unbound_preview()?
+        .bind_brew()
+        .map_err(|_| invalid("Homebrew launcher could not be verified"))?;
+    if let Some(prefix) = &scope.brew_prefix {
+        super::brew::require_prefix(&preview.description().executable, &scope.executable, prefix)?;
+    }
     let npm_cli = scope
         .npm_binding
         .as_ref()
@@ -184,19 +190,21 @@ pub fn close(
         let check = || -> Result<()> {
             if !super::npm::same_directory(prefix, &observation::inspect(&prefix.path, false)?)
                 || !same_source(&old.executable, &executable(&old.scope.executable)?)
+                || !old.preview.description().brew_current()
             {
                 return Err(invalid("Homebrew closure scope changed"));
             }
             Ok(())
         };
         check()?;
-        super::brew::closure_prefix(
-            &old.scope.executable,
+        let probe = super::brew::closure_prefix(
+            &old.preview.description().executable,
             &old.scope.home,
             &old.scope.search_dirs,
             &prefix.path,
-        )?;
+        );
         check()?;
+        probe?;
     }
     let report = old.preview.approve().inspect();
     let inspection::Observation::Complete { installations } = report.observation else {

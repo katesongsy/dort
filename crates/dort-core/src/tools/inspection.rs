@@ -1,5 +1,6 @@
 //! Package-manager checks. Passive reads and planning do not call them.
 //! Checks can run configuration and plugin code and change caches.
+use super::install::brew::Launcher;
 use crate::model::Provider;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -98,7 +99,7 @@ pub enum Observation {
     Complete { installations: Vec<Installation> },
     Unavailable { reason: Failure },
 }
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub description: Description,
     pub observation: Observation,
@@ -130,9 +131,33 @@ pub struct Description {
     pub warning: &'static str,
     pub output_limit_bytes: usize,
     pub timeout_seconds: u64,
+    #[serde(skip)]
+    brew_launcher: Option<Launcher>,
+}
+impl Description {
+    pub fn physical_executable(&self) -> &Path {
+        self.brew_launcher
+            .as_ref()
+            .map_or(&self.executable, Launcher::script)
+    }
+
+    pub(crate) fn same_brew_launch(&self, other: &Self) -> bool {
+        match (&self.brew_launcher, &other.brew_launcher) {
+            (Some(a), Some(b)) => a.same_native_link(b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn brew_current(&self) -> bool {
+        match &self.brew_launcher {
+            Some(launcher) => launcher.program() == self.executable && launcher.current(&self.home),
+            None => true,
+        }
+    }
 }
 /// An in-memory capability with fixed arguments and no arbitrary environment/command API.
-/// Constructing/describing it does not discover paths, read files or start a process.
+/// Preparing or describing it never starts a process.
 pub struct Preview {
     description: Description,
     prefix_probe: Option<Description>,
@@ -158,10 +183,30 @@ impl Preview {
         home: PathBuf,
         trusted_search_path: Vec<PathBuf>,
     ) -> Result<Self, Failure> {
+        Self::unbound_brew(query, executable, home, trusted_search_path)?.bind_brew()
+    }
+
+    pub(super) fn unbound_brew(
+        query: Query,
+        executable: PathBuf,
+        home: PathBuf,
+        trusted_search_path: Vec<PathBuf>,
+    ) -> Result<Self, Failure> {
         if query == Query::NpmGlobals {
             return Err(Failure::InvalidNpmBinding);
         }
         Self::with_binding(query, executable, home, trusted_search_path, None)
+    }
+
+    pub(super) fn bind_brew(mut self) -> Result<Self, Failure> {
+        let d = &mut self.description;
+        if d.query == Query::BrewFormulae && Launcher::split_prefix(&d.executable).is_some() {
+            let launcher =
+                Launcher::observe(&d.executable, &d.home).map_err(|_| Failure::Unavailable)?;
+            d.executable = launcher.program().to_owned();
+            d.brew_launcher = Some(launcher);
+        }
+        Ok(self)
     }
     /// Standalone inventory through a trusted npm program from the application PATH.
     /// Approval covers prefix discovery and a global list scoped to that reported prefix.
@@ -274,6 +319,7 @@ impl Preview {
                 warning: WARNING,
                 output_limit_bytes: LIMIT,
                 timeout_seconds: TIMEOUT.as_secs(),
+                brew_launcher: None,
             },
         })
     }
@@ -291,15 +337,23 @@ impl Preview {
 }
 impl Approval {
     pub fn inspect(self) -> Report {
-        let Preview {
-            mut description,
-            prefix_probe,
-        } = self.0;
-        let result = if let Some(probe) = prefix_probe {
-            npm_discovery::inspect(&probe, &mut description)
+        self.0.inspect_approved()
+    }
+}
+impl Preview {
+    pub(super) fn inspect_approved(&self) -> Report {
+        let mut description = self.description.clone();
+        let result = if let Some(probe) = &self.prefix_probe {
+            npm_discovery::inspect(probe, &mut description)
+        } else if !description.brew_current() {
+            Err(Failure::Unavailable)
         } else {
-            run_bounded(command(&description), LIMIT, TIMEOUT)
-                .and_then(|bytes| catalog::parse(description.query, &bytes))
+            let result = run_bounded(command(&description), LIMIT, TIMEOUT);
+            if description.brew_current() {
+                result.and_then(|bytes| catalog::parse(description.query, &bytes))
+            } else {
+                Err(Failure::Unavailable)
+            }
         };
         Report {
             description,

@@ -22,7 +22,10 @@ printf '%s\n' "$*" >> "$HOME/calls"
 case "$*" in
 'help install')
  if [ -f "$HOME/bad-help" ]; then printf PRIVATE_HELP; else printf '%s\n' '--formula --no-ask --skip-post-install HOMEBREW_NO_INSTALL_UPGRADE HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK HOMEBREW_NO_INSTALL_CLEANUP'; fi;;
-'--prefix') if [ -f "$HOME/bad-prefix" ]; then printf '/wrong\n'; else printf '%s\n' "$HOME/prefix"; fi;;
+'--prefix')
+ if [ -f "$HOME/bad-prefix" ]; then printf '/wrong\n';
+ elif [ -f "$HOME/native-prefix" ]; then printf '%s\n' "${0%/bin/brew}";
+ else printf '%s\n' "$HOME/prefix"; fi;;
 '--repository') printf '%s\n' "$HOME/prefix/Homebrew";;
 '--cellar') printf '%s\n' "$HOME/prefix/Cellar";;
 'info --json=v2 --formula homebrew/core/demo')
@@ -32,6 +35,9 @@ case "$*" in
  if [ -f "$HOME/installed" ]; then printf '{"version":"2.7"}'; fi
  printf ']}]}';;
 'info --json=v2 --installed --formula')
+ if [ -f "$HOME/replace-launcher-during-query" ]; then
+  /bin/rm "$0" && /bin/ln -s "$HOME/prefix/Homebrew/bin/brew" "$0" || exit 89
+ fi
  if [ -f "$HOME/catalog-unavailable" ]; then printf PRIVATE_QUERY; exit 3; fi
  if [ -f "$HOME/installed" ]; then printf '{"formulae":[{"full_name":"demo","installed":[{"version":"2.7"}]}]}'
  elif [ -f "$HOME/ambiguous" ]; then printf '{"formulae":[{"full_name":"other/tap/demo","installed":[{"version":"2.7"}]}]}'
@@ -195,15 +201,15 @@ fn scope(host: &HostContext) -> brew::Scope {
     }
 }
 fn report(host: &HostContext) -> inspection::Report {
+    inventory_preview(host).unwrap().approve().inspect()
+}
+fn inventory_preview(host: &HostContext) -> Result<inspection::Preview, inspection::Failure> {
     inspection::Preview::new(
         Query::BrewFormulae,
         host.home.join("prefix/Homebrew/bin/brew"),
         host.home.clone(),
         vec![host.home.join("lookup")],
     )
-    .unwrap()
-    .approve()
-    .inspect()
 }
 fn close_request(id: String) -> install::CloseRequest {
     install::CloseRequest {
@@ -441,6 +447,74 @@ fn source_profile_prefix_and_lookup_drift_refuse_before_query() {
         assert!(f.execute(p).is_err());
         assert_eq!(calls, f.calls());
     }
+}
+#[test]
+fn brew_inventory_refuses_unverified_or_changed_native_launchers() {
+    let f = Fixture::new();
+    let launcher = f.scope().prefix.join("bin/brew");
+    symlink("../Homebrew/bin/other-brew", &launcher).unwrap();
+    assert!(inventory_preview(&f.home.host).is_err());
+    assert!(f.calls().is_empty());
+    fs::remove_file(&launcher).unwrap();
+    symlink("../Homebrew/bin/brew", &launcher).unwrap();
+    let preview = inventory_preview(&f.home.host).unwrap();
+    assert_eq!(preview.description().executable, launcher);
+    assert!(f.calls().is_empty());
+    let bin = launcher.parent().unwrap();
+    let old_bin = bin.with_file_name("old-bin");
+    fs::rename(bin, &old_bin).unwrap();
+    fs::create_dir(bin).unwrap();
+    fs::rename(old_bin.join("brew"), &launcher).unwrap();
+    let report = preview.approve().inspect();
+    assert!(matches!(
+        report.observation,
+        inspection::Observation::Unavailable { .. }
+    ));
+    assert!(f.calls().is_empty());
+    f.flag("replace-launcher-during-query");
+    let report = inventory_preview(&f.home.host).unwrap().approve().inspect();
+    assert!(matches!(
+        report.observation,
+        inspection::Observation::Unavailable { .. }
+    ));
+    assert_eq!(f.calls(), "info --json=v2 --installed --formula\n");
+    assert_eq!(fs::read_link(launcher).unwrap(), f.executable);
+}
+#[test]
+fn brew_install_and_closure_require_the_reviewed_native_launcher() {
+    let f = Fixture::new();
+    f.flag("native-prefix");
+    let launcher = f.scope().prefix.join("bin/brew");
+    symlink("../Homebrew/bin/brew", &launcher).unwrap();
+    let preview = f.preview();
+    assert_eq!(preview.review().installer, launcher);
+    assert_eq!(preview.review().scope.executable, f.executable);
+    let result = install::execute(&f.home.host, &f.lock, preview.approve(), |event| {
+        if event == Event::Installing {
+            fs::remove_file(&launcher).unwrap();
+            symlink(&f.executable, &launcher).unwrap();
+        }
+    });
+    assert!(result.is_err());
+    assert!(!f.calls().contains("install --formula"));
+    let attempt = install::diagnose(&f.home.host).unwrap().remove(0);
+    assert!(attempt.unresolved);
+
+    let request = close_request(attempt.id);
+    let close = install::prepare_close(&f.home.host, request.clone()).unwrap();
+    assert_eq!(close.review().query.executable, launcher);
+    let calls = f.calls();
+    fs::remove_file(&launcher).unwrap();
+    symlink("../Homebrew/bin/brew", &launcher).unwrap();
+    assert!(install::close(&f.home.host, &f.lock, close.approve()).is_err());
+    assert_eq!(f.calls(), calls);
+    let close = install::prepare_close(&f.home.host, request).unwrap();
+    let attempt = install::close(&f.home.host, &f.lock, close.approve()).unwrap();
+    assert!(attempt.explicitly_closed && !attempt.unresolved);
+    assert!(
+        f.calls()
+            .ends_with("--prefix\ninfo --json=v2 --installed --formula\n")
+    );
 }
 #[test]
 fn command_created_during_install_does_not_block_spawn_or_change_package_status() {

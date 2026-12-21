@@ -382,6 +382,47 @@ fn unavailable_is_not_missing_and_current_claims_never_trigger_upgrades() {
     );
 }
 
+fn split_brew_fixture() -> Fixture {
+    let mut f = Fixture::new();
+    f.program("brew", include_str!("support/environment-brew.sh"));
+    fs::write(f.host.home.join("derive-prefix"), "").unwrap();
+    f.bin = f.host.home.join("prefix/bin");
+    std::os::unix::fs::symlink("../Homebrew/bin/brew", f.bin.join("brew")).unwrap();
+    fs::write(
+        f.repo.join("dort.toml"),
+        "schema = 1\n[[tools]]\nid = 'a'\n[tools.install]\nprovider = 'brew'\npackage = 'a'\n",
+    )
+    .unwrap();
+    f
+}
+
+#[test]
+fn environment_apply_installs_with_the_native_homebrew_prefix() {
+    let f = split_brew_fixture();
+    let run = f.json(&["--json", "--yes", "environment", "apply"], 0);
+    assert_eq!(run["steps"][0]["progress"]["state"], "confirmed", "{run:#}");
+    let prefix = f.host.home.join("prefix");
+    let keg = prefix.join("Cellar/a/1.2.3/bin/a");
+    assert_eq!(fs::read_link(f.bin.join("a")).unwrap(), keg);
+    assert!(keg.is_file());
+    assert!(!prefix.join("Homebrew/Cellar/a").exists());
+}
+
+#[test]
+fn environment_apply_refuses_incorrect_cellar_from_the_native_homebrew_launcher() {
+    let f = split_brew_fixture();
+    fs::write(f.host.home.join("bad-cellar"), "").unwrap();
+    let run = f.json(&["--json", "--yes", "environment", "apply"], 4);
+    assert_eq!(run["steps"][0]["progress"]["state"], "uncertain", "{run:#}");
+    assert_eq!(
+        run["problem"],
+        "Homebrew native layout differs from selected physical scope"
+    );
+    assert!(!f.calls().contains('A'));
+    assert!(!f.host.home.join("prefix/Cellar/a").exists());
+    assert!(!f.host.home.join("prefix/Homebrew/Cellar/a").exists());
+}
+
 #[test]
 fn environment_plan_stops_on_uncertain_result_and_resumes_without_repeating_installs() {
     let f = Fixture::new();

@@ -83,7 +83,7 @@ impl Request {
                         == dort_core::tools::inspection::Query::BrewFormulae
                 })
                 .and_then(|s| {
-                    install::brew::prefix_hint(&s.report.provider.description.executable)
+                    install::brew::prefix_hint(s.report.provider.description.physical_executable())
                 }),
             snapshots: snapshots.to_vec(),
         })
@@ -116,7 +116,7 @@ impl Request {
             repository,
             profiles: self.scope.temporary_profiles.clone(),
             tool: self.tool.clone(),
-            executable: description.executable.clone(),
+            executable: description.physical_executable().to_owned(),
             search_dirs: description.trusted_search_path.clone(),
             tool_search_dirs: self.scope.tool_search_dirs.clone(),
             bound_tools: self
@@ -177,7 +177,7 @@ impl Request {
             }
             catalogs.push(install::npm::Catalog {
                 query: d.query,
-                executable: d.executable.clone(),
+                executable: d.physical_executable().to_owned(),
                 search_dirs: d.trusted_search_path.clone(),
                 npm_binding: d.npm_binding.clone(),
                 tools,

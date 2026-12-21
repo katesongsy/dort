@@ -47,7 +47,7 @@ pub(super) fn valid(scope: &super::Scope) -> bool {
         if c.tools.is_empty()
             || c.tools.len() > 256
             || c.search_dirs.len() > 256
-            || c.preview(&scope.home).is_err()
+            || c.unbound_preview(&scope.home).is_err()
             || c.tools.iter().any(|id| !ids.insert(id.clone()))
         {
             return false;
@@ -62,6 +62,12 @@ pub(super) fn valid(scope: &super::Scope) -> bool {
 }
 impl Catalog {
     pub(crate) fn preview(&self, home: &Path) -> Result<inspection::Preview> {
+        self.unbound_preview(home)?
+            .bind_brew()
+            .map_err(|_| invalid("Homebrew launcher could not be verified"))
+    }
+
+    pub(crate) fn unbound_preview(&self, home: &Path) -> Result<inspection::Preview> {
         let result = if self.query == inspection::Query::NpmGlobals {
             let binding = self
                 .npm_binding
@@ -75,7 +81,7 @@ impl Catalog {
             if self.npm_binding.is_some() {
                 return Err(invalid("non-npm catalog cannot have an npm binding"));
             }
-            inspection::Preview::new(
+            inspection::Preview::unbound_brew(
                 self.query,
                 self.executable.clone(),
                 home.to_owned(),
@@ -87,7 +93,7 @@ impl Catalog {
     pub(super) fn matches(&self, home: &Path, r: &inspection::Report) -> bool {
         let d = &r.description;
         d.query == self.query
-            && d.executable == self.executable
+            && d.physical_executable() == self.executable
             && d.home == home
             && d.trusted_search_path == self.search_dirs
             && d.npm_binding == self.npm_binding
@@ -134,11 +140,7 @@ fn prepare_inner(
             "only an observed missing exact npm package with satisfied explicit runtime and prerequisites can be reviewed",
         ));
     }
-    Ok(Preview {
-        request,
-        scope,
-        sources,
-    })
+    Preview::new(request, scope, sources, reports)
 }
 fn validate_catalogs(
     manifest: &Manifest,
@@ -151,7 +153,7 @@ fn validate_catalogs(
     }
     let mut bound = BTreeMap::new();
     for (catalog, report) in npm.catalogs.iter().zip(reports) {
-        catalog.preview(&scope.home)?;
+        catalog.unbound_preview(&scope.home)?;
         if catalog.tools.is_empty() || !catalog.matches(&scope.home, report) {
             return Err(invalid("selected installation catalog scope differs"));
         }
@@ -255,7 +257,7 @@ pub(super) fn sources(scope: &super::Scope) -> Result<Sources> {
     }
     let mut programs = vec![program(&b.node, true)?, program(&b.npm_cli, false)?];
     for c in &npm.catalogs {
-        c.preview(&scope.home)?;
+        c.unbound_preview(&scope.home)?;
         programs.push(program(&c.executable, true)?);
         if let Some(b) = &c.npm_binding {
             programs.push(program(&b.npm_cli, false)?);

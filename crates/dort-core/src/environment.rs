@@ -33,7 +33,7 @@ fn digest(data: &impl Serialize) -> Result<String> {
 struct Catalog {
     scope: install::npm::Catalog,
     programs: Vec<Entry>,
-    observation: inspection::Observation,
+    report: inspection::Report,
 }
 
 /// Package observations scoped to a single environment, held in memory.
@@ -124,16 +124,11 @@ fn programs(scope: &install::npm::Catalog) -> Result<Vec<Entry>> {
 }
 impl Catalog {
     fn current(&self) -> bool {
-        programs(&self.scope).is_ok_and(|now| {
-            now.len() == self.programs.len()
-                && now.iter().zip(&self.programs).all(|(a, b)| same(a, b))
-        })
-    }
-    fn report(&self, home: &Path) -> Result<inspection::Report> {
-        Ok(inspection::Report {
-            description: self.scope.preview(home)?.description().clone(),
-            observation: self.observation.clone(),
-        })
+        self.report.description.brew_current()
+            && programs(&self.scope).is_ok_and(|now| {
+                now.len() == self.programs.len()
+                    && now.iter().zip(&self.programs).all(|(a, b)| same(a, b))
+            })
     }
 }
 
@@ -150,22 +145,22 @@ pub fn observe_check(
     validate_tool_search_dirs(&dirs)?;
     let mut catalogs = vec![];
     for (tools, report) in reports {
-        let d = report.description;
+        let d = &report.description;
         if d.home != host.home || tools.is_empty() || catalogs.len() >= 16 {
             return Err(invalid("Invalid environment check scope."));
         }
         let scope = install::npm::Catalog {
             query: d.query,
-            executable: d.executable,
-            search_dirs: d.trusted_search_path,
-            npm_binding: d.npm_binding,
+            executable: d.physical_executable().to_owned(),
+            search_dirs: d.trusted_search_path.clone(),
+            npm_binding: d.npm_binding.clone(),
             tools,
         };
-        scope.preview(&host.home)?;
+        scope.unbound_preview(&host.home)?;
         catalogs.push(Catalog {
             programs: programs(&scope)?,
             scope,
-            observation: report.observation,
+            report,
         });
     }
     still_current()?;
@@ -236,7 +231,6 @@ impl Plan {
         let mut observed = planning::Observations::default();
         if let Some(check) = check {
             for catalog in check.catalogs.iter().filter(|c| c.current()) {
-                let report = catalog.report(&host.home)?;
                 catalogs.extend(
                     catalog
                         .scope
@@ -245,18 +239,18 @@ impl Plan {
                         .cloned()
                         .map(|id| (id, reports.len())),
                 );
-                reports.push((catalog, report));
+                reports.push(catalog);
             }
             observed.catalogs = catalogs
                 .iter()
-                .map(|(id, idx)| (id.clone(), &reports[*idx].1))
+                .map(|(id, idx)| (id.clone(), &reports[*idx].report))
                 .collect();
         }
         let mut rows: Vec<PreparedRow> = vec![];
         let tool_plan = planning::plan(&input.manifest, host.platform, active, &observed)?;
         for tool in &tool_plan.rows {
             let declaration = tool.declaration.as_ref().expect("declared tool");
-            let scope = catalogs.get(&tool.id).map(|idx| &reports[*idx].0.scope);
+            let scope = catalogs.get(&tool.id).map(|idx| &reports[*idx].scope);
             let destination = scope.and_then(|scope| match &scope.npm_binding {
                 Some(npm) => Some(npm.prefix.clone()),
                 None => install::brew::prefix_hint(&scope.executable),
@@ -393,7 +387,7 @@ fn prepare_install(
     check: Option<&Check>,
     rows: &[planning::Row],
     tool: &planning::Row,
-    reports: &[(&Catalog, inspection::Report)],
+    reports: &[&Catalog],
     bindings: &BTreeMap<String, usize>,
 ) -> Result<install::Preview> {
     let check = check.ok_or_else(|| invalid("Run Environment check first."))?;
@@ -418,7 +412,7 @@ fn prepare_install(
             .or_default()
             .insert(id);
     }
-    let own = &reports[bindings[&tool.id]].0.scope;
+    let own = &reports[bindings[&tool.id]].scope;
     let request = install::Request {
         repository: input.files.repository.clone(),
         profiles: input.files.temporary_profiles.clone(),
@@ -431,14 +425,14 @@ fn prepare_install(
     let catalogs = groups
         .iter()
         .map(|(idx, ids)| {
-            let mut scope = reports[*idx].0.scope.clone();
+            let mut scope = reports[*idx].scope.clone();
             scope.tools = ids.clone();
             scope
         })
         .collect::<Vec<_>>();
     let observations = groups
         .keys()
-        .map(|idx| &reports[*idx].1)
+        .map(|idx| &reports[*idx].report)
         .collect::<Vec<_>>();
     if let Some(binding) = &own.npm_binding {
         install::npm::prepare_environment(
@@ -580,12 +574,7 @@ impl Preview {
                 .check
                 .iter()
                 .flat_map(|check| &check.catalogs)
-                .filter_map(|catalog| {
-                    catalog
-                        .report(&self.plan.input.files.host.home)
-                        .ok()
-                        .map(|r| r.description)
-                })
+                .map(|catalog| catalog.report.description.clone())
                 .collect(),
             warning: WARNING,
         }

@@ -11,12 +11,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) fn run(scope: &Scope, timeout: Duration) -> ProcessOutcome {
+pub(super) fn run(scope: &Scope, program: &std::path::Path, timeout: Duration) -> ProcessOutcome {
     // Only explicitly bound provider scopes can launch an installer.
     if scope.brew.is_none() && scope.npm.is_none() {
         return ProcessOutcome::Unavailable;
     }
-    let mut command = crate::platform::command(&scope.executable);
+    let mut command = crate::platform::command(program);
     command
         .env_clear()
         .env("HOME", &scope.home)

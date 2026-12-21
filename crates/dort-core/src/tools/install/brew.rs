@@ -63,6 +63,88 @@ fn repository(executable: &Path) -> Option<PathBuf> {
         })
         .flatten()
 }
+#[derive(Debug, Clone)]
+pub(crate) struct Launcher {
+    script: Entry,
+    link: Option<Entry>,
+}
+impl Launcher {
+    pub(crate) fn split_prefix(script: &Path) -> Option<PathBuf> {
+        prefix_hint(script).filter(|p| p.join("Homebrew/bin/brew") == script)
+    }
+
+    pub(crate) fn observe(path: &Path, home: &Path) -> Result<Self> {
+        let script = observation::inspect(path, false)?;
+        if !matches!(script.kind, Kind::Regular | Kind::Missing) {
+            return Err(invalid(
+                "Homebrew needs an executable at the physical script path",
+            ));
+        }
+        let Some(prefix) = Self::split_prefix(path).filter(|_| script.kind == Kind::Regular) else {
+            return Ok(Self { script, link: None });
+        };
+        let link = observation::inspect(&prefix.join("bin/brew"), false)?;
+        let link = match link.kind {
+            Kind::Missing => None,
+            Kind::Symlink
+                if link.link_target.as_ref().is_some_and(|target| {
+                    target.as_os_str() == "../Homebrew/bin/brew"
+                        || target.as_os_str() == script.path.as_os_str()
+                }) =>
+            {
+                let uid = rustix::process::geteuid().as_raw();
+                let groups = caller_groups();
+                if script.parents.iter().chain(&link.parents).any(|p| {
+                    (!prefix.starts_with(home) || p.path.starts_with(home))
+                        && !safe_parent(&p.fingerprint, uid, &groups)
+                }) {
+                    return Err(invalid("Homebrew launcher folders are not trusted"));
+                }
+                Some(link)
+            }
+            _ => {
+                return Err(invalid(
+                    "Homebrew launcher does not point directly to the selected script",
+                ));
+            }
+        };
+        Ok(Self { script, link })
+    }
+
+    pub(crate) fn script(&self) -> &Path {
+        &self.script.path
+    }
+
+    pub(crate) fn program(&self) -> &Path {
+        self.link.as_ref().map_or(self.script(), |e| &e.path)
+    }
+
+    pub(crate) fn same_native_link(&self, other: &Self) -> bool {
+        match (&self.link, &other.link) {
+            (Some(a), Some(b)) => same_source(a, b) && same_source(&self.script, &other.script),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn current(&self, home: &Path) -> bool {
+        self.script.kind == Kind::Regular
+            && self
+                .script
+                .fingerprint
+                .as_ref()
+                .is_some_and(|f| f.mode & 0o111 != 0)
+            && Self::observe(self.script(), home).is_ok_and(|now| {
+                same_source(&self.script, &now.script) && self.same_native_link(&now)
+            })
+    }
+}
+pub(super) fn require_prefix(program: &Path, script: &Path, prefix: &Path) -> Result<()> {
+    if program != script && program != prefix.join("bin/brew") {
+        return Err(invalid("Homebrew launcher is outside the selected prefix"));
+    }
+    Ok(())
+}
 /// Deliberately support the unqualified canonical core spelling only. Qualified
 /// tap names retain the pure planner's ambiguous-identity rules, never normalized.
 pub fn formula(package: &str) -> bool {
@@ -106,7 +188,7 @@ fn valid_catalogs(s: &super::Scope, b: &Scope) -> bool {
             !c.tools.is_empty()
                 && c.tools.len() <= 256
                 && c.search_dirs.len() <= 256
-                && c.preview(&s.home).is_ok()
+                && c.unbound_preview(&s.home).is_ok()
                 && c.tools.iter().all(|id| ids.insert(id.clone()))
                 && (!c.tools.contains(&s.tool)
                     || (c.query == inspection::Query::BrewFormulae
@@ -149,11 +231,7 @@ fn prepare_inner(
             "only an observed missing canonical core formula with clear explicit prerequisites can be reviewed",
         ));
     }
-    Ok(Preview {
-        request,
-        scope,
-        sources,
-    })
+    Preview::new(request, scope, sources, reports)
 }
 pub(super) fn catalogs<'a>(
     s: &super::Scope,
@@ -235,6 +313,9 @@ pub(super) fn sources(s: &super::Scope) -> Result<Sources> {
     let mut programs = vec![npm::program(&s.executable, true)?];
     for c in &b.catalogs {
         programs.push(npm::program(&c.executable, true)?);
+        if c.query == inspection::Query::BrewFormulae {
+            programs.extend(Launcher::observe(&c.executable, &s.home)?.link);
+        }
         if let Some(n) = &c.npm_binding {
             programs.push(npm::program(&n.npm_cli, false)?);
         }
@@ -403,9 +484,9 @@ fn command(executable: &Path, home: &Path, search_dirs: &[PathBuf], args: &[Stri
     environment(&mut c);
     c
 }
-fn query(s: &super::Scope, args: &[String]) -> Result<Vec<u8>> {
+fn query(s: &super::Scope, program: &Path, args: &[String]) -> Result<Vec<u8>> {
     inspection::run_bounded(
-        command(&s.executable, &s.home, &s.search_dirs, args),
+        command(program, &s.home, &s.search_dirs, args),
         4 * 1024 * 1024,
         Duration::from_secs(10),
     )
@@ -450,12 +531,17 @@ fn path(bytes: &[u8]) -> Result<PathBuf> {
 }
 /// Execute only after lock/journal/attempt/source guards. Every separately owned
 /// bounded query is bracketed by independently reconstructed source checks.
-pub(super) fn probe(s: &super::Scope, mut check: impl FnMut() -> Result<()>) -> Result<Probe> {
+pub(super) fn probe(
+    s: &super::Scope,
+    program: &Path,
+    mut check: impl FnMut() -> Result<()>,
+) -> Result<Probe> {
     let b = s.brew.as_ref().expect("brew scope");
     let args = probe_arguments(&s.package);
     check()?;
-    let help = query(s, &args[0])?;
+    let help = query(s, program, &args[0]);
     check()?;
+    let help = help?;
     let help = std::str::from_utf8(&help)
         .map_err(|_| invalid("Homebrew install capabilities unavailable"))?;
     for flag in [
@@ -477,17 +563,18 @@ pub(super) fn probe(s: &super::Scope, mut check: impl FnMut() -> Result<()>) -> 
     }
     for (args, expected) in args[1..4].iter().zip([&b.prefix, &b.repository, &b.cellar]) {
         check()?;
-        let observed = path(&query(s, args)?)?;
+        let observed = query(s, program, args);
         check()?;
-        if &observed != expected {
+        if &path(&observed?)? != expected {
             return Err(invalid(
                 "Homebrew native layout differs from selected physical scope",
             ));
         }
     }
     check()?;
-    let (stable_version, installed_versions) = formula_info(s)?;
+    let formula = formula_info(s, program);
     check()?;
+    let (stable_version, installed_versions) = formula?;
     Ok(Probe {
         required_controls_advertised: true,
         prefix: b.prefix.clone(),
@@ -563,8 +650,8 @@ struct Versions {
 struct Installed {
     version: String,
 }
-pub(super) fn formula_info(s: &super::Scope) -> Result<(String, Vec<String>)> {
-    let bytes = query(s, &probe_arguments(&s.package)[4])?;
+pub(super) fn formula_info(s: &super::Scope, program: &Path) -> Result<(String, Vec<String>)> {
+    let bytes = query(s, program, &probe_arguments(&s.package)[4])?;
     let info: Info = serde_json::from_slice(&bytes)
         .map_err(|_| invalid("invalid Homebrew formula metadata; raw output withheld"))?;
     let [f]: [Formula; 1] = info.formulae.try_into().map_err(|rows: Vec<Formula>| {

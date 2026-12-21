@@ -100,12 +100,12 @@ impl Request {
                     "manifest/runtime/npm CLI/prefix fields apply only to npm inspection",
                 ));
             }
-            inspection::Preview::new(
-                self.query,
-                self.executable,
-                host.home.clone(),
-                self.search_dirs,
-            )
+            observation::validate_output_path(&self.executable)?;
+            let script = self
+                .executable
+                .canonicalize()
+                .unwrap_or_else(|_| self.executable.clone());
+            inspection::Preview::new(self.query, script, host.home.clone(), self.search_dirs)
         }
         .map_err(|e| invalid(&e.to_string()))?;
         Ok(Preview {

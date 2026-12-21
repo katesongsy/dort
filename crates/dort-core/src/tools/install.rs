@@ -97,9 +97,64 @@ pub struct Preview {
     request: Request,
     scope: Scope,
     sources: Sources,
+    fresh_inspections: Vec<inspection::Preview>,
 }
 pub struct Approval(Preview);
 impl Preview {
+    fn new(
+        request: Request,
+        scope: Scope,
+        sources: Sources,
+        reports: &[&inspection::Report],
+    ) -> Result<Self> {
+        let catalogs = scope
+            .brew
+            .as_ref()
+            .map(|b| &b.catalogs)
+            .or_else(|| scope.npm.as_ref().map(|n| &n.catalogs))
+            .expect("validated provider catalogs");
+        let fresh_inspections = catalogs
+            .iter()
+            .zip(reports)
+            .map(|(c, report)| {
+                let preview = c.preview(&scope.home)?;
+                if !report.description.same_brew_launch(preview.description()) {
+                    return Err(invalid("Homebrew launcher changed; check installed again"));
+                }
+                Ok(preview)
+            })
+            .collect::<Result<_>>()?;
+        let preview = Self {
+            request,
+            scope,
+            sources,
+            fresh_inspections,
+        };
+        if let Some(b) = &preview.scope.brew {
+            brew::require_prefix(preview.installer(), &preview.scope.executable, &b.prefix)?;
+        }
+        Ok(preview)
+    }
+
+    fn brew_installer(&self) -> Option<&inspection::Description> {
+        self.scope.brew.as_ref()?;
+        Some(
+            self.fresh_inspections
+                .iter()
+                .map(inspection::Preview::description)
+                .find(|d| {
+                    d.query == inspection::Query::BrewFormulae
+                        && d.physical_executable() == self.scope.executable
+                })
+                .expect("validated target catalog"),
+        )
+    }
+
+    fn installer(&self) -> &std::path::Path {
+        self.brew_installer()
+            .map_or(&self.scope.executable, |d| &d.executable)
+    }
+
     /// Compare session provenance with the independently captured core manifest.
     pub fn manifest_matches(&self, entry: &Entry) -> bool {
         same_source(&self.sources.manifest, entry)
@@ -109,21 +164,11 @@ impl Preview {
             operation: "Freshly inspect the displayed scopes, conditionally install this still-missing package, then inspect again. No intentional other top-level upgrade request.",
             scope: &self.scope,
             arguments: arguments(&self.scope),
-            installer: &self.scope.executable,
+            installer: self.installer(),
             fresh_inspections: self
-                .scope
-                .brew
-                .as_ref()
-                .map(|b| &b.catalogs)
-                .or_else(|| self.scope.npm.as_ref().map(|n| &n.catalogs))
-                .expect("validated provider catalogs")
+                .fresh_inspections
                 .iter()
-                .map(|c| {
-                    c.preview(&self.scope.home)
-                        .expect("validated catalog")
-                        .description()
-                        .clone()
-                })
+                .map(|p| p.description().clone())
                 .collect(),
             fresh_probes: self
                 .scope
@@ -307,7 +352,7 @@ fn sources(
         )
         .map_err(|_| invalid("invalid explicit npm installation binding"))?;
     } else if brew.is_some() {
-        inspection::Preview::new(
+        inspection::Preview::unbound_brew(
             inspection::Query::BrewFormulae,
             request.executable.clone(),
             host.home.clone(),
@@ -473,33 +518,25 @@ fn observe(
 }
 fn collect(host: &HostContext, old: &Preview) -> Result<Vec<inspection::Report>> {
     let (manifest, scope, _) = revalidate(host, old)?;
-    if let Some(catalogs) = scope
-        .brew
-        .as_ref()
-        .map(|b| &b.catalogs)
-        .or_else(|| scope.npm.as_ref().map(|n| &n.catalogs))
-    {
-        catalogs
-            .iter()
-            .map(|c| {
-                revalidate(host, old)?;
-                if let Some(b) = &c.npm_binding {
-                    inspection::Preview::npm(
-                        &manifest,
-                        b.clone(),
-                        scope.home.clone(),
-                        c.search_dirs.clone(),
-                    )
-                    .map_err(|_| invalid("installation catalog runtime no longer declared"))?;
-                }
-                let report = c.preview(&scope.home)?.approve().inspect();
-                revalidate(host, old)?;
-                Ok(report)
-            })
-            .collect()
-    } else {
-        Err(invalid("installation requires supported provider catalogs"))
-    }
+    old.fresh_inspections
+        .iter()
+        .map(|preview| {
+            revalidate(host, old)?;
+            let d = preview.description();
+            if let Some(b) = &d.npm_binding {
+                inspection::Preview::npm(
+                    &manifest,
+                    b.clone(),
+                    scope.home.clone(),
+                    d.trusted_search_path.clone(),
+                )
+                .map_err(|_| invalid("installation catalog runtime no longer declared"))?;
+            }
+            let report = preview.inspect_approved();
+            revalidate(host, old)?;
+            Ok(report)
+        })
+        .collect()
 }
 fn revalidate(host: &HostContext, old: &Preview) -> Result<(Manifest, Scope, Sources)> {
     let (manifest, scope, fresh) = sources(
@@ -513,6 +550,10 @@ fn revalidate(host: &HostContext, old: &Preview) -> Result<(Manifest, Scope, Sou
         || !same_source(&fresh.manifest, &old.sources.manifest)
         || !same_source(&fresh.local_config, &old.sources.local_config)
         || !same_source(&fresh.executable, &old.sources.executable)
+        || old
+            .fresh_inspections
+            .iter()
+            .any(|p| !p.description().brew_current())
         || match (&fresh.brew, &old.sources.brew) {
             (Some(a), Some(b)) => !brew::same(a, b),
             (None, None) => false,
@@ -544,7 +585,9 @@ pub fn execute(
     let (manifest, scope, mut fresh) = revalidate(host, &old)?;
     observer(Event::FreshInspection);
     let brew_probe = if scope.brew.is_some() {
-        Some(brew::probe(&scope, || revalidate(host, &old).map(|_| ()))?)
+        Some(brew::probe(&scope, old.installer(), || {
+            revalidate(host, &old).map(|_| ())
+        })?)
     } else {
         None
     };
@@ -610,24 +653,38 @@ pub fn execute(
             "prerequisite scope changed before spawn; inspect the current scope and review again",
         ));
     }
-    let process = process::run(&scope, std::time::Duration::from_secs(TIMEOUT_SECONDS));
-    observer(Event::PostInspection);
-    let (mut package, mut observed_versions) = if revalidate(host, &old).is_ok() {
-        match collect(host, &old) {
-            Ok(after) => observe(host, &manifest, &scope, &after.iter().collect::<Vec<_>>()),
-            Err(_) => (PackageState::Unavailable, Vec::new()),
-        }
-    } else {
-        // Do not run a provider whose binding changed during installation.
-        (PackageState::Unavailable, Vec::new())
+    let launcher_current = || {
+        old.brew_installer()
+            .is_none_or(inspection::Description::brew_current)
     };
+    if !launcher_current() {
+        return Err(invalid("Homebrew launcher changed before installation"));
+    }
+    let process = process::run(
+        &scope,
+        old.installer(),
+        std::time::Duration::from_secs(TIMEOUT_SECONDS),
+    );
+    let launcher_unchanged = launcher_current();
+    observer(Event::PostInspection);
+    let (mut package, mut observed_versions) =
+        if launcher_unchanged && revalidate(host, &old).is_ok() {
+            match collect(host, &old) {
+                Ok(after) => observe(host, &manifest, &scope, &after.iter().collect::<Vec<_>>()),
+                Err(_) => (PackageState::Unavailable, Vec::new()),
+            }
+        } else {
+            (PackageState::Unavailable, Vec::new())
+        };
     if revalidate(host, &old).is_err() {
         package = PackageState::Unavailable;
         observed_versions.clear();
     }
-    if scope.brew.is_some() && revalidate(host, &old).is_ok() {
-        match brew::formula_info(&scope) {
-            Ok((_, versions)) if revalidate(host, &old).is_ok() => {
+    if scope.brew.is_some() && launcher_unchanged && revalidate(host, &old).is_ok() {
+        let formula = brew::formula_info(&scope, old.installer());
+        let current = revalidate(host, &old).is_ok();
+        match formula {
+            Ok((_, versions)) if current => {
                 let expected = if versions.is_empty() {
                     PackageState::Absent
                 } else {
