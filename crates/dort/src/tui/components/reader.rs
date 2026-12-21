@@ -53,11 +53,11 @@ fn padded_field(label: String, value: &str, tone: Tone, width: usize) -> Line<'s
 }
 
 pub fn metadata(label: &str, value: &str) -> Line<'static> {
-    field_line(
-        format!("{:<13} ", inline(label)),
-        value,
-        Tone::Neutral.style(),
-    )
+    metadata_styled(label, value, Tone::Neutral.style())
+}
+
+pub fn metadata_styled(label: &str, value: &str, style: ratatui::style::Style) -> Line<'static> {
+    field_line(format!("{:<13} ", inline(label)), value, style)
 }
 
 fn field_line(label: String, value: &str, style: ratatui::style::Style) -> Line<'static> {

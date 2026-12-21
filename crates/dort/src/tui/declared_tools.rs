@@ -9,7 +9,57 @@ use ratatui::{
     text::Line,
 };
 use std::sync::Arc;
+use ui::design::Tone;
 use ui::reader::{ReviewScroll, ReviewStage};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RowStatus {
+    Installed,
+    InstallFailed,
+    InactiveProfile,
+    CheckNeeded,
+    NotChecked,
+    Missing,
+    VersionDiffers,
+    CouldNotCheck,
+    NeedsAttention,
+}
+impl RowStatus {
+    fn from_check(status: workflow::Status) -> Self {
+        match status {
+            workflow::Status::Installed => Self::Installed,
+            workflow::Status::Missing => Self::Missing,
+            workflow::Status::VersionDiffers => Self::VersionDiffers,
+            workflow::Status::CouldNotCheck => Self::CouldNotCheck,
+            workflow::Status::NeedsAttention => Self::NeedsAttention,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Installed => "Installed",
+            Self::InstallFailed => "Install failed",
+            Self::InactiveProfile => "Inactive profile",
+            Self::CheckNeeded => "Check needed",
+            Self::NotChecked => "Not checked",
+            Self::Missing => "Missing",
+            Self::VersionDiffers => "Version differs",
+            Self::CouldNotCheck => "Couldn't check",
+            Self::NeedsAttention => "Needs attention",
+        }
+    }
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Installed => Tone::Success,
+            Self::InstallFailed => Tone::Error,
+            Self::Missing
+            | Self::VersionDiffers
+            | Self::CouldNotCheck
+            | Self::NeedsAttention
+            | Self::CheckNeeded => Tone::Attention,
+            Self::InactiveProfile | Self::NotChecked => Tone::Neutral,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct State {
@@ -81,7 +131,7 @@ impl State {
             None
         }
     }
-    pub fn row_status(&self, id: &str) -> &'static str {
+    pub fn row_status(&self, id: &str) -> RowStatus {
         if let Some(result) = self
             .installed
             .as_ref()
@@ -92,9 +142,9 @@ impl State {
                 .as_ref()
                 .is_some_and(crate::services::installation::succeeded)
             {
-                "Installed"
+                RowStatus::Installed
             } else {
-                "Install failed"
+                RowStatus::InstallFailed
             };
         }
         if self.stale {
@@ -103,20 +153,22 @@ impl State {
                 .as_ref()
                 .is_some_and(|c| !c.reconciliation.plan.rows.iter().any(|r| r.id == id))
             {
-                "Inactive profile"
+                RowStatus::InactiveProfile
             } else {
-                "Check needed"
+                RowStatus::CheckNeeded
             };
         }
         match &self.checked {
-            None => "Not checked",
+            None => RowStatus::NotChecked,
             Some(checked) => checked
                 .reconciliation
                 .plan
                 .rows
                 .iter()
                 .find(|r| r.id == id)
-                .map_or("Inactive profile", |r| workflow::status(r).label()),
+                .map_or(RowStatus::InactiveProfile, |r| {
+                    RowStatus::from_check(workflow::status(r))
+                }),
         }
     }
 }
@@ -508,9 +560,10 @@ fn draw_tool(
     tool: &dort_core::model::Tool,
     focused: bool,
 ) {
+    let status = app.tools_view.declared.row_status(&tool.id);
     let mut lines = vec![
         ui::metadata("Tool ID", &tool.id),
-        ui::metadata("Status", app.tools_view.declared.row_status(&tool.id)),
+        ui::reader::metadata_styled("Status", status.label(), status.tone().style()),
         ui::metadata("Profiles", &tool.profiles.join(", ")),
         ui::metadata("Requires", &tool.requires.join(", ")),
     ];
@@ -713,12 +766,22 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         .enumerate()
         .skip(first)
         .take(capacity)
-        .map(|(identity, tool)| ui::design::PairRow {
-            identity,
-            values: [&tool.id, app.tools_view.declared.row_status(&tool.id)],
+        .map(|(identity, tool)| {
+            let status = app.tools_view.declared.row_status(&tool.id);
+            ui::design::PairRow {
+                identity,
+                values: [tool.id.as_str(), status.label()],
+            }
         })
         .collect();
-    ui::design::pairs(
+    let right = visible
+        .iter()
+        .map(|row| row.values[1].chars().count() as u16)
+        .max()
+        .unwrap_or(0)
+        .max("STATUS".len() as u16)
+        .min((list.width / 2).max(6));
+    ui::design::styled_pairs(
         frame,
         list,
         ui::design::PairTable {
@@ -728,5 +791,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         },
         &app.hits,
         Target::ToolsRow,
+        right,
+        |index| app.tools_view.declared.row_status(&tools[index].id).tone(),
     );
 }

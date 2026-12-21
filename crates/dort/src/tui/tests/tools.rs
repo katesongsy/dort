@@ -371,6 +371,6 @@ fn checked_tools_final_screen_keeps_actions_log_and_done_reveals_declared_state(
     assert!(key(&mut app, KeyCode::Enter).is_none());
     assert!(!app.result.visible);
     assert!(app.tools_view.declared.checked.is_some());
-    assert_eq!(app.tools_view.declared.row_status("a"), "Missing");
+    assert_eq!(app.tools_view.declared.row_status("a").label(), "Missing");
     assert!(render(&app, 100, 40).contains("Missing"));
 }

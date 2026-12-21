@@ -16,7 +16,7 @@ use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     layout::{Constraint, Layout, Rect},
     text::Text,
-    widgets::Row as TableRow,
+    widgets::{Cell, Row as TableRow},
 };
 
 use ui::collection::{Collection, Header, RowTargets};
@@ -211,13 +211,16 @@ impl Panel {
                 collection.window(list, &self.viewport, self.rows.len(), Some(self.selected));
             let rows = window.range.map(|i| {
                 let row = &self.rows[i];
-                let status = match row.value.as_deref() {
-                    None => "Unset",
-                    Some("") => "Empty",
-                    Some(_) => "Set",
+                let (status, style) = match row.value.as_deref() {
+                    None => ("Unset", ui::note()),
+                    Some("") => ("Empty", ui::warning()),
+                    Some(_) => ("Set", ui::success()),
                 };
                 let name = ui::inline(&format!("local.{}", row.name));
-                (i, TableRow::new([name, status.into()]))
+                (
+                    i,
+                    TableRow::new([Cell::from(name), Cell::from(status).style(style)]),
+                )
             });
             collection.draw(
                 frame,
@@ -230,10 +233,15 @@ impl Panel {
                     target: |i| Target::FormControl(i, false),
                 },
             );
+            let style = match row.value.as_deref() {
+                None => ui::note(),
+                Some("") => ui::warning(),
+                Some(_) => ui::success(),
+            };
             let value = local_input_value(row.value.as_deref());
             let lines = Text::from(vec![
                 ui::reader::section(&format!("local.{} on this machine", row.name)),
-                ui::reader::field("Value", &value, ui::design::Tone::Neutral),
+                ui::reader::field_styled("Value", &value, style),
             ]);
             ui::reader::Reader::new(&app.hits)
                 .with_wheel(Wheel::Overlay)

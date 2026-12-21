@@ -11,7 +11,7 @@ use ratatui::{
     crossterm::event::KeyCode,
     layout::{Constraint, Rect},
     text::{Line, Text},
-    widgets::Row,
+    widgets::{Cell, Row},
 };
 use ui::collection::{Collection, Header, RowTargets, Selection};
 
@@ -313,18 +313,16 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
             let count = choices.known.len();
             let rows = choices.known.iter().map(|name| {
                 let mandatory = choices.mandatory.contains(name);
+                let on = mandatory || picker.requested.contains(name);
                 Row::new(vec![
-                    if mandatory || picker.requested.contains(name) {
-                        "[x]".into()
+                    Cell::from(if on { "[x]" } else { "[ ]" }).style(if on {
+                        ui::success()
                     } else {
-                        "[ ]".into()
-                    },
-                    ui::clip(name, list.width.saturating_sub(22)),
-                    if mandatory {
-                        "Mandatory".into()
-                    } else {
-                        "Optional".into()
-                    },
+                        ui::note()
+                    }),
+                    Cell::from(ui::clip(name, list.width.saturating_sub(22))),
+                    Cell::from(if mandatory { "Mandatory" } else { "Optional" })
+                        .style(if mandatory { ui::accent() } else { ui::note() }),
                 ])
             });
             let selected = (count > 0).then_some(picker.selected.min(count.saturating_sub(1)));
@@ -356,16 +354,22 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
                 .map(|d| d.known_roots.as_slice())
                 .unwrap_or_default();
             let mut rows = vec![
-                Row::new(["Enter exact repository path", "Path"]),
-                Row::new(["Use registered active repository", "Active"]),
+                Row::new(vec![
+                    Cell::from("Enter exact repository path"),
+                    Cell::from("Path").style(ui::accent()),
+                ]),
+                Row::new(vec![
+                    Cell::from("Use registered active repository"),
+                    Cell::from("Active").style(ui::success()),
+                ]),
             ];
             rows.extend(roots.iter().map(|p| {
-                Row::new([
-                    ui::clip(
+                Row::new(vec![
+                    Cell::from(ui::clip(
                         p.to_str().unwrap_or("Unavailable"),
                         list.width.saturating_sub(12),
-                    ),
-                    "Known".into(),
+                    )),
+                    Cell::from("Known").style(ui::note()),
                 ])
             }));
             Collection::new(

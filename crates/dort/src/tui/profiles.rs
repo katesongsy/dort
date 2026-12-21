@@ -6,12 +6,12 @@ use super::{
     navigation::ListViewport,
     shell::Action,
 };
-use dort_core::profiles::Row as ProfileRow;
+use dort_core::profiles::{Choice, Row as ProfileRow};
 use ratatui::{
     Frame,
     crossterm::event::KeyCode,
     layout::{Constraint, Rect},
-    widgets::Row,
+    widgets::{Cell, Row},
 };
 use ui::collection::{Collection, Header, RowTargets};
 
@@ -119,7 +119,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         return;
     }
     let collection = Collection::new(
-        [Constraint::Min(16), Constraint::Length(12)],
+        [Constraint::Min(16), Constraint::Length(13)],
         Header::Heading(["PROFILE / ACTIVE STATE", "LOCAL CHOICE"]),
     )
     .titled("Profile definitions", true);
@@ -134,16 +134,20 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         area,
         window.range.clone().map(|index| {
             let row = &profiles[index];
+            let (choice, style) = if row.name == "base" {
+                ("Fixed", ui::note())
+            } else {
+                match row.choice {
+                    Choice::Defaults => (row.choice.label(), ui::note()),
+                    Choice::On => (row.choice.label(), ui::success()),
+                    Choice::Off => (row.choice.label(), ui::warning()),
+                }
+            };
             (
                 index,
                 Row::new([
-                    ui::inline(&row.label()),
-                    if row.name == "base" {
-                        "Fixed"
-                    } else {
-                        row.choice.label()
-                    }
-                    .into(),
+                    Cell::from(ui::inline(&row.label())),
+                    Cell::from(choice).style(style),
                 ]),
             )
         }),

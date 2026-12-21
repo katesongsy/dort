@@ -8,7 +8,25 @@ use ratatui::{
     layout::Rect,
     text::Line,
 };
+use ui::design::Tone;
 use ui::reader::{ReviewScroll, ReviewStage};
+
+fn tone(status: install::Status) -> Tone {
+    use install::Status;
+    match status {
+        Status::Unresolved => Tone::Attention,
+        Status::ExplicitlyClosed => Tone::Neutral,
+        Status::NoOp | Status::ExactReported | Status::CurrentReported => Tone::Success,
+        Status::ProcessFailed
+        | Status::ProcessUnavailable
+        | Status::PackageAbsent
+        | Status::PackageConflict => Tone::Error,
+        Status::ProcessUnverified
+        | Status::DeadlineElapsed
+        | Status::PackageUnavailable
+        | Status::OutcomeUnavailable => Tone::Attention,
+    }
+}
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     #[default]
@@ -291,7 +309,7 @@ impl State {
             let s = attempt.summary();
             lines.extend([
                 ui::metadata("Record", &attempt.id),
-                ui::metadata("Status", s.status.label()),
+                ui::reader::metadata_styled("Status", s.status.label(), tone(s.status).style()),
                 Line::raw(s.explanation),
                 Line::raw(s.package_note()),
             ]);
@@ -457,19 +475,15 @@ impl State {
             .enumerate()
             .skip(first)
             .take(capacity)
-            .map(|(index, attempt)| {
-                (
-                    index,
+            .map(|(index, attempt)| ui::design::PairRow {
+                identity: index,
+                values: [
                     attempt
                         .scope
                         .as_ref()
                         .map_or("Unknown tool", |s| s.tool.as_str()),
                     attempt.summary().status.label(),
-                )
-            })
-            .map(|(identity, tool, status)| ui::design::PairRow {
-                identity,
-                values: [tool, status],
+                ],
             })
             .collect::<Vec<_>>();
         if rows.is_empty() {
@@ -491,7 +505,14 @@ impl State {
                 },
             );
         } else {
-            ui::design::pairs(
+            let right = rows
+                .iter()
+                .map(|row| row.values[1].chars().count() as u16)
+                .max()
+                .unwrap_or(0)
+                .max("OUTCOME".len() as u16)
+                .min((list.width / 2).max(6));
+            ui::design::styled_pairs(
                 frame,
                 list,
                 ui::design::PairTable {
@@ -501,6 +522,8 @@ impl State {
                 },
                 hits,
                 Target::ToolAttemptRow,
+                right,
+                |index| tone(self.attempts[index].summary().status),
             );
             if active == Region::Queue {
                 action("Install record", "Enter", KeyCode::Enter);
