@@ -95,7 +95,12 @@ impl App {
                 }
                 return None;
             }
-            if matches!(wheel, Wheel::Preview) && self.preview.is_none() {
+            if matches!(wheel, Wheel::Preview)
+                && (self.preview.is_none()
+                    || self.error.is_some()
+                    || self.is_busy()
+                    || self.result.visible)
+            {
                 self.hits.clear();
                 crate::tui::components::reader::ScrollKeys::DETAILS
                     .apply(&mut self.details_scroll, code);

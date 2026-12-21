@@ -217,6 +217,61 @@ fn task_panel_wheel_moves_two_rows_while_keys_page_by_rendered_height() {
     assert_eq!(app.details_scroll, page);
     assert_eq!(render(&app, 48, 14), paged);
 }
+fn retained_preview() -> crate::tui::app::Preview {
+    crate::tui::app::Preview {
+        pending: super::actions::Pending::GeneratedRecovery(dort_core::generated::UpdateLocation {
+            destination: "/synthetic/preview-destination".into(),
+            artifact: "/synthetic/preview-artifact".into(),
+            stage_device: 1,
+            stage_inode: 2,
+            action: dort_core::generated::UpdateAction::Update,
+        }),
+        text: "Retained preview\n".repeat(20),
+        reader: Default::default(),
+        diff: None,
+        archive_confirmation: None,
+    }
+}
+fn wheel_task_surface_by_two(app: &mut App, label: &str) {
+    use ratatui::crossterm::event::{MouseEvent, MouseEventKind};
+    assert!(app.preview.is_some(), "{label}");
+    render(app, 48, 14);
+    assert!(
+        app.mouse(
+            MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: 10,
+                row: 6,
+                modifiers: KeyModifiers::NONE,
+            },
+            48,
+            14,
+        )
+        .is_none(),
+        "{label}"
+    );
+    assert_eq!(app.details_scroll, 2, "{label}");
+}
+
+#[test]
+fn retained_preview_under_task_surface_wheel_uses_two_row_details() {
+    let mut app = App::new(false);
+    app.preview = Some(retained_preview());
+    begin(&mut app, &Task::Refresh, true);
+    wheel_task_surface_by_two(&mut app, "busy");
+
+    let mut app = App::new(false);
+    app.preview = Some(retained_preview());
+    app.error = Some("synthetic failure".into());
+    wheel_task_surface_by_two(&mut app, "error");
+
+    let mut app = App::new(false);
+    app.preview = Some(retained_preview());
+    app.result.set_message("synthetic result".into());
+    app.result.visible = true;
+    wheel_task_surface_by_two(&mut app, "result");
+}
+
 #[test]
 fn failed_install_warns_only_when_package_manager_process_ran() {
     for (process_executed, warning) in [(false, false), (true, true)] {
