@@ -6,7 +6,7 @@ use dort_core::{
     state::WriterLock,
     tools::{
         inspection,
-        install::{self, BinaryState, Event, PackageState, ProcessOutcome, Request},
+        install::{self, Event, PackageState, ProcessOutcome, Request},
     },
 };
 use std::{
@@ -18,7 +18,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const MANIFEST: &str = "# PRIVATE_MANIFEST_BODY\nschema=1\n[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n[[tools]]\nid='node'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n";
+const MANIFEST: &str = "# PRIVATE_MANIFEST_BODY\nschema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n";
 const PROGRAM: &str = r##"#!/bin/sh
 [ "$1" = "$HOME/npm-cli.js" ] || exit 90
 shift
@@ -256,7 +256,7 @@ impl Fixture {
     }
 }
 #[test]
-fn a_binary_appearing_after_durable_intent_is_reported_as_candidates() {
+fn a_command_appearing_after_durable_intent_does_not_change_package_status() {
     let f = Fixture::new();
     let preview = f.preview();
     let result = install::execute(&f.home.host, &f.lock, preview.approve(), |event| {
@@ -269,7 +269,7 @@ fn a_binary_appearing_after_durable_intent_is_reported_as_candidates() {
     assert!(f.home.host.home.join("installed").exists());
     let outcome = result.outcome.unwrap();
     assert_eq!(outcome.package, PackageState::ExactPresent);
-    assert_eq!(outcome.binary, BinaryState::Candidates);
+    assert_eq!(outcome.binary, None);
     let attempts = install::diagnose(&f.home.host).unwrap();
     assert_eq!(attempts.len(), 1);
     assert!(!attempts[0].unresolved);
@@ -308,7 +308,7 @@ fn process_free_prepare_and_fixed_install_have_private_durable_metadata_only() {
     let outcome = result.outcome.unwrap();
     assert_eq!(outcome.process, ProcessOutcome::Success);
     assert_eq!(outcome.package, PackageState::ExactPresent);
-    assert_eq!(outcome.binary, BinaryState::Missing);
+    assert_eq!(outcome.binary, None);
     assert!(!result.readiness_verified && !result.no_op);
     let attempts = install::diagnose(&f.home.host).unwrap();
     assert!(!attempts[0].unresolved && !attempts[0].explicitly_closed);
@@ -372,7 +372,7 @@ fn fresh_satisfaction_is_noop_and_fresh_conflict_or_unavailable_refuses() {
             let result = result.unwrap();
             assert!(result.no_op);
             assert_eq!(result.summary().status, install::Status::NoOp);
-            assert_eq!(result.summary().binary, None);
+            assert_eq!(result.outcome, None);
             assert_eq!(
                 serde_json::to_value(&result).unwrap()["summary"]["status"],
                 "no_op"
@@ -386,7 +386,7 @@ fn fresh_satisfaction_is_noop_and_fresh_conflict_or_unavailable_refuses() {
     }
 }
 #[test]
-fn existing_unmanaged_command_does_not_block_install_and_is_reported_as_candidate() {
+fn existing_unmanaged_command_does_not_block_install_and_is_not_observed() {
     let f = Fixture::new();
     let p = f.preview();
     fs::write(f.home.host.home.join("bin/demo"), "never execute").unwrap();
@@ -394,7 +394,7 @@ fn existing_unmanaged_command_does_not_block_install_and_is_reported_as_candidat
     assert_eq!(f.calls(), "qqiq");
     let outcome = result.outcome.unwrap();
     assert_eq!(outcome.package, PackageState::ExactPresent);
-    assert_eq!(outcome.binary, BinaryState::Candidates);
+    assert_eq!(outcome.binary, None);
     assert_eq!(
         fs::read_to_string(f.home.host.home.join("bin/demo")).unwrap(),
         "never execute"
@@ -480,7 +480,6 @@ fn unresolved_attempt_is_informational_and_closure_is_guarded_and_fresh() {
         .tools
         .remove(0);
     declaration.id = "other".into();
-    declaration.binary = "other".into();
     let p =
         dort_core::tools::declaration::preview(&f.home.host, &f.repo, &[], declaration).unwrap();
     let a = dort_core::tools::declaration::Approval::from_preview(p).unwrap();
@@ -611,8 +610,8 @@ fn unenforceable_requests_mismatch_and_prerequisite_blocked_are_non_executable()
     f.mark("conflict");
     assert!(prepare(&f.home.host, f.request(), &f.inspect()).is_err());
     fs::remove_file(f.home.host.home.join("conflict")).unwrap();
-    let manifest = MANIFEST.replace("binary='demo'", "binary='demo'\nrequires=['dependency']");
-    fs::write(f.repo.join("dort.toml"), format!("{manifest}\n[[tools]]\nid='dependency'\nbinary='dependency'\n[tools.install]\nprovider='brew'\npackage='dependency'\n")).unwrap();
+    let manifest = MANIFEST.replace("id='demo'", "id='demo'\nrequires=['dependency']");
+    fs::write(f.repo.join("dort.toml"), format!("{manifest}\n[[tools]]\nid='dependency'\n[tools.install]\nprovider='brew'\npackage='dependency'\n")).unwrap();
     assert!(prepare(&f.home.host, f.request(), &f.inspect()).is_err());
 }
 

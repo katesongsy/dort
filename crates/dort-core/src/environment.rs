@@ -8,7 +8,9 @@ use crate::{
     observation::{self, Entry, Kind},
     planner, profiles,
     state::{PrivateDir, WriterLock},
-    tools::{VersionMatch, VersionPolicy, binaries, inspection, install, planning},
+    tools::{
+        VersionMatch, VersionPolicy, inspection, install, planning, validate_tool_search_dirs,
+    },
 };
 mod run;
 pub use run::{AbandonApproval, AbandonPreview, Approval, Run, StepEvent};
@@ -145,7 +147,7 @@ pub fn observe_check(
     still_current: impl FnOnce() -> Result<()>,
 ) -> Result<Check> {
     let input = Inputs::read(host, root, temporary)?;
-    binaries::validate(&input.manifest, &input.files.active_profiles, &dirs)?;
+    validate_tool_search_dirs(&dirs)?;
     let mut catalogs = vec![];
     for (tools, report) in reports {
         let d = report.description;

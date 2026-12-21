@@ -21,7 +21,6 @@ ubuntu = ["dev"]
 
 [[tools]]
 id = "git"
-binary = "git"
 [tools.install]
 macos = { provider = "brew", package = "git" }
 

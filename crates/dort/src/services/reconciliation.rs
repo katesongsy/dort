@@ -7,7 +7,7 @@ use dort_core::{
     observation,
     platform::Platform,
     profiles::selected,
-    tools::{binaries, inspection, planning},
+    tools::{inspection, planning, validate_tool_search_dirs},
 };
 use serde::Serialize;
 use std::{
@@ -96,7 +96,7 @@ impl Request {
         } else {
             manifest.profiles.resolve(host.platform, &self.profiles)?
         };
-        binaries::validate(&manifest, &active, &self.tool_search_dirs)?;
+        validate_tool_search_dirs(&self.tool_search_dirs)?;
         let mut tools: Vec<_> = manifest
             .tools
             .iter()

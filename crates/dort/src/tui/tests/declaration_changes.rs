@@ -41,13 +41,13 @@ fn selected_declaration_edit_remove_use_one_exact_approval_and_refresh_list() {
         assert!(screen.contains("Edit tool"), "{screen}");
         let draft = &mut app.tools_view.declaration;
         assert_eq!(draft.fields[0], "a");
-        assert_eq!(draft.fields[6], "");
+        assert_eq!(draft.fields[5], "");
         assert!(!draft.controls().contains(&0));
-        draft.fields[6] = "latest".into();
+        draft.fields[5] = "latest".into();
         // Menus retain the edited draft.
         key(&mut app, KeyCode::F(1), width, height);
         key(&mut app, KeyCode::Esc, width, height);
-        assert_eq!(app.tools_view.declaration.fields[6], "latest");
+        assert_eq!(app.tools_view.declaration.fields[5], "latest");
         let task = key(&mut app, KeyCode::Enter, width, height).unwrap();
         assert!(matches!(task, Task::ToolDeclaration(_)));
         perform(&f, &mut app, task);
@@ -153,7 +153,7 @@ fn referenced_removal_is_actionable_error_without_preview_or_commands() {
         &path,
         std::fs::read_to_string(&path)
             .unwrap()
-            .replace("binary='b'", "binary='b'\nrequires=['a']"),
+            .replace("id='b'", "id='b'\nrequires=['a']"),
     )
     .unwrap();
     let mut app = app(&f, false);

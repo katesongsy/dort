@@ -15,7 +15,7 @@ use std::{fs, path::PathBuf, process::Command};
 const ORIGINAL: &str = "# PRIVATE_COMMENT\nschema=1\n\n[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\nprovider='brew'\npackage='demo'\n\n# unrelated tool\n[[tools]]\nid='other'\nbinary='other'\n[tools.install]\nprovider='brew'\npackage='other'\n";
 fn edited_tool() -> Tool {
     let mut t = Manifest::parse(ORIGINAL).unwrap().tools.remove(0);
-    t.binary = "new-demo".into();
+    t.install.package = "demo-new".into();
     t.install.version = Some("latest".into());
     t
 }
@@ -121,7 +121,8 @@ fn focused_edit_remove_and_noop_preserve_unrelated_metadata_and_recover_schema6(
             assert!(result.contains("# PRIVATE_COMMENT"));
             assert!(result.contains("id='other'"));
             if change == Change::Edit {
-                assert_eq!(m.tools[0].binary, "new-demo");
+                assert_eq!(m.tools[0].install.package, "demo-new");
+                assert!(!result.contains("binary='demo'"));
                 assert!(f.preview(change).no_op);
                 assert!(f.execute(change, |_| Ok(())).unwrap().is_none());
             }

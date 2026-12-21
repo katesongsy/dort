@@ -195,7 +195,7 @@ dort environment abandon
 
 Review tools and links together before applying. A required tool must be selected and available at the checked version before a dependent link changes. A blocked plan makes no changes. Package managers may install dependencies. Dort does not roll back packages.
 
-If a run stops, review **Resume**. Dort rechecks confirmed work without reinstalling it. Resume checks uncertain installs before continuing. Repair the tool if the check cannot confirm its version and command. Changed declarations, choices, files, or approved effects can block the old resume.
+If a run stops, review **Resume**. Dort rechecks confirmed work without reinstalling it. Resume checks uncertain installs before continuing. Repair the tool if the check cannot confirm its version. Changed declarations, choices, files, or approved effects can block the old resume.
 
 An unfinished run cannot be replaced with a new plan. If Resume is blocked and you want to start over, review **Abandon environment run**. Dort keeps the old run record and leaves completed links and packages in place. Before retrying an uncertain install, review a new plan. An unresolved record in **Tools History** (`dort tools attempts`) is informational and does not block a later install. Dort does not upgrade, downgrade, or uninstall a mismatched package. Use the package manager outside Dort to select the declared version, or correct the declaration, then check again.
 

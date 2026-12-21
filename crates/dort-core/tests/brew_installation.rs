@@ -15,7 +15,7 @@ use std::{
     os::unix::fs::{PermissionsExt, symlink},
     path::PathBuf,
 };
-const MANIFEST: &str = "schema=1\n[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\nprovider='brew'\npackage='demo'\nversion='latest'\n";
+const MANIFEST: &str = "schema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='brew'\npackage='demo'\nversion='latest'\n";
 const BREW: &str = r##"#!/bin/sh
 printf '%s\n' "$*" >> "$HOME/calls"
 [ "$PWD" = / ] && [ -z "$SSH_AUTH_SOCK" ] && [ -z "$MISE_YES" ] && [ "$XDG_STATE_HOME" = "$HOME/.local/state" ] || exit 90
@@ -405,7 +405,7 @@ fn unsupported_policy_and_qualified_taps_are_not_installable() {
     }
 }
 #[test]
-fn existing_unmanaged_command_does_not_block_brew_install_and_is_reported() {
+fn existing_unmanaged_command_does_not_block_brew_install() {
     let f = Fixture::new();
     let r = f.report();
     let candidate = f.home.host.home.join("lookup/demo");
@@ -413,10 +413,9 @@ fn existing_unmanaged_command_does_not_block_brew_install_and_is_reported() {
     fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700)).unwrap();
     let preview = brew::prepare(&f.home.host, f.request(), f.scope(), &[&r]).unwrap();
     let result = install::execute(&f.home.host, &f.lock, preview.approve(), |_| {}).unwrap();
-    assert_eq!(
-        result.outcome.unwrap().binary,
-        install::BinaryState::Candidates
-    );
+    let outcome = result.outcome.unwrap();
+    assert_eq!(outcome.package, PackageState::ProviderCurrentPresent);
+    assert_eq!(outcome.binary, None);
     assert_eq!(fs::read_to_string(&candidate).unwrap(), "not executed");
 }
 #[test]
@@ -444,7 +443,7 @@ fn source_profile_prefix_and_lookup_drift_refuse_before_query() {
     }
 }
 #[test]
-fn binary_created_during_install_does_not_block_spawn_and_is_reported_as_candidate() {
+fn command_created_during_install_does_not_block_spawn_or_change_package_status() {
     let f = Fixture::new();
     let p = f.preview();
     let result = install::execute(&f.home.host, &f.lock, p.approve(), |e| {
@@ -458,7 +457,7 @@ fn binary_created_during_install_does_not_block_spawn_and_is_reported_as_candida
     assert!(f.calls().contains("install --formula"));
     let outcome = result.outcome.unwrap();
     assert_eq!(outcome.package, PackageState::ProviderCurrentPresent);
-    assert_eq!(outcome.binary, install::BinaryState::Candidates);
+    assert_eq!(outcome.binary, None);
     assert!(!install::diagnose(&f.home.host).unwrap()[0].unresolved);
 }
 #[test]
@@ -588,7 +587,12 @@ fn malformed_file_journal_blocks_before_probe_but_not_historical_closure() {
 fn explicit_cross_catalog_prerequisites_are_fresh_and_never_installed() {
     for missing in [false, true] {
         let f = Fixture::new();
-        fs::write(f.repo.join("dort.toml"),MANIFEST.replace("binary='demo'", "binary='demo'\nrequires=['prereq']") + "\n[[tools]]\nid='prereq'\nbinary='prereq'\n[tools.install]\nprovider='brew'\npackage='prereq'\n").unwrap();
+        fs::write(
+            f.repo.join("dort.toml"),
+            MANIFEST.replace("id='demo'", "id='demo'\nrequires=['prereq']")
+                + "\n[[tools]]\nid='prereq'\n[tools.install]\nprovider='brew'\npackage='prereq'\n",
+        )
+        .unwrap();
         let exe = f.home.host.home.join("prerequisite-brew");
         fs::write(&exe,"#!/bin/sh\nprintf m >> \"$HOME/calls\"\nif [ -f \"$HOME/prereq-missing\" ]; then printf '{\"formulae\":[]}'; else printf '{\"formulae\":[{\"full_name\":\"prereq\",\"installed\":[{\"version\":\"1.2.3\"}]}]}'; fi\n").unwrap();
         fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
@@ -769,7 +773,7 @@ fn brew_and_npm_history_preserves_independent_outcomes_and_raw_artifacts() {
         "outcome.json" => f.outcome(id),
         _ => panic!("unexpected artifact {name}"),
     };
-    fs::write(f.repo.join("dort.toml"),"schema=1\n[[tools]]\nid='node'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='pkg'\nbinary='pkg'\n[tools.install]\nprovider='npm'\npackage='pkg'\nversion='1.2.3'\nruntime_tool='node'\n").unwrap();
+    fs::write(f.repo.join("dort.toml"),"schema=1\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='pkg'\n[tools.install]\nprovider='npm'\npackage='pkg'\nversion='1.2.3'\nruntime_tool='node'\n").unwrap();
     let node = f.home.host.home.join("lookup/node");
     let cli = f.home.host.home.join("npm-cli.js");
     fs::write(&cli, "METADATA_ONLY").unwrap();

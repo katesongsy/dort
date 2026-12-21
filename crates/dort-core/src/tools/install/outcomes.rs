@@ -1,5 +1,5 @@
 //! Reads saved install results.
-use super::{Attempt, BinaryState, Outcome, PackageState, ProcessOutcome, Report, Scope};
+use super::{Attempt, Outcome, PackageState, ProcessOutcome, Report, Scope};
 use serde::{Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -61,9 +61,7 @@ pub struct Summary {
     pub status: Status,
     pub process: Option<ProcessOutcome>,
     pub package: Option<PackageState>,
-    pub binary: Option<BinaryState>,
     pub explanation: &'static str,
-    pub binary_note: &'static str,
     pub next_step: NextStep,
     pub next_step_hint: &'static str,
     pub readiness_verified: bool,
@@ -80,14 +78,6 @@ impl Summary {
             Some(PackageState::Unavailable) => "Package: observation unavailable",
             None if self.status == Status::NoOp => "Matching package; no installer ran",
             None => "Package: no usable outcome",
-        }
-    }
-    pub fn binary_label(self) -> &'static str {
-        match self.binary {
-            Some(BinaryState::Missing) => "Binary missing; readiness unknown",
-            Some(BinaryState::Candidates) => "Binary candidates; readiness/ownership unknown",
-            Some(BinaryState::Unavailable) => "Binary observation unavailable",
-            None => "Binary readiness and ownership unverified",
         }
     }
     pub fn process_label(self) -> &'static str {
@@ -108,12 +98,10 @@ impl Summary {
         } else {
             NextStep::FreshReview
         };
-        let binary = outcome.map(|o| o.binary);
         Self {
             status,
             process: outcome.map(|o| o.process),
             package: outcome.map(|o| o.package),
-            binary,
             explanation: match status {
                 Status::Unresolved => {
                     "Attempt metadata is incomplete, malformed or changed. Later Tools installs are not blocked."
@@ -125,10 +113,10 @@ impl Summary {
                     "A matching package was reported by fresh inspection; no installer or attempt was created."
                 }
                 Status::ExactReported => {
-                    "The process completed and the exact requested package version was reported; this is not verified binary readiness or ownership."
+                    "The process completed and the exact requested package version was reported."
                 }
                 Status::CurrentReported => {
-                    "The process completed and a provider-current package was reported, not an exact pin; this is not verified binary readiness or ownership."
+                    "The process completed and a provider-current package was reported, not an exact pin."
                 }
                 Status::ProcessFailed => match outcome.map(|o| o.package) {
                     Some(PackageState::ExactPresent | PackageState::ProviderCurrentPresent) => {
@@ -162,18 +150,6 @@ impl Summary {
                 Status::OutcomeUnavailable => {
                     "No usable outcome was reported; inspect attempt metadata before considering another install."
                 }
-            },
-            binary_note: match binary {
-                Some(BinaryState::Missing) => {
-                    "Declared binary missing; package presence does not establish readiness."
-                }
-                Some(BinaryState::Candidates) => {
-                    "Binary candidates observed as metadata only; none was executed or verified ready/owned."
-                }
-                Some(BinaryState::Unavailable) => {
-                    "Binary observation unavailable, not a healthy empty result or verified readiness."
-                }
-                None => "Binary state not reported here; readiness and ownership are not verified.",
             },
             next_step,
             next_step_hint: next_step.hint(),
@@ -291,7 +267,7 @@ impl Serialize for Report {
 mod tests {
     use super::*;
     #[test]
-    fn all_process_package_binary_combinations_preserve_independent_facts() {
+    fn all_process_package_combinations_preserve_independent_facts() {
         for process in [
             ProcessOutcome::Success,
             ProcessOutcome::Failed,
@@ -307,62 +283,63 @@ mod tests {
                 PackageState::Conflict,
                 PackageState::Unavailable,
             ] {
-                for binary in [
-                    BinaryState::Missing,
-                    BinaryState::Candidates,
-                    BinaryState::Unavailable,
-                ] {
-                    let o = Outcome {
-                        process,
-                        package,
-                        binary,
-                    };
-                    let s = o.summary();
-                    assert_eq!(
-                        (s.process, s.package, s.binary),
-                        (Some(process), Some(package), Some(binary))
-                    );
-                    assert!(!s.readiness_verified);
-                    assert_eq!(
-                        o.succeeded(),
-                        matches!(s.status, Status::ExactReported | Status::CurrentReported)
-                    );
-                    let expected = match (process, package) {
-                        (ProcessOutcome::Success, PackageState::ExactPresent) => {
-                            Status::ExactReported
-                        }
-                        (ProcessOutcome::Success, PackageState::ProviderCurrentPresent) => {
-                            Status::CurrentReported
-                        }
-                        (ProcessOutcome::Success, PackageState::Absent) => Status::PackageAbsent,
-                        (ProcessOutcome::Success, PackageState::Conflict) => {
-                            Status::PackageConflict
-                        }
-                        (ProcessOutcome::Success, PackageState::Unavailable) => {
-                            Status::PackageUnavailable
-                        }
-                        (ProcessOutcome::Failed, _) => Status::ProcessFailed,
-                        (ProcessOutcome::Unavailable, _) => Status::ProcessUnavailable,
-                        (ProcessOutcome::Pipe | ProcessOutcome::Wait, _) => {
-                            Status::ProcessUnverified
-                        }
-                        (ProcessOutcome::Timeout, _) => Status::DeadlineElapsed,
-                    };
-                    assert_eq!(s.status, expected);
-                    if binary == BinaryState::Candidates {
-                        assert!(s.binary_note.contains("none was executed"));
+                let o = Outcome {
+                    process,
+                    package,
+                    binary: None,
+                };
+                let s = o.summary();
+                assert_eq!((s.process, s.package), (Some(process), Some(package)));
+                assert!(!s.readiness_verified);
+                assert_eq!(
+                    o.succeeded(),
+                    matches!(s.status, Status::ExactReported | Status::CurrentReported)
+                );
+                let expected = match (process, package) {
+                    (ProcessOutcome::Success, PackageState::ExactPresent) => Status::ExactReported,
+                    (ProcessOutcome::Success, PackageState::ProviderCurrentPresent) => {
+                        Status::CurrentReported
                     }
-                    if package == PackageState::Unavailable && process == ProcessOutcome::Success {
-                        assert_eq!(s.status, Status::PackageUnavailable);
+                    (ProcessOutcome::Success, PackageState::Absent) => Status::PackageAbsent,
+                    (ProcessOutcome::Success, PackageState::Conflict) => Status::PackageConflict,
+                    (ProcessOutcome::Success, PackageState::Unavailable) => {
+                        Status::PackageUnavailable
                     }
-                    assert!(s.next_step_hint.contains("Check installed again"));
-                    assert!(
-                        s.next_step_hint
-                            .contains("Earlier approvals are not replayed")
-                    );
+                    (ProcessOutcome::Failed, _) => Status::ProcessFailed,
+                    (ProcessOutcome::Unavailable, _) => Status::ProcessUnavailable,
+                    (ProcessOutcome::Pipe | ProcessOutcome::Wait, _) => Status::ProcessUnverified,
+                    (ProcessOutcome::Timeout, _) => Status::DeadlineElapsed,
+                };
+                assert_eq!(s.status, expected);
+                if package == PackageState::Unavailable && process == ProcessOutcome::Success {
+                    assert_eq!(s.status, Status::PackageUnavailable);
                 }
+                assert!(s.next_step_hint.contains("Check installed again"));
+                assert!(
+                    s.next_step_hint
+                        .contains("Earlier approvals are not replayed")
+                );
             }
         }
+    }
+    #[test]
+    fn older_outcome_with_binary_state_still_loads_and_new_outcomes_omit_it() {
+        let old: Outcome = serde_json::from_str(
+            r#"{"process":"success","package":"exact_present","binary":"missing"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            old.binary,
+            Some(crate::tools::install::BinaryState::Missing)
+        );
+        assert_eq!(old.summary().status, Status::ExactReported);
+        let new = serde_json::to_value(Outcome {
+            process: ProcessOutcome::Success,
+            package: PackageState::ExactPresent,
+            binary: None,
+        })
+        .unwrap();
+        assert!(new.get("binary").is_none());
     }
     #[test]
     fn damaged_and_explicitly_closed_history_never_becomes_install_success() {
@@ -372,7 +349,7 @@ mod tests {
             outcome: Some(Outcome {
                 process: ProcessOutcome::Success,
                 package: PackageState::ExactPresent,
-                binary: BinaryState::Candidates,
+                binary: None,
             }),
             observed_versions: vec![],
             problem: Some(super::super::Problem::Malformed),

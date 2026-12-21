@@ -11,8 +11,7 @@ struct Fixture {
     host: HostContext,
     repo: PathBuf,
 }
-const INPUT: &str =
-    r#"{"id":"demo","binary":"demo","install":{"provider":"brew","package":"demo"}}"#;
+const INPUT: &str = r#"{"id":"demo","install":{"provider":"brew","package":"demo"}}"#;
 impl Fixture {
     fn new(register: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
@@ -198,7 +197,7 @@ fn unregistered_conflicting_and_unknown_fields_are_refused_without_provider_exec
         .assert()
         .success();
     let history = f.history();
-    let conflict = INPUT.replace("\"binary\":\"demo\"", "\"binary\":\"other\"");
+    let conflict = INPUT.replace("\"package\":\"demo\"", "\"package\":\"other\"");
     f.cmd()
         .args([
             "--json",
@@ -220,7 +219,7 @@ fn edit_remove_preview_approval_noop_reference_guards_and_schema6_recovery() {
         .args(["--yes", "tools", "declare", "--declaration", INPUT])
         .assert()
         .success();
-    let edited = INPUT.replace("\"binary\":\"demo\"", "\"binary\":\"new-demo\"");
+    let edited = INPUT.replace("\"package\":\"demo\"", "\"package\":\"demo-new\"");
     let initial = fs::read(f.repo.join("dort.toml")).unwrap();
     for (command, arg) in [("edit", edited.as_str()), ("remove", "demo")] {
         let mut c = f.cmd();
@@ -258,7 +257,7 @@ fn edit_remove_preview_approval_noop_reference_guards_and_schema6_recovery() {
     assert!(
         !fs::read_to_string(f.repo.join("dort.toml"))
             .unwrap()
-            .contains("new-demo")
+            .contains("demo-new")
     );
     let history = f.history();
     let tx = history["transactions"]

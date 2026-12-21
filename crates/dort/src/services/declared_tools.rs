@@ -204,7 +204,7 @@ fn directories(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
             "No physical search directories found; choose tool directories in Tool settings.",
         ));
     }
-    if dirs.len() > dort_core::tools::binaries::MAX_DIRECTORIES {
+    if dirs.len() > dort_core::tools::MAX_TOOL_SEARCH_DIRS {
         return Err(invalid(
             "Too many search directories; choose a bounded scope in Tool settings.",
         ));

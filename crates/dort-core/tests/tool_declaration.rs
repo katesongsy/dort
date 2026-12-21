@@ -19,7 +19,12 @@ use std::{
 };
 const ORIGINAL: &str = "# PRIVATE_MANIFEST_COMMENT\nschema = 1 # keep formatting\n\n[[files]]\nid='keep'\nsource='keep'\ntarget='~/.keep'\nmode='link'\n[files.overrides]\nlinux='keep-linux'\n";
 fn tool() -> Tool {
-    Manifest::parse("schema=1\n[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\nprovider='brew'\npackage='demo'\n").unwrap().tools.remove(0)
+    Manifest::parse(
+        "schema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='brew'\npackage='demo'\n",
+    )
+    .unwrap()
+    .tools
+    .remove(0)
 }
 struct Fixture {
     home: support::TestHome,
@@ -149,7 +154,6 @@ fn multiple_additions_and_inline_array_preserve_all_prior_semantics() {
         let before = fs::read_to_string(f.repo.join("dort.toml")).unwrap();
         let mut next = tool();
         next.id = "second".into();
-        next.binary = "second".into();
         next.requires = vec!["demo".into()];
         let p = declaration::preview(&f.home.host, &f.repo, &[], next).unwrap();
         declaration::execute(
@@ -206,14 +210,14 @@ fn unregistered_invalid_conflicting_modified_and_stale_inputs_never_allocate_int
     for mutate in [0, 1, 2] {
         let mut t = tool();
         match mutate {
-            0 => t.binary = "../unsafe".into(),
+            0 => t.id = "../unsafe".into(),
             1 => t.requires.push("missing".into()),
             _ => t.profiles = vec!["unknown".into()],
         }
         assert!(declaration::preview(&f.home.host, &f.repo, &[], t).is_err());
     }
     let mut p = declaration::preview(&f.home.host, &f.repo, &[], tool()).unwrap();
-    p.tool.binary = "changed".into();
+    p.tool.install.package = "changed".into();
     assert!(Approval::from_preview(p).is_err());
     let a = f.approve();
     fs::write(
@@ -225,7 +229,7 @@ fn unregistered_invalid_conflicting_modified_and_stale_inputs_never_allocate_int
     assert!(journal::diagnose(&f.home.host).unwrap().is_empty());
     f.execute(|_| Ok(())).unwrap();
     let mut t = tool();
-    t.binary = "different".into();
+    t.install.package = "different".into();
     assert!(declaration::preview(&f.home.host, &f.repo, &[], t).is_err());
     assert_eq!(journal::diagnose(&f.home.host).unwrap().len(), 1);
 }
@@ -391,7 +395,7 @@ fn checksum_valid_changed_declaration_is_not_rollback_authority() {
         let mut e: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let mut r: serde_json::Value =
             serde_json::from_str(e["payload"].as_str().unwrap()).unwrap();
-        r["header"]["tool"]["binary"] = "substituted".into();
+        r["header"]["tool"]["install"]["package"] = "substituted".into();
         r["previous_sha256"] = previous;
         let payload = serde_json::to_string(&r).unwrap();
         let hash = format!("{:x}", Sha256::digest(payload.as_bytes()));
@@ -410,7 +414,8 @@ fn checksum_valid_changed_declaration_is_not_rollback_authority() {
         Manifest::parse(&fs::read_to_string(f.repo.join("dort.toml")).unwrap())
             .unwrap()
             .tools[0]
-            .binary,
+            .install
+            .package,
         "demo"
     );
 }

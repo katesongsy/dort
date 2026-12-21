@@ -564,7 +564,7 @@ fn protected_destinations_secret_contents_and_scope_blocks_do_not_offer_approval
     ));
     assert!(f.blocked().contains("inactive profile"));
     f.manifest(&format!(
-        "schema = 1\n[[tools]]\nid='editor'\nbinary='editor'\ninstall={{provider='brew', package='editor'}}\n{FILE}requires=['editor']\n"
+        "schema = 1\n[[tools]]\nid='editor'\ninstall={{provider='brew', package='editor'}}\n{FILE}requires=['editor']\n"
     ));
     assert!(f.blocked().contains("requires declared tools"));
     f.manifest(&format!("schema = 1\n{FILE}"));

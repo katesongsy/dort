@@ -341,7 +341,8 @@ pub(super) fn valid_scope(s: &Scope) -> bool {
         .count()
         == 1
         && journal::valid_id(&s.repository_id)
-        && [s.tool.as_str(), &s.binary].into_iter().all(token)
+        && token(&s.tool)
+        && (s.binary.is_empty() || token(&s.binary))
         && if s.brew.is_some() {
             super::brew::formula(&s.package)
         } else if s.npm.is_some() {
@@ -367,7 +368,7 @@ pub(super) fn valid_scope(s: &Scope) -> bool {
         && s.search_dirs.len() <= 256
         && s.search_dirs.iter().all(|p| absolute(p))
         && !s.tool_search_dirs.is_empty()
-        && s.tool_search_dirs.len() <= super::binaries::MAX_DIRECTORIES
+        && s.tool_search_dirs.len() <= super::super::MAX_TOOL_SEARCH_DIRS
         && s.tool_search_dirs.iter().all(|p| absolute(p))
         && (s.npm.is_none() || (s.brew.is_none() && super::npm::valid(s)))
         && (s.brew.is_none() || super::brew::valid(s))

@@ -11,10 +11,9 @@ use ratatui::{
 };
 use std::collections::BTreeMap;
 
-pub(super) const PROVIDER_FIELD: usize = 4;
-const LABELS: [&str; 8] = [
+pub(super) const PROVIDER_FIELD: usize = 3;
+const LABELS: [&str; 7] = [
     "Tool ID",
-    "Command name",
     "Profiles (blank = base)",
     "Required tools",
     "Package manager",
@@ -24,7 +23,7 @@ const LABELS: [&str; 8] = [
 ];
 #[derive(Default)]
 pub struct State {
-    pub fields: [LineEdit; 8],
+    pub fields: [LineEdit; 7],
     pub focus: usize,
     pub failure: Option<String>,
     pub(super) change: Option<dort_core::tools::declaration::Change>,
@@ -42,7 +41,6 @@ impl State {
     pub(super) fn seed_installed(&mut self, seed: crate::services::installed_tools::Seed) {
         use dort_core::tools::inspection::Query;
         self.fields[0] = seed.package.clone().into();
-        self.fields[1] = seed.package.clone().into();
         let i = PROVIDER_FIELD;
         self.fields[i] = match seed.query {
             Query::BrewFormulae => "brew",
@@ -63,9 +61,8 @@ impl State {
         self.change = Some(change);
         self.focus = 1;
         self.fields[0] = tool.id.clone().into();
-        self.fields[1] = tool.binary.clone().into();
-        self.fields[2] = tool.profiles.join(", ").into();
-        self.fields[3] = tool.requires.join(", ").into();
+        self.fields[1] = tool.profiles.join(", ").into();
+        self.fields[2] = tool.requires.join(", ").into();
         {
             let install = &tool.install;
             let i = PROVIDER_FIELD;
@@ -81,26 +78,26 @@ impl State {
     }
     pub fn controls(&self) -> Vec<usize> {
         let mut controls = if self.change.is_some() {
-            vec![1, 2]
+            vec![1]
         } else {
-            vec![0, 1, 2]
+            vec![0, 1]
         };
         if self.advanced {
-            controls.push(3);
+            controls.push(2);
         }
         controls.push(PROVIDER_FIELD);
         if self.fields[PROVIDER_FIELD..].iter().any(|s| !s.is_empty()) {
-            controls.extend([5, 6]);
-            if self.fields[PROVIDER_FIELD] == "npm" || !self.fields[7].is_empty() {
-                controls.push(7);
+            controls.extend([4, 5]);
+            if self.fields[PROVIDER_FIELD] == "npm" || !self.fields[6].is_empty() {
+                controls.push(6);
             }
         }
         controls
     }
     const REFERENCES: [(usize, ReferenceField); 3] = [
-        (2, ReferenceField::DeclarationProfiles),
-        (3, ReferenceField::DeclarationTools),
-        (7, ReferenceField::DeclarationRuntime),
+        (1, ReferenceField::DeclarationProfiles),
+        (2, ReferenceField::DeclarationTools),
+        (6, ReferenceField::DeclarationRuntime),
     ];
     pub(super) fn reference_field(index: usize) -> Option<ReferenceField> {
         Self::REFERENCES
@@ -151,24 +148,24 @@ impl State {
         self.failure = None;
     }
     pub fn request(&self) -> dort_core::Result<Request> {
-        if self.fields[0].trim().is_empty() || self.fields[1].trim().is_empty() {
+        if self.fields[0].trim().is_empty() {
             return Err(dort_core::Error::Invalid(
-                "Enter a tool ID and bare binary name before reviewing.".into(),
+                "Enter a tool ID before reviewing.".into(),
             ));
         }
         let f = self.fields.each_ref().map(LineEdit::as_str);
         let install = serde_json::json!({
-            "provider": f[4],
-            "package": f[5],
-            "version": (!f[6].is_empty()).then_some(&f[6]),
-            "runtime_tool": (!f[7].is_empty()).then_some(&f[7])
+            "provider": f[PROVIDER_FIELD],
+            "package": f[4],
+            "version": (!f[5].is_empty()).then_some(&f[5]),
+            "runtime_tool": (!f[6].is_empty()).then_some(&f[6])
         });
-        let profiles = if self.fields[2].is_empty() {
+        let profiles = if self.fields[1].is_empty() {
             vec!["base".into()]
         } else {
-            list(&self.fields[2])
+            list(&self.fields[1])
         };
-        let mut request = Request::parse(&serde_json::json!({"id":f[0], "binary":f[1], "profiles":profiles, "requires":list(&self.fields[3]), "install":install}).to_string())?;
+        let mut request = Request::parse(&serde_json::json!({"id":f[0], "profiles":profiles, "requires":list(&self.fields[2]), "install":install}).to_string())?;
         request.change = self.change;
         Ok(request)
     }
@@ -179,12 +176,12 @@ impl State {
                 Some(Task::ToolDeclaration(r))
             }
             Err(e) => {
-                self.focus = [0, 1, 5]
+                self.focus = [0, 4]
                     .into_iter()
                     .find(|&i| {
                         self.fields[i].is_empty() && (i < 2 || !self.fields[i - 1].is_empty())
                     })
-                    .unwrap_or(self.focus.min(7));
+                    .unwrap_or(self.focus.min(6));
                 self.failure = Some(super::actions::diagnostic(&e));
                 None
             }
@@ -200,8 +197,8 @@ impl State {
         }
         if key.code == KeyCode::F(4) {
             self.advanced = !self.advanced;
-            if !self.advanced && self.focus == 3 {
-                self.focus = 2;
+            if !self.advanced && self.focus == 2 {
+                self.focus = 1;
             }
             return None;
         }
@@ -213,7 +210,7 @@ impl State {
                 self.focus = controls[(position + controls.len() - 1) % controls.len()]
             }
             KeyCode::Enter => return self.prepare(),
-            _ if self.focus < 8
+            _ if self.focus < 7
                 && self.focus != PROVIDER_FIELD
                 && Self::reference_field(self.focus).is_none()
                 && !(self.focus == 0 && self.change.is_some()) =>
@@ -297,7 +294,7 @@ impl State {
                 })
             })
             .or_else(|| {
-                (!self.advanced && !self.fields[3].is_empty()).then_some(ui::Feedback {
+                (!self.advanced && !self.fields[2].is_empty()).then_some(ui::Feedback {
                     text: "Dependencies are configured and included in review.",
                     tone: ui::design::Tone::Neutral,
                 })

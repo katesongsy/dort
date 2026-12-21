@@ -36,7 +36,7 @@ Break the manifest to prove the check bites — that is the half of the journey 
 ```sh
 eval "$(python3 /abs/path/to/repo/.pi/skills/verify-dort/drive.py env my-proof)"
 cp "$DORT_REPO/dort.toml" "$DORT_EVIDENCE/dort.toml.good"
-printf 'schema=1\n[[tools]]\nid="x"\n' >> "$DORT_REPO/dort.toml"   # missing binary
+printf 'schema=1\n[[tools]]\nid="x"\n' >> "$DORT_REPO/dort.toml"   # incomplete tool declaration
 dort --repo "$DORT_REPO" manifest check; echo "exit=$?"
 cp "$DORT_EVIDENCE/dort.toml.good" "$DORT_REPO/dort.toml"
 ```

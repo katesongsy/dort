@@ -340,7 +340,6 @@ fn apply_preview_reports_one_actionable_tool_prerequisite_blocker() {
     let manifest_text = "schema=1
 [[tools]]
 id='git'
-binary='git'
 install={provider='brew', package='git'}
 [[files]]
 id='gitconfig'

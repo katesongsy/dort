@@ -414,7 +414,7 @@ fn review(frame: &mut Frame, area: Rect, app: &App) -> bool {
                 &install.scope.repository.display().to_string(),
             ));
             body.push(ui::metadata(
-                "Command directories",
+                "Tool search directories",
                 &install
                     .scope
                     .tool_search_dirs
@@ -525,7 +525,6 @@ fn draw_tool(
     let mut lines = vec![
         ui::metadata("Tool ID", &tool.id),
         ui::metadata("Status", app.tools_view.declared.row_status(&tool.id)),
-        ui::metadata("Command", &tool.binary),
         ui::metadata("Profiles", &tool.profiles.join(", ")),
         ui::metadata("Requires", &tool.requires.join(", ")),
     ];
@@ -540,7 +539,6 @@ fn draw_tool(
             let summary = report.summary();
             lines.push(ui::metadata("Latest install", summary.status.label()));
             lines.push(ui::metadata("Package", summary.package_note()));
-            lines.push(ui::metadata("Command", summary.binary_label()));
         }
         if let Some(error) = &result.error {
             lines.push(ui::metadata("Problem", error));

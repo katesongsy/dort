@@ -28,7 +28,7 @@ impl Fixture {
             fs::create_dir(p).unwrap();
         }
         fs::create_dir(repo.join(".git")).unwrap();
-        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='demo'\nbinary='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n[[tools]]\nid='node'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n").unwrap();
+        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n").unwrap();
         let host = HostContext::new(
             home,
             None,
@@ -156,7 +156,8 @@ fn dry_run_and_nonterminal_refusal_never_query_and_exact_install_has_private_att
     assert_eq!(report["outcome"]["package"], "exact_present");
     assert_eq!(report["readiness_verified"], false);
     assert_eq!(report["summary"]["status"], "exact_reported");
-    assert_eq!(report["summary"]["binary"], "missing");
+    assert!(report["summary"].get("binary").is_none());
+    assert!(report["outcome"].get("binary").is_none());
     assert_eq!(f.calls(), "QQIQ"); // Collection, fresh inspection, installer, post-inspection.
     assert_eq!(
         fs::read_to_string(f.host.home.join("argv")).unwrap(),

@@ -396,7 +396,7 @@ fn retained_review_viewports_keep_action_rows_aligned_for_recovery_git_and_ignor
 }
 
 #[test]
-fn declared_tools_project_the_selected_command_beside_the_list() {
+fn declared_tools_project_the_selected_package_beside_the_list() {
     use dort_core::model::{InstallSpec, Provider, Tool};
     let mut app = App::new(false);
     app.tab = Tab::Tools;
@@ -404,7 +404,7 @@ fn declared_tools_project_the_selected_command_beside_the_list() {
         tools: Some(Ok((0..80)
             .map(|i| Tool {
                 id: format!("tool-{i:03}"),
-                binary: format!("command-{i:03}"),
+                binary: None,
                 profiles: vec!["base".into()],
                 requires: vec![],
                 install: InstallSpec {
@@ -420,15 +420,15 @@ fn declared_tools_project_the_selected_command_beside_the_list() {
     assert_review_list_navigation(
         &mut app,
         |t, i| matches!(t, Target::ToolsRow(n) if i == n),
-        "command-078",
-        "command-079",
+        "package-078",
+        "package-079",
     );
-    assert!(!render(&app, 80, 24).contains("command-078"));
+    assert!(!render(&app, 80, 24).contains("package-078"));
     assert!(
         app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), 80, 24)
             .is_none()
     );
-    assert!(render(&app, 80, 24).contains("command-078"));
+    assert!(render(&app, 80, 24).contains("package-078"));
 }
 
 #[test]

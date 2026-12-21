@@ -78,12 +78,6 @@ impl Manifest {
             if !identifier(&tool.id) {
                 issues.push(format!("invalid tool ID: {}", tool.id));
             }
-            if !identifier(&tool.binary) {
-                issues.push(format!(
-                    "{}: binary must be a bare executable name",
-                    tool.id
-                ));
-            }
             check_profiles(&tool.id, &tool.profiles, &known, true, &mut issues);
             check_references(&tool.id, &tool.requires, &tool_ids, &mut issues);
             if let Err(message) = validate_install(&tool.install) {
@@ -187,7 +181,7 @@ impl Manifest {
     }
 
     /// Checks effective-platform definitions, inactive dependencies and expanded target collisions.
-    /// Provider, binary and source inspection run in the discovery path.
+    /// Provider and source inspection run in the discovery path.
     pub fn validate_for_host(
         &self,
         host: &HostContext,

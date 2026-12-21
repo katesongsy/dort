@@ -300,7 +300,14 @@ fn startup_publishes_tools_and_file_names_before_status_and_history() {
     use super::startup::Update;
     let f = Fixture::new(true);
     let path = f.root.join("dort.toml");
-    fs::write(&path, format!("{}\n[[tools]]\nid='editor-tool'\nbinary='editor'\n[tools.install]\nprovider='brew'\npackage='editor'\n", fs::read_to_string(&path).unwrap())).unwrap();
+    fs::write(
+        &path,
+        format!(
+            "{}\n[[tools]]\nid='editor-tool'\n[tools.install]\nprovider='brew'\npackage='editor'\n",
+            fs::read_to_string(&path).unwrap()
+        ),
+    )
+    .unwrap();
     let mut app = App::new(false);
     app.begin_startup_read();
     let data = actions::declarations(&f.host, None, &[]);
@@ -2053,7 +2060,7 @@ fn managed_edit_shows_stale_profile_and_tool_errors_in_a_compact_form() {
     let path = f.root.join("dort.toml");
     let original = "schema=1\n[[files]]\nid='editor'\nsource='source'\ntarget='~/.editor'\nmode='link'\n[profiles]\navailable=['work']\n";
     let initial = original.replace("available=['work']", "available=['work', 'typo']")
-        + "[[tools]]\nid='missing'\nbinary='missing'\n[tools.install]\nprovider='brew'\npackage='missing'\n";
+        + "[[tools]]\nid='missing'\n[tools.install]\nprovider='brew'\npackage='missing'\n";
     fs::write(&path, initial).unwrap();
     let mut app = onboarding_app(&f, false);
     key(&mut app, KeyCode::Char('f'));

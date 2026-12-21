@@ -20,7 +20,6 @@ default = ['work']
 
 [[tools]]
 id = 'demo'
-binary = 'demo'
 [tools.install]
 provider = 'brew'
 package = 'demo'

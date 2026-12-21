@@ -325,7 +325,7 @@ fn generated_modes_stay_out_of_the_link_plan_and_requirements_block_before_conte
             "{mode}"
         );
     }
-    fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='git'\nbinary='git'\n[tools.install]\nprovider='brew'\npackage='git'\n[[files]]\nid='file'\nsource='source'\ntarget='~/.file'\nmode='link'\nrequires=['git']\n").unwrap();
+    fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='git'\n[tools.install]\nprovider='brew'\npackage='git'\n[[files]]\nid='file'\nsource='source'\ntarget='~/.file'\nmode='link'\nrequires=['git']\n").unwrap();
     let snapshot = planner::observe(&home.host, &repo, &[], Request::Apply).unwrap();
     assert!(snapshot.files[0].source.as_ref().unwrap().sha256.is_none());
     assert!(planner::plan(snapshot).has_blockers());

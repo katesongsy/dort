@@ -12,7 +12,7 @@ use std::{collections::BTreeSet, path::PathBuf};
 fn tool(id: &str, provider: Provider, package: &str, version: Option<&str>) -> Tool {
     Tool {
         id: id.into(),
-        binary: id.into(),
+        binary: None,
         profiles: vec!["base".into()],
         requires: vec![],
         install: InstallSpec {

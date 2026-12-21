@@ -99,7 +99,6 @@ pub struct CatalogScope {
 #[derive(Debug, Serialize)]
 pub struct Row {
     pub id: String,
-    pub binary: String,
     pub dependencies: Vec<String>,
     pub declaration: Option<Declaration>,
     pub catalog_scope: Option<CatalogScope>,
@@ -219,7 +218,6 @@ pub fn plan(
         };
         rows.push(Row {
             id: id.clone(),
-            binary: tool.binary.clone(),
             dependencies: deps,
             declaration,
             catalog_scope: report.map(|r| CatalogScope {

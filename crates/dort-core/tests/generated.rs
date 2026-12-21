@@ -566,7 +566,6 @@ available = ["work"]
 # Keep this note.
 [[tools]]
 id = "editor"
-binary = "editor"
 install = { provider = "brew", package = "editor" }
 "#,
     );

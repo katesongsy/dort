@@ -20,7 +20,7 @@ Status is Installed, Missing, Version differs, Couldn't check or Needs attention
 
 ## Installed packages
 
-`2` opens the current package inventory. `F5` Check installed prepares a fresh query. `/` filters the display. `Enter` opens package details. `a` starts a declaration with the package name as the Tool ID and Command name. Edit either field if needed. Saving returns to Installed.
+`2` opens the current package inventory. `F5` Check installed prepares a fresh query. `/` filters the display. `Enter` opens package details. `a` starts a declaration with the package name as the Tool ID. Edit it if needed. Saving returns to Installed.
 
 The result needs no repository or tool declaration. Query approval is separate from declaration approval.
 
@@ -49,8 +49,8 @@ dort tools check --dry-run
 dort tools check
 dort tools install-missing
 
-dort tools declare --declaration '{"id":"rg","binary":"rg","install":{"provider":"brew","package":"ripgrep"}}'
-dort tools edit --declaration '{"id":"rg","binary":"rg","install":{"provider":"brew","package":"ripgrep"}}'
+dort tools declare --declaration '{"id":"rg","install":{"provider":"brew","package":"ripgrep"}}'
+dort tools edit --declaration '{"id":"rg","install":{"provider":"brew","package":"ripgrep"}}'
 dort tools remove rg --dry-run
 dort tools remove rg
 

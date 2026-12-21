@@ -4,11 +4,13 @@ use dort_core::{
     Error, Result,
     context::HostContext,
     local::{LocalConfig, ToolSettings, ToolSettingsScope},
+    model::Provider,
     observation,
     state::WriterLock,
     tools::inspection::Query,
 };
 use std::{
+    collections::BTreeSet,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
@@ -169,10 +171,22 @@ impl Inputs {
                     if let Some(path) = &manifest
                         && let Ok((parsed, _)) = observation::read_manifest(path)
                     {
-                        let nodes: Vec<_> =
-                            parsed.tools.iter().filter(|t| t.binary == "node").collect();
-                        if nodes.len() == 1 {
-                            request.runtime_tool = Some(nodes[0].id.clone());
+                        let npm: Vec<_> = parsed
+                            .tools
+                            .iter()
+                            .filter(|t| t.install.provider == Provider::Npm)
+                            .collect();
+                        let ids: BTreeSet<_> = npm
+                            .iter()
+                            .filter_map(|t| t.install.runtime_tool.clone())
+                            .collect();
+                        if npm.iter().all(|t| t.install.runtime_tool.is_some())
+                            && ids.len() == 1
+                        {
+                            let id = ids.into_iter().next().expect("unique runtime");
+                            if parsed.tools.iter().any(|t| t.id == id) {
+                                request.runtime_tool = Some(id);
+                            }
                         }
                     }
                     if let Some((entry, canonical)) = &located

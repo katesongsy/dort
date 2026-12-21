@@ -65,7 +65,7 @@ fn empty_review_explains_why_and_opens_affected_details_or_edit_without_executio
         let f = Fixture::new();
         std::fs::write(
             f.repo.join("dort.toml"),
-            "schema=1\n[[tools]]\nid='a'\nbinary='a'\n[tools.install]\nprovider='brew'\npackage='tap/a'\n[[tools]]\nid='b'\nbinary='b'\n[tools.install]\nprovider='brew'\npackage='tap/b'\n",
+            "schema=1\n[[tools]]\nid='a'\n[tools.install]\nprovider='brew'\npackage='tap/a'\n[[tools]]\nid='b'\n[tools.install]\nprovider='brew'\npackage='tap/b'\n",
         )
         .unwrap();
         let mut app = app(&f, false);
@@ -299,7 +299,6 @@ fn declared_workflow_gallery_export_probe() {
             }
             "Seeded declaration review" => {
                 discovery.tools_view.declaration.fields[0] = "observed".into();
-                discovery.tools_view.declaration.fields[1] = "observed".into();
                 let task = key(&mut discovery, KeyCode::Enter).unwrap();
                 run(&discovered, &mut discovery, task);
             }
