@@ -117,7 +117,10 @@ pub fn state(label: &str) -> Style {
         "Managed" | "Template" => accent(),
         "Checking..." | "Not eligible" | "Ineligible" | "Not selected" | "No longer selected"
         | "Unknown" => note(),
-        _ => warning(),
+        _ => {
+            debug_assert!(false, "unstyled state label: {label}");
+            Style::default()
+        }
     }
 }
 pub fn inline(value: &str) -> String {
