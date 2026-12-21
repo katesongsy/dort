@@ -642,6 +642,10 @@ fn upgrading_a_warm_v3_catalog_keeps_indexed_copies_without_scanning() {
     assert!(!upgraded.stale);
     assert_eq!(upgraded.rows.len(), 1);
     assert_eq!(upgraded.rows[0].reference(), reference);
+    let query = crate::search::Query::parse("manifest").unwrap().unwrap();
+    let found = crate::backups::search(&host, &query, None).unwrap();
+    assert_eq!(found.rows.len(), 1);
+    assert_eq!(found.rows[0].reference(), reference);
     assert!(indexed.is_dir());
     assert!(unindexed.is_dir());
 }

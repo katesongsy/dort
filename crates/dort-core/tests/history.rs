@@ -168,6 +168,38 @@ fn indexed_search_paginates_literal_unicode_matches_past_newer_events() {
 }
 
 #[test]
+fn search_backfill_migrates_existing_history_and_new_events_remain_searchable() {
+    use dort_core::search::Query;
+
+    let f = support::TestHome::new();
+    record(&f.host, "old-needle").finish(Outcome::Succeeded);
+    let db = rusqlite::Connection::open(f.host.state_dir.join("state.db")).unwrap();
+    db.execute_batch(
+        "DROP TRIGGER history_search_delete;
+         DROP TABLE history_search;
+         DROP TABLE history_documents;
+         UPDATE state_components SET version = 4 WHERE component = 'history';",
+    )
+    .unwrap();
+    drop(db);
+
+    let query = Query::parse("old-needle").unwrap().unwrap();
+    let found = history::search(&f.host, &query, None).unwrap();
+    assert_eq!(found.log.events.len(), 1);
+    assert_eq!(found.log.events[0].items, [Item::Id("old-needle".into())]);
+    record(&f.host, "new-needle").finish(Outcome::Succeeded);
+    let query = Query::parse("new-needle").unwrap().unwrap();
+    assert_eq!(
+        history::search(&f.host, &query, None)
+            .unwrap()
+            .log
+            .events
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn empty_reads_create_no_state_or_database() {
     let f = support::TestHome::new();
     assert!(history::read(&f.host).unwrap().events.is_empty());
