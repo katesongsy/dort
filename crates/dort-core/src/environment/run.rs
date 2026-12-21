@@ -398,13 +398,22 @@ fn refresh(
                 "Package manager changed. Run Environment check and review again.",
             ));
         }
-        let inspection = catalog.scope.preview(&host.home)?.approve();
+        let preview = catalog.scope.preview(&host.home)?;
+        if !catalog
+            .report
+            .description
+            .same_brew_launch(preview.description())
+        {
+            return Err(invalid(
+                "Homebrew launcher changed. Run Environment check and review again.",
+            ));
+        }
         step_observer(&StepEvent::CheckingInstalledTools)?;
-        let report = inspection.inspect();
+        let report = preview.approve().inspect();
         if !catalog.current() {
             return Err(invalid("Package manager changed during the check."));
         }
-        catalog.observation = report.observation;
+        catalog.report.observation = report.observation;
     }
     let current = Inputs::read(
         host,

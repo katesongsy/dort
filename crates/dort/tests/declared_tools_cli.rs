@@ -409,6 +409,21 @@ fn environment_apply_installs_with_the_native_homebrew_prefix() {
 }
 
 #[test]
+fn environment_apply_refuses_incorrect_cellar_from_the_native_homebrew_launcher() {
+    let f = split_brew_fixture();
+    fs::write(f.host.home.join("bad-cellar"), "").unwrap();
+    let run = f.json(&["--json", "--yes", "environment", "apply"], 4);
+    assert_eq!(run["steps"][0]["progress"]["state"], "uncertain", "{run:#}");
+    assert_eq!(
+        run["problem"],
+        "Homebrew native layout differs from selected physical scope"
+    );
+    assert!(!f.calls().contains('A'));
+    assert!(!f.host.home.join("prefix/Cellar/a").exists());
+    assert!(!f.host.home.join("prefix/Homebrew/Cellar/a").exists());
+}
+
+#[test]
 fn environment_plan_stops_on_uncertain_result_and_resumes_without_repeating_installs() {
     let f = Fixture::new();
     f.program("brew", include_str!("support/environment-brew.sh"));

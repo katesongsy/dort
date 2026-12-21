@@ -4,7 +4,7 @@ use dort_core::{
     model::{InstallSpec, Provider, Tool},
     platform::Platform,
     tools::{
-        inspection::{self, Description, Installation, Observation, Query, Report},
+        inspection::{self, Installation, Observation, Query, Report},
         planning::{self, Observations, PackageAction},
     },
 };
@@ -39,24 +39,17 @@ fn report(query: Query, values: &[(&str, &str)]) -> Report {
         npm_cli: "/chosen/npm-cli.js".into(),
         prefix: "/chosen/prefix".into(),
     });
+    let home = "/fixture/home".into();
+    let search = vec!["/provider/search".into()];
+    let preview = match &npm {
+        Some(npm) => inspection::Preview::npm_inventory(npm.node.clone(), home, search),
+        None => inspection::Preview::new(query, "/chosen/provider".into(), home, search),
+    }
+    .unwrap();
+    let mut description = preview.description().clone();
+    description.npm_binding = npm;
     Report {
-        description: Description {
-            query,
-            executable: if npm.is_some() {
-                "/chosen/node".into()
-            } else {
-                "/chosen/provider".into()
-            },
-            home: "/fixture/home".into(),
-            arguments: vec![],
-            working_directory: "/",
-            trusted_search_path: vec!["/provider/search".into()],
-            npm_binding: npm,
-            npm_global_prefix: None,
-            warning: inspection::WARNING,
-            output_limit_bytes: 4 * 1024 * 1024,
-            timeout_seconds: 10,
-        },
+        description,
         observation: Observation::Complete {
             installations: values
                 .iter()

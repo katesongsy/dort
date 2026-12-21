@@ -44,7 +44,7 @@ fn installer_drains_and_discards_more_than_the_query_limit_from_both_pipes() {
         "i=0; while [ \"$i\" -lt 20000 ]; do printf '{sample}'; printf '{sample}' >&2; i=$((i+1)); done"
     ));
     assert_eq!(
-        run(&scope, Duration::from_secs(10)),
+        run(&scope, &scope.executable, Duration::from_secs(10)),
         ProcessOutcome::Success
     );
 }
@@ -57,7 +57,7 @@ fn deadline_includes_retained_descendant_pipes_and_joins_the_owned_group() {
         let (_temp, scope) = fixture(script);
         let start = Instant::now();
         assert_eq!(
-            run(&scope, Duration::from_millis(100)),
+            run(&scope, &scope.executable, Duration::from_millis(100)),
             ProcessOutcome::Timeout
         );
         assert!(start.elapsed() < Duration::from_secs(3));
@@ -66,10 +66,13 @@ fn deadline_includes_retained_descendant_pipes_and_joins_the_owned_group() {
 #[test]
 fn failures_and_unavailable_executables_expose_only_typed_outcomes() {
     let (_temp, mut scope) = fixture("printf PRIVATE; printf PRIVATE >&2; exit 7");
-    assert_eq!(run(&scope, Duration::from_secs(2)), ProcessOutcome::Failed);
+    assert_eq!(
+        run(&scope, &scope.executable, Duration::from_secs(2)),
+        ProcessOutcome::Failed
+    );
     scope.executable = scope.home.join("not-present");
     assert_eq!(
-        run(&scope, Duration::from_secs(2)),
+        run(&scope, &scope.executable, Duration::from_secs(2)),
         ProcessOutcome::Unavailable
     );
 }

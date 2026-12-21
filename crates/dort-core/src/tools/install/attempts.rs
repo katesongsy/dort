@@ -107,12 +107,12 @@ pub(super) struct ProbeScope {
     pub brew_prefix: Option<PathBuf>,
 }
 impl ProbeScope {
-    pub(super) fn preview(&self) -> Result<super::inspection::Preview> {
+    pub(super) fn unbound_preview(&self) -> Result<super::inspection::Preview> {
         if let Some(prefix) = &self.brew_prefix {
             if self.npm_binding.is_some() || !super::inspection::absolute(prefix) {
                 return Err(invalid("invalid Homebrew closure scope"));
             }
-            super::inspection::Preview::new(
+            super::inspection::Preview::unbound_brew(
                 super::inspection::Query::BrewFormulae,
                 self.executable.clone(),
                 self.home.clone(),
@@ -258,7 +258,7 @@ impl Stored {
                 c.schema == c.scope.schema()
                     && c.id == self.id
                     && c.head == without
-                    && c.scope.preview().is_ok()
+                    && c.scope.unbound_preview().is_ok()
                     && c.observed_records <= super::planning::MAX_VERSION_CLAIMS
             });
             if valid {
@@ -880,7 +880,7 @@ fn import_legacy(db: &Connection, dir: &PrivateDir, path: &Path) -> Result<()> {
                 && closure.schema == closure.scope.schema()
                 && closure.id == id
                 && closure.head == old_head
-                && closure.scope.preview().is_ok()
+                && closure.scope.unbound_preview().is_ok()
                 && closure.observed_records <= super::planning::MAX_VERSION_CLAIMS
             {
                 closure.head = head_of(

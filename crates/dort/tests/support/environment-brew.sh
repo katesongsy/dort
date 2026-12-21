@@ -7,7 +7,8 @@ case "$*" in
 'help install') printf '%s' '--formula --no-ask --skip-post-install HOMEBREW_NO_INSTALL_UPGRADE HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK HOMEBREW_NO_INSTALL_CLEANUP';;
 '--prefix') printf '%s\n' "$prefix";;
 '--repository') printf '%s\n' "$HOME/prefix/Homebrew";;
-'--cellar') printf '%s\n' "$cellar";;
+'--cellar')
+  if [ -f "$HOME/bad-cellar" ]; then printf '%s\n' "$prefix/Homebrew/Cellar"; else printf '%s\n' "$cellar"; fi;;
 'info --json=v2 --installed --formula')
   printf Q >> "$HOME/calls"
   printf '{"formulae":['

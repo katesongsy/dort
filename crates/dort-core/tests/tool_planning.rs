@@ -5,7 +5,7 @@ use dort_core::{
     platform::Platform,
     tools::{
         VersionMatch,
-        inspection::{self, Description, Installation, Observation, Query, Report},
+        inspection::{self, Installation, Observation, Query, Report},
         planning::{self, Blocker, Observations, PackageAction, PackageFinding, ScopeIssue},
     },
 };
@@ -47,24 +47,17 @@ fn report(query: Query, claims: &[(&str, &str)]) -> Report {
         npm_cli: "/trusted/npm-cli.js".into(),
         prefix: "/chosen/prefix".into(),
     });
+    let home = "/fixture/home".into();
+    let search = vec!["/trusted".into()];
+    let preview = match &binding {
+        Some(npm) => inspection::Preview::npm_inventory(npm.node.clone(), home, search),
+        None => inspection::Preview::new(query, "/trusted/provider".into(), home, search),
+    }
+    .unwrap();
+    let mut description = preview.description().clone();
+    description.npm_binding = binding;
     Report {
-        description: Description {
-            query,
-            executable: if binding.is_some() {
-                "/trusted/node".into()
-            } else {
-                "/trusted/provider".into()
-            },
-            arguments: vec![],
-            working_directory: "/",
-            home: "/fixture/home".into(),
-            trusted_search_path: vec!["/trusted".into()],
-            npm_binding: binding,
-            npm_global_prefix: None,
-            warning: inspection::WARNING,
-            output_limit_bytes: 4 * 1024 * 1024,
-            timeout_seconds: 10,
-        },
+        description,
         observation: Observation::Complete {
             installations: claims
                 .iter()
