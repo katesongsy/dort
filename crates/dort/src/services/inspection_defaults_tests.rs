@@ -204,6 +204,28 @@ fn npm_needs_a_unique_declared_runtime_and_complete_colocated_layout() {
 }
 
 #[test]
+fn symlinked_homebrew_node_uses_the_path_entry_prefix_for_npm() {
+    let f = Fixture::new();
+    let node = f.program("homebrew/Cellar/node/1.2.3/bin/node");
+    fs::create_dir_all(f.root.join("homebrew/bin")).unwrap();
+    std::os::unix::fs::symlink(&node, f.root.join("homebrew/bin/node")).unwrap();
+    let cli = f.root.join("homebrew/lib/node_modules/npm/bin/npm-cli.js");
+    fs::create_dir_all(cli.parent().unwrap()).unwrap();
+    fs::write(&cli, "DO NOT EXECUTE").unwrap();
+    let manifest = f.manifest("[[tools]]\nid='node-runtime'\nbinary='node'\n[tools.install]\nprovider='brew'\npackage='node'\n");
+    let defaults = Inputs {
+        search_dirs: vec![f.root.join("homebrew/bin")],
+        ..Default::default()
+    }
+    .detect(&f.host, Some(manifest));
+    let request = defaults.choices[1].request.clone().unwrap();
+    assert_eq!(request.prefix.as_ref().unwrap(), &f.root.join("homebrew"));
+    assert_eq!(request.npm_cli.as_ref().unwrap(), &cli.canonicalize().unwrap());
+    assert!(request.prepare(&f.host).is_ok());
+    assert!(!f.host.home.join("calls").exists());
+}
+
+#[test]
 fn retained_overrides_are_prepared_without_running_or_silently_replaced() {
     use super::tools::Request;
     use dort_core::tools::inspection::Query;

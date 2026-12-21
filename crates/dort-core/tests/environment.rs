@@ -181,6 +181,16 @@ fn review(preview: &Preview) -> Value {
 }
 
 #[test]
+fn installed_package_without_a_command_is_already_correct() {
+    let f = Fixture::new();
+    f.flag("installed");
+    let check = f.check();
+    let preview = f.preview(false, Some(&check));
+    assert!(!preview.blocked(), "{}", preview.human());
+    assert_eq!(review(&preview)["rows"][0]["status"], "Already correct");
+}
+
+#[test]
 fn checks_need_explicit_evidence_and_never_open_legacy_files() {
     let f = Fixture::new();
     let lock = WriterLock::acquire(&f.home.host).unwrap();
