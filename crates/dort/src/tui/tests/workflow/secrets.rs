@@ -124,7 +124,7 @@ fn secrets_add_keeps_the_draft_until_the_review_is_approved() {
         run_task(&mut app, &fixture, task);
         let screen = render(&app, 80, 24);
         assert!(
-            screen.contains("app-token") && screen.contains("Choose Set up key"),
+            screen.contains("app-token") && screen.contains("Choose Keys to set up a key"),
             "{screen}"
         );
         let saved = fs::read_to_string(path).unwrap();
@@ -145,7 +145,7 @@ fn secrets_public_key_form_masks_input_and_reviews_without_writing() {
     crate::tui::tests::destination(&mut app, Tab::Files, 80, 24);
     let task = app.activate(Action::Secrets).unwrap();
     run_task(&mut app, &fixture, task);
-    key(&mut app, KeyCode::Char('s'));
+    key(&mut app, KeyCode::Char('k'));
     key(&mut app, KeyCode::Char('p'));
     assert!(render(&app, 80, 24).contains("Public key (starts with age1)"));
     assert!(key(&mut app, KeyCode::Enter).is_none());
@@ -234,6 +234,8 @@ fn secrets_onboarding_labels_actions_and_imports_without_touching_local_file() {
     assert!(key(&mut app, KeyCode::Esc).is_none());
     assert!(render(&app, 80, 24).contains("Local file found"));
 
+    assert!(key(&mut app, KeyCode::Char('k')).is_none());
+    assert!(render(&app, 80, 24).contains("This computer's public key"));
     let task = key(&mut app, KeyCode::Char('k')).unwrap();
     run_task(&mut app, &fixture, task);
     assert!(render(&app, 80, 24).contains("Your private key unlocks files"));

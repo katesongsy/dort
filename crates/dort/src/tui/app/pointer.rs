@@ -507,9 +507,6 @@ impl App {
                             index.min(crate::tui::shell::AdoptionDraft::FIELDS - 1)
                     }
                     Some(Overlay::Form(Form::Check)) => self.shell.manifest_focused = 0,
-                    Some(Overlay::Form(Form::KeepId | Form::RemoveId)) => {
-                        self.shell.unmanage_focused = 0
-                    }
                     Some(Overlay::Form(Form::Clone | Form::Incoming)) => {
                         self.shell.path_focused = index.min(1)
                     }

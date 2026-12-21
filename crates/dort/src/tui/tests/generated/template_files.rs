@@ -33,9 +33,8 @@ impl Workshop {
         self.press(KeyCode::Enter);
     }
 
-    /// New generated file draft whose content choice is a new template file.
     fn new_file_draft(&mut self, id: &str, name: &str) {
-        self.press(KeyCode::Char('s'));
+        self.press(KeyCode::Char('n'));
         self.paste(id);
         self.press(KeyCode::Tab);
         self.paste("~/settings");
@@ -54,7 +53,7 @@ fn generated_draft_saves_a_mapping_that_references_a_template_file() {
         let text = "theme={{ theme }}\n";
         let source = w.declared_template_file("prefs.jinja", text);
         let original = w.manifest();
-        w.press(KeyCode::Char('s'));
+        w.press(KeyCode::Char('n'));
         w.paste("prefs");
         w.press(KeyCode::Tab);
         w.paste("~/settings");
@@ -102,7 +101,7 @@ fn template_content_list_names_every_choice_and_replaces_the_hidden_cycle() {
         let mut w = Workshop::new(width, height);
         w.declared_template_file("prefs.jinja", "theme={{ theme }}\n");
         let original = w.manifest();
-        w.press(KeyCode::Char('s'));
+        w.press(KeyCode::Char('n'));
         w.paste("prefs");
         w.press(KeyCode::Tab);
         w.paste("~/settings");
@@ -182,7 +181,7 @@ fn generated_draft_keeps_its_text_and_inputs_when_the_file_picker_cancels() {
     let mut w = Workshop::new(100, 26);
     w.declared_template_file("prefs.jinja", "theme={{ theme }}\n");
     let original = w.manifest();
-    w.press(KeyCode::Char('s'));
+    w.press(KeyCode::Char('n'));
     w.paste("prefs");
     w.press(KeyCode::Tab);
     w.paste("~/settings");
@@ -234,7 +233,7 @@ fn generated_draft_keeps_its_text_and_inputs_when_the_file_picker_cancels() {
 fn template_file_picker_explains_an_empty_inventory_and_where_to_create_one() {
     let mut w = Workshop::new(100, 26);
     w.template_file("standalone.jinja", "theme=dark\n");
-    w.press(KeyCode::Char('s'));
+    w.press(KeyCode::Char('n'));
     w.paste("prefs");
     w.press(KeyCode::Tab);
     w.paste("~/settings");
@@ -260,7 +259,7 @@ fn generated_review_blocks_a_template_file_that_changed_after_review() {
     let mut w = Workshop::new(100, 26);
     let source = w.declared_template_file("prefs.jinja", "theme={{ theme }}\n");
     let original = w.manifest();
-    w.press(KeyCode::Char('s'));
+    w.press(KeyCode::Char('n'));
     w.paste("prefs");
     w.press(KeyCode::Tab);
     w.paste("~/settings");

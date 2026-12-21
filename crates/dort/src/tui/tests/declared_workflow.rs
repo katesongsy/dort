@@ -30,10 +30,7 @@ fn checks_tab_manifest_check_runs_no_package_manager_and_omits_tool_rows() {
     let screen = render(&app, 160, 40);
     assert!(screen.contains("Declarations are valid"), "{screen}");
     assert!(!screen.contains("Declared tools"), "{screen}");
-    assert!(
-        screen.contains("Not covered here") && screen.contains("tool inventory"),
-        "{screen}"
-    );
+    assert!(!screen.contains("Limits") && !screen.contains("Not covered here"));
 }
 
 #[test]

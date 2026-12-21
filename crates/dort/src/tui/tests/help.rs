@@ -64,8 +64,6 @@ fn forms_actions_and_search_keep_exact_drafts_scroll_and_focus() {
         (Form::Choose, "root folder that contains dort.toml"),
         (Form::Init, "give an unused path"),
         (Form::Adopt, "repository file available at the old path"),
-        (Form::KeepId, "regular local file"),
-        (Form::RemoveId, "deletes the local destination"),
         (Form::Check, "Base is always active"),
         (Form::Clone, "HTTPS Git URL or absolute local Git path"),
     ] {

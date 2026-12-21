@@ -75,8 +75,6 @@ pub(super) enum Topic {
     ChoosePath,
     Clone,
     Init,
-    KeepId,
-    RemoveId,
     CreateProfile,
     EditProfileDefaults,
     RenameProfile,
@@ -120,8 +118,6 @@ impl Topic {
             Form::Clone => Self::Clone,
             Form::Incoming => Self::Git,
             Form::Init => Self::Init,
-            Form::KeepId => Self::KeepId,
-            Form::RemoveId => Self::RemoveId,
             Form::BackupCopy => Self::Recovery,
         })
     }

@@ -237,7 +237,7 @@ impl Page {
                 let guidance = if self.entries.is_empty() || app.dry_run {
                     guidance
                 } else if self.local.is_none() {
-                    format!("{guidance}\nChoose Set up key to start.")
+                    format!("{guidance}\nChoose Keys to set up a key.")
                 } else if !self.ready() {
                     format!(
                         "{guidance}\nChoose Add this key so this computer can unlock new saves."
@@ -269,16 +269,13 @@ impl Page {
                     }
                 }
                 button(app, "Add secret", KeyCode::Char('n'));
-                if !app.dry_run && self.local.is_none() {
-                    button(app, "Set up key", KeyCode::Char('k'));
-                }
                 if !app.dry_run && self.local.is_some() && !self.ready() {
                     button(app, "Add this key", KeyCode::Char('a'));
                 }
                 if !self.entries.is_empty() {
                     button(app, "Review deletion", KeyCode::Char('d'));
                 }
-                button(app, "Keys", KeyCode::Char('s'));
+                button(app, "Keys", KeyCode::Char('k'));
             }
             Mode::Keys(scroll) => {
                 let allowed = if self.recipients.is_empty() {
@@ -426,7 +423,6 @@ fn button(app: &App, label: &'static str, code: KeyCode) {
         KeyCode::Char('n') => "n",
         KeyCode::Char('k') => "k",
         KeyCode::Char('a') => "a",
-        KeyCode::Char('s') => "s",
         KeyCode::Char('p') => "p",
         KeyCode::Char('e') => "e",
         KeyCode::Char('d') => "d",
@@ -587,8 +583,10 @@ impl App {
                     entry.id.clone(),
                 )));
             }
-            KeyCode::Char('s') if page.is_destination() => page.mode = Mode::Keys(0),
-            KeyCode::Char('k') if !dry_run && page.local.is_none() => {
+            KeyCode::Char('k') if page.is_destination() => page.mode = Mode::Keys(0),
+            KeyCode::Char('k')
+                if !dry_run && matches!(page.mode, Mode::Keys(_)) && page.local.is_none() =>
+            {
                 return Some(Task::ReviewSecretSetup(page.root.clone(), Setup::Key));
             }
             KeyCode::Char('a') if !dry_run && page.local.is_some() && !page.ready() => {

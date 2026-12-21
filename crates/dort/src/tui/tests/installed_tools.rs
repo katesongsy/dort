@@ -329,6 +329,20 @@ esac"#,
     assert_eq!(f.calls(), calls);
 }
 #[test]
+fn installed_filter_clears_with_delete_and_footer_presents_key() {
+    let f = Fixture::new();
+    let mut app = app(&f, false);
+    inspect(&f, &mut app);
+    key(&mut app, KeyCode::Char('/'));
+    key(&mut app, KeyCode::Char('e'));
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.tools_view.installed.filter, "e");
+    let screen = render(&app, 120, 32);
+    assert!(screen.contains("Delete Clear filter"), "{screen}");
+    key(&mut app, KeyCode::Delete);
+    assert!(app.tools_view.installed.filter.is_empty());
+}
+#[test]
 fn returning_to_installed_keeps_new_recovery_entries_from_other_repositories() {
     use dort_core::{local::RepositoryRegistry, state::WriterLock, tools::declaration};
     let f = Fixture::new();

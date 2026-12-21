@@ -20,7 +20,11 @@ impl App {
             {
                 Some("Choose a registered Git repository.")
             }
-            Action::Pin | Action::PinMarked | Action::RepairPin | Action::SwitchToLive
+            Action::Pin
+            | Action::PinMarked
+            | Action::RepairPin
+            | Action::SwitchToLive
+            | Action::SwitchToLiveMarked
                 if !self.registered_repository() =>
             {
                 Some("Choose a registered repository.")
@@ -222,17 +226,24 @@ impl App {
             {
                 Some("A batch can hold 32 files. Clear some marks.")
             }
-            Action::ApplyMarked | Action::PinMarked | Action::KeepMarked | Action::RemoveMarked
+            Action::ApplyMarked
+            | Action::PinMarked
+            | Action::KeepMarked
+            | Action::RemoveMarked
+            | Action::SwitchToLiveMarked
                 if self.tab != Tab::Files
                     || self.files_page != FilesPage::Managed
                     || self.inventory.managed_marks.is_empty() =>
             {
                 Some("Mark managed files with Space before starting a batch.")
             }
-            Action::PinMarked
+            Action::PinMarked | Action::SwitchToLiveMarked
                 if self.inventory.managed_marks.len() > dort_core::batch::MAX_FILES =>
             {
                 Some("A batch can hold 32 files. Clear some marks.")
+            }
+            Action::SwitchToLiveMarked if !self.marked_pin_eligible() => {
+                Some("Choose intact pinned links in Files / Managed.")
             }
             Action::Keep | Action::Remove | Action::AdoptSelected
                 if self.inventory.group.is_some() =>
@@ -283,7 +294,7 @@ impl App {
                     || self.files_page != FilesPage::Managed
                     || !self.visible_file_rows().contains(&self.selected) =>
             {
-                Some("Select a managed file, or use the exact-ID form.")
+                Some("Select a managed file.")
             }
             Action::Inspect if self.tab == Tab::Files && self.file_rows_empty() => {
                 Some("Select a file first, or clear the filter.")
@@ -302,9 +313,6 @@ impl App {
             }
             Action::ClearFilter if !matches!(self.tab, Tab::Files | Tab::Recovery | Tab::Git) => {
                 Some("Filters are available in Files, Recovery and Git.")
-            }
-            Action::PreviewOnly if self.preview_only_locked => {
-                Some("--dry-run keeps this session preview-only. Approval is off.")
             }
             Action::AdoptSelected if self.tab != Tab::Files || !self.discovering() => {
                 Some("Select an eligible regular file first.")

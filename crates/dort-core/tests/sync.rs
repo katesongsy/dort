@@ -1375,6 +1375,101 @@ fn switch_only_releases_one_pin_and_apply_uses_live_source() {
 }
 
 #[test]
+fn marked_switch_to_live_releases_every_marked_pin_in_one_transaction() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    let checkout = f.repo.join("settings");
+    f.pin().approve().execute().unwrap();
+    Preview::pin(host, &f.repo, &f.git, "live")
+        .unwrap()
+        .approve()
+        .execute()
+        .unwrap();
+    let pin_before = fs::read_link(f.target("pin")).unwrap();
+    let live_before = fs::read_link(f.target("live")).unwrap();
+    fs::write(&checkout, "checkout edits\n").unwrap();
+    let preview =
+        Preview::switch_to_live_marked(host, &f.repo, vec!["pin".into(), "live".into()]).unwrap();
+    let review = preview.review();
+    assert_eq!(review.action, sync::Action::SwitchToLive);
+    assert_eq!(review.pinned_links.len(), 2);
+    assert!(review.human().contains("Switch marked files to live"));
+    for link in &review.pinned_links {
+        assert_eq!(link.after, checkout);
+        assert!(link.contents_or_mode_change);
+    }
+    assert_eq!(fs::read_link(f.target("pin")).unwrap(), pin_before);
+    assert_eq!(fs::read_link(f.target("live")).unwrap(), live_before);
+    assert!(
+        preview
+            .approve()
+            .execute_with_observer(|event| {
+                if event.boundary == Boundary::Mutation && event.sequence == 1 {
+                    Err(Error::Invalid("interrupted".into()))
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+    );
+    let pending = journal::diagnose(host)
+        .unwrap()
+        .into_iter()
+        .find(journal::Diagnosis::blocks_writes)
+        .unwrap();
+    assert_eq!(pending.journal_schema, Some(9));
+    let rollback = recovery::preview(host, &f.repo_id, &pending.transaction_id).unwrap();
+    let lock = WriterLock::acquire(host).unwrap();
+    recovery::execute(
+        host,
+        &lock,
+        recovery::Approval::from_preview(rollback).unwrap(),
+    )
+    .unwrap();
+    drop(lock);
+    assert_eq!(fs::read_link(f.target("pin")).unwrap(), pin_before);
+    assert_eq!(fs::read_link(f.target("live")).unwrap(), live_before);
+    assert_eq!(sync::status(host, &f.repo).unwrap().len(), 2);
+    let preview =
+        Preview::switch_to_live_marked(host, &f.repo, vec!["pin".into(), "live".into()]).unwrap();
+    let applied = preview.approve().execute().unwrap();
+    assert_eq!(applied.review.action, sync::Action::SwitchToLive);
+    for name in ["live", "pin"] {
+        assert_eq!(fs::read_link(f.target(name)).unwrap(), checkout);
+        assert_eq!(fs::read(f.target(name)).unwrap(), b"checkout edits\n");
+    }
+    assert!(sync::status(host, &f.repo).unwrap().is_empty());
+}
+
+#[test]
+fn marked_switch_requires_intact_marked_pins_and_a_bounded_set() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    f.pin().approve().execute().unwrap();
+    assert!(Preview::switch_to_live_marked(host, &f.repo, vec![]).is_err());
+    assert!(
+        Preview::switch_to_live_marked(
+            host,
+            &f.repo,
+            (0..=dort_core::batch::MAX_FILES)
+                .map(|i| format!("marked-{i}"))
+                .collect(),
+        )
+        .is_err()
+    );
+    assert!(
+        Preview::switch_to_live_marked(host, &f.repo, vec!["pin".into(), "live".into()]).is_err()
+    );
+    let retained = fs::read_link(f.target("pin")).unwrap();
+    fs::remove_file(f.target("pin")).unwrap();
+    fs::write(f.target("pin"), "local edit\n").unwrap();
+    assert!(Preview::switch_to_live_marked(host, &f.repo, vec!["pin".into()]).is_err());
+    assert_eq!(fs::read(f.target("pin")).unwrap(), b"local edit\n");
+    assert_eq!(fs::read(&retained).unwrap(), b"first\n");
+    assert_eq!(sync::status(host, &f.repo).unwrap()[0].id, "pin");
+}
+
+#[test]
 fn switch_rechecks_source_and_home_and_refuses_unsafe_or_missing_entries() {
     let Some(f) = Fixture::new() else { return };
     let target = f.target("pin");
@@ -1436,7 +1531,7 @@ fn interrupted_switch_restores_exact_link_and_pin_record() {
             .into_iter()
             .find(|item| item.blocks_writes())
             .unwrap();
-        assert_eq!(pending.journal_schema, Some(7));
+        assert_eq!(pending.journal_schema, Some(9));
         fs::remove_file(&source).unwrap();
         let rollback = recovery::preview(host, &f.repo_id, &pending.transaction_id).unwrap();
         let lock = WriterLock::acquire(host).unwrap();
@@ -1479,7 +1574,7 @@ fn resolve_interrupted_pin_keeps_the_current_link_and_pin_record() {
         .into_iter()
         .find(journal::Diagnosis::blocks_writes)
         .unwrap();
-    assert_eq!(pending.journal_schema, Some(7));
+    assert_eq!(pending.journal_schema, Some(9));
     let id = pending.transaction_id;
     fs::remove_file(&target).unwrap();
     fs::write(&target, b"keep this local edit\n").unwrap();
@@ -1636,7 +1731,7 @@ fn killed_pin_operation_requires_recovery_with_a_warm_index() {
         .into_iter()
         .find(|row| row.blocks_writes())
         .unwrap();
-    assert_eq!(pending.journal_schema, Some(7));
+    assert_eq!(pending.journal_schema, Some(9));
     let preview = recovery::preview(host, &f.repo_id, &pending.transaction_id).unwrap();
     let lock = WriterLock::acquire(host).unwrap();
     recovery::execute(
@@ -1674,7 +1769,7 @@ fn interruption_after_home_or_record_exchange_rolls_back_and_reserves_the_target
             .into_iter()
             .find(|d| d.blocks_writes())
             .unwrap();
-        assert_eq!(pending.journal_schema, Some(7));
+        assert_eq!(pending.journal_schema, Some(9));
         assert!(sync::status(&f.home.host, &f.repo).is_err());
         assert!(recovery::preview(&f.home.host, &f.repo_id, &initial.transaction_id).is_err());
         let intent_path = f

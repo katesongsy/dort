@@ -192,16 +192,9 @@ fn unicode_typography_renders_and_unsafe_provider_metadata_stays_escaped() {
 #[test]
 fn workflow_pages_keep_field_text_focus_until_the_form_is_left() {
     for size in [(48, 14), (80, 24), (140, 40)] {
-        for (index, form) in [
-            Form::Choose,
-            Form::Init,
-            Form::Adopt,
-            Form::Check,
-            Form::KeepId,
-            Form::RemoveId,
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, form) in [Form::Choose, Form::Init, Form::Adopt, Form::Check]
+            .into_iter()
+            .enumerate()
         {
             let mut app = App::new(false);
             app.shell.overlay = Some(Overlay::Form(form));

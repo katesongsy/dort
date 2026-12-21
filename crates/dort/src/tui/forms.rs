@@ -119,11 +119,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, form: Form) {
             0,
             "Review private copy",
         ),
-        Form::KeepId | Form::RemoveId => (
-            vec![("Exact ID", &s.unmanage_id)],
-            0,
-            "Review read-only preview",
-        ),
         Form::Incoming => (
             vec![
                 (

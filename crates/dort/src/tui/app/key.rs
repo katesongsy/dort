@@ -748,7 +748,7 @@ impl App {
                 }
             }
             match key.code {
-                KeyCode::Char('s') if key.modifiers.is_empty() => {
+                KeyCode::Char('n') if key.modifiers.is_empty() => {
                     self.shell.template_file = Some(crate::tui::templates::Screen::Draft(
                         crate::tui::templates::Draft::create(),
                     ));

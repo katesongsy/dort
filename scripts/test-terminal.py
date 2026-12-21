@@ -1304,7 +1304,7 @@ def run():
             session.wait(b"Valid")
             session.wait(b"Declarations are valid")
             session.send(b"\x1b[6~" * 6)
-            session.wait(b"Limits")
+            session.wait(b"Format")
             session.send(b"\x1b[H")
             session.wait(b"Manifest check")
             session.send(b"j")
@@ -1574,8 +1574,11 @@ def run():
             session.wait(b"STAGED-PATCH")
             session.wait(b"PRIVATE-PATCH\\x1b[31m")
             rows = session.screen.text().splitlines()
-            preview_row = next(row for row in rows if b"PRIVATE-PATCH" in row)
-            assert preview_row.index(b"PRIVATE-PATCH") >= 50, "Patch was not in the right pane"
+            preview_row = next(i for i, row in enumerate(rows) if b"PRIVATE-PATCH" in row)
+            details_row = next(i for i, row in enumerate(rows) if b"Git details" in row)
+            assert rows[preview_row].index(b"PRIVATE-PATCH") >= 50
+            assert preview_row < details_row and rows[details_row].index(b"Git details") >= 50
+            assert b"F3" not in rows[-1]
             session.send(b"/not-present\r")
             session.wait(b"No matches")
             assert b"PRIVATE-PATCH" not in session.screen.text()
@@ -1615,11 +1618,11 @@ def run():
             session.settle()  # identical summaries can otherwise match the prior frame
             session.wait(b"1 entries")
             session.wait(b"PATH")
-            session.send(b"\x1bOR")
+            session.send(b"\r")
             session.wait(b"Git details")
             session.send(b"\x1b[6~" * 2)
             session.wait(b"Git-only root:")
-            assert b"PRIVATE-PATCH" not in session.screen.text(), "Scope details showed patch content"
+            assert b"PRIVATE-PATCH" not in session.screen.text(), "Untracked entry showed patch content"
             session.send(b"q")
             session.finish()
         assert not list(home.iterdir()) and not list(git_only.iterdir())
@@ -2091,11 +2094,10 @@ def run():
         with Session([binary, "tui"], env) as session:
             session.wait(b"loaded.")
             session.destination("Files")
-            session.send(b"/notconfig\x1b")
+            session.send(b"/config\x1b")
             session.settle()
-            session.more_action('Delete file: enter exact mapping ID')
-            session.edit_fields('Exact ID')
-            session.send(b"config\r")
+            session.wait(b"config")
+            session.send(b"d")
             session.ready_review()
             session.wait(b"config")
             assert candidate.is_symlink(), "Preview executed without activation"
@@ -2107,7 +2109,7 @@ def run():
         assert not candidate.exists() and not candidate.is_symlink()
         assert not (repo / "files/config").exists(), "Unused repository file was kept"
         assert target.is_symlink()
-        print("PASS selected-ID file deletion outside display filter with simple confirmation")
+        print("PASS row-level file deletion with simple confirmation")
 
         # Each batch scenario has its own canonical disposable home and registry.
         def batch_fixture(name, managed):

@@ -505,7 +505,7 @@ fn diagnostic_cards_independently_render_registry_and_history_availability() {
     }
 }
 #[test]
-fn checked_dashboard_preserves_result_scope_union_and_limits_through_diagnostics() {
+fn checked_dashboard_preserves_result_scope_union_through_diagnostics() {
     use crate::services::{CheckReport, ProfileChoices};
     let mut app = App::new(false);
     app.complete(Ok(Output::Checked {
@@ -557,24 +557,16 @@ fn checked_dashboard_preserves_result_scope_union_and_limits_through_diagnostics
             "Local: local",
             "Extra profiles: optional",
             "first-tool, second-tool",
-            "Not covered here:",
-            "tool inventory",
         ] {
             assert!(details.contains(value), "inspectable {value} at {w}x{h}");
         }
         assert!(!details.contains("unrelated-current-session"));
+        assert!(!details.contains("Limits") && !details.contains("Not covered here"));
     }
     let b = buffer(&app, 80, 36);
     assert_style(&b, "Outcome:", LABEL, Modifier::BOLD);
     assert_style(&b, "Declarations are valid", SUCCESS, Modifier::empty());
-    assert_style(
-        &b,
-        "tool inventory and installation",
-        WARNING,
-        Modifier::BOLD,
-    );
     assert!(locate(&b, "Scope:").1 < locate(&b, "Manifest and profiles").1);
-    assert!(locate(&b, "Not covered here:").1 < locate(&b, "Format:").1);
     app.complete(Ok(Output::Diagnostics(super::actions::Diagnostics {
         doctor: crate::services::doctor(&synthetic_host()),
         history: Ok((0, 0)),
@@ -1053,7 +1045,7 @@ fn git_status_table_has_typed_columns_focus_and_selected_styles_at_all_sizes() {
     }
 }
 #[test]
-fn git_metadata_full_paths_branch_and_limits_are_reachable_using_real_scroll_keys() {
+fn git_details_show_full_paths_and_branch_when_scrolled() {
     use dort_core::git::{Status, StatusEntry};
     let path = format!("{}path-end\u{202e}", "long-path/".repeat(20));
     let original = format!("{}old\nname", "original/".repeat(20));
@@ -1119,6 +1111,7 @@ fn git_metadata_full_paths_branch_and_limits_are_reachable_using_real_scroll_key
             );
         }
         assert!(!all.contains('\u{202e}') && !all.contains('\u{1b}'));
+        assert!(!all.contains("Git needs a trusted executable"));
         app.key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE), w, h);
         assert_eq!(first, render(&app, w, h));
     }

@@ -22,7 +22,7 @@ Run `dort` or `dort tui`.
 
 - `F1`: Help.
 - `Ctrl-P`: Choose a repository. On Overview, `p` also chooses a repository. `Ctrl-T`: Open its profiles. You can also click the scope in the header. Leave a review before switching.
-- `F2`: More actions, including preview-only mode and About.
+- `F2`: More actions, including About.
 - Sections: Overview `o`, Files `f`, Tools `t`, History `h`, Manifest `z`, Git `g`. Press `F5` to refresh the current page.
 - `r`: open Recovery to review interruptions.
 - `Enter`: open the selected item or invoke the primary action.
@@ -43,15 +43,15 @@ After a failure, choose Done to return and press `F5` to refresh. Approval is ne
 
 ### Overview
 
-If Yazi is on your PATH when Dort starts, press `y` or choose **Open Yazi** in **F2 More**. Yazi opens the repository folder. Quit Yazi to return to Overview. Preview-only mode blocks the action.
+If Yazi is on your PATH when Dort starts, press `y` or choose **Open Yazi** in **F2 More**. Yazi opens the repository folder. Quit Yazi to return to Overview.
 
 ### Files
 Press `f` to open **1 Managed**. Use `2` for **Discover**, `3` for **Ignored paths**, `4` for **Generated**, and `5` for **Templates**. `g` opens Git. Dort refreshes the managed list after an external edit to `dort.toml` once you close any open draft or review.
-- **Managed:** `u` Unmanage restores a local copy and removes the mapping and unused repository source. With marks present, `u` unmanages all marked files. `m` Manual adopt opens an adoption draft. `a` applies the selected mapping, or all marked mappings when marks exist. Apply on Overview reviews all active files. `p` pins the selected link, or all marked links when marks exist.
+- **Managed:** `u` Unmanage restores a local copy and removes the mapping and unused repository source. With marks present, `u` unmanages all marked files. `m` Manual adopt opens an adoption draft. `a` applies the selected mapping, or all marked mappings when marks exist. Apply on Overview reviews all active files. `p` pins the selected link, or all marked links when marks exist. `s` switches the selected pinned link to live, or all marked pinned links when marks exist.
 - **Discover:** `a` adopts the selected file, or all marked files when marks exist. `i` Ignore reviews excluding the selected path from discovery. Press `F5` to rescan after changes outside Dort.
 - **Ignored paths:** `Enter` opens the details for the selected path. `u` Unignore reviews removing it. The path stays where it is.
 - In **Managed**, use **Add file mapping** for a file already in the repository. Select a mapping and use **Edit file mapping** to change its declaration. Review and save before applying. Adoption also lets you choose active profiles.
-- In **Managed** and **Discover**, `Space` marks or unmarks. Hidden marks still count. Press `=` to expand all tree groups and `-` to collapse all groups. In file lists, `Home` and `End` select the first and last rows.
+- In **Managed** and **Discover**, `Space` marks or unmarks. Hidden marks still count. Press `x` to clear marks. Press `=` to expand all tree groups and `-` to collapse all groups. In file lists, `Home` and `End` select the first and last rows. `Delete` clears the display filter.
 - **Delete file** (`d`) removes the local destination, mapping, and unused repository source for the selected mapping, or for all marked mappings when marks exist. Review the paths and any changed destination before approving.
 #### Generated files
 

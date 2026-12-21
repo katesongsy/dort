@@ -88,8 +88,9 @@ pub fn entries(app: &App) -> Vec<Entry> {
                     marked(ApplyMarked, Some(0)),
                     marked(KeepMarked, Some(1)),
                     pin,
-                    marked(RemoveMarked, Some(3)),
-                    item(ToggleMark, Some(4)),
+                    marked(SwitchToLiveMarked, Some(3)),
+                    marked(RemoveMarked, Some(4)),
+                    item(ToggleMark, Some(5)),
                 ]
             } else {
                 vec![
@@ -100,8 +101,6 @@ pub fn entries(app: &App) -> Vec<Entry> {
                 ]
             };
             let mut other = vec![
-                view(KeepId, None),
-                view(RemoveId, None),
                 marked(ClearMarks, None),
                 view(ExpandAll, None),
                 view(CollapseAll, None),
@@ -210,6 +209,7 @@ fn matches_key(shortcut: &str, key: KeyCode) -> bool {
         KeyCode::Char(' ') => shortcut == "Space",
         KeyCode::Char(c) => shortcut.len() == 1 && shortcut.starts_with(c),
         KeyCode::Enter => shortcut == "Enter",
+        KeyCode::Delete => shortcut == "Delete",
         KeyCode::F(5) => shortcut == "F5",
         _ => false,
     }

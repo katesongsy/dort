@@ -2,7 +2,7 @@
 
 [User guide](README.md) · [Command reference](commands.md)
 
-Open **Git** (`g`) to see staged, unstaged, and untracked changes in one list. Select a tracked file to read its diff. If a file has both staged and unstaged changes, the preview shows both.
+Open **Git** (`g`) to see staged, unstaged, and untracked changes. Select a file to see its details below the patch on the right. On a narrow screen, press `Enter` to open the reader. If a file has both staged and unstaged changes, the patch shows both.
 
 If Lazygit is on your PATH when Dort starts, Git Status offers `l` (**Open Lazygit**). Press `l` to open the selected repository. Use Lazygit to stage, commit, or push with your normal Git settings. Quit Lazygit to return to an updated Status page.
 

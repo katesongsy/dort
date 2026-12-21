@@ -258,7 +258,7 @@ inputs = { theme = 'dark' }
 #[test]
 fn generated_fields_own_keys_until_esc_and_continue_accepts_a_click() {
     let mut w = Workshop::new(100, 26);
-    w.press(KeyCode::Char('s'));
+    w.press(KeyCode::Char('n'));
     w.paste("prefs");
     w.press(KeyCode::Enter);
     assert!(w.screen().contains("File ID"));
@@ -334,7 +334,7 @@ fn dirty_generated_inputs_guard_review_navigation_without_approving_or_leaking_k
 #[test]
 fn dirty_generated_template_guards_another_workflow_and_quit_but_not_overlays() {
     let mut w = Workshop::new(100, 26);
-    w.press(KeyCode::Char('s'));
+    w.press(KeyCode::Char('n'));
     w.paste("prefs");
     w.press_with(KeyCode::Char('n'), KeyModifiers::CONTROL);
     assert!(
@@ -364,7 +364,7 @@ fn dirty_generated_template_guards_another_workflow_and_quit_but_not_overlays() 
 
     w.press(KeyCode::Esc);
     w.press(KeyCode::Esc);
-    w.press(KeyCode::Char('s'));
+    w.press(KeyCode::Char('n'));
     w.paste("second");
     w.press(KeyCode::Esc);
     w.press(KeyCode::Char('q'));
@@ -376,7 +376,7 @@ fn dirty_generated_template_guards_another_workflow_and_quit_but_not_overlays() 
 #[test]
 fn generated_navigation_is_clean_when_untouched_or_reverted() {
     let mut w = Workshop::new(100, 26);
-    w.press(KeyCode::Char('s'));
+    w.press(KeyCode::Char('n'));
     w.paste("a");
     w.press(KeyCode::Backspace);
     w.press(KeyCode::Esc);
@@ -480,11 +480,11 @@ fn blank_repository_can_create_cancel_save_preview_and_edit_generated_template()
     for (width, height) in [(48, 14), (120, 32)] {
         let mut w = Workshop::new(width, height);
         let blank = w.manifest();
-        assert!(w.screen().contains("s New"));
+        assert!(w.screen().contains("n New"));
         if width > 80 {
-            assert!(click_label(&mut w.app, width, height, "s New generated file").is_none());
+            assert!(click_label(&mut w.app, width, height, "n New generated file").is_none());
         } else {
-            w.press(KeyCode::Char('s'));
+            w.press(KeyCode::Char('n'));
         }
         let screen = w.screen();
         assert!(
@@ -612,7 +612,7 @@ fn jinja_draft_reads_host_values_without_a_choice_and_saves_no_host_key() {
     for (width, height) in [(48, 14), (112, 28)] {
         let mut w = Workshop::new(width, height);
         let original = w.manifest();
-        w.press(KeyCode::Char('s'));
+        w.press(KeyCode::Char('n'));
         w.paste("prefs");
         w.press(KeyCode::Tab);
         w.paste("~/settings");
@@ -706,7 +706,7 @@ fn generated_local_inputs_from_empty_repository_to_deploy_and_update() {
         let mut w = Workshop::new(width, height);
         let blank = w.manifest();
         let target = w.host.home.join("settings");
-        w.press(KeyCode::Char('s'));
+        w.press(KeyCode::Char('n'));
         w.paste("prefs");
         w.press(KeyCode::Tab);
         w.paste("~/settings");
@@ -911,7 +911,7 @@ fn generated_local_inputs_from_empty_repository_to_deploy_and_update() {
 #[test]
 fn stale_generated_review_cannot_replace_a_new_manifest() {
     let mut w = Workshop::new(100, 26);
-    w.press(KeyCode::Char('s'));
+    w.press(KeyCode::Char('n'));
     w.paste("prefs");
     w.press(KeyCode::Tab);
     w.paste("~/settings");
@@ -950,7 +950,7 @@ fn generated_save_selects_the_saved_template_even_when_a_filter_hides_it() {
         w.press(KeyCode::Char(c));
     }
     w.press(KeyCode::Enter);
-    w.press(KeyCode::Char('s'));
+    w.press(KeyCode::Char('n'));
     w.paste("zeta");
     w.press(KeyCode::Tab);
     w.paste("~/.zeta");
@@ -999,7 +999,7 @@ target = "~/config/settings"
         w.run(Task::Refresh);
         let generated = w.screen();
         assert!(
-            generated.contains("settings4") && generated.contains("s New"),
+            generated.contains("settings4") && generated.contains("n New"),
             "{generated}"
         );
         assert!(
@@ -1019,7 +1019,7 @@ target = "~/config/settings"
         assert!(
             managed.contains("shell")
                 && !managed.contains("settings4")
-                && !managed.contains("s New"),
+                && !managed.contains("n New"),
             "{managed}"
         );
         w.press(KeyCode::Home);
@@ -1056,9 +1056,9 @@ target = "~/config/settings"
             width,
             height,
             if width < 80 {
-                "s New"
+                "n New"
             } else {
-                "s New generated file"
+                "n New generated file"
             },
         );
         assert!(w.screen().contains("File ID"));
@@ -1073,7 +1073,7 @@ fn editor_launches_by_key_and_mouse_and_only_updates_the_draft() {
     use super::template_editor::Edit;
     let mut w = Workshop::new(80, 24);
     let original = w.manifest();
-    w.press(KeyCode::Char('s'));
+    w.press(KeyCode::Char('n'));
     w.paste("prefs");
     w.press(KeyCode::Tab);
     w.paste("~/settings");

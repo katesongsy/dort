@@ -131,7 +131,7 @@ impl Inventory {
             );
             return;
         }
-        app.presented("New template file", "s", key_target(KeyCode::Char('s')));
+        app.presented("New template file", "n", key_target(KeyCode::Char('n')));
         app.presented("Refresh", "F5", key_target(KeyCode::F(5)));
         if self.rows.is_empty() {
             app.presented(

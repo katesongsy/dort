@@ -33,15 +33,6 @@ pub(super) fn overlay_text(app: &App, overlay: &Overlay, _height: u16, _width: u
                 .or(app.repository.as_ref()),
             app.data.as_ref().map(|d| &d.profiles)
         ),
-        Overlay::Form(form @ (Form::KeepId | Form::RemoveId)) => format!(
-            "Mapping ID: {:?}\nAction: {}\n\nUses this exact ID, not the visible filter. Both actions remove the mapping and its repository file unless another mapping uses it. Unmanage leaves a regular local file; Delete file removes the local file or link.",
-            app.shell.unmanage_id,
-            if *form == Form::KeepId {
-                "Unmanage"
-            } else {
-                "Delete file"
-            }
-        ),
         Overlay::Form(Form::Check) => format!(
             "Manifest: {:?}\nExtra profiles: {:?}\nRelative paths from: {:?}\n\nAn independent manifest needs no registration or Git. Base and local profiles still apply. This checks declarations, dependencies and support. It does not read files or check installed tools.",
             app.shell.manifest_draft, app.shell.check_profiles, app.launch_directory
