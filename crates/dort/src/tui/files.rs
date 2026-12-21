@@ -103,14 +103,18 @@ fn details(app: &App) -> Text<'static> {
                 candidate.entry.path.to_str().unwrap_or("unavailable"),
                 Tone::Neutral,
             ));
-            let (status, tone) = if managed.is_some() {
-                ("Managed", Tone::Success)
+            let status = if managed.is_some() {
+                "Managed"
             } else if eligible {
-                ("Eligible", Tone::Success)
+                "Eligible"
             } else {
-                ("Ineligible", Tone::Attention)
+                "Ineligible"
             };
-            lines.push(field("Status", status, tone));
+            lines.push(ui::reader::field_styled(
+                "Status",
+                status,
+                ui::state(status),
+            ));
             if let Some(row) = managed {
                 lines.push(field("Managed", &row.id, Tone::Neutral));
                 lines.push(Line::raw(if row.mode == FileMode::Template {
@@ -174,15 +178,10 @@ fn details(app: &App) -> Text<'static> {
             .filter(|_| app.visible_file_rows().contains(&app.selected))
         {
             lines.push(section(&row.id));
-            let tone = match row.state {
-                "Linked" | "Pinned" => Tone::Success,
-                "Needs apply" => Tone::Attention,
-                "Blocked" => Tone::Error,
-                _ => Tone::Neutral,
-            };
-            let mut status = field("Status", row.state, tone);
+            let style = ui::state(row.state);
+            let mut status = ui::reader::field_styled("Status", row.state, style);
             if row.mode == FileMode::Link && row.pinned.is_none() {
-                status.push_span(Span::styled(" · Live link", tone.style()));
+                status.push_span(Span::styled(" · Live link", style));
             }
             lines.push(status);
             if let Some(commit) = &row.pinned {
@@ -557,6 +556,20 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         (16, 9)
     };
+    let state_width = if app.discovering() || generated {
+        13
+    } else {
+        let longest = nodes
+            .iter()
+            .filter_map(|node| node.raw)
+            .filter_map(|raw| app.data.as_ref()?.managed.get(raw))
+            .map(|row| row.state.chars().count() as u16)
+            .max()
+            .unwrap_or(0);
+        longest
+            .max("STATE".len() as u16)
+            .min(list_area.width.saturating_sub(16).max("STATE".len() as u16))
+    };
     let name_width = if app.discovering() {
         list_area
             .width
@@ -564,7 +577,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     } else if generated {
         list_area.width.saturating_mul(32) / 100
     } else {
-        list_area.width.saturating_sub(17)
+        list_area.width.saturating_sub(state_width + 4)
     };
     let indent_limit = usize::from(name_width.saturating_sub(15) / 2).min(12);
     let collection = if app.discovering() {
@@ -589,7 +602,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         Collection::new(
             [
                 Constraint::Min(4),
-                Constraint::Length(13),
+                Constraint::Length(state_width),
                 Constraint::Length(0),
             ],
             Header::Heading(["FILE", "STATE", ""]),
