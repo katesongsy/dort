@@ -158,8 +158,10 @@ impl ArchiveApproval {
         let archive = state.child(OsStr::new(DISCARDED))?;
         state.sync()?;
         let name = current.kind.pending().0;
-        let latest = fs::statat(&state.file, name, fs::AtFlags::SYMLINK_NOFOLLOW)
-            .map_err(|error| io_error("recheck pending generated record", &current.pending, error))?;
+        let latest =
+            fs::statat(&state.file, name, fs::AtFlags::SYMLINK_NOFOLLOW).map_err(|error| {
+                io_error("recheck pending generated record", &current.pending, error)
+            })?;
         if Fingerprint::from_stat(&latest) != current.fingerprint {
             return Err(stale());
         }

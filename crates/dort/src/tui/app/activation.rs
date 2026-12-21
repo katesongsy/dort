@@ -943,10 +943,7 @@ impl App {
             pending => {
                 let id = pending.removal_id().map(str::to_owned);
                 pending.approve(
-                    preview
-                        .archive_confirmation
-                        .as_deref()
-                        .or(id.as_deref()),
+                    preview.archive_confirmation.as_deref().or(id.as_deref()),
                     confirmed_names,
                 )
             }

@@ -724,7 +724,7 @@ fn check_regular(
         .is_none_or(|f| f.links != 1 || f.uid != user_id || f.mode & 0o7000 != 0)
     {
         blockers.push(format!(
-            "{label} must be owned by this user, single-link, without special permission bits"
+            "{label} must be owned by this user, single-link, without special permission bits. Fix ownership or permissions, or choose another path."
         ));
     }
     if entry.sha256.is_none() {
@@ -827,7 +827,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
             }) {
                 result
                     .blockers
-                    .push("destination must be owned by this user and not hard-linked".into());
+                    .push("destination must be owned by this user and not hard-linked. Fix ownership or permissions, or choose another path.".into());
             }
             match &snapshot.request {
                 Request::Adopt { .. } => {

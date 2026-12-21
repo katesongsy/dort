@@ -157,7 +157,7 @@ pub(crate) fn parent_handle_with(
             }
             Err(e) => {
                 return Err(io_error(
-                    "open parent folder: choose a path whose parent folders are real directories, not links",
+                    "open parent folder: choose a path whose parent folders are real directories, not symlinks",
                     &walked,
                     e,
                 ));
