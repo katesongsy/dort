@@ -133,6 +133,15 @@ fn paged_cells(app: &mut App, modal: bool) -> String {
     } else {
         app.details_scroll
     };
+    let page = if modal {
+        app.shell.page_rows.get()
+    } else {
+        app.hits.page_rows()
+    };
+    assert!(
+        page > 2 || !modal,
+        "metadata pages by the rendered viewport (page={page})"
+    );
     assert!(key(app, KeyCode::PageUp).is_none());
     assert_eq!(
         if modal {
@@ -140,7 +149,7 @@ fn paged_cells(app: &mut App, modal: bool) -> String {
         } else {
             app.details_scroll
         },
-        offset - 2 // Expanded metadata scrolls by overlapping two-row steps.
+        offset - page
     );
     assert!(key(app, KeyCode::Home).is_none());
     assert_eq!(

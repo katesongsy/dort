@@ -55,6 +55,7 @@ pub struct State {
     detail_focus: DetailFocus,
     pub region: super::workspace::Region,
     preview: preview::State,
+    page_rows: std::cell::Cell<u16>,
     awaiting_summary: bool,
 }
 impl State {
@@ -193,10 +194,10 @@ impl State {
         if self.editing_root && self.root_details {
             match key.code {
                 KeyCode::Esc | KeyCode::F(3) => self.root_details = false,
-                KeyCode::Home => self.scroll = 0,
-                KeyCode::Down | KeyCode::PageDown => self.scroll = self.scroll.saturating_add(2),
-                KeyCode::Up | KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(2),
-                _ => (),
+                code => {
+                    super::components::reader::ScrollKeys::new(1, self.page_rows.get().max(1))
+                        .apply(&mut self.scroll, code);
+                }
             }
             return Some(None);
         }
@@ -343,11 +344,12 @@ impl State {
         }
     }
     fn scroll_details(&mut self, code: KeyCode) -> bool {
-        super::components::reader::ScrollKeys::DETAILS.apply(&mut self.scroll, code)
+        super::components::reader::ScrollKeys::new(1, self.page_rows.get().max(1))
+            .apply(&mut self.scroll, code)
     }
     pub fn scroll_metadata_details(&mut self, code: KeyCode) {
         self.detail_focus = DetailFocus::Metadata;
-        self.scroll_details(code);
+        super::components::reader::ScrollKeys::DETAILS.apply(&mut self.scroll, code);
     }
     pub fn scroll_patch(&mut self, code: KeyCode) {
         self.detail_focus = DetailFocus::Patch;
@@ -366,6 +368,7 @@ impl State {
                 target: Target::Key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE)),
             });
             if self.root_details {
+                self.page_rows.set(ui::reader::titled_pane_rows(area));
                 ui::reader::Reader::new(hits).report(frame, area, "Git root draft", vec![ui::metadata("Full root draft", &self.draft), ratatui::text::Line::raw("Relative paths resolve from the launch directory. This draft is not saved and shows no patch content.")].into(), self.scroll, false);
                 hits.present(ui::ActionButton {
                     label: "Back",
@@ -405,7 +408,7 @@ impl State {
             );
         } else {
             let visible = self.visible();
-            metadata::draw(
+            let rows = metadata::draw(
                 frame,
                 area,
                 metadata::View {
@@ -424,6 +427,7 @@ impl State {
                     busy,
                 },
             );
+            self.page_rows.set(rows.max(1));
         }
     }
 }

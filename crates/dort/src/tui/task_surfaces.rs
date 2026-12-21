@@ -1109,17 +1109,19 @@ fn panel(
             Rect::new(inner.x, inner.y, inner.width, banner_height),
         );
     }
-    ui::text_view(
-        frame,
-        Rect::new(
-            inner.x,
-            inner.y + banner_height,
-            inner.width,
-            inner.height - banner_height,
-        ),
-        Text::from(lines),
-        app.details_scroll,
-    );
+    ui::reader::Reader::new(&app.hits)
+        .with_wheel(Wheel::Preview)
+        .wrapped(
+            frame,
+            Rect::new(
+                inner.x,
+                inner.y + banner_height,
+                inner.width,
+                inner.height - banner_height,
+            ),
+            Text::from(lines),
+            app.details_scroll,
+        );
     app.hits.wheel(area, Wheel::Preview);
 }
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {

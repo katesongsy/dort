@@ -253,7 +253,7 @@ impl State {
                 KeyCode::Char('x') => {
                     return self.prepare_close().map(|t| Outcome::Task(Box::new(t)));
                 }
-                _ => self.scroll(key.code),
+                _ => self.scroll(key.code, hits.page_rows()),
             }
             return None;
         }
@@ -292,7 +292,12 @@ impl State {
         }
         None
     }
-    fn scroll(&mut self, code: KeyCode) {
+    fn scroll(&mut self, code: KeyCode, page_rows: u16) {
+        ui::reader::ScrollKeys::new(1, page_rows)
+            .with_end()
+            .apply(&mut self.scroll, code);
+    }
+    pub(in crate::tui) fn wheel_scroll(&mut self, code: KeyCode) {
         ui::reader::ScrollKeys::new(2, 2)
             .with_end()
             .apply(&mut self.scroll, code);

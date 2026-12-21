@@ -884,6 +884,9 @@ fn overlay(frame: &mut Frame, inner: Rect, app: &App, overlay: &Overlay) {
                 Some((owner, text)) if owner == form => format!("{text}\n\n{draft}"),
                 _ => draft,
             };
+            app.shell
+                .page_rows
+                .set(ui::reader::titled_pane_rows(inner).max(1));
             ui::reader::Reader::new(&app.hits)
                 .with_wheel(Wheel::Overlay)
                 .report(
@@ -896,12 +899,15 @@ fn overlay(frame: &mut Frame, inner: Rect, app: &App, overlay: &Overlay) {
                 );
         }
         Overlay::Form(form) => super::forms::draw(frame, inner, app, *form),
-        _ => ui::text_view(
-            frame,
-            inner,
-            document(views::overlay_text(app, overlay, inner.height, inner.width)),
-            app.shell.scroll,
-        ),
+        _ => {
+            app.shell.page_rows.set(inner.height.max(1));
+            ui::text_view(
+                frame,
+                inner,
+                document(views::overlay_text(app, overlay, inner.height, inner.width)),
+                app.shell.scroll,
+            )
+        }
     }
     if app.shell.form_details {
         app.presented(
@@ -1012,6 +1018,7 @@ fn scope_header(app: &App, width: u16) -> Option<(String, Option<String>)> {
 pub fn draw(frame: &mut Frame, app: &App) {
     let area = frame.area();
     app.hits.begin(area);
+    app.shell.page_rows.set(1);
     app.hits.input_focus(
         app.dialog_title().is_none() && (app.form_has_focus() || app.entering_secret_input()),
     );

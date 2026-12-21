@@ -204,6 +204,25 @@ impl Page {
             .is_some_and(|local| self.recipients.contains(local))
     }
 
+    pub(in crate::tui) fn wheel_scroll(&mut self, code: KeyCode) {
+        match &mut self.mode {
+            Mode::Keys(scroll) => {
+                ui::reader::ScrollKeys::DETAILS
+                    .with_end()
+                    .apply(scroll, code);
+            }
+            Mode::Entries => {
+                let last = self.entries.len().saturating_sub(1);
+                self.selected = match code {
+                    KeyCode::PageUp | KeyCode::Up => self.selected.saturating_sub(1),
+                    KeyCode::PageDown | KeyCode::Down => (self.selected + 1).min(last),
+                    _ => self.selected,
+                };
+            }
+            _ => (),
+        }
+    }
+
     pub(super) fn help_topic(&self) -> super::help::Topic {
         match self.mode {
             Mode::Entries => super::help::Topic::Secrets,
@@ -295,6 +314,9 @@ impl Page {
                     safe_path(&self.public_keys_path),
                 );
                 ui::report(frame, body, "Keys", ui::review_text(&text), *scroll, false);
+                let page_rows = ui::reader::titled_pane_rows(body);
+                app.hits.set_page_rows(page_rows);
+                app.shell.page_rows.set(page_rows);
                 if !app.dry_run {
                     if self.local.is_none() {
                         button(app, "Set up key", KeyCode::Char('k'));
@@ -504,6 +526,7 @@ impl App {
 
     pub fn secrets_key(&mut self, key: KeyEvent) -> Option<Task> {
         let dry_run = self.dry_run;
+        let page_rows = self.hits.page_rows();
         let page = self.secrets_page()?;
         if let Mode::Add { fields, focus } = &mut page.mode {
             match key.code {
@@ -542,7 +565,7 @@ impl App {
             return None;
         }
         if let Mode::Keys(scroll) = &mut page.mode
-            && ui::reader::ScrollKeys::DETAILS
+            && ui::reader::ScrollKeys::new(1, page_rows)
                 .with_end()
                 .apply(scroll, key.code)
         {
@@ -561,12 +584,13 @@ impl App {
                 if page.is_destination() =>
             {
                 let last = page.entries.len().saturating_sub(1);
+                let page_rows = usize::from(page_rows);
                 page.selected = match key.code {
-                    KeyCode::Up | KeyCode::PageUp | KeyCode::BackTab => {
-                        page.selected.saturating_sub(1)
-                    }
+                    KeyCode::Up | KeyCode::BackTab => page.selected.saturating_sub(1),
+                    KeyCode::PageUp => page.selected.saturating_sub(page_rows),
                     KeyCode::Home => 0,
                     KeyCode::End => last,
+                    KeyCode::PageDown => (page.selected + page_rows).min(last),
                     _ => (page.selected + 1).min(last),
                 };
             }

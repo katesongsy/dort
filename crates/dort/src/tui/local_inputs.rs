@@ -94,7 +94,7 @@ impl Panel {
         })
     }
 
-    pub fn key(&mut self, key: KeyEvent) -> Result<()> {
+    pub fn key(&mut self, key: KeyEvent, page_rows: u16) -> Result<()> {
         if let Some(edit) = &mut self.edit {
             match key.code {
                 KeyCode::Char(c)
@@ -115,12 +115,23 @@ impl Panel {
                 KeyCode::Up | KeyCode::BackTab => self.focus_at(self.selected.saturating_sub(1)),
                 KeyCode::Home => self.focus_at(0),
                 KeyCode::End => self.focus_at(usize::MAX),
-                KeyCode::PageDown => self.scroll = self.scroll.saturating_add(3),
-                KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(3),
+                KeyCode::PageDown => self.scroll = self.scroll.saturating_add(page_rows.max(1)),
+                KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(page_rows.max(1)),
                 _ => (),
             }
         }
         Ok(())
+    }
+
+    pub(in crate::tui) fn wheel_scroll(&mut self, code: KeyCode) {
+        if self.edit.is_some() {
+            return;
+        }
+        match code {
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_add(3),
+            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(3),
+            _ => (),
+        }
     }
 
     pub fn paste(&mut self, text: &str) -> Result<()> {
@@ -203,6 +214,7 @@ impl Panel {
                 (self.rows.len().saturating_add(1)).min(usize::from(body.height / 2).max(2)) as u16;
             let [list, details] =
                 Layout::vertical([Constraint::Length(list_height), Constraint::Min(0)]).areas(body);
+            app.shell.page_rows.set(details.height.max(1));
             let collection = Collection::new(
                 [Constraint::Min(1), Constraint::Length(8)],
                 Header::Heading(["Declared name", "Value"]),

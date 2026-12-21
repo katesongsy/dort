@@ -1,5 +1,6 @@
 //! Read-only metrics and a scrollable fact document. No workflow or approval state.
-use super::{clip, design::titled_block, heading, inline, report};
+use super::{clip, design::titled_block, heading, inline, reader::titled_pane_rows, report};
+use crate::tui::input::Hits;
 use ratatui::{
     Frame,
     layout::{Constraint, Layout, Rect},
@@ -20,6 +21,7 @@ pub fn draw(
     metrics: &[Metric],
     body: Text<'static>,
     scroll: u16,
+    hits: &Hits,
 ) {
     let cards = area.height >= 9;
     let rows = Layout::vertical([
@@ -49,5 +51,6 @@ pub fn draw(
             }
         }
     }
+    hits.set_page_rows(titled_pane_rows(rows[1]));
     report(frame, rows[1], title, body, scroll, true);
 }

@@ -100,10 +100,12 @@ impl Editor {
         if self.details {
             match key.code {
                 KeyCode::Esc => self.details = false,
-                KeyCode::PageDown | KeyCode::Down => {
+                KeyCode::Down => self.scroll = self.scroll.saturating_add(1),
+                KeyCode::PageDown => {
                     self.scroll = self.scroll.saturating_add(self.page_rows.get().max(1))
                 }
-                KeyCode::PageUp | KeyCode::Up => {
+                KeyCode::Up => self.scroll = self.scroll.saturating_sub(1),
+                KeyCode::PageUp => {
                     self.scroll = self.scroll.saturating_sub(self.page_rows.get().max(1))
                 }
                 KeyCode::Home => self.scroll = 0,

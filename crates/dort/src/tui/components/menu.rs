@@ -36,6 +36,7 @@ pub fn draw(
                 )
             })
             .unwrap_or_else(|| "No additional actions.".into());
+        hits.set_page_rows(super::reader::titled_pane_rows(area));
         ui::report(
             frame,
             area,
@@ -54,6 +55,7 @@ pub fn draw(
         area.height.saturating_sub(extra),
     );
     let capacity = design::pair_capacity(table).max(1);
+    hits.set_page_rows(capacity as u16);
     let offset = selected.saturating_sub(capacity - 1);
     let rows: Vec<_> = items
         .iter()

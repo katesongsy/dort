@@ -128,7 +128,7 @@ fn filter(frame: &mut Frame, area: Rect, view: &View<'_>) {
     );
 }
 
-pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) {
+pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) -> u16 {
     let branch = view
         .status
         .filter(|_| area.height >= 12)
@@ -213,6 +213,7 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) {
             sections[2],
         );
     }
+    let mut details_rows = 1u16;
     if let Some(pane) = workspace.details {
         let details = if has_patch {
             let parts = Layout::vertical([Constraint::Percentage(60), Constraint::Percentage(40)])
@@ -222,6 +223,7 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) {
         } else {
             pane
         };
+        details_rows = ui::reader::titled_pane_rows(details);
         draw_details(
             frame,
             details,
@@ -230,7 +232,9 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) {
             reading && (!has_patch || !patch_focused),
         );
     }
-    let Some(list) = workspace.queue else { return };
+    let Some(list) = workspace.queue else {
+        return details_rows;
+    };
     let title = view
         .status
         .map(|status| format!("Details | {} entries", status.entries.len()))
@@ -283,6 +287,7 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) {
             },
         );
     }
+    details_rows
 }
 fn draw_details(
     frame: &mut Frame,

@@ -95,6 +95,17 @@ impl App {
                 }
                 return None;
             }
+            if matches!(wheel, Wheel::Preview)
+                && (self.preview.is_none()
+                    || self.error.is_some()
+                    || self.is_busy()
+                    || self.result.visible)
+            {
+                self.hits.clear();
+                crate::tui::components::reader::ScrollKeys::DETAILS
+                    .apply(&mut self.details_scroll, code);
+                return None;
+            }
             if matches!(wheel, Wheel::SavedCopies) && !self.is_busy() {
                 self.hits.clear();
                 if self.history.page == crate::tui::recovery::Page::Backups {
@@ -119,6 +130,12 @@ impl App {
                     _ => (),
                 }
                 self.details_scroll = 0;
+                return None;
+            }
+            if matches!(wheel, Wheel::Overlay) && self.wheel_overlay(code) {
+                return None;
+            }
+            if matches!(wheel, Wheel::Tools) && self.wheel_tools(code) {
                 return None;
             }
             return self.key(KeyEvent::new(code, KeyModifiers::NONE), width, height);
@@ -200,6 +217,103 @@ impl App {
             });
         }
         self.activate_target(target, width, height)
+    }
+    fn wheel_tools(&mut self, code: KeyCode) -> bool {
+        use crate::tui::components::reader::ScrollKeys;
+        if self.tab != Tab::Tools {
+            return false;
+        }
+        if self.tools_view.installed_open {
+            let installed = &mut self.tools_view.installed;
+            if installed.details
+                && installed.preview.is_none()
+                && installed.error.is_none()
+                && !installed.searching
+            {
+                installed.wheel_scroll(code);
+                return true;
+            }
+            return false;
+        }
+        if self.tools_view.install_open {
+            let installation = &mut self.tools_view.installation;
+            if installation.mode == crate::tui::tools_install::Mode::Attempts
+                && installation.details
+                && installation.close_preview.is_none()
+            {
+                installation.wheel_scroll(code);
+                return true;
+            }
+            return false;
+        }
+        if self.tools_view.declared_details
+            && self.tools_view.declared.check_preview.is_none()
+            && self.tools_view.declared.install_preview.is_none()
+        {
+            ScrollKeys::new(1, 6)
+                .with_end()
+                .apply(&mut self.details_scroll, code);
+            return true;
+        }
+        false
+    }
+    fn wheel_overlay(&mut self, code: KeyCode) -> bool {
+        use crate::tui::components::reader::ScrollKeys;
+        if self.choice.as_ref().is_some_and(|choice| choice.details) {
+            if let Some(choice) = &mut self.choice {
+                choice.wheel_scroll(code);
+            }
+            return true;
+        }
+        if self.shell.form_details || self.shell.picker_details {
+            ScrollKeys::new(1, 2).apply(&mut self.shell.scroll, code);
+            return true;
+        }
+        match &mut self.shell.overlay {
+            Some(Overlay::About) => {
+                self.shell.scroll = match code {
+                    KeyCode::PageDown => self.shell.scroll.saturating_add(1),
+                    KeyCode::PageUp => self.shell.scroll.saturating_sub(1),
+                    _ => self.shell.scroll,
+                };
+                true
+            }
+            Some(Overlay::Secrets(page)) => {
+                page.wheel_scroll(code);
+                true
+            }
+            Some(Overlay::Form(Form::Generated)) => {
+                let Some(draft) = &mut self.shell.generated else {
+                    return true;
+                };
+                if draft.template_focused() {
+                    return false;
+                }
+                match code {
+                    KeyCode::PageDown => draft.focus_at(draft.focus().saturating_add(5)),
+                    KeyCode::PageUp => draft.focus_at(draft.focus().saturating_sub(5)),
+                    _ => (),
+                }
+                true
+            }
+            Some(Overlay::Form(Form::Repair)) => {
+                if let Some(editor) = &mut self.shell.repair {
+                    match code {
+                        KeyCode::PageDown => editor.focus_at(editor.focus.saturating_add(5)),
+                        KeyCode::PageUp => editor.focus_at(editor.focus.saturating_sub(5)),
+                        _ => (),
+                    }
+                }
+                true
+            }
+            Some(Overlay::Form(Form::LocalInputs)) => {
+                if let Some(panel) = &mut self.shell.local_inputs {
+                    panel.wheel_scroll(code);
+                }
+                true
+            }
+            _ => false,
+        }
     }
     pub(in crate::tui) fn activate_target(
         &mut self,

@@ -55,6 +55,7 @@ fn dashboard(
         &metrics,
         Text::from(lines),
         app.details_scroll,
+        &app.hits,
     );
 }
 fn count(value: Option<usize>) -> String {

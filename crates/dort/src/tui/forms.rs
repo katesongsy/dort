@@ -322,10 +322,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, form: Form) {
         && !draft.entering_inputs()
     {
         let area = ui::action_bar(frame, area, &app.hits, controls);
-        draft.draw_template(frame, area, &app.hits);
+        let page_rows = draft.draw_template(frame, area, &app.hits);
+        app.shell.page_rows.set(page_rows.max(1));
         return;
     }
-    ui::field_page(
+    let page_rows = ui::field_page(
         frame,
         area,
         &fields,
@@ -334,4 +335,5 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, form: Form) {
         |i| Target::FormControl(i, false),
         controls,
     );
+    app.shell.page_rows.set(page_rows.max(1));
 }

@@ -372,6 +372,35 @@ fn git_selection_uses_raw_identity_across_refresh_and_compact_search_is_visible(
     assert!(render(&app, 100, 30).contains("0 entries"));
 }
 #[test]
+fn git_root_details_page_by_the_visible_rows() {
+    let mut app = App::new(true);
+    app.tab = Tab::Git;
+    app.git_view.editing_root = true;
+    app.git_view.draft = "q?".repeat(2000).into();
+    render(&app, 80, 24);
+    assert!(key(&mut app, KeyCode::F(3)).is_none());
+    let first = render(&app, 80, 24);
+    assert!(first.contains("Git root draft"));
+    let page = app.hits.page_rows();
+    assert!(page > 2, "root details page by the rendered viewport");
+    assert!(key(&mut app, KeyCode::PageDown).is_none());
+    let second = render(&app, 80, 24);
+    assert_ne!(first, second);
+    assert!(key(&mut app, KeyCode::PageUp).is_none());
+    assert_eq!(render(&app, 80, 24), first);
+    for (ch, expected) in [('f', &second), ('b', &first)] {
+        assert!(
+            app.key(
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL),
+                80,
+                24
+            )
+            .is_none()
+        );
+        assert_eq!(&render(&app, 80, 24), expected);
+    }
+}
+#[test]
 fn compact_git_root_draft_is_visible_at_the_terminal_floor() {
     let mut app = App::new(true);
     app.tab = Tab::Git;

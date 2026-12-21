@@ -111,6 +111,7 @@ impl App {
         self.more = Some(More::new("More actions", items));
     }
     pub(super) fn more_key(&mut self, code: KeyCode, width: u16, height: u16) -> Option<Task> {
+        let page_rows = usize::from(self.hits.page_rows());
         let menu = self.more.as_mut()?;
         menu.feedback = None;
         if menu.details {
@@ -124,8 +125,8 @@ impl App {
             KeyCode::Esc | KeyCode::F(2) => self.more = None,
             KeyCode::Down | KeyCode::Tab => menu.selected = (menu.selected + 1) % count,
             KeyCode::Up | KeyCode::BackTab => menu.selected = (menu.selected + count - 1) % count,
-            KeyCode::PageDown => menu.selected = (menu.selected + 3).min(count - 1),
-            KeyCode::PageUp => menu.selected = menu.selected.saturating_sub(3),
+            KeyCode::PageDown => menu.selected = (menu.selected + page_rows).min(count - 1),
+            KeyCode::PageUp => menu.selected = menu.selected.saturating_sub(page_rows),
             KeyCode::Home => menu.selected = 0,
             KeyCode::End => menu.selected = count - 1,
             KeyCode::F(3) => menu.details = true,
