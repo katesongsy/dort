@@ -271,7 +271,6 @@ fn template_file_draft_edits_through_the_external_editor_and_keeps_the_repositor
         f.run_key(KeyCode::Char('5'));
         f.press(KeyCode::Char('n'));
         f.app.paste_generated("new.jinja", w, h);
-        // The path field owns the keys, so the editor control waits for the template field.
         let screen = render(&f.app, w, h);
         assert!(!screen.contains("Editor"), "{w}: {screen}");
         f.press(KeyCode::Tab);

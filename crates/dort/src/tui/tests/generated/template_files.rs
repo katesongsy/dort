@@ -33,7 +33,6 @@ impl Workshop {
         self.press(KeyCode::Enter);
     }
 
-    /// New generated file draft whose content choice is a new template file.
     fn new_file_draft(&mut self, id: &str, name: &str) {
         self.press(KeyCode::Char('n'));
         self.paste(id);
