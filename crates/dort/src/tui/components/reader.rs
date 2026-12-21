@@ -191,7 +191,7 @@ impl<'a> Reader<'a> {
         focus: impl Into<PaneFocus>,
     ) {
         self.hits.wheel(area, self.wheel);
-        self.hits.set_page_rows(pane_rows(area));
+        self.hits.set_page_rows(titled_pane_rows(area));
         report(frame, area, title, body, offset, focus);
     }
 
@@ -325,8 +325,7 @@ impl ScrollKeys {
     }
 }
 
-/// Visible inner rows of a titled report pane.
-pub fn pane_rows(area: Rect) -> u16 {
+pub fn titled_pane_rows(area: Rect) -> u16 {
     area.height.saturating_sub(1).max(1)
 }
 

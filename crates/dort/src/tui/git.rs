@@ -368,7 +368,7 @@ impl State {
                 target: Target::Key(KeyEvent::new(KeyCode::F(3), KeyModifiers::NONE)),
             });
             if self.root_details {
-                self.page_rows.set(ui::reader::pane_rows(area));
+                self.page_rows.set(ui::reader::titled_pane_rows(area));
                 ui::reader::Reader::new(hits).report(frame, area, "Git root draft", vec![ui::metadata("Full root draft", &self.draft), ratatui::text::Line::raw("Relative paths resolve from the launch directory. This draft is not saved and shows no patch content.")].into(), self.scroll, false);
                 hits.present(ui::ActionButton {
                     label: "Back",

@@ -246,7 +246,6 @@ impl App {
         }
         false
     }
-    /// Preserve each overlay surface's line-sized wheel step.
     fn wheel_overlay(&mut self, code: KeyCode) -> bool {
         use crate::tui::components::reader::ScrollKeys;
         if self.choice.as_ref().is_some_and(|choice| choice.details) {

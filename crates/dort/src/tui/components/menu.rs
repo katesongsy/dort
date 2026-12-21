@@ -36,7 +36,7 @@ pub fn draw(
                 )
             })
             .unwrap_or_else(|| "No additional actions.".into());
-        hits.set_page_rows(super::reader::pane_rows(area));
+        hits.set_page_rows(super::reader::titled_pane_rows(area));
         ui::report(
             frame,
             area,

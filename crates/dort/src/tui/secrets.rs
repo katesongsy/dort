@@ -314,7 +314,7 @@ impl Page {
                     safe_path(&self.public_keys_path),
                 );
                 ui::report(frame, body, "Keys", ui::review_text(&text), *scroll, false);
-                let page_rows = ui::reader::pane_rows(body);
+                let page_rows = ui::reader::titled_pane_rows(body);
                 app.hits.set_page_rows(page_rows);
                 app.shell.page_rows.set(page_rows);
                 if !app.dry_run {

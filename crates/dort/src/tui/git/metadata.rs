@@ -223,7 +223,7 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) -> u16 {
         } else {
             pane
         };
-        details_rows = ui::reader::pane_rows(details);
+        details_rows = ui::reader::titled_pane_rows(details);
         draw_details(
             frame,
             details,

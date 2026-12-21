@@ -884,7 +884,9 @@ fn overlay(frame: &mut Frame, inner: Rect, app: &App, overlay: &Overlay) {
                 Some((owner, text)) if owner == form => format!("{text}\n\n{draft}"),
                 _ => draft,
             };
-            app.shell.page_rows.set(ui::reader::pane_rows(inner).max(1));
+            app.shell
+                .page_rows
+                .set(ui::reader::titled_pane_rows(inner).max(1));
             ui::reader::Reader::new(&app.hits)
                 .with_wheel(Wheel::Overlay)
                 .report(

@@ -1,5 +1,5 @@
 //! Read-only metrics and a scrollable fact document. No workflow or approval state.
-use super::{clip, design::titled_block, heading, inline, reader::pane_rows, report};
+use super::{clip, design::titled_block, heading, inline, reader::titled_pane_rows, report};
 use crate::tui::input::Hits;
 use ratatui::{
     Frame,
@@ -51,6 +51,6 @@ pub fn draw(
             }
         }
     }
-    hits.set_page_rows(pane_rows(rows[1]));
+    hits.set_page_rows(titled_pane_rows(rows[1]));
     report(frame, rows[1], title, body, scroll, true);
 }
