@@ -170,11 +170,26 @@ pub(super) fn run(
                 profiles,
                 adopt_request(target, id, source),
                 true,
-                *confirm_plain_text,
+                if *confirm_plain_text {
+                    FileConfirmation::PlainText
+                } else {
+                    FileConfirmation::None
+                },
             );
         }
-        FilesCommand::Apply { profiles } => {
-            return file_operation(cli, host, local, profiles, Request::Apply, true, false);
+        FilesCommand::Apply {
+            profiles,
+            confirm_sensitive_names,
+        } => {
+            return file_operation(
+                cli,
+                host,
+                local,
+                profiles,
+                Request::Apply,
+                true,
+                FileConfirmation::SensitiveNames(confirm_sensitive_names),
+            );
         }
         FilesCommand::Remove {
             id,
@@ -189,7 +204,7 @@ pub(super) fn run(
                 profiles,
                 unmanage_request(id, *mode, drift)?,
                 true,
-                false,
+                FileConfirmation::None,
             );
         }
         FilesCommand::Discover => {
@@ -760,6 +775,12 @@ pub(super) fn generated_update_result(
         _ => ExitCode::SUCCESS,
     })
 }
+pub(super) enum FileConfirmation<'a> {
+    None,
+    PlainText,
+    SensitiveNames(&'a [String]),
+}
+
 pub(super) fn file_operation(
     cli: &Cli,
     host: &HostContext,
@@ -767,7 +788,7 @@ pub(super) fn file_operation(
     profiles: &[String],
     request: Request,
     write: bool,
-    confirm_plain_text: bool,
+    confirmation: FileConfirmation<'_>,
 ) -> dort_core::Result<ExitCode> {
     let removal = match &request {
         Request::Unmanage {
@@ -813,7 +834,7 @@ pub(super) fn file_operation(
                 return Err(Error::Invalid("Adoption not approved".into()));
             }
         } else {
-            if !confirm_plain_text {
+            if !matches!(confirmation, FileConfirmation::PlainText) {
                 return Err(Error::Invalid(
                     "File may contain a secret. Preview with --dry-run, then use --confirm-plain-text to adopt it as plain text".into(),
                 ));
@@ -821,6 +842,17 @@ pub(super) fn file_operation(
             approve(cli)?;
         }
         crate::services::FileApproval::from_plain_text_plan(plan)?
+    } else if let FileConfirmation::SensitiveNames(ids) = confirmation {
+        let review_needed = plan.sensitive_name_ids().next().is_some();
+        let approval = crate::services::FileApproval::from_sensitive_name_plan(plan, ids)
+            .map_err(|error| match error {
+                Error::Invalid(message) if review_needed => Error::Invalid(format!(
+                    "{message}. Preview with --dry-run, then pass --confirm-sensitive-name ID for each listed mapping."
+                )),
+                error => error,
+            })?;
+        approve(cli)?;
+        approval
     } else {
         approve(cli)?;
         crate::services::FileApproval::from_plan(plan, removal.as_deref())?

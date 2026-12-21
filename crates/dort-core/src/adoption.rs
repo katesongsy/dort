@@ -601,10 +601,7 @@ pub fn execute_with_metadata(
             progress,
             &mut observer,
         )?;
-        let after = inspect(
-            &journal.record.operations[id].before.path,
-            journal.record.operations[id].role,
-        )?;
+        let after = inspect_live(&journal, &journal.record.operations[id])?;
         if !same(&journal.record.operations[id].staged, &after, false) {
             return Err(Error::Invalid("adoption postcondition mismatch".into()));
         }
@@ -654,10 +651,18 @@ pub fn execute_with_metadata(
     })
 }
 
+fn inspect_live(journal: &Journal, op: &Operation) -> Result<Entry> {
+    if op.role == Role::Source {
+        observation::inspect_adoption_source(&journal.record.header.repository, &op.before.path)
+    } else {
+        inspect(&op.before.path, op.role)
+    }
+}
+
 // Resolve an intent interrupted immediately before/after its atomic rename. Inode,
 // content, mode and mtime must match; ctime alone changes as a consequence of rename.
 fn applied(journal: &Journal, op: &Operation) -> Result<bool> {
-    let live = inspect(&op.before.path, op.role)?;
+    let live = inspect_live(journal, op)?;
     check_parents(journal, &live)?;
     let stage = inspect(&stage_path(journal, op.id), op.role)?;
     let before = same(&op.before, &live, op.progress == Progress::Pending)
@@ -741,7 +746,7 @@ fn mutate(journal: &Journal, id: usize, undo: bool) -> Result<()> {
     if live.missing {
         return Err(Error::Invalid("operation parent is missing".into()));
     }
-    let current = inspect(&op.before.path, op.role)?;
+    let current = inspect_live(journal, op)?;
     check_parents(journal, &current)?;
     // Re-opened descriptors must refer to the same parents just validated by name.
     if live.parents.len() != current.parents.len() {

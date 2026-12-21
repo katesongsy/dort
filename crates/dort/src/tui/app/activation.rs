@@ -915,6 +915,18 @@ impl App {
         }
     }
     pub(super) fn approve_preview(&mut self) -> Option<Task> {
+        let ids = self.preview.as_ref()?.pending.sensitive_name_ids();
+        if !ids.is_empty() {
+            self.open_sensitive_name_choice(ids);
+            return None;
+        }
+        self.approve_preview_with_names(&[])
+    }
+
+    pub(in crate::tui) fn approve_preview_with_names(
+        &mut self,
+        confirmed_names: &[String],
+    ) -> Option<Task> {
         let removal_ids = self.batch_removal_ids();
         let pending = self.preview.take()?.pending;
         let adopting = pending.adoption();
@@ -928,7 +940,7 @@ impl App {
             }
             pending => {
                 let id = pending.removal_id().map(str::to_owned);
-                pending.approve(id.as_deref())
+                pending.approve(id.as_deref(), confirmed_names)
             }
         };
         match approval {

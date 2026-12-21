@@ -306,6 +306,9 @@ enum FilesCommand {
     Apply {
         #[arg(long = "profile")]
         profiles: Vec<String>,
+        /// Confirm one sensitive-looking destination by mapping ID. Repeat for each ID.
+        #[arg(long = "confirm-sensitive-name", value_name = "ID")]
+        confirm_sensitive_names: Vec<String>,
     },
     /// Remove a mapping and its source when no other mapping uses it.
     /// Keep leaves a regular local file; remove deletes the local file or link.
@@ -654,9 +657,15 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
         Command::Clone { source, path } => setup::clone(cli, &host, source, path),
         Command::Environment { command } => environment::run(cli, &host, &local, command),
         Command::Profiles { command } => profiles::run(cli, &host, &local, command),
-        Command::Status { profiles } | Command::Plan { profiles } => {
-            files::file_operation(cli, &host, &local, profiles, Request::Apply, false, false)
-        }
+        Command::Status { profiles } | Command::Plan { profiles } => files::file_operation(
+            cli,
+            &host,
+            &local,
+            profiles,
+            Request::Apply,
+            false,
+            files::FileConfirmation::None,
+        ),
         Command::Rollback {
             repository_id,
             transaction_id,

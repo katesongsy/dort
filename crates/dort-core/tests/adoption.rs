@@ -20,6 +20,38 @@ use std::{
 
 const ORIGINAL: &str = "# comments must survive\nschema = 1 # inline too\n";
 const CONTENT: &[u8] = b"set editor-mode safe\n";
+
+#[test]
+fn adoption_and_undo_work_under_a_sensitive_looking_repository_ancestor() {
+    use dort_core::batch;
+    for selected in [false, true] {
+        let fixture = Fixture::in_repository("secrets/repository");
+        let host = &fixture.home.host;
+        let root = &fixture.repo;
+        let lock = &fixture.lock;
+        let transaction = if selected {
+            let input =
+                batch::observe(host, root, &[], batch::Request::Adopt(vec![mapping()])).unwrap();
+            let approved = batch::Approval::from_plan(batch::plan(input)).unwrap();
+            batch::execute(host, lock, approved, |_| Ok(()))
+                .unwrap()
+                .unwrap()
+        } else {
+            adoption::execute(host, lock, approval(host, root), |_| Ok(())).unwrap()
+        };
+        let local = host.home.join(".editorrc");
+        let source = root.join("files/common/editorrc");
+        assert_eq!(fs::read_link(&local).unwrap(), source);
+        assert_eq!(fs::read(&source).unwrap(), CONTENT);
+        if selected {
+            batch::rollback(host, lock, &fixture.id, &transaction, |_| Ok(())).unwrap();
+        } else {
+            adoption::rollback(host, lock, &fixture.id, &transaction, |_| Ok(())).unwrap();
+        }
+        fixture.restored();
+    }
+}
+
 fn mapping() -> ManagedFile {
     ManagedFile {
         id: "editor".into(),
@@ -51,8 +83,11 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::in_repository("repository")
+    }
+    fn in_repository(name: &str) -> Self {
         let home = support::TestHome::new();
-        let repo = home.repository("repository");
+        let repo = home.repository(name);
         fs::write(repo.join("dort.toml"), ORIGINAL).unwrap();
         fs::write(home.host.home.join(".editorrc"), CONTENT).unwrap();
         fs::set_permissions(

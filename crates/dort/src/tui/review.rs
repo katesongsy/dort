@@ -84,6 +84,9 @@ pub(super) fn files_report(plan: &Plan) -> String {
             if file.requires_plain_text_confirmation {
                 text.push_str("  Warning: This file may contain a secret. Adoption saves a plain-text copy.\n");
             }
+            if file.requires_sensitive_name_confirmation {
+                text.push_str("  The destination name looks sensitive. Confirm this mapping only if it is safe to link.\n");
+            }
             unmanage_notes(&mut text, plan, file);
             for effect in &file.effects {
                 describe_effect(&mut text, effect);

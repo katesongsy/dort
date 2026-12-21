@@ -351,7 +351,10 @@ fn apply_name_only_risk_requires_each_id_and_never_overrides_sensitive_bytes() {
     fs::write(&local, "DORT-BENIGN-CONTENT-SENTINEL\n").unwrap();
     let invoke = || {
         let mut command = sandbox.command();
-        command.arg("--repo").arg(root).args(["--json", "--yes", "files", "apply"]);
+        command
+            .arg("--repo")
+            .arg(root)
+            .args(["--json", "--yes", "files", "apply"]);
         command
     };
 
@@ -373,7 +376,12 @@ fn apply_name_only_risk_requires_each_id_and_never_overrides_sensitive_bytes() {
 
     fs::write(&local, "PRIVATE KEY DORT-SECRET-CONTENT-SENTINEL").unwrap();
     let refusal = invoke()
-        .args(["--confirm-sensitive-name", "session", "--confirm-sensitive-name", "parser"])
+        .args([
+            "--confirm-sensitive-name",
+            "session",
+            "--confirm-sensitive-name",
+            "parser",
+        ])
         .assert()
         .code(4);
     let output = refusal.get_output();

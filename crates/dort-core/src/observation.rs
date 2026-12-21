@@ -319,16 +319,31 @@ pub(crate) fn inspect_link_file(path: &Path, hash: bool) -> Result<Entry> {
     inspect_link_file_in(path, hash, None)
 }
 
+pub(crate) fn inspect_apply_destination(path: &Path) -> Result<Entry> {
+    inspect_link_file_checked(path, true, true, |_| Ok(()))
+}
+
+pub(crate) fn inspect_adoption_source(repository: &Path, path: &Path) -> Result<Entry> {
+    let relative = path
+        .strip_prefix(repository)
+        .map_err(|_| Error::Invalid("adoption source must be inside the repository".into()))?;
+    inspect_link_file_checked(path, true, false, |entry| {
+        entry.sensitive = sensitive_path(relative);
+        Ok(())
+    })
+}
+
 pub(crate) fn inspect_link_file_checked(
     path: &Path,
     hash: bool,
-    check: impl FnOnce(&Entry) -> Result<()>,
+    review_sensitive_name: bool,
+    check: impl FnOnce(&mut Entry) -> Result<()>,
 ) -> Result<Entry> {
     with_entry_parent(path, None, |directory, name, parents| {
         let mut entry = inspect_at(path, false, directory, name, parents, false)?;
-        check(&entry)?;
+        check(&mut entry)?;
         if hash && let Some(directory) = directory {
-            fingerprint_content(&mut entry, directory, name, true)?;
+            fingerprint_content(&mut entry, directory, name, true, review_sensitive_name)?
         }
         Ok(entry)
     })
@@ -403,7 +418,7 @@ fn inspect_at(
     }
     entry.fingerprint = Some(fingerprint);
     if hash {
-        fingerprint_content(&mut entry, directory, name, fingerprint_warnings)?;
+        fingerprint_content(&mut entry, directory, name, fingerprint_warnings, false)?;
     }
     Ok(entry)
 }
@@ -413,17 +428,21 @@ fn fingerprint_content(
     directory: &File,
     name: &std::ffi::OsStr,
     fingerprint_warnings: bool,
+    review_sensitive_name: bool,
 ) -> Result<()> {
+    let sensitive_name = entry.sensitive;
     if let Some(fingerprint) = &entry.fingerprint
         && entry.kind == Kind::Regular
         && fingerprint.links == 1
         && fingerprint.uid == rustix::process::geteuid().as_raw()
-        && !entry.sensitive
+        && (!sensitive_name || (review_sensitive_name && fingerprint.mode & 0o7000 == 0))
     {
         let bytes = read_at_checked(directory, name, &entry.path, fingerprint, MAX_CONTENT)?;
         let finding = content_sensitivity(&bytes);
-        entry.sensitive = finding != ContentSensitivity::Clear;
-        if !entry.sensitive || (fingerprint_warnings && finding == ContentSensitivity::Ambiguous) {
+        entry.sensitive = sensitive_name || finding != ContentSensitivity::Clear;
+        if finding == ContentSensitivity::Clear
+            || (!sensitive_name && fingerprint_warnings && finding == ContentSensitivity::Ambiguous)
+        {
             entry.sha256 = Some(format!("{:x}", Sha256::digest(&bytes)));
         }
     }

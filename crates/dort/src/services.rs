@@ -389,6 +389,10 @@ impl FileApproval {
         Ok(Self::Adopt(adoption::Approval::from_plain_text_plan(plan)?))
     }
 
+    pub fn from_sensitive_name_plan(plan: Plan, ids: &[String]) -> Result<Self> {
+        lifecycle::Approval::from_sensitive_name_plan(plan, ids).map(Self::Lifecycle)
+    }
+
     pub fn from_plan(plan: Plan, removal_ack: Option<&str>) -> Result<Self> {
         use dort_core::batch;
         let (id, action) = match &plan.inputs.request {
