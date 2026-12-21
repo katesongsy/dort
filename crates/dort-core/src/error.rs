@@ -5,18 +5,19 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 pub struct ParseError {
     pub line: Option<usize>,
-    pub source: toml::de::Error,
+}
+
+impl ParseError {
+    pub fn new(source: &toml::de::Error, text: &str) -> Self {
+        Self {
+            line: line_at(text, source.span()),
+        }
+    }
 }
 
 impl std::fmt::Display for ParseError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&parse_message(self.line))
-    }
-}
-
-impl std::error::Error for ParseError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.source)
     }
 }
 

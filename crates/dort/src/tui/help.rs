@@ -45,6 +45,7 @@ pub(super) enum Topic {
     BrewSettings,
     NpmSettings,
     ToolCheck,
+    #[allow(dead_code)]
     StandaloneToolCheck,
     InstallReview,
     InstallBlocked,
@@ -177,8 +178,6 @@ impl Topic {
         if let Some(preview) = &declared.check_preview {
             if preview.is_environment_check() {
                 Self::EnvironmentCheck
-            } else if preview.is_standalone() {
-                Self::StandaloneToolCheck
             } else {
                 Self::ToolCheck
             }

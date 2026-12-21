@@ -1,7 +1,7 @@
 use crate::{
     Error, Result,
     context::HostContext,
-    error::{ParseError, line_at},
+    error::ParseError,
     model::{FileMode, InstallSpec, ManagedFile, Provider, SecretEntry, Tool},
     platform::Platform,
     profiles::{Profiles, selected},
@@ -30,12 +30,8 @@ pub struct Manifest {
 
 impl Manifest {
     pub fn parse(text: &str) -> Result<Self> {
-        let manifest: Self = toml::from_str(text).map_err(|source| {
-            Error::Parse(ParseError {
-                line: line_at(text, source.span()),
-                source,
-            })
-        })?;
+        let manifest: Self =
+            toml::from_str(text).map_err(|source| Error::Parse(ParseError::new(&source, text)))?;
         manifest.validate()?;
         Ok(manifest)
     }

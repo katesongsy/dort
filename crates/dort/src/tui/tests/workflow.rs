@@ -1677,7 +1677,9 @@ fn malformed_manifest_errors_never_render_source_lines() {
     };
     run_task(&mut app, &fixture, task);
     let screen = super::tests::render(&app, 120, 40);
-    assert!(screen.contains("Invalid TOML") && !screen.contains("private-body-marker"));
+    assert!(
+        screen.contains("Invalid TOML near line 1.") && !screen.contains("private-body-marker")
+    );
     assert!(app.failure.is_some() && !app.result.visible);
     assert!(!fixture.host.state_dir.exists() && !fixture.host.config_dir.exists());
 }

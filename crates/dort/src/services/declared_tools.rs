@@ -355,9 +355,6 @@ impl CheckPreview {
     pub fn is_environment_check(&self) -> bool {
         self.mode == CheckMode::Environment
     }
-    pub fn is_standalone(&self) -> bool {
-        self.mode == CheckMode::Standalone
-    }
     pub fn for_environment(mut self) -> Self {
         self.mode = CheckMode::Environment;
         self
