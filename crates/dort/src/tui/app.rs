@@ -55,12 +55,22 @@ enum ResultNext {
 
 #[derive(Default)]
 pub(super) struct ResultState {
-    pub(super) message: Option<String>,
+    pub(super) message: Option<super::task_surfaces::ResultMessage>,
     pub(super) receipt: Option<super::task_surfaces::Receipt>,
     pub(super) activity: Option<super::task_surfaces::Activity>,
     pub(super) activity_failed: bool,
     pub(super) visible: bool,
     next: Option<ResultNext>,
+}
+
+impl ResultState {
+    pub(super) fn set_message(&mut self, message: String) {
+        self.message = Some(super::task_surfaces::ResultMessage::Text(message));
+    }
+
+    pub(super) fn message_text(&self) -> Option<std::borrow::Cow<'_, str>> {
+        self.message.as_ref().map(|message| message.plain_text())
+    }
 }
 
 enum WorkState {

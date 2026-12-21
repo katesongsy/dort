@@ -591,8 +591,7 @@ fn completion_keeps_noop_result_visible_through_refresh_and_read_failure() {
     assert!(matches!(refresh, Some(super::actions::Task::Refresh)));
     assert!(
         app.result
-            .message
-            .as_ref()
+            .message_text()
             .unwrap()
             .contains("Everything is up to date")
     );
@@ -625,8 +624,7 @@ fn completion_keeps_noop_result_visible_through_refresh_and_read_failure() {
     app.complete(Err("later read failure".into()));
     assert!(
         app.result
-            .message
-            .as_ref()
+            .message_text()
             .unwrap()
             .contains("Everything is up to date")
     );

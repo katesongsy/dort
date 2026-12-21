@@ -755,8 +755,7 @@ fn generated_local_inputs_from_empty_repository_to_deploy_and_update() {
         assert!(
             w.app
                 .result
-                .message
-                .as_ref()
+                .message_text()
                 .unwrap()
                 .contains("open Local inputs (l)")
         );

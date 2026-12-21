@@ -1427,8 +1427,7 @@ fn finished_or_failed_operation_with_empty_log_shows_no_actions_section() {
             assert!(app.status.starts_with("Completed."), "{}", app.status);
             assert!(
                 app.result
-                    .message
-                    .as_deref()
+                    .message_text()
                     .unwrap()
                     .contains("Everything is up to date.")
             );
@@ -1517,7 +1516,8 @@ fn message_result_escapes_details_below_actions_and_marks_last_action_failed() {
         };
         activity.record(LogEntry::from_work("Checking package manager", None));
         activity.record(LogEntry::from_work("Saving record", None));
-        app.result.message = Some("First line\nSecond \u{1b}[31m".to_owned());
+        app.result
+            .set_message("First line\nSecond \u{1b}[31m".to_owned());
         app.result.activity = Some(activity);
         app.result.activity_failed = failed;
         app.result.visible = true;
@@ -1552,8 +1552,9 @@ fn message_result_details_parse_fields_into_metadata_rows_after_actions() {
         provider_inspection: false,
     };
     activity.record(LogEntry::from_work("Applying change", None));
-    app.result.message =
-        Some("Environment completed.\nTool: demo\nStatus: Confirmed\nA plain note line.".into());
+    app.result.set_message(
+        "Environment completed.\nTool: demo\nStatus: Confirmed\nA plain note line.".into(),
+    );
     app.result.activity = Some(activity);
     app.result.activity_failed = false;
     app.result.visible = true;
@@ -1727,8 +1728,7 @@ fn completed_receipt_without_transaction_keeps_band_to_scope_gap() {
     assert!(app.status.starts_with("Completed."), "{}", app.status);
     assert!(
         app.result
-            .message
-            .as_deref()
+            .message_text()
             .unwrap()
             .contains("Everything is up to date.")
     );

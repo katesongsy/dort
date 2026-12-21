@@ -690,13 +690,6 @@ fn environment_review_and_resume_check_tools_before_touching_editor() {
     assert_eq!(f.calls(), "Q");
     let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
     run(&f, &mut app, approved);
-    let record = app.result.message.as_deref().unwrap();
-    assert!(
-        record.contains("a: Confirmed")
-            && record.contains("b: Uncertain")
-            && record.contains("editor: Pending"),
-        "{record}"
-    );
     let mut screen = String::new();
     for _ in 0..8 {
         screen.push_str(&super::tests::render(&app, 100, 26));
@@ -714,11 +707,20 @@ fn environment_review_and_resume_check_tools_before_touching_editor() {
     assert!(field(&screen, "a", "Confirmed"), "{screen}");
     assert!(field(&screen, "b", "Uncertain"), "{screen}");
     assert!(field(&screen, "editor", "Pending"), "{screen}");
+    assert!(screen.contains("Install result is uncertain."), "{screen}");
     assert!(!f.host.home.join(".editor").exists());
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('r'));
     let task = super::tests::click_label(&mut app, 100, 24, "e Environment run").unwrap();
     run(&f, &mut app, task);
+    let record = render(&app, 100, 24);
+    assert!(record.contains("Latest environment run"), "{record}");
+    assert!(field(&record, "a", "Confirmed"), "{record}");
+    assert!(field(&record, "b", "Uncertain"), "{record}");
+    assert!(field(&record, "editor", "Pending"), "{record}");
+    assert!(record.contains("Install result is uncertain."), "{record}");
+    assert!(record.contains("s Review resume"), "{record}");
+    assert!(record.contains("x Review abandon"), "{record}");
     let task = super::tests::click_label(&mut app, 80, 24, "s Review resume").unwrap();
     run(&f, &mut app, task);
     assert!(super::tests::approve_ready(&mut app, 80, 24).is_none());

@@ -46,6 +46,11 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) stale_check: Option<String>,
 }
+pub struct RunDisplayRow<'a> {
+    pub id: &'a str,
+    pub status: &'static str,
+}
+
 impl Run {
     pub fn latest(host: &HostContext, root: &Path) -> Result<Option<Self>> {
         let local = LocalConfig::load(host)?;
@@ -135,16 +140,32 @@ impl Run {
             )
         })
     }
-    pub fn human(&self) -> String {
-        let mut text = format!(
-            "Environment run {}{}\n",
+    pub fn heading(&self) -> String {
+        format!(
+            "Environment run {}{}",
             self.id,
             if self.abandoned { " (abandoned)" } else { "" }
-        );
-        for step in &self.steps {
-            text.push_str(&format!("{}: {}\n", step.item.id(), step.progress.label()));
+        )
+    }
+
+    pub fn display_rows(&self) -> impl Iterator<Item = RunDisplayRow<'_>> {
+        self.steps.iter().map(|step| RunDisplayRow {
+            id: step.item.id(),
+            status: step.progress.label(),
+        })
+    }
+
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
+    pub fn human(&self) -> String {
+        let mut text = self.heading();
+        text.push('\n');
+        for RunDisplayRow { id, status } in self.display_rows() {
+            text.push_str(&format!("{id}: {status}\n"));
         }
-        if let Some(problem) = &self.problem {
+        if let Some(problem) = self.problem() {
             text.push_str(problem);
         }
         text

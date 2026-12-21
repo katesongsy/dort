@@ -44,7 +44,7 @@ impl App {
         self.restore_history_selection(selected.as_deref());
         self.status = message.clone().into();
         self.result.receipt = None;
-        self.result.message = Some(message);
+        self.result.set_message(message);
         self.result.activity = activity;
         self.result.activity_failed = false;
         self.result.visible = true;
@@ -104,7 +104,7 @@ impl App {
                 if let Some(path) = backup {
                     receipt.push_str(&format!("\nEncrypted backup: {path:?}"));
                 }
-                self.result.message = Some(receipt);
+                self.result.set_message(receipt);
                 self.result.activity = activity;
                 self.result.activity_failed = false;
                 self.result.visible = true;
@@ -155,7 +155,7 @@ impl App {
                 }
                 self.result.receipt = None;
                 self.result.activity = activity;
-                self.result.message = Some(format!(
+                self.result.set_message(format!(
                     "Current files kept. Record archived at {archive:?}."
                 ));
                 self.result.visible = true;
@@ -346,7 +346,7 @@ impl App {
             }
             Ok(Output::ManifestRepaired(backup)) => self.accept_manifest_repaired(backup, activity),
             Ok(Output::LocalConfigReset(saved)) => {
-                self.result.message = Some(format!(
+                self.result.set_message(format!(
                     "Local configuration reset.\n\nOriginal saved at {}\n\nAttach your existing repositories again to continue.",
                     crate::services::presentation::inline(&saved.display().to_string()),
                 ));
@@ -963,7 +963,8 @@ impl App {
             self.shell.back();
         }
         self.result.activity_failed = matches!(outcome, Outcome::MappingNotWritten { .. });
-        self.result.message = Some(crate::services::compose::outcome(&outcome));
+        self.result
+            .set_message(crate::services::compose::outcome(&outcome));
         self.result.activity = activity;
         self.result.visible = true;
         self.status = if saved {
@@ -989,9 +990,10 @@ impl App {
                 self.result.activity = activity;
                 self.result.activity_failed =
                     !published.directory_synced || published.record_warning.is_some();
-                self.result.message = Some(crate::services::presentation::generated_published(
-                    &published,
-                ));
+                self.result
+                    .set_message(crate::services::presentation::generated_published(
+                        &published,
+                    ));
                 self.result.visible = true;
                 self.status = if !published.directory_synced {
                     "Generated file deployed. Destination sync failed."
@@ -1030,7 +1032,7 @@ impl App {
                 crate::services::generated_update::status,
             )
             .into();
-        self.result.message = Some(outcome.as_ref().map_or_else(
+        self.result.set_message(outcome.as_ref().map_or_else(
             || "No generated update needs recovery.".into(),
             crate::services::generated_update::outcome,
         ));
@@ -1061,7 +1063,7 @@ impl App {
                 crate::services::generated_convert::status,
             )
             .into();
-        self.result.message = Some(outcome.as_ref().map_or_else(
+        self.result.set_message(outcome.as_ref().map_or_else(
             || "No conversion needs recovery.".into(),
             crate::services::generated_convert::outcome,
         ));
@@ -1095,7 +1097,7 @@ impl App {
         self.inventory.details = false;
         self.result.activity = activity;
         self.result.activity_failed = false;
-        self.result.message = Some(match backup {
+        self.result.set_message(match backup {
             Some(backup) => crate::services::generated_delete::outcome(&removal, &backup),
             None => format!("{:?} already left dort.toml.", removal.id),
         });
@@ -1223,7 +1225,7 @@ impl App {
             self.details_scroll = 0;
         }
         self.shell.back();
-        self.result.message = Some(format!(
+        self.result.set_message(format!(
             "{} completed.\n{}{local_input_note}",
             completion.operation,
             completion

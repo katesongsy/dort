@@ -222,10 +222,10 @@ fn details(app: &App) -> Text<'static> {
             lines.push(Line::raw("Select a file, or clear the filter."));
         }
     }
-    if let Some(result) = &app.result.message {
+    if let Some(result) = app.result.message_text() {
         lines.push(Line::default());
         lines.push(section("Result"));
-        lines.extend(Text::from(safe(result)).lines);
+        lines.extend(Text::from(safe(&result)).lines);
     }
     Text::from(lines)
 }

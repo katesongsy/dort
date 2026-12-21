@@ -34,7 +34,8 @@ impl App {
         }
         self.result.receipt = None;
         self.result.activity_failed = !result.directory_synced;
-        self.result.message = Some(crate::services::secrets::receipt(&result));
+        self.result
+            .set_message(crate::services::secrets::receipt(&result));
         self.result.activity = activity;
         self.status = "".into();
         self.result.visible = true;
@@ -65,7 +66,7 @@ impl App {
         self.result.activity_failed = false;
         self.result.visible = true;
         self.details_scroll = 0;
-        self.result.message = Some(format!(
+        self.result.set_message(format!(
             "{}\nPreview the generated file to see its output.",
             if changed {
                 "Local settings saved on this machine."
@@ -109,7 +110,7 @@ impl App {
                 text.push_str(&format!("\nCould not refresh template files: {error}\n"));
             }
         }
-        self.result.message = Some(text);
+        self.result.set_message(text);
         self.status = match &outcome {
             dort_core::template_files::Outcome::NeedsAttention { .. } => {
                 "Template change needs attention"

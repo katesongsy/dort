@@ -142,7 +142,7 @@ fn workbench_has_semantic_styles_and_selected_identity_at_all_supported_sizes() 
 #[test]
 fn file_details_show_selected_blocker_before_file_types_and_old_result() {
     let mut app = files_app();
-    app.result.message = Some("Earlier operation finished".into());
+    app.result.set_message("Earlier operation finished".into());
     let (w, h) = (80, 40);
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), w, h);
     let b = buffer(&app, w, h);

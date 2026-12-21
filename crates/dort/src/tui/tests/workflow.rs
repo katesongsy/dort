@@ -640,13 +640,7 @@ fn create_retains_input_on_back_then_approves_and_switches_session() {
     run_task(&mut app, &fixture, task);
     let task = approve(&mut app);
     let refresh = run_task(&mut app, &fixture, task).unwrap();
-    assert!(
-        app.result
-            .message
-            .as_ref()
-            .unwrap()
-            .contains("Operation ID:")
-    );
+    assert!(app.result.message_text().unwrap().contains("Operation ID:"));
     assert!(app.shell.overlay.is_none());
     assert_eq!(
         app.repository.as_ref().unwrap(),
@@ -1162,13 +1156,7 @@ fn adoption_retains_all_input_through_missing_repository_picker_and_attachment()
         fs::read_to_string(fixture.root.join("files/config")).unwrap(),
         "ordinary settings\n"
     );
-    assert!(
-        app.result
-            .message
-            .as_ref()
-            .unwrap()
-            .contains("Operation ID:")
-    );
+    assert!(app.result.message_text().unwrap().contains("Operation ID:"));
 }
 
 #[test]
@@ -1376,13 +1364,7 @@ fn file_search_is_text_only_and_never_narrows_approved_apply() {
             && fixture.host.home.join(".second").is_symlink()
     );
     assert_eq!(app.data.as_ref().unwrap().history.len(), 1);
-    assert!(
-        app.result
-            .message
-            .as_ref()
-            .unwrap()
-            .contains("Operation ID:")
-    );
+    assert!(app.result.message_text().unwrap().contains("Operation ID:"));
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('f'));
     key(&mut app, KeyCode::Delete);
@@ -1405,8 +1387,7 @@ fn file_search_is_text_only_and_never_narrows_approved_apply() {
     assert!(run_task(&mut app, &fixture, task).is_none());
     assert!(
         app.result
-            .message
-            .as_ref()
+            .message_text()
             .unwrap()
             .contains("Everything is up to date")
     );
@@ -1439,13 +1420,7 @@ fn row_level_keep_and_delete_require_a_visible_selected_mapping() {
         assert!(!fixture.host.home.join(".editor").is_symlink());
         assert!(!fixture.root.join("source").exists());
         assert!(app.data.as_ref().unwrap().files.is_empty());
-        assert!(
-            app.result
-                .message
-                .as_ref()
-                .unwrap()
-                .contains("Operation ID:")
-        );
+        assert!(app.result.message_text().unwrap().contains("Operation ID:"));
     }
 }
 
@@ -2456,8 +2431,7 @@ fn unregistered_manifest_repair_opens_a_draft_and_requires_diff_approval() {
     assert!(fs::read_to_string(&path).unwrap().contains("# reviewed"));
     assert!(
         app.result
-            .message
-            .as_deref()
+            .message_text()
             .unwrap()
             .contains("still unregistered")
     );

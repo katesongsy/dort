@@ -7,7 +7,7 @@ use super::{
 };
 use dort_core::{
     adoption::{Boundary, Event, StepProgress},
-    environment::{Item, StepEvent},
+    environment::{Item, Run, StepEvent},
     planner::Request,
 };
 use ratatui::{
@@ -16,6 +16,7 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::Paragraph,
 };
+use std::borrow::Cow;
 
 const INSTALL_TOTAL: usize = 6;
 const INSTALL_STEPS: [&str; INSTALL_TOTAL] = [
@@ -123,6 +124,35 @@ pub struct Failure {
     pub cause: String,
     pub activity: Option<Activity>,
     pub recovery: Option<Box<dort_core::journal::WriteBlocker>>,
+}
+pub(super) enum ResultMessage {
+    Text(String),
+    EnvironmentRun(Run),
+}
+impl ResultMessage {
+    pub(super) fn plain_text(&self) -> Cow<'_, str> {
+        match self {
+            Self::Text(text) => Cow::Borrowed(text),
+            Self::EnvironmentRun(run) => Cow::Owned(run.human()),
+        }
+    }
+
+    fn styled_lines(&self) -> Vec<Line<'static>> {
+        match self {
+            Self::Text(text) => styled_detail_lines(text),
+            Self::EnvironmentRun(run) => {
+                let mut lines = vec![detail_line(&ResultDetail::Note(run.heading()))];
+                lines.extend(
+                    run.display_rows()
+                        .map(|row| ui::metadata(row.id, row.status)),
+                );
+                if let Some(problem) = run.problem() {
+                    lines.extend(styled_detail_lines(problem));
+                }
+                lines
+            }
+        }
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResultDetail {
@@ -1234,7 +1264,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             append_operation_id(&mut lines, transaction_id(activity));
             lines.push(Line::raw(""));
         }
-        lines.extend(styled_detail_lines(result));
+        lines.extend(result.styled_lines());
         panel(
             frame,
             area,
