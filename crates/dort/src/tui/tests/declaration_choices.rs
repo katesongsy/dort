@@ -2,6 +2,34 @@ use super::{Fixture, KeyCode, Task, fs, key, render};
 use crate::tui::tests::click_label;
 
 #[test]
+fn seeded_tool_id_normalizes_package_while_package_stays_exact() {
+    use crate::services::installed_tools::Seed;
+    use crate::tui::tool_declaration::State;
+    use dort_core::tools::inspection::Query;
+
+    let seed = |query, package: &str| Seed {
+        query,
+        package: package.into(),
+        version: "1.0.0".into(),
+        runtime: None,
+    };
+    let mut brew = State::default();
+    brew.seed_installed(seed(Query::BrewFormulae, "python@3.15"));
+    assert_eq!(brew.fields[0], "python-3.15");
+    assert_eq!(brew.fields[4], "python@3.15");
+
+    let mut npm = State::default();
+    npm.seed_installed(seed(Query::NpmGlobals, "@scope/name"));
+    assert_eq!(npm.fields[0], "scope-name");
+    assert_eq!(npm.fields[4], "@scope/name");
+
+    let mut blank = State::default();
+    blank.seed_installed(seed(Query::BrewFormulae, "@@"));
+    assert_eq!(blank.fields[0], "");
+    assert_eq!(blank.fields[4], "@@");
+}
+
+#[test]
 fn provider_dropdown_opens_by_click_or_space_and_enter_reviews() {
     let f = Fixture::new();
     let original = fs::read(f.repo.join("dort.toml")).unwrap();
