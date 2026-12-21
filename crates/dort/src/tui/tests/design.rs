@@ -914,6 +914,52 @@ fn report_wraps_words_across_styles_and_preserves_the_guarded_tail() {
     assert!(hits.review_tail_drawn(stage));
 }
 #[test]
+fn review_pages_by_the_visible_inner_height() {
+    use super::input::Hits;
+    use ratatui::text::{Line, Text};
+    use ui::reader::{Reader, ReviewScroll, ReviewStage};
+
+    let report = Text::from(
+        (0..24)
+            .map(|index| Line::raw(format!("row {index:02}")))
+            .collect::<Vec<_>>(),
+    );
+    let mut terminal = Terminal::new(TestBackend::new(20, 9)).unwrap();
+    let hits = Hits::default();
+    let scroll = ReviewScroll::default();
+    let stage = ReviewStage::Changes;
+    let draw = |terminal: &mut Terminal<TestBackend>| {
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                hits.begin(area);
+                Reader::new(&hits).review(
+                    frame,
+                    area,
+                    Some("Review plan"),
+                    &report,
+                    stage,
+                    &scroll,
+                );
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
+    };
+    let top = |buffer: &Buffer| -> String {
+        (0..buffer.area.width)
+            .map(|x| buffer[(x, 1)].symbol())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+    let first = draw(&mut terminal);
+    assert_eq!(top(&first), "row 00");
+    scroll.key(&hits, stage, KeyCode::PageDown);
+    assert_eq!(top(&draw(&mut terminal)), "row 08");
+    scroll.key(&hits, stage, KeyCode::PageUp);
+    assert_eq!(top(&draw(&mut terminal)), "row 00");
+}
+#[test]
 fn compact_status_marks_cell_truncation_and_keeps_metadata_escaped() {
     let mut app = App::new(false);
     app.status = format!("{}界e\u{301}\u{1b}\n界remaining", "a".repeat(34)).into();
