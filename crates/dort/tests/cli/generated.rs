@@ -692,6 +692,104 @@ fn generated_recovery_is_a_read_only_no_op_when_nothing_is_pending() {
 }
 
 #[test]
+fn archive_generated_preserves_a_damaged_pending_record_and_clears_the_gate() {
+    for (kind, name) in [
+        ("update", "generated-update.json"),
+        ("conversion", "generated-convert.json"),
+    ] {
+        let sandbox = Sandbox::new();
+        let state = sandbox.home.join(".local/state/dort");
+        fs::create_dir_all(&state).unwrap();
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+        let pending = state.join(name);
+        let original = b"torn private record \xff";
+        fs::write(&pending, original).unwrap();
+        fs::set_permissions(&pending, fs::Permissions::from_mode(0o600)).unwrap();
+        let command = || {
+            let mut run = sandbox.command();
+            run.args(["--json", "recovery", "archive-generated", kind]);
+            run
+        };
+        let review = command().arg("--dry-run").assert().success();
+        let review: serde_json::Value =
+            serde_json::from_slice(&review.get_output().stdout).unwrap();
+        assert_eq!(review["read_only"], true);
+        let id = review["operation_id"].as_str().unwrap();
+        let archive = Path::new(review["archive"].as_str().unwrap());
+        let text = review["review"].as_str().unwrap();
+        assert!(text.contains("cannot verify"), "{text}");
+        assert!(!text.contains("torn private record"), "{text}");
+        assert!(!archive.exists());
+        assert_eq!(fs::read(&pending).unwrap(), original);
+        sandbox
+            .command()
+            .args(["recovery", "list"])
+            .assert()
+            .code(4);
+        command().arg("--yes").assert().code(2);
+        command()
+            .args(["--yes", "--confirm-operation", "wrong-id"])
+            .assert()
+            .code(2);
+        command().args(["--confirm-operation", id]).assert().code(2);
+        assert!(!archive.exists());
+        fs::write(&pending, b"different damaged record").unwrap();
+        command()
+            .args(["--yes", "--confirm-operation", id])
+            .assert()
+            .code(2);
+        assert_eq!(fs::read(&pending).unwrap(), b"different damaged record");
+        let fresh = command().arg("--dry-run").assert().success();
+        let fresh: serde_json::Value = serde_json::from_slice(&fresh.get_output().stdout).unwrap();
+        let fresh_id = fresh["operation_id"].as_str().unwrap();
+        let archive = Path::new(fresh["archive"].as_str().unwrap());
+        assert_ne!(id, fresh_id);
+        command()
+            .args(["--yes", "--confirm-operation", fresh_id])
+            .assert()
+            .success();
+        assert!(!pending.exists());
+        assert_eq!(fs::read(archive).unwrap(), b"different damaged record");
+        assert_eq!(
+            fs::metadata(archive).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        sandbox
+            .command()
+            .args(["recovery", "list"])
+            .assert()
+            .success();
+        let history = sandbox
+            .command()
+            .args(["--json", "history"])
+            .assert()
+            .success();
+        let history = String::from_utf8_lossy(&history.get_output().stdout);
+        assert!(history.contains(fresh_id), "{history}");
+        assert!(history.contains("succeeded"), "{history}");
+    }
+}
+
+#[test]
+fn archive_generated_refuses_a_pending_symlink() {
+    let sandbox = Sandbox::new();
+    let state = sandbox.home.join(".local/state/dort");
+    fs::create_dir_all(&state).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+    let pending = state.join("generated-update.json");
+    let evidence = sandbox.home.join("evidence");
+    fs::write(&evidence, "keep this file").unwrap();
+    std::os::unix::fs::symlink(&evidence, &pending).unwrap();
+    let refused = sandbox
+        .command()
+        .args(["recovery", "archive-generated", "update", "--dry-run"])
+        .assert()
+        .code(2);
+    assert!(String::from_utf8_lossy(&refused.get_output().stderr).contains("private regular file"));
+    assert_eq!(fs::read_link(&pending).unwrap(), evidence);
+    assert_eq!(fs::read_to_string(evidence).unwrap(), "keep this file");
+}
+#[test]
 fn convert_generated_reviews_read_only_then_removes_the_original() {
     use dort_core::{
         context::HostContext, local::RepositoryRegistry, platform::Platform, state::WriterLock,
