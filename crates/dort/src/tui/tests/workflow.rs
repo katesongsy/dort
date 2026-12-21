@@ -2426,6 +2426,16 @@ fn unregistered_manifest_repair_opens_a_draft_and_requires_diff_approval() {
     let open = super::tests::click_label(&mut app, 80, 24, "Enter Done").unwrap();
     run(&mut app, open);
     assert!(super::tests::render(&app, 80, 24).contains("Manifest repair draft"));
+    assert!(key(&mut app, KeyCode::PageDown).is_none());
+    let paged = app.shell.repair.as_ref().unwrap().focus;
+    assert!(paged > 0);
+    assert!(key(&mut app, KeyCode::PageUp).is_none());
+    assert_eq!(app.shell.repair.as_ref().unwrap().focus, 0);
+    for (ch, focus) in [('f', paged), ('b', 0)] {
+        let alias = KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
+        assert!(app.key(alias, 80, 24).is_none());
+        assert_eq!(app.shell.repair.as_ref().unwrap().focus, focus);
+    }
     key(&mut app, KeyCode::End);
     type_text(&mut app, "# reviewed");
     let preview = key(&mut app, KeyCode::Enter).unwrap();

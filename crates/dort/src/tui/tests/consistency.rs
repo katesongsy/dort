@@ -37,6 +37,19 @@ fn form_pages_keep_controls_draft_focus_and_explicit_metadata_at_all_sizes() {
         let before = app.shell.adoption.target.clone();
         let screen = render(&app, w, h);
         assert!(screen.contains("TARGET") && screen.starts_with("Dort /"));
+        assert!(key(&mut app, KeyCode::PageDown, w, h).is_none());
+        assert!(app.shell.scroll > 0);
+        assert!(key(&mut app, KeyCode::PageUp, w, h).is_none());
+        assert!(
+            app.key(
+                KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL),
+                w,
+                h
+            )
+            .is_none()
+        );
+        assert_eq!(app.shell.scroll, 0);
+        assert_eq!(app.shell.adoption.target, before);
         key(&mut app, KeyCode::F(3), w, h);
         assert!(app.shell.form_details);
         for code in [KeyCode::PageDown, KeyCode::PageDown, KeyCode::PageUp] {
@@ -162,6 +175,45 @@ fn marked_editor_pages_keep_table_review_controls_and_drafts_inline() {
     }
 }
 #[test]
+fn help_pages_over_a_retained_file_filter() {
+    let (w, h) = (48, 14);
+    let mut app = App::new(false);
+    app.tab = Tab::Files;
+    for code in [KeyCode::Char('/'), KeyCode::Char('f'), KeyCode::Char('b')] {
+        assert!(key(&mut app, code, w, h).is_none());
+    }
+    let filter = render(&app, w, h);
+    assert!(filter.contains("fb"));
+    let ctrl = |app: &mut App, ch| {
+        assert!(
+            app.key(
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL),
+                w,
+                h
+            )
+            .is_none()
+        );
+    };
+    ctrl(&mut app, 'f');
+    ctrl(&mut app, 'b');
+    assert_eq!(render(&app, w, h), filter);
+
+    assert!(key(&mut app, KeyCode::F(1), w, h).is_none());
+    let top = render(&app, w, h);
+    assert!(top.contains("Help"));
+    assert!(key(&mut app, KeyCode::PageDown, w, h).is_none());
+    let next = render(&app, w, h);
+    assert_ne!(next, top);
+    assert!(key(&mut app, KeyCode::PageUp, w, h).is_none());
+    assert_eq!(render(&app, w, h), top);
+    ctrl(&mut app, 'f');
+    assert_eq!(render(&app, w, h), next);
+    ctrl(&mut app, 'b');
+    assert_eq!(render(&app, w, h), top);
+    assert!(key(&mut app, KeyCode::Esc, w, h).is_none());
+    assert_eq!(render(&app, w, h), filter);
+}
+#[test]
 fn active_task_pages_scroll_activity_instead_of_the_retained_form() {
     let mut app = App::new(false);
     app.shell.overlay = Some(Overlay::Form(Form::Adopt));
@@ -172,6 +224,18 @@ fn active_task_pages_scroll_activity_instead_of_the_retained_form() {
     key(&mut app, KeyCode::PageDown, 48, 14);
     assert_eq!(app.details_scroll, 2);
     assert_eq!(app.shell.scroll, 9);
+    for (ch, offset) in [('b', 0), ('f', 2)] {
+        assert!(
+            app.key(
+                KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL),
+                48,
+                14
+            )
+            .is_none()
+        );
+        assert_eq!(app.details_scroll, offset);
+        assert_eq!(app.shell.scroll, 9);
+    }
     key(&mut app, KeyCode::Home, 48, 14);
     assert_eq!(app.details_scroll, 0);
     assert_eq!(app.shell.scroll, 9);

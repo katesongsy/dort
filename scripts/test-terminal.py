@@ -1059,6 +1059,16 @@ def run():
                 session.wait(label)
             session.send(b"?")
             session.wait(b"Start with a repository")
+            top = session.stable()
+            session.send(b"\x1b[6~")
+            page = session.stable()
+            assert page != top, "PageDown did not scroll Help"
+            session.send(b"\x1b[5~")
+            assert session.stable() == top, "PageUp did not return to the start of Help"
+            session.send(b"\x06")
+            assert session.stable() == page, "Ctrl-F did not scroll Help like PageDown"
+            session.send(b"\x02")
+            assert session.stable() == top, "Ctrl-B did not scroll Help like PageUp"
             session.send(b"\x1b[6~" * 30)
             session.wait(b"Use a repository you already have")
             assert b"Start with a repository" not in session.screen.text()

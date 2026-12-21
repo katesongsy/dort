@@ -2,6 +2,7 @@ use super::{App, DraftExit, Preview, Tab};
 use crate::tui::actions::{Data, Pending, Task};
 use crate::tui::choice::ControlChoice;
 use crate::tui::components::{approval::Approval, reader::ReviewStage};
+use crate::tui::input::page_alias;
 use crate::tui::inventory::Page as FilesPage;
 use crate::tui::shell::{Action, Form, Intent, Overlay};
 use crate::tui::workspace::Region;
@@ -9,44 +10,10 @@ use dort_core::generated::ArchiveKind;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 impl App {
-    fn paging_list(&self) -> bool {
-        if self.help.is_some()
-            || self.more.is_some()
-            || self.choice.is_some()
-            || self.is_busy()
-            || self.error.is_some()
-            || self.result.visible
-            || self.preview.is_some()
-            || self.text_entry()
-            || self.batch_editor.as_ref().is_some_and(|e| e.open)
-        {
-            return false;
-        }
-        if let Some(overlay) = &self.shell.overlay {
-            return matches!(overlay, Overlay::Ignored { .. }) && !self.shell.picker_details;
-        }
-        match self.tab {
-            Tab::Files => !self.inventory.details && !self.content.focused,
-            Tab::Recovery => self.history.region == Region::Queue,
-            Tab::Git => self.git_view.browsing_entries(),
-            Tab::Tools => self.tools_view.collection_visible(),
-            _ => false,
-        }
-    }
-    pub fn key(&mut self, mut key: KeyEvent, width: u16, height: u16) -> Option<Task> {
-        if key.modifiers == KeyModifiers::CONTROL
-            && let KeyCode::Char(letter @ ('f' | 'b')) = key.code
-            && self.paging_list()
-        {
-            key = KeyEvent::new(
-                if letter == 'f' {
-                    KeyCode::PageDown
-                } else {
-                    KeyCode::PageUp
-                },
-                KeyModifiers::NONE,
-            );
-        }
+    pub fn key(&mut self, key: KeyEvent, width: u16, height: u16) -> Option<Task> {
+        let key = page_alias(key)
+            .filter(|_| !self.key_text_entry() && !self.entering_secret_input())
+            .unwrap_or(key);
         self.dispatch_key(key, width, height, true)
     }
     /// A rendered typed control invokes its contextual action, not a section alias.
@@ -142,12 +109,7 @@ impl App {
         }
         let interrupt =
             key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
-        if !interrupt
-            && self
-                .preview
-                .as_ref()
-                .is_some_and(|p| p.archive_confirmation.is_some())
-        {
+        if !interrupt && self.archive_confirmation_active() {
             self.resize(width, height);
             if width >= 48 && height >= 14 {
                 return self.archive_confirmation_key(key);
@@ -678,27 +640,23 @@ impl App {
                 self.inventory.details = false;
                 return None;
             }
+            let page = self.content.page.get().max(1);
             if key.modifiers.contains(KeyModifiers::CONTROL) {
-                let page = self.content.page.get().max(1);
-                let movement = match key.code {
-                    KeyCode::Char('f') => Some((false, page)),
-                    KeyCode::Char('b') => Some((true, page)),
-                    KeyCode::Char('d') => Some((false, (page / 2).max(1))),
-                    KeyCode::Char('u') => Some((true, (page / 2).max(1))),
-                    _ => None,
+                let backwards = match key.code {
+                    KeyCode::Char('d') => false,
+                    KeyCode::Char('u') => true,
+                    _ => return self.workspace_key(key),
                 };
-                if let Some((backwards, rows)) = movement {
-                    self.content.scroll_by(backwards, rows);
-                    return None;
-                }
+                self.content.scroll_by(backwards, (page / 2).max(1));
+                return None;
             } else if !key.modifiers.contains(KeyModifiers::ALT) {
                 match key.code {
                     KeyCode::Char('j') | KeyCode::Down => self.content.scroll_by(false, 1),
                     KeyCode::Char('k') | KeyCode::Up => self.content.scroll_by(true, 1),
                     KeyCode::Home => self.content.scroll = 0,
                     KeyCode::End => self.content.scroll = self.content.end.get(),
-                    KeyCode::PageDown => self.content.scroll_by(false, 2),
-                    KeyCode::PageUp => self.content.scroll_by(true, 2),
+                    KeyCode::PageDown => self.content.scroll_by(false, page),
+                    KeyCode::PageUp => self.content.scroll_by(true, page),
                     _ => return self.workspace_key(key),
                 }
                 return None;
@@ -1144,9 +1102,19 @@ impl App {
         self.clamp_history_selection();
         None
     }
+    fn archive_confirmation_active(&self) -> bool {
+        self.preview
+            .as_ref()
+            .is_some_and(|preview| preview.archive_confirmation.is_some())
+    }
     pub(in crate::tui) fn key_text_entry(&self) -> bool {
-        self.draft_exit.is_none()
-            && self.help.is_none()
+        if self.draft_exit.is_some() {
+            return false;
+        }
+        if self.archive_confirmation_active() {
+            return true;
+        }
+        self.help.is_none()
             && self.more.is_none()
             && self.choice.is_none()
             && !self.is_busy()
@@ -1154,7 +1122,11 @@ impl App {
             && !self.result.visible
             && self.preview.as_ref().map_or_else(
                 || self.text_entry(),
-                |preview| matches!(preview.pending, Pending::Resolve(..)),
+                |preview| {
+                    !self.dry_run
+                        && preview.diff.is_none()
+                        && matches!(preview.pending, Pending::Resolve(..))
+                },
             )
     }
     pub(in crate::tui) fn paste_resolution(&mut self, text: &str) -> bool {
