@@ -13,7 +13,7 @@ use crate::{
     },
 };
 mod run;
-pub use run::{AbandonApproval, AbandonPreview, Approval, Run, StepEvent};
+pub use run::{AbandonApproval, AbandonPreview, Approval, Run, RunDisplayRow, StepEvent};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},

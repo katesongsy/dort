@@ -1,6 +1,6 @@
 use super::{App, Form, Overlay, PathBuf, Pending, ResultNext, Task};
 use crate::services::declared_tools;
-use crate::tui::task_surfaces::Activity;
+use crate::tui::task_surfaces::{Activity, ResultMessage};
 use dort_core::{environment, profiles};
 
 impl App {
@@ -30,7 +30,7 @@ impl App {
         self.shell.back();
         self.result.receipt = None;
         self.result.activity_failed = outcome.failure.is_some();
-        self.result.message = Some(outcome.human());
+        self.result.set_message(outcome.human());
         self.result.activity = activity;
         self.result.visible = true;
         self.details_scroll = 0;
@@ -57,7 +57,7 @@ impl App {
                 let failed = matches!(other, dort_core::sync::Incoming::NeedsAttention { .. });
                 self.result.receipt = None;
                 self.result.activity_failed = failed;
-                self.result.message = Some(other.human());
+                self.result.set_message(other.human());
                 self.result.activity = activity;
                 self.result.visible = true;
                 self.details_scroll = 0;
@@ -111,19 +111,11 @@ impl App {
         run: Option<dort_core::environment::Run>,
         activity: Option<Activity>,
     ) -> Option<Task> {
-        self.result.receipt = None;
-        self.result.activity_failed = false;
         self.result.next = run
             .as_ref()
             .filter(|run| !run.abandoned() && !run.complete())
             .map(|_| ResultNext::RecoverRun);
-        self.result.message = Some(run.map_or_else(
-            || "No environment run for this repository.".into(),
-            |run| run.human(),
-        ));
-        self.result.activity = activity;
-        self.result.visible = true;
-        self.details_scroll = 0;
+        self.show_environment_result(run, activity, false);
         self.status = "Latest environment run for the selected repository.".into();
         None
     }
@@ -133,22 +125,36 @@ impl App {
         run: dort_core::environment::Run,
         activity: Option<Activity>,
     ) -> Option<Task> {
-        self.result.receipt = None;
+        let abandoned = run.abandoned();
+        let complete = run.complete();
         self.result.next = None;
-        self.result.message = Some(run.human());
-        self.result.activity = activity;
-        self.result.activity_failed = !run.complete() && !run.abandoned();
-        self.result.visible = true;
-        self.details_scroll = 0;
-        self.status = if run.abandoned() {
+        self.show_environment_result(Some(run), activity, !complete && !abandoned);
+        self.status = if abandoned {
             "Environment run abandoned. Completed effects were kept.".into()
-        } else if run.complete() {
+        } else if complete {
             "Environment completed.".into()
         } else {
             "Environment stopped. Open Environment run in Recovery to review it.".into()
         };
         self.tools_view.declared.invalidate();
         None
+    }
+
+    fn show_environment_result(
+        &mut self,
+        run: Option<environment::Run>,
+        activity: Option<Activity>,
+        failed: bool,
+    ) {
+        self.result.receipt = None;
+        self.result.message = Some(run.map_or_else(
+            || ResultMessage::Text("No environment run for this repository.".into()),
+            ResultMessage::EnvironmentRun,
+        ));
+        self.result.activity = activity;
+        self.result.activity_failed = failed;
+        self.result.visible = true;
+        self.details_scroll = 0;
     }
 
     pub(super) fn accept_repair_draft(
@@ -172,7 +178,7 @@ impl App {
         self.result.receipt = None;
         self.result.activity = activity;
         self.result.activity_failed = true;
-        self.result.message = Some(format!(
+        self.result.set_message(format!(
             "Clone kept at {repository:?}.\n\n{reason}\n\nChoose Done to open the manifest repair draft."
         ));
         self.result.next = Some(ResultNext::Repair(repository));
@@ -194,7 +200,7 @@ impl App {
         self.result.receipt = None;
         self.result.activity = activity;
         self.result.activity_failed = false;
-        self.result.message = Some(format!(
+        self.result.set_message(format!(
             "Saved repaired manifest. The folder is still unregistered.\n\nPrivate backup: {backup:?}\n\nChoose Done to review attaching this folder."
         ));
         self.result.visible = true;

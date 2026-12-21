@@ -487,6 +487,100 @@ fn environment_check_populates_tools_without_another_query() {
 }
 
 #[test]
+fn environment_results_style_short_and_long_step_ids_as_fields() {
+    use super::design_tests::buffer;
+    use crate::tui::appearance::INK;
+    use ratatui::style::Modifier;
+
+    let f = Fixture::new();
+    let ids = ["short-config", "long-configuration-mapping-name"];
+    let mut manifest = String::from("schema = 1\n");
+    for id in ids {
+        std::fs::write(f.repo.join(id), "settings\n").unwrap();
+        manifest.push_str(&format!(
+            "\n[[files]]\nid = '{id}'\nsource = '{id}'\ntarget = '~/.{id}'\nmode = 'link'\n"
+        ));
+    }
+    std::fs::write(f.repo.join("dort.toml"), manifest).unwrap();
+    let mut app = app(&f, false);
+    key(&mut app, KeyCode::Char('o'));
+    let plan = key(&mut app, KeyCode::Char('3')).unwrap();
+    run(&f, &mut app, plan);
+    let approved = super::tests::approve_ready(&mut app, 150, 40).unwrap();
+    run(&f, &mut app, approved);
+
+    let styled = buffer(&app, 150, 40);
+    for id in ids {
+        let (row, text) = styled
+            .content
+            .chunks(150)
+            .map(|row| {
+                (
+                    row,
+                    row.iter().map(|cell| cell.symbol()).collect::<String>(),
+                )
+            })
+            .find(|(_, text)| {
+                text.trim_start().starts_with(id) && text.trim_end().ends_with("Confirmed")
+            })
+            .unwrap_or_else(|| panic!("missing Confirmed row for {id}"));
+        let label = text[..text.find(id).unwrap()].chars().count();
+        for cell in &row[label..label + id.len()] {
+            assert_eq!((cell.fg, cell.modifier), (LABEL, Modifier::BOLD), "{id}");
+        }
+        let value = text[..text.find("Confirmed").unwrap()].chars().count();
+        for cell in &row[value..value + "Confirmed".len()] {
+            assert_eq!((cell.fg, cell.modifier), (INK, Modifier::empty()), "{id}");
+        }
+        assert!(text.split_whitespace().eq([id, "Confirmed"]), "{text}");
+    }
+}
+
+#[test]
+fn environment_run_batches_installed_tools_before_linking() {
+    let f = Fixture::new();
+    std::fs::write(
+        f.repo.join("dort.toml"),
+        include_str!("../../../tests/support/environment.toml"),
+    )
+    .unwrap();
+    std::fs::write(f.repo.join("settings"), "editor settings\n").unwrap();
+    for tool in ["a", "b"] {
+        std::fs::write(f.host.home.join(tool), "installed").unwrap();
+    }
+    let mut app = app(&f, false);
+    key(&mut app, KeyCode::Char('o'));
+    let plan = key(&mut app, KeyCode::Char('3')).unwrap();
+    run(&f, &mut app, plan);
+    let Some(Task::EnvironmentCheck {
+        mut detection,
+        resume,
+    }) = key(&mut app, KeyCode::Char('c'))
+    else {
+        panic!("Check environment")
+    };
+    detection.search_dirs = vec![f.bin.clone()];
+    run(&f, &mut app, Task::EnvironmentCheck { detection, resume });
+    let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    run(&f, &mut app, approved);
+    let check_calls = f.calls();
+    assert_eq!(check_calls, "Q");
+    super::tools_tests::done(&mut app);
+
+    let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    run(&f, &mut app, approved);
+    let record = dort_core::environment::Run::latest(&f.host, &f.repo)
+        .unwrap()
+        .unwrap();
+    assert!(record.complete(), "{}", record.human());
+    assert_eq!(
+        std::fs::read_link(f.host.home.join(".editor")).unwrap(),
+        f.repo.join("settings")
+    );
+    assert_eq!(f.calls().strip_prefix(&check_calls), Some("QQ"));
+}
+
+#[test]
 fn environment_review_and_resume_check_tools_before_touching_editor() {
     let f = Fixture::new();
     f.program(
@@ -596,13 +690,6 @@ fn environment_review_and_resume_check_tools_before_touching_editor() {
     assert_eq!(f.calls(), "Q");
     let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
     run(&f, &mut app, approved);
-    let record = app.result.message.as_deref().unwrap();
-    assert!(
-        record.contains("a: Confirmed")
-            && record.contains("b: Uncertain")
-            && record.contains("editor: Pending"),
-        "{record}"
-    );
     let mut screen = String::new();
     for _ in 0..8 {
         screen.push_str(&super::tests::render(&app, 100, 26));
@@ -620,11 +707,20 @@ fn environment_review_and_resume_check_tools_before_touching_editor() {
     assert!(field(&screen, "a", "Confirmed"), "{screen}");
     assert!(field(&screen, "b", "Uncertain"), "{screen}");
     assert!(field(&screen, "editor", "Pending"), "{screen}");
+    assert!(screen.contains("Install result is uncertain."), "{screen}");
     assert!(!f.host.home.join(".editor").exists());
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('r'));
     let task = super::tests::click_label(&mut app, 100, 24, "e Environment run").unwrap();
     run(&f, &mut app, task);
+    let record = render(&app, 100, 24);
+    assert!(record.contains("Latest environment run"), "{record}");
+    assert!(field(&record, "a", "Confirmed"), "{record}");
+    assert!(field(&record, "b", "Uncertain"), "{record}");
+    assert!(field(&record, "editor", "Pending"), "{record}");
+    assert!(record.contains("Install result is uncertain."), "{record}");
+    assert!(record.contains("s Review resume"), "{record}");
+    assert!(record.contains("x Review abandon"), "{record}");
     let task = super::tests::click_label(&mut app, 80, 24, "s Review resume").unwrap();
     run(&f, &mut app, task);
     assert!(super::tests::approve_ready(&mut app, 80, 24).is_none());

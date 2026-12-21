@@ -7,7 +7,7 @@ use super::{
 };
 use dort_core::{
     adoption::{Boundary, Event, StepProgress},
-    environment::{Item, StepEvent},
+    environment::{Item, Run, StepEvent},
     planner::Request,
 };
 use ratatui::{
@@ -16,6 +16,7 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::Paragraph,
 };
+use std::borrow::Cow;
 
 const INSTALL_TOTAL: usize = 6;
 const INSTALL_STEPS: [&str; INSTALL_TOTAL] = [
@@ -37,6 +38,7 @@ pub enum EventKey {
         sequence: usize,
         boundary: Boundary,
     },
+    EnvironmentToolCheck,
     EnvironmentStep(usize),
     Work {
         label: String,
@@ -88,17 +90,27 @@ impl LogEntry {
         }
     }
     pub fn from_step(event: &StepEvent) -> Self {
-        let label = match &event.item {
-            Item::Tool(id) => format!("Install or confirm tool {id}"),
-            Item::File(id) => format!("Apply file change {id}"),
-        };
-        Self {
-            key: EventKey::EnvironmentStep(event.position),
-            label,
-            progress: Some(StepProgress {
-                position: event.position,
-                total: event.total,
-            }),
+        match event {
+            StepEvent::CheckingInstalledTools => Self {
+                key: EventKey::EnvironmentToolCheck,
+                label: "Checking installed tools".to_owned(),
+                progress: None,
+            },
+            StepEvent::Applying {
+                item,
+                position,
+                total,
+            } => Self {
+                key: EventKey::EnvironmentStep(*position),
+                label: match item {
+                    Item::Tool(id) => format!("Install tool {id}"),
+                    Item::File(id) => format!("Apply file change {id}"),
+                },
+                progress: Some(StepProgress {
+                    position: *position,
+                    total: *total,
+                }),
+            },
         }
     }
     pub fn from_work(label: &str, progress: Option<StepProgress>) -> Self {
@@ -123,6 +135,35 @@ pub struct Failure {
     pub cause: String,
     pub activity: Option<Activity>,
     pub recovery: Option<Box<dort_core::journal::WriteBlocker>>,
+}
+pub(super) enum ResultMessage {
+    Text(String),
+    EnvironmentRun(Run),
+}
+impl ResultMessage {
+    pub(super) fn plain_text(&self) -> Cow<'_, str> {
+        match self {
+            Self::Text(text) => Cow::Borrowed(text),
+            Self::EnvironmentRun(run) => Cow::Owned(run.human()),
+        }
+    }
+
+    fn styled_lines(&self) -> Vec<Line<'static>> {
+        match self {
+            Self::Text(text) => styled_detail_lines(text),
+            Self::EnvironmentRun(run) => {
+                let mut lines = vec![detail_line(&ResultDetail::Note(run.heading()))];
+                lines.extend(
+                    run.display_rows()
+                        .map(|row| ui::metadata(row.id, row.status)),
+                );
+                if let Some(problem) = run.problem() {
+                    lines.extend(styled_detail_lines(problem));
+                }
+                lines
+            }
+        }
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResultDetail {
@@ -839,7 +880,11 @@ fn append_running_progress(
     motion: &ui::motion::Indicator,
     available: usize,
 ) {
-    let progress = latest_progress(activity).filter(|progress| progress.total > 1);
+    let checking_tools = activity
+        .and_then(|activity| activity.log.last())
+        .is_some_and(|entry| entry.key == EventKey::EnvironmentToolCheck);
+    let progress =
+        latest_progress(activity).filter(|progress| !checking_tools && progress.total > 1);
     let bar = match progress {
         Some(StepProgress { position, total }) => progress_bar(position, total, available),
         None => indeterminate_bar(motion, available),
@@ -1234,7 +1279,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             append_operation_id(&mut lines, transaction_id(activity));
             lines.push(Line::raw(""));
         }
-        lines.extend(styled_detail_lines(result));
+        lines.extend(result.styled_lines());
         panel(
             frame,
             area,

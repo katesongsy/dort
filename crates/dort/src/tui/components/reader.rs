@@ -219,6 +219,7 @@ impl<'a> Reader<'a> {
         };
         let rows = text_view_at(frame, inner, body, scroll.offset.get());
         scroll.offset.set(rows.start);
+        scroll.page.set(inner.height.max(1));
         self.hits.observe_review(stage, rows);
     }
 }
@@ -247,15 +248,26 @@ impl VisibleRows {
     }
 }
 
-#[derive(Default)]
 pub struct ReviewScroll {
     offset: Cell<usize>,
+    page: Cell<u16>,
+}
+impl Default for ReviewScroll {
+    fn default() -> Self {
+        Self {
+            offset: Cell::new(0),
+            page: Cell::new(4),
+        }
+    }
 }
 impl ReviewScroll {
     pub fn key(&self, hits: &Hits, stage: ReviewStage, code: KeyCode) {
         let old = self.offset.get();
         let mut offset = old;
-        if !ScrollKeys::new(1, 4).with_end().apply_at(&mut offset, code) {
+        if !ScrollKeys::new(1, self.page.get())
+            .with_end()
+            .apply_at(&mut offset, code)
+        {
             return;
         }
         if code != KeyCode::End

@@ -173,7 +173,7 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
         fields.push(("Next", "Open Recovery.".into(), Tone::Neutral));
     }
     lines.extend(ui::reader::fields(fields, align));
-    if let Some(result) = &app.result.message {
+    if let Some(result) = app.result.message_text() {
         start_section(&mut lines, "Last result");
         lines.extend(result.lines().map(|line| note(line, Tone::Neutral)));
     }

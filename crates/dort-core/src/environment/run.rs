@@ -46,6 +46,11 @@ pub struct Run {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) stale_check: Option<String>,
 }
+pub struct RunDisplayRow<'a> {
+    pub id: &'a str,
+    pub status: &'static str,
+}
+
 impl Run {
     pub fn latest(host: &HostContext, root: &Path) -> Result<Option<Self>> {
         let local = LocalConfig::load(host)?;
@@ -135,16 +140,32 @@ impl Run {
             )
         })
     }
-    pub fn human(&self) -> String {
-        let mut text = format!(
-            "Environment run {}{}\n",
+    pub fn heading(&self) -> String {
+        format!(
+            "Environment run {}{}",
             self.id,
             if self.abandoned { " (abandoned)" } else { "" }
-        );
-        for step in &self.steps {
-            text.push_str(&format!("{}: {}\n", step.item.id(), step.progress.label()));
+        )
+    }
+
+    pub fn display_rows(&self) -> impl Iterator<Item = RunDisplayRow<'_>> {
+        self.steps.iter().map(|step| RunDisplayRow {
+            id: step.item.id(),
+            status: step.progress.label(),
+        })
+    }
+
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
+    pub fn human(&self) -> String {
+        let mut text = self.heading();
+        text.push('\n');
+        for RunDisplayRow { id, status } in self.display_rows() {
+            text.push_str(&format!("{id}: {status}\n"));
         }
-        if let Some(problem) = &self.problem {
+        if let Some(problem) = self.problem() {
             text.push_str(problem);
         }
         text
@@ -365,14 +386,21 @@ fn verify(step: &Step, row: &PreparedRow, check: Option<&Check>) -> Result<()> {
     }
 }
 
-fn refresh(host: &HostContext, input: &Inputs, check: &mut Check) -> Result<()> {
+fn refresh(
+    host: &HostContext,
+    input: &Inputs,
+    check: &mut Check,
+    step_observer: &mut impl FnMut(&StepEvent) -> Result<()>,
+) -> Result<()> {
     for catalog in &mut check.catalogs {
         if !catalog.current() {
             return Err(invalid(
                 "Package manager changed. Run Environment check and review again.",
             ));
         }
-        let report = catalog.scope.preview(&host.home)?.approve().inspect();
+        let inspection = catalog.scope.preview(&host.home)?.approve();
+        step_observer(&StepEvent::CheckingInstalledTools)?;
+        let report = inspection.inspect();
         if !catalog.current() {
             return Err(invalid("Package manager changed during the check."));
         }
@@ -392,10 +420,13 @@ fn refresh(host: &HostContext, input: &Inputs, check: &mut Check) -> Result<()> 
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StepEvent {
-    pub item: Item,
-    pub position: usize,
-    pub total: usize,
+pub enum StepEvent {
+    CheckingInstalledTools,
+    Applying {
+        item: Item,
+        position: usize,
+        total: usize,
+    },
 }
 
 impl Approval {
@@ -440,45 +471,56 @@ impl Approval {
         run.problem = None;
         save(&dir, "run.json", &run)?;
         let mut check = fresh.plan.check;
+        let mut verified: Option<Plan> = None;
         for idx in 0..run.steps.len() {
             let result = (|| {
-                let current = Inputs::read(host, root, temporary)?;
-                if current.stamp != input {
-                    return Err(invalid(
-                        "Manifest or profile choices changed. Review a new plan.",
-                    ));
-                }
-                if let Some(check) = &mut check {
-                    refresh(host, &current, check)?;
-                }
-                let current =
-                    Plan::from_check(host, Inputs::read(host, root, temporary)?, check.as_ref())?;
-                if current.input.stamp != input || current.rows.len() != run.steps.len() {
-                    return Err(invalid("Environment inputs changed. Review a new plan."));
-                }
-                for (step, row) in run.steps.iter().zip(&current.rows) {
-                    verify(step, row, check.as_ref())?;
-                }
+                let current = match verified.take() {
+                    Some(plan) if plan.rows[idx].proof.is_some() => plan,
+                    _ => {
+                        let current = Inputs::read(host, root, temporary)?;
+                        if current.stamp != input {
+                            return Err(invalid(
+                                "Manifest or profile choices changed. Review a new plan.",
+                            ));
+                        }
+                        if let Some(check) = &mut check {
+                            refresh(host, &current, check, &mut step_observer)?;
+                        }
+                        let current = Plan::from_check(
+                            host,
+                            Inputs::read(host, root, temporary)?,
+                            check.as_ref(),
+                        )?;
+                        if current.input.stamp != input || current.rows.len() != run.steps.len() {
+                            return Err(invalid("Environment inputs changed. Review a new plan."));
+                        }
+                        for (step, row) in run.steps.iter().zip(&current.rows) {
+                            verify(step, row, check.as_ref())?;
+                        }
+                        current
+                    }
+                };
                 let step = &run.steps[idx];
                 let row = &current.rows[idx];
-                if matches!(step.progress, StepState::Confirmed { .. }) {
-                    return Ok(());
-                }
                 if let Some(proof) = &row.proof {
-                    if matches!(
-                        step.progress,
-                        StepState::InProgress { .. } | StepState::Uncertain { .. }
-                    ) && p.plan.rows[idx].proof.as_ref() != Some(proof)
-                    {
-                        return Err(invalid(
-                            "The checked version or file changed. Review again.",
-                        ));
+                    if !matches!(step.progress, StepState::Confirmed { .. }) {
+                        if matches!(
+                            step.progress,
+                            StepState::InProgress { .. } | StepState::Uncertain { .. }
+                        ) && p.plan.rows[idx].proof.as_ref() != Some(proof)
+                        {
+                            return Err(invalid(
+                                "The checked version or file changed. Review again.",
+                            ));
+                        }
+                        run.steps[idx].progress = StepState::Confirmed {
+                            proof: proof.clone(),
+                            operation: None,
+                        };
+                        save(&dir, "run.json", &run)?;
                     }
-                    run.steps[idx].progress = StepState::Confirmed {
-                        proof: proof.clone(),
-                        operation: None,
-                    };
-                    return save(&dir, "run.json", &run);
+                    verified = Some(current);
+                    return Ok(());
                 }
                 let check_id = check
                     .as_ref()
@@ -491,7 +533,7 @@ impl Approval {
                 crate::history::affected(crate::history::Item::Id(
                     run.steps[idx].item.id().to_owned(),
                 ));
-                step_observer(&StepEvent {
+                step_observer(&StepEvent::Applying {
                     item: run.steps[idx].item.clone(),
                     position: idx + 1,
                     total: run.steps.len(),
@@ -532,7 +574,7 @@ impl Approval {
                 if matches!(run.steps[idx].item, Item::Tool(_))
                     && let Some(check) = &mut check
                 {
-                    refresh(host, &after, check)?;
+                    refresh(host, &after, check, &mut step_observer)?;
                 }
                 let confirmed = Plan::from_check(host, after, check.as_ref())?;
                 let proof = confirmed

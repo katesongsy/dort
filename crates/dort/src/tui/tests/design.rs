@@ -142,7 +142,7 @@ fn workbench_has_semantic_styles_and_selected_identity_at_all_supported_sizes() 
 #[test]
 fn file_details_show_selected_blocker_before_file_types_and_old_result() {
     let mut app = files_app();
-    app.result.message = Some("Earlier operation finished".into());
+    app.result.set_message("Earlier operation finished".into());
     let (w, h) = (80, 40);
     app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), w, h);
     let b = buffer(&app, w, h);
@@ -912,6 +912,52 @@ fn report_wraps_words_across_styles_and_preserves_the_guarded_tail() {
     let resized = draw(&mut terminal);
     assert_eq!(row(&resized, 3), "n         ");
     assert!(hits.review_tail_drawn(stage));
+}
+#[test]
+fn review_pages_by_the_visible_inner_height() {
+    use super::input::Hits;
+    use ratatui::text::{Line, Text};
+    use ui::reader::{Reader, ReviewScroll, ReviewStage};
+
+    let report = Text::from(
+        (0..24)
+            .map(|index| Line::raw(format!("row {index:02}")))
+            .collect::<Vec<_>>(),
+    );
+    let mut terminal = Terminal::new(TestBackend::new(20, 9)).unwrap();
+    let hits = Hits::default();
+    let scroll = ReviewScroll::default();
+    let stage = ReviewStage::Changes;
+    let draw = |terminal: &mut Terminal<TestBackend>| {
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                hits.begin(area);
+                Reader::new(&hits).review(
+                    frame,
+                    area,
+                    Some("Review plan"),
+                    &report,
+                    stage,
+                    &scroll,
+                );
+            })
+            .unwrap();
+        terminal.backend().buffer().clone()
+    };
+    let top = |buffer: &Buffer| -> String {
+        (0..buffer.area.width)
+            .map(|x| buffer[(x, 1)].symbol())
+            .collect::<String>()
+            .trim_end()
+            .to_string()
+    };
+    let first = draw(&mut terminal);
+    assert_eq!(top(&first), "row 00");
+    scroll.key(&hits, stage, KeyCode::PageDown);
+    assert_eq!(top(&draw(&mut terminal)), "row 08");
+    scroll.key(&hits, stage, KeyCode::PageUp);
+    assert_eq!(top(&draw(&mut terminal)), "row 00");
 }
 #[test]
 fn compact_status_marks_cell_truncation_and_keeps_metadata_escaped() {
