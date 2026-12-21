@@ -107,13 +107,13 @@ impl State {
         if self.details {
             match key.code {
                 KeyCode::Esc => self.close_details(),
-                _ => self.scroll(key.code),
+                _ => self.scroll(key.code, hits.page_rows()),
             }
             return None;
         }
         let n = self.rows().len();
         if n == 0 {
-            self.scroll(key.code);
+            self.scroll(key.code, hits.page_rows());
         }
         self.selected = self.selected.min(n.saturating_sub(1));
         match key.code {
@@ -152,7 +152,10 @@ impl State {
         self.details = false;
         self.scroll = 0;
     }
-    fn scroll(&mut self, code: KeyCode) {
+    fn scroll(&mut self, code: KeyCode, page_rows: u16) {
+        ui::reader::ScrollKeys::new(1, page_rows).apply(&mut self.scroll, code);
+    }
+    pub(in crate::tui) fn wheel_scroll(&mut self, code: KeyCode) {
         ui::reader::ScrollKeys::new(2, 2).apply(&mut self.scroll, code);
     }
     fn draw_package(

@@ -173,7 +173,8 @@ impl State {
     }
 }
 fn scroll(app: &mut App, code: KeyCode) {
-    ui::reader::ScrollKeys::new(1, 6)
+    let page = app.hits.page_rows();
+    ui::reader::ScrollKeys::new(1, page)
         .with_end()
         .apply(&mut app.details_scroll, code);
 }

@@ -123,6 +123,17 @@ impl Panel {
         Ok(())
     }
 
+    pub(in crate::tui) fn wheel_scroll(&mut self, code: KeyCode) {
+        if self.edit.is_some() {
+            return;
+        }
+        match code {
+            KeyCode::PageDown => self.scroll = self.scroll.saturating_add(3),
+            KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(3),
+            _ => (),
+        }
+    }
+
     pub fn paste(&mut self, text: &str) -> Result<()> {
         let Some(edit) = &mut self.edit else {
             return Ok(());

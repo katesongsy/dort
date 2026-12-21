@@ -204,6 +204,25 @@ impl Page {
             .is_some_and(|local| self.recipients.contains(local))
     }
 
+    pub(in crate::tui) fn wheel_scroll(&mut self, code: KeyCode) {
+        match &mut self.mode {
+            Mode::Keys(scroll) => {
+                ui::reader::ScrollKeys::DETAILS
+                    .with_end()
+                    .apply(scroll, code);
+            }
+            Mode::Entries => {
+                let last = self.entries.len().saturating_sub(1);
+                self.selected = match code {
+                    KeyCode::PageUp | KeyCode::Up => self.selected.saturating_sub(1),
+                    KeyCode::PageDown | KeyCode::Down => (self.selected + 1).min(last),
+                    _ => self.selected,
+                };
+            }
+            _ => (),
+        }
+    }
+
     pub(super) fn help_topic(&self) -> super::help::Topic {
         match self.mode {
             Mode::Entries => super::help::Topic::Secrets,

@@ -305,6 +305,26 @@ impl Choice {
         )
     }
 
+    pub(in crate::tui) fn wheel_scroll(&mut self, code: KeyCode) {
+        if self.details {
+            match code {
+                KeyCode::Down | KeyCode::PageDown => self.scroll = self.scroll.saturating_add(2),
+                KeyCode::Up | KeyCode::PageUp => self.scroll = self.scroll.saturating_sub(2),
+                KeyCode::Home => self.scroll = 0,
+                _ => (),
+            }
+            return;
+        }
+        let count = self.count();
+        match code {
+            KeyCode::PageDown | KeyCode::Down => {
+                self.selected = (self.selected + 1).min(count.saturating_sub(1))
+            }
+            KeyCode::PageUp | KeyCode::Up => self.selected = self.selected.saturating_sub(1),
+            _ => (),
+        }
+    }
+
     pub(super) fn path_picker(&self) -> Option<(&super::path_picker::Picker, usize)> {
         let Choices::Paths(_, picker) = &self.choices else {
             return None;
