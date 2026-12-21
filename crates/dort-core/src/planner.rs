@@ -825,7 +825,11 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                             .push("adoption source must not exist".into());
                     }
                     regular(destination, "destination", &mut result.blockers);
-                    if observation::sensitive_path(source_path) {
+                    if file
+                        .mapping
+                        .source_for(snapshot.host.platform)
+                        .is_some_and(observation::sensitive_path)
+                    {
                         result
                             .blockers
                             .push("adoption source path appears sensitive".into());
