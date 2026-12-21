@@ -1199,3 +1199,151 @@ fn single_path_enter_requests_a_preview_without_mutation() {
     ));
     assert!(app.preview.is_none() && app.confirmation.is_none());
 }
+
+#[test]
+fn every_status_label_has_an_explicit_tone() {
+    for label in [
+        "Linked",
+        "Pinned",
+        "Needs apply",
+        "Blocked",
+        "Template",
+        "No longer selected",
+        "Checking...",
+        "Not selected",
+        "Unknown",
+        "Managed",
+        "Eligible",
+        "Ineligible",
+        "Damaged",
+        "Not eligible",
+    ] {
+        assert!(ui::state(label).fg.is_some(), "{label} rendered plain");
+    }
+    assert_eq!(ui::state("Managed").fg, Some(HEADING));
+    assert!(ui::state("Managed").add_modifier.contains(Modifier::BOLD));
+    assert_eq!(ui::state("Blocked").fg, Some(WARNING));
+    assert_eq!(ui::state("Needs apply").fg, Some(WARNING));
+    assert_eq!(ui::state("Linked").fg, Some(SUCCESS));
+    assert_eq!(ui::state("Pinned").fg, Some(SUCCESS));
+    assert_eq!(ui::state("Eligible").fg, Some(SUCCESS));
+    assert_eq!(ui::state("Damaged").fg, Some(BLOCKER));
+    assert_eq!(ui::state("No longer selected").fg, Some(QUIET));
+}
+#[test]
+fn managed_state_column_fits_long_labels_and_tones_them() {
+    let mut app = files_app();
+    app.data.as_mut().unwrap().managed[0].state = "No longer selected";
+    for (w, h) in [(48, 14), (80, 24), (140, 40)] {
+        let b = buffer(&app, w, h);
+        let (x, y) = locate(&b, "No longer selected");
+        for col in x..x + "No longer selected".len() as u16 {
+            assert_eq!(b[(col, y)].fg, QUIET, "{w}x{h}");
+        }
+    }
+    app.data.as_mut().unwrap().managed[0].state = "Pinned";
+    let b = buffer(&app, 80, 24);
+    assert_eq!(b[locate(&b, "Pinned")].fg, SUCCESS);
+}
+#[test]
+fn git_xy_cells_use_conflict_untracked_and_neutral_tones() {
+    use dort_core::git::{Status, StatusEntry};
+    let mut app = git_app(Status {
+        schema: 1,
+        read_only: true,
+        branch: vec![],
+        entries: vec![
+            StatusEntry {
+                kind: "unmerged".into(),
+                xy: Some("UU".into()),
+                path: "conflict".into(),
+                original_path: None,
+            },
+            StatusEntry {
+                kind: "untracked".into(),
+                xy: Some("??".into()),
+                path: "new-file".into(),
+                original_path: None,
+            },
+            StatusEntry {
+                kind: "ordinary".into(),
+                xy: Some("M ".into()),
+                path: "changed".into(),
+                original_path: None,
+            },
+        ],
+    });
+    let b = buffer(&app, 100, 24);
+    assert_eq!(b[locate(&b, "UU")].fg, BLOCKER);
+    assert_eq!(b[locate(&b, "UU")].modifier, Modifier::BOLD);
+    assert_eq!(b[locate(&b, "??")].fg, WARNING);
+    assert_eq!(b[locate(&b, "??")].modifier, Modifier::BOLD);
+    assert_eq!(b[locate(&b, "M ")].fg, INK);
+    assert_eq!(b[locate(&b, "M ")].modifier, Modifier::empty());
+    key(&mut app, KeyCode::Enter);
+    let b = buffer(&app, 80, 24);
+    assert_style(&b, "UU", BLOCKER, Modifier::BOLD);
+}
+#[test]
+fn recovery_outcome_and_interruption_status_cells_keep_their_tones() {
+    use crate::services::history::{Entry, Snapshot};
+    use dort_core::history::Outcome;
+    use dort_core::journal::Phase;
+    let mut app = App::new(false);
+    app.tab = Tab::Recovery;
+    app.complete(Ok(Output::History {
+        operation_history: None,
+        environments: Default::default(),
+        conversion_recovery: None,
+        rows: vec![
+            history_row(Some(3), Some(Phase::Preparing), None, 'a'),
+            history_row(None, None, Some("synthetic corrupt tail"), 'c'),
+        ],
+        error: None,
+        generated_recovery: None,
+    }));
+    let b = buffer(&app, 100, 30);
+    assert_style(&b, "Unfinished", BLOCKER, Modifier::BOLD);
+    assert_style(&b, "Damaged", BLOCKER, Modifier::BOLD);
+
+    let outcomes = [
+        (Outcome::Partial, "Partial", WARNING, Modifier::BOLD),
+        (Outcome::Failed, "Failed", BLOCKER, Modifier::BOLD),
+        (Outcome::Succeeded, "Succeeded", SUCCESS, Modifier::empty()),
+        (Outcome::Interrupted, "Unfinished", WARNING, Modifier::BOLD),
+        (Outcome::RolledBack, "Rolled back", INK, Modifier::empty()),
+    ];
+    let entries = outcomes
+        .iter()
+        .enumerate()
+        .map(|(index, (outcome, ..))| Entry {
+            id: format!("event-{index}"),
+            started_unix_millis: Some(1_000 + index as u64),
+            action: None,
+            operation: "Operation",
+            outcome: *outcome,
+            repository: None,
+            items: vec![],
+            backups: vec![],
+            journals: vec![],
+            legacy: false,
+        })
+        .collect();
+    let mut app = App::new(false);
+    app.tab = Tab::Recovery;
+    app.history.page = super::recovery::Page::History;
+    app.complete(Ok(Output::Data(Data {
+        operation_history: Some(Snapshot {
+            entries,
+            skipped: 0,
+            events_unavailable: false,
+            legacy_unavailable: false,
+            next: None,
+        }),
+        ..Default::default()
+    })));
+    let b = buffer(&app, 140, 30);
+    for (_, label, color, emphasis) in outcomes {
+        assert_style(&b, label, color, emphasis);
+    }
+}

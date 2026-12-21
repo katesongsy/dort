@@ -539,3 +539,28 @@ impl State {
         action("Back", "Esc", KeyCode::Esc);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn every_install_status_has_an_explicit_tone() {
+        for (status, expected) in [
+            (install::Status::Unresolved, Tone::Attention),
+            (install::Status::ExplicitlyClosed, Tone::Neutral),
+            (install::Status::NoOp, Tone::Success),
+            (install::Status::ExactReported, Tone::Success),
+            (install::Status::CurrentReported, Tone::Success),
+            (install::Status::ProcessFailed, Tone::Error),
+            (install::Status::ProcessUnavailable, Tone::Error),
+            (install::Status::ProcessUnverified, Tone::Attention),
+            (install::Status::DeadlineElapsed, Tone::Attention),
+            (install::Status::PackageAbsent, Tone::Error),
+            (install::Status::PackageConflict, Tone::Error),
+            (install::Status::PackageUnavailable, Tone::Attention),
+            (install::Status::OutcomeUnavailable, Tone::Attention),
+        ] {
+            assert_eq!(tone(status), expected, "{:?}", status.label());
+        }
+    }
+}

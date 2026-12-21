@@ -374,3 +374,19 @@ fn checked_tools_final_screen_keeps_actions_log_and_done_reveals_declared_state(
     assert_eq!(app.tools_view.declared.row_status("a").label(), "Missing");
     assert!(render(&app, 100, 40).contains("Missing"));
 }
+
+#[test]
+fn declared_tool_status_cells_use_semantic_tones() {
+    use super::design_tests::{assert_style, buffer};
+    use crate::tui::appearance::{INK, WARNING};
+    use ratatui::style::Modifier;
+    let f = Fixture::new();
+    let mut app = app(&f, false);
+    app.tools_view.declared_selected = 1;
+    let b = buffer(&app, 100, 40);
+    assert_style(&b, "Not checked", INK, Modifier::empty());
+    check(&f, &mut app);
+    app.tools_view.declared_selected = 1;
+    let b = buffer(&app, 100, 40);
+    assert_style(&b, "Missing", WARNING, Modifier::BOLD);
+}
