@@ -595,19 +595,13 @@ fn malformed_local_configuration_does_not_leak_variable_values() {
     let local = config.join("local.toml");
     fs::write(&local, "schema = 'SENSITIVE-SENTINEL'").unwrap();
     fs::set_permissions(&local, fs::Permissions::from_mode(0o600)).unwrap();
-    let output = sandbox
-        .command()
-        .args(["--json", "doctor"])
-        .assert()
-        .code(2)
-        .get_output()
-        .stderr
-        .clone();
-    assert!(
-        !String::from_utf8(output)
-            .unwrap()
-            .contains("SENSITIVE-SENTINEL")
-    );
+    let report = sandbox.command().args(["--json", "doctor"]).assert().code(4);
+    let stdout = &report.get_output().stdout;
+    assert!(!String::from_utf8_lossy(stdout).contains("SENSITIVE-SENTINEL"));
+    assert!(report.get_output().stderr.is_empty());
+    let json: serde_json::Value = serde_json::from_slice(stdout).unwrap();
+    assert_eq!(json["config_issue"]["path"], local.to_str().unwrap());
+    assert!(json["database_issue"].is_null());
     assert!(!sandbox.home.join(".local").exists());
 }
 

@@ -1756,3 +1756,82 @@ fn action_history_never_persists_local_values_or_clone_errors() {
             .any(|entry| entry["action"] == "repository_setup" && entry["outcome"] == "failed")
     );
 }
+
+#[test]
+fn corrupt_config_and_shared_database_have_independent_recovery_paths() {
+    let s = Sandbox::new();
+    s.init();
+    s.add();
+    let config = s.home.join(".config/dort/local.toml");
+    let database = s.home.join(".local/state/dort/state.db");
+    let broken = b"private-value = [\"do-not-print-this\"\n";
+    let broken_db = b"not a SQLite database";
+    fs::write(&config, broken).unwrap();
+
+    fn diagnose(s: &Sandbox) -> serde_json::Value {
+        let output = s.cmd().args(["--json", "doctor"]).assert().code(4);
+        let stdout = &output.get_output().stdout;
+        assert!(!String::from_utf8_lossy(stdout).contains("do-not-print-this"));
+        serde_json::from_slice(stdout).unwrap()
+    }
+
+    let report = diagnose(&s);
+    assert_eq!(report["config_issue"]["path"], config.to_str().unwrap());
+    assert!(report["database_issue"].is_null());
+    fs::write(&database, broken_db).unwrap();
+    let report = diagnose(&s);
+    assert_eq!(report["database_issue"]["path"], database.to_str().unwrap());
+    assert!(report["registered_repositories"].is_null());
+
+    let preview = s
+        .cmd()
+        .args(["--json", "--dry-run", "config", "reset"])
+        .assert()
+        .success();
+    let preview: serde_json::Value = serde_json::from_slice(&preview.get_output().stdout).unwrap();
+    let saved = PathBuf::from(preview["save_to"].as_str().unwrap());
+    assert!(!saved.exists());
+    s.cmd().args(["--json", "config", "reset"]).assert().code(2);
+    assert_eq!(fs::read(&config).unwrap(), broken);
+    assert!(!saved.exists());
+
+    for arguments in [
+        vec!["history"],
+        vec!["history", "--all"],
+        vec!["history", "--search", "adopt"],
+    ] {
+        let output = s.cmd().arg("--json").args(arguments).assert().success();
+        let history: serde_json::Value =
+            serde_json::from_slice(&output.get_output().stdout).unwrap();
+        assert_eq!(history["events_unavailable"], true);
+        assert_eq!(history["legacy_unavailable"], false);
+        assert!(
+            history["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|event| event["operation"] == "Adopt files")
+        );
+    }
+
+    s.cmd()
+        .args(["--json", "--yes", "config", "reset"])
+        .assert()
+        .success();
+    assert_eq!(fs::read(&saved).unwrap(), broken);
+    assert_eq!(fs::metadata(&saved).unwrap().mode() & 0o777, 0o600);
+    assert_eq!(fs::read(&database).unwrap(), broken_db);
+    assert!(
+        fs::symlink_metadata(s.home.join(".a"))
+            .unwrap()
+            .is_symlink()
+    );
+    let report = diagnose(&s);
+    assert!(report["config_issue"].is_null());
+    assert_eq!(report["registered_repositories"], 0);
+    assert!(!report["database_issue"].is_null());
+    s.cmd()
+        .args(["--json", "--yes", "config", "reset"])
+        .assert()
+        .code(2);
+}

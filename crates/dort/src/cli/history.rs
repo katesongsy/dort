@@ -208,8 +208,14 @@ pub(super) fn list(
                 eprintln!("Older events are available. Run `dort history --all` to list them.");
             }
         }
-        if history.skipped != 0 || history.events_unavailable || history.legacy_unavailable {
-            eprintln!("Some history entries could not be read.");
+        if history.events_unavailable && !history.legacy_unavailable {
+            eprintln!(
+                "History database unavailable. Showing operations from saved records. Run `dort doctor` for recovery guidance."
+            );
+        } else if history.skipped != 0 || history.events_unavailable || history.legacy_unavailable {
+            eprintln!(
+                "Some history entries could not be read. Run `dort doctor` for recovery guidance."
+            );
         }
     }
     Ok(

@@ -448,14 +448,16 @@ fn diagnostic_cards_independently_render_registry_and_history_availability() {
         for history_ok in [true, false] {
             let mut app = App::new(false);
             app.complete(Ok(Output::Diagnostics(Diagnostics {
-                host: synthetic_host(),
-                registry: if registry_ok {
-                    Ok(crate::services::doctor(
-                        &synthetic_host(),
-                        &dort_core::local::LocalConfig::default(),
-                    ))
-                } else {
-                    Err("Invalid TOML; source text is not displayed.".into())
+                doctor: crate::services::DoctorReport {
+                    host: synthetic_host(),
+                    registered_repositories: registry_ok.then_some(0),
+                    active_repository: None,
+                    config_issue: (!registry_ok).then(|| crate::services::DoctorIssue {
+                        path: synthetic_host().local_config_path(),
+                        recommendation: "Restore a known-good configuration.",
+                    }),
+                    database_issue: None,
+                    mode: "read-only",
                 },
                 history: if history_ok {
                     Ok((0, 0))
@@ -578,8 +580,7 @@ fn checked_dashboard_preserves_result_scope_union_and_limits_through_diagnostics
     assert!(locate(&b, "Scope:").1 < locate(&b, "Manifest and profiles").1);
     assert!(locate(&b, "Not covered here:").1 < locate(&b, "Format:").1);
     app.complete(Ok(Output::Diagnostics(super::actions::Diagnostics {
-        host: synthetic_host(),
-        registry: Err("unavailable".into()),
+        doctor: crate::services::doctor(&synthetic_host()),
         history: Ok((0, 0)),
     })));
     assert!(app.check.as_ref().unwrap().1);

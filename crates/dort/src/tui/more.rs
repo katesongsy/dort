@@ -62,6 +62,21 @@ fn session_actions(app: &App) -> Vec<ui::ActionButton> {
         target: Target::Action(Action::Configure(kind)),
     }));
     if app.tab == Tab::Overview {
+        if app
+            .data
+            .as_ref()
+            .and_then(|data| data.overview.as_ref())
+            .is_some_and(|overview| overview.configuration_error.is_some())
+        {
+            actions.insert(
+                0,
+                ui::ActionButton {
+                    label: Action::ResetLocalConfiguration.label(),
+                    key: "",
+                    target: Target::Action(Action::ResetLocalConfiguration),
+                },
+            );
+        }
         actions.push(ui::ActionButton {
             label: Action::UnmanageRepository.label(),
             key: "",

@@ -787,6 +787,11 @@ impl App {
                 return Some(task);
             }
             Action::PreviewOnly => self.toggle_preview_only(),
+            Action::ResetLocalConfiguration => {
+                return Some(Task::Configuration(Box::new(
+                    super::super::configuration::Request::ResetLocal,
+                )));
+            }
             Action::Diagnostics => {
                 self.go_tab(Tab::Checks);
                 self.showing_diagnostics = true;

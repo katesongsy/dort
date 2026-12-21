@@ -98,6 +98,25 @@ pub(super) struct Store {
     path: PathBuf,
 }
 
+pub(super) fn check_database(host: &HostContext) -> Result<()> {
+    let Some((db, path)) = state_db::checked_read_only(host)? else {
+        return Ok(());
+    };
+    let current = version(&db, &path)?;
+    if current == 0 {
+        return Ok(());
+    }
+    let store = Store { db, path };
+    store.read()?;
+    if current >= 2 {
+        store.archive(None)?;
+    }
+    if current == VERSION {
+        store.page(None, None)?;
+    }
+    Ok(())
+}
+
 impl Store {
     pub(super) fn open(host: &HostContext, write: bool) -> Result<Option<Self>> {
         let shared = state_db::shared(host, write)?;

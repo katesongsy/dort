@@ -18,6 +18,19 @@ const VERSION: i32 = 1;
 
 pub(crate) type Database = Connection;
 
+pub(crate) fn checked_read_only(host: &HostContext) -> Result<Option<(Database, PathBuf)>> {
+    let Some(dir) = directory(host, false)? else {
+        return Ok(None);
+    };
+    let Some(db) = open_with_access(&dir, NAME, false, false)? else {
+        return Ok(None);
+    };
+    let path = dir.path.join(NAME);
+    validate_shared(&db, &path)?;
+    verify_integrity(&db, &path)?;
+    Ok(Some((db, path)))
+}
+
 pub(crate) fn shared(host: &HostContext, write: bool) -> Result<Option<(Database, PathBuf)>> {
     shared_access(host, write, write)
 }
@@ -202,6 +215,15 @@ fn private_file(dir: &PrivateDir, name: &str) -> Result<bool> {
 }
 
 pub(crate) fn open(dir: &PrivateDir, name: &str, write: bool) -> Result<Option<Connection>> {
+    open_with_access(dir, name, write, true)
+}
+
+fn open_with_access(
+    dir: &PrivateDir,
+    name: &str,
+    write: bool,
+    recover: bool,
+) -> Result<Option<Connection>> {
     let path = dir.path.join(name);
     let journal = private_file(dir, &format!("{name}-journal"))?;
     let exists = private_file(dir, name)?;
@@ -221,7 +243,7 @@ pub(crate) fn open(dir: &PrivateDir, name: &str, write: bool) -> Result<Option<C
         return Ok(None);
     }
     // A rollback journal left by an interrupted writer may require recovery on open.
-    let connection = connect(&path, write || journal)?;
+    let connection = connect(&path, write || (journal && recover))?;
     let mode: String = sql(
         &path,
         connection.pragma_query_value(None, "journal_mode", |row| row.get(0)),

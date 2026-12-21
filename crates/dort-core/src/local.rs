@@ -14,6 +14,7 @@ use std::{
 };
 
 pub mod registry_edit;
+pub mod repair;
 
 fn schema_one() -> u32 {
     1
@@ -132,7 +133,9 @@ impl LocalConfig {
         }
         for (id, record) in &self.repositories {
             validate_repository_id(id)?;
-            crate::context::validate_absolute(&record.root)?;
+            crate::context::validate_absolute(&record.root).map_err(|_| {
+                Error::Invalid("invalid local repository path (values redacted)".into())
+            })?;
         }
         if self
             .active_repository

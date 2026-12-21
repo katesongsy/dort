@@ -993,7 +993,10 @@ impl Approved {
         let mut root = None;
         let mut items = vec![];
         let action = match self {
-            Self::FullCheck(_) | Self::Backup(_) | Self::BackupRestore(_) => return None,
+            Self::FullCheck(_)
+            | Self::Backup(_)
+            | Self::BackupRestore(_)
+            | Self::Configuration(super::configuration::Approval::ResetLocal(_)) => return None,
             Self::Sync(_) | Self::Handoff(_) | Self::ApplyTakeover { .. } => A::Sync,
             Self::SecretSetup(_, super::secrets::Setup::Key) => A::SetupKey,
             Self::SecretSetup(path, _) => {
@@ -1190,6 +1193,10 @@ impl Approved {
                 work_observer("Registering repository", None);
                 ("Repository registration", None, p.execute(host)?)
             }
+            Self::Configuration(super::configuration::Approval::ResetLocal(p)) => {
+                work_observer("Saving the original configuration", None);
+                return p.execute(host).map(Output::LocalConfigReset);
+            }
             Self::Configuration(super::configuration::Approval::Repair(p)) => {
                 let backup = p
                     .execute_with_progress(host, |label| work_observer(label, None))?
@@ -1372,8 +1379,7 @@ impl Approved {
 }
 
 pub struct Diagnostics {
-    pub host: HostContext,
-    pub registry: std::result::Result<crate::services::DoctorReport, String>,
+    pub doctor: crate::services::DoctorReport,
     pub history: std::result::Result<(usize, usize), String>,
 }
 
@@ -1617,6 +1623,7 @@ pub enum Output {
     Preview(Pending),
     RepairDraft(Box<dort_core::manifest_edit::RepairDraft>),
     ManifestRepaired(PathBuf),
+    LocalConfigReset(PathBuf),
     CloneNeedsRepair {
         repository: PathBuf,
         reason: String,
@@ -2123,16 +2130,10 @@ pub fn perform_scoped_with_install_progress(
         }
         Task::Diagnostics => {
             work_observer("Checking Dort setup", None);
-            let registry = LocalConfig::load(host)
-                .map(|local| crate::services::doctor(host, &local))
-                .map_err(|e| diagnostic(&e));
+            let doctor = crate::services::doctor(host);
             work_observer("Checking operation history", None);
             let history = journal::operation_counts(host).map_err(|e| diagnostic(&e));
-            Ok(Output::Diagnostics(Diagnostics {
-                host: host.clone(),
-                registry,
-                history,
-            }))
+            Ok(Output::Diagnostics(Diagnostics { doctor, history }))
         }
         Task::HostValues => {
             work_observer("Reading host values", None);
@@ -2336,6 +2337,9 @@ pub fn perform_scoped_with_install_progress(
                 }
                 Request::Repair(draft, replacement) => {
                     Preview::Repair(Box::new(draft.review(host, replacement)?))
+                }
+                Request::ResetLocal => {
+                    Preview::ResetLocal(Box::new(dort_core::local::repair::Preview::prepare(host)?))
                 }
                 Request::Registry(change) => Preview::Registry(Box::new(
                     dort_core::local::registry_edit::Preview::prepare(host, change)?,

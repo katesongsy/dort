@@ -229,10 +229,9 @@ fn diagnostics_share_doctor_metadata_and_keep_configuration_failure_content_free
     let task = key(&mut app, KeyCode::Char('j')).unwrap();
     run_task(&mut app, &fixture, task);
     let report = app.diagnostics.as_ref().unwrap();
-    let local = dort_core::local::LocalConfig::load(&fixture.host).unwrap();
     assert_eq!(
-        serde_json::to_value(report.registry.as_ref().unwrap()).unwrap(),
-        serde_json::to_value(crate::services::doctor(&fixture.host, &local)).unwrap()
+        serde_json::to_value(&report.doctor).unwrap(),
+        serde_json::to_value(crate::services::doctor(&fixture.host)).unwrap()
     );
     assert_eq!(*report.history.as_ref().unwrap(), (0, 0));
     assert!(!fixture.host.state_dir.exists() && !fixture.host.config_dir.exists());

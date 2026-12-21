@@ -91,8 +91,13 @@ enum Command {
         repository_id: String,
         transaction_id: String,
     },
-    /// Show host and state paths.
+    /// Check local configuration and the state database.
     Doctor,
+    /// Repair machine-local settings.
+    Config {
+        #[command(subcommand)]
+        command: ConfigCommand,
+    },
     /// Discover and manage regular-file links.
     Files {
         #[command(subcommand)]
@@ -631,6 +636,28 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
     if let Command::Tools { command } = command {
         return tools::tools_command(cli, &host, command);
     }
+    match command {
+        Command::Doctor => return doctor(cli, &host),
+        Command::Config {
+            command: ConfigCommand::Reset,
+        } => return reset_config(cli, &host),
+        Command::History {
+            id,
+            search,
+            backup,
+            all,
+        } => {
+            return history::list(
+                cli,
+                &host,
+                id.as_deref(),
+                search.as_deref(),
+                backup.as_deref(),
+                *all,
+            );
+        }
+        _ => (),
+    }
     // Read only; missing configuration uses defaults without creating directories.
     let local = LocalConfig::load(&host)?;
     if cli.repo.is_some()
@@ -649,7 +676,11 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
         ));
     }
     match command {
-        Command::Tui | Command::Tools { .. } => unreachable!(),
+        Command::Tui
+        | Command::Tools { .. }
+        | Command::Doctor
+        | Command::Config { .. }
+        | Command::History { .. } => unreachable!(),
         Command::Init { path } => setup::init(cli, &host, path),
         Command::Clone { source, path } => setup::clone(cli, &host, source, path),
         Command::Environment { command } => environment::run(cli, &host, &local, command),
@@ -665,19 +696,6 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
             command: BackupsCommand::Repair,
         } => repair_backups(cli, &host),
         Command::Backups { command } => history::backup_version(cli, &host, command),
-        Command::History {
-            id,
-            search,
-            backup,
-            all,
-        } => history::list(
-            cli,
-            &host,
-            id.as_deref(),
-            search.as_deref(),
-            backup.as_deref(),
-            *all,
-        ),
         Command::Recovery { command } => recovery::run(cli, &host, command),
         Command::Git { command } => git::run(cli, &host, &local, command),
         Command::Secrets { command } => secrets::secrets_command(cli, &host, &local, command),
@@ -685,26 +703,81 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
         Command::Manifest {
             command: ManifestCommand::Check { manifest, profiles },
         } => manifest::check(cli, &host, &local, manifest.as_deref(), profiles),
-        Command::Doctor => {
-            let report = crate::services::doctor(&host, &local);
-            if cli.json {
-                print_json(&report)?;
+    }
+}
+
+#[derive(Subcommand)]
+enum ConfigCommand {
+    /// Save an unreadable local.toml privately and start with default settings.
+    Reset,
+}
+
+fn doctor(cli: &Cli, host: &HostContext) -> dort_core::Result<ExitCode> {
+    use crate::services::presentation::inline;
+    let report = crate::services::doctor(host);
+    let unhealthy = report.config_issue.is_some() || report.database_issue.is_some();
+    if cli.json {
+        print_json(&report)?;
+    } else {
+        println!("Dort: {}", report.mode);
+        println!("Platform: {:?} / {:?}", host.platform, host.architecture);
+        println!("Config: {}", inline(&host.config_dir.display().to_string()));
+        println!("State: {}", inline(&host.state_dir.display().to_string()));
+        if let Some(count) = report.registered_repositories {
+            println!("Registered repositories: {count}");
+        }
+        for (label, issue) in [
+            ("Local configuration", report.config_issue),
+            ("State database", report.database_issue),
+        ] {
+            if let Some(issue) = issue {
+                println!(
+                    "{label}: unavailable ({})",
+                    inline(&issue.path.display().to_string())
+                );
+                println!("  {}", issue.recommendation);
             } else {
-                println!("Dort: {}", report.mode);
-                println!(
-                    "Platform: {:?} / {:?}",
-                    report.host.platform, report.host.architecture
-                );
-                println!("Config: {}", report.host.config_dir.display());
-                println!("State: {}", report.host.state_dir.display());
-                println!(
-                    "Registered repositories: {}",
-                    report.registered_repositories
-                );
+                println!("{label}: OK");
             }
-            Ok(ExitCode::SUCCESS)
         }
     }
+    Ok(if unhealthy {
+        ExitCode::from(4)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn reset_config(cli: &Cli, host: &HostContext) -> dort_core::Result<ExitCode> {
+    use crate::services::{config_reset_review, presentation::inline};
+    if cli.repo.is_some() {
+        return Err(Error::Invalid(
+            "Local configuration covers this machine. Omit --repo.".into(),
+        ));
+    }
+    let preview = dort_core::local::repair::Preview::prepare(host)?;
+    if !cli.json {
+        print!("{}", config_reset_review(&preview));
+    }
+    if cli.dry_run {
+        if cli.json {
+            print_json(
+                &serde_json::json!({"read_only": true, "source": preview.source(), "save_to": preview.saved()}),
+            )?;
+        }
+    } else {
+        approve(cli)?;
+        let saved = preview.approve().execute(host)?;
+        if cli.json {
+            print_json(&serde_json::json!({"completed": true, "saved": saved}))?;
+        } else {
+            println!(
+                "Local configuration reset. Original saved at {}",
+                inline(&saved.display().to_string())
+            );
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn mutation_report(operation: &str, transaction: Option<String>) -> dort_core::Result<()> {
