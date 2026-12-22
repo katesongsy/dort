@@ -46,7 +46,9 @@ pub fn installed(result: &super::declared_tools::Installed) {
 }
 
 pub fn environment(run: &dort_core::environment::Run) {
-    if !run.complete() && !run.abandoned() {
+    if run.awaiting_script_review() && !run.may_have_effects() {
+        history::unchanged();
+    } else if !run.complete() && !run.abandoned() {
         history::outcome(if run.may_have_effects() {
             Outcome::Partial
         } else {

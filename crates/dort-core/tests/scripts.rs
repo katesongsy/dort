@@ -18,7 +18,6 @@ fn strict_script_manifest() {
         SCRIPT.replace("scripts/setup.sh", "../setup.sh"),
         SCRIPT.replace("scripts/setup.sh", "scripts/.git/setup.sh"),
         SCRIPT.replace("scripts/setup.sh", "scripts//setup.sh"),
-        format!("{SCRIPT}policy='on-change'\n"),
         format!("{SCRIPT}interpreter='python'\n"),
         format!("{SCRIPT}requires=['missing']\n"),
         format!("{SCRIPT}requires_files=['missing']\n"),
@@ -222,4 +221,256 @@ fn missing_required_link_and_inactive_profiles_block_review() {
         .replace("requires_files", "profiles=['dev']\nrequires_files");
     fs::write(f.root.join("dort.toml"), declaration).unwrap();
     assert!(f.preview().is_err());
+}
+
+fn environment(f: &Fixture, resume: bool) -> dort_core::environment::Preview {
+    let context = dort_core::environment::ScriptContext::new(
+        Some(f.executable.clone()),
+        vec!["/usr/bin".into(), "/bin".into()],
+    );
+    dort_core::environment::Preview::prepare_with_scripts(
+        &f.home.host,
+        &f.root,
+        &[],
+        resume,
+        None,
+        Some(&context),
+    )
+    .unwrap()
+}
+fn apply(f: &Fixture, resume: bool, scripts: bool) -> dort_core::environment::Run {
+    let preview = environment(f, resume);
+    let approval = if scripts {
+        preview.approve_script()
+    } else {
+        preview.approve()
+    }
+    .unwrap();
+    approval
+        .execute(&f.home.host, |_| Ok(()), |_| Ok(()), |_, _| {})
+        .unwrap()
+}
+#[test]
+fn on_change_runs_after_review_and_skips_same_content_even_after_git_commit() {
+    let Some(f) = Fixture::new("printf x >> \"$HOME/sentinel\"\n", "policy='on-change'\n") else {
+        return;
+    };
+    assert!(environment(&f, false).has_script_review());
+    let pending = apply(&f, false, false);
+    assert!(pending.awaiting_script_review());
+    assert!(!f.home.host.home.join("sentinel").exists());
+    assert!(apply(&f, true, true).complete());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "x"
+    );
+    assert!(!environment(&f, false).has_script_review());
+    assert!(apply(&f, false, false).complete());
+    fs::write(f.root.join("unrelated"), "new").unwrap();
+    f.git(&["add", "unrelated"]);
+    f.git(&["commit", "-m", "unrelated"]);
+    assert!(apply(&f, false, false).complete());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "x"
+    );
+    fs::write(
+        f.root.join("scripts/setup.sh"),
+        "printf y >> \"$HOME/sentinel\"\n",
+    )
+    .unwrap();
+    assert!(environment(&f, false).has_script_review());
+    assert!(apply(&f, false, true).complete());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "xy"
+    );
+    let history = scripts::history(&f.home.host, &f.root).unwrap();
+    assert_eq!(history.len(), 2);
+    assert!(
+        history
+            .iter()
+            .all(|a| a.environment_run.is_some() && a.change_fingerprint.is_some())
+    );
+}
+#[test]
+fn input_bytes_are_snapshotted_and_input_change_makes_script_pending() {
+    let Some(f) = Fixture::new(
+        "cat scripts/config.txt >> \"$HOME/sentinel\"\n",
+        "policy='on-change'\ninputs=['scripts/config.txt']\n",
+    ) else {
+        return;
+    };
+    fs::write(f.root.join("scripts/config.txt"), "one").unwrap();
+    f.git(&["add", "scripts/config.txt"]);
+    assert!(apply(&f, false, true).complete());
+    assert!(apply(&f, false, false).complete());
+    fs::write(f.root.join("scripts/config.txt"), "two").unwrap();
+    let preview = environment(&f, false);
+    assert!(preview.has_script_review());
+    let approval = preview.approve_script().unwrap();
+    fs::write(f.root.join("scripts/config.txt"), "three").unwrap();
+    assert!(
+        approval
+            .execute(&f.home.host, |_| Ok(()), |_| Ok(()), |_, _| {})
+            .is_err()
+    );
+    assert!(apply(&f, false, true).complete());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "onethree"
+    );
+}
+#[test]
+fn on_change_waits_for_links_and_orders_scripts_by_after() {
+    let Some(f) = Fixture::new(
+        "test -L \"$HOME/config\"; printf a >> \"$HOME/sentinel\"\n",
+        "policy='on-change'\nrequires_files=['config']\n[[files]]\nid='config'\nsource='files/config'\ntarget='~/config'\nmode='link'\n[[scripts]]\nid='second'\nsource='scripts/second.sh'\npolicy='on-change'\nafter=['setup']\n",
+    ) else {
+        return;
+    };
+    fs::create_dir(f.root.join("files")).unwrap();
+    fs::write(f.root.join("files/config"), "setting=true\n").unwrap();
+    fs::write(
+        f.root.join("scripts/second.sh"),
+        "printf b >> \"$HOME/sentinel\"\n",
+    )
+    .unwrap();
+    f.git(&["add", "--all"]);
+    assert!(!environment(&f, false).has_script_review());
+    let run = apply(&f, false, false);
+    assert!(run.awaiting_script_review());
+    assert!(f.home.host.home.join("config").is_symlink());
+    assert!(!f.home.host.home.join("sentinel").exists());
+    let run = apply(&f, true, true);
+    assert!(run.awaiting_script_review());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "a"
+    );
+    assert!(apply(&f, true, true).complete());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "ab"
+    );
+    assert!(apply(&f, false, false).complete());
+}
+#[test]
+fn failed_script_stops_run_and_cannot_be_replayed_on_resume() {
+    let Some(f) = Fixture::new(
+        "printf x >> \"$HOME/sentinel\"; exit 4\n",
+        "policy='on-change'\n[[scripts]]\nid='second'\nsource='scripts/second.sh'\npolicy='on-change'\nafter=['setup']\n",
+    ) else {
+        return;
+    };
+    fs::write(
+        f.root.join("scripts/second.sh"),
+        "printf y >> \"$HOME/sentinel\"\n",
+    )
+    .unwrap();
+    f.git(&["add", "--all"]);
+    let run = apply(&f, false, true);
+    assert!(!run.complete());
+    assert!(!run.awaiting_script_review());
+    assert!(environment(&f, true).blocked());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "x"
+    );
+    let history = scripts::history(&f.home.host, &f.root).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].status, Status::Failed);
+    assert!(environment(&f, false).blocked());
+}
+#[test]
+fn invalid_automatic_dependency_graphs_are_rejected() {
+    let second = "[[scripts]]\nid='second'\nsource='scripts/second.sh'\npolicy='on-change'\n";
+    for text in [
+        format!("{SCRIPT}policy='on-change'\nafter=['missing']\n"),
+        format!("{SCRIPT}policy='on-change'\nafter=['setup']\n"),
+        format!("{SCRIPT}policy='on-change'\nafter=['second']\n{second}after=['setup']\n"),
+        format!("{SCRIPT}policy='manual'\n{second}after=['setup']\n"),
+        format!("{SCRIPT}inputs=['scripts/setup.sh']\n"),
+    ] {
+        assert!(Manifest::parse(&text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn interrupted_record_blocks_automatic_retry_until_explicit_reviewed_run() {
+    let Some(f) = Fixture::new("printf x >> \"$HOME/sentinel\"\n", "policy='on-change'\n") else {
+        return;
+    };
+    assert!(apply(&f, false, true).complete());
+    let attempt = scripts::history(&f.home.host, &f.root).unwrap().remove(0);
+    let path = f
+        .home
+        .host
+        .state_dir
+        .join("scripts-attempts")
+        .join(format!("{}.json", attempt.id));
+    let mut record: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    record["status"] = "interrupted".into();
+    record["ended"] = serde_json::Value::Null;
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    assert!(!environment(&f, false).has_script_review());
+    let run = apply(&f, false, false);
+    assert!(!run.complete());
+    assert!(!run.awaiting_script_review());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "x"
+    );
+    let preview = f.preview().unwrap();
+    let lock = WriterLock::acquire(&f.home.host).unwrap();
+    let result = preview
+        .approve()
+        .execute_with_evidence(
+            &f.home.host,
+            &f.git,
+            &lock,
+            scripts::ExecutionEvidence {
+                tools: &Default::default(),
+                after: &Default::default(),
+                environment_run: None,
+            },
+            || false,
+        )
+        .unwrap();
+    drop(lock);
+    assert_eq!(result.attempt.status, Status::Succeeded);
+    assert!(apply(&f, true, false).complete());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "xx"
+    );
+}
+#[test]
+fn stable_fingerprint_changes_with_verified_tool_facts_not_unrelated_tool_facts() {
+    let Some(f) = Fixture::new(
+        "true\n",
+        "policy='on-change'\nrequires=['rg']\n[[tools]]\nid='rg'\n[tools.install]\nprovider='brew'\npackage='ripgrep'\n",
+    ) else {
+        return;
+    };
+    let preview = f.preview().unwrap();
+    let mut facts = scripts::ToolFacts::from([("rg".into(), "claim-one".into())]);
+    let before = preview
+        .change_fingerprint(&facts, &Default::default())
+        .unwrap();
+    facts.insert("unrelated".into(), "other".into());
+    assert_eq!(
+        preview
+            .change_fingerprint(&facts, &Default::default())
+            .unwrap(),
+        before
+    );
+    facts.insert("rg".into(), "claim-two".into());
+    assert_ne!(
+        preview
+            .change_fingerprint(&facts, &Default::default())
+            .unwrap(),
+        before
+    );
 }

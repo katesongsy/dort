@@ -758,6 +758,7 @@ impl Pending {
             Self::DeleteSecret(_) => "Delete secret",
             Self::SecretSetup(_, setup) => setup.label(),
             Self::Clone(_) => "Clone and register",
+            Self::Environment(p) if p.has_script_review() => "Run reviewed script",
             Self::Environment(_) => "Run environment",
             Self::FullCheck(_) => "Run checks",
             Self::EnvironmentAbandon(_) => "Abandon environment run",
@@ -911,7 +912,11 @@ impl Pending {
             Self::ConversionRecovery(location) => Ok(Approved::ConversionRecovery(location)),
             Self::Profile(p) => Ok(Approved::Profile(Box::new(p.approve()))),
             Self::Configuration(p) => Ok(Approved::Configuration(p.approve())),
-            Self::Environment(p) => Ok(Approved::Environment(Box::new(p.approve()?))),
+            Self::Environment(p) => Ok(Approved::Environment(Box::new(if p.has_script_review() {
+                p.approve_script()?
+            } else {
+                p.approve()?
+            }))),
             Self::FullCheck(p) => Ok(Approved::FullCheck(Box::new(p.approve()))),
             Self::EnvironmentAbandon(p) => Ok(Approved::EnvironmentAbandon(Box::new(p.approve()))),
             Self::Clone(p) => {
@@ -1791,12 +1796,13 @@ pub fn perform_scoped_with_install_progress(
         Task::Environment { resume, check } => {
             work_observer("Reviewing environment plan", None);
             let root = LocalConfig::load(host)?.select_repository(repository.as_deref())?;
-            dort_core::environment::Preview::prepare(
+            dort_core::environment::Preview::prepare_with_scripts(
                 host,
                 &root,
                 requested,
                 resume,
                 check.as_deref(),
+                Some(&crate::environment::script_context()),
             )
             .map(|p| Output::Preview(Pending::Environment(Box::new(p))))
         }

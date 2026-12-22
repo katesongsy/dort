@@ -180,8 +180,13 @@ impl Manifest {
         for script in &self.scripts {
             issues.extend(script.issues());
             if self.files.iter().any(|f| {
-                f.source_paths()
-                    .any(|source| paths_overlap(source, &script.source))
+                f.source_paths().any(|source| {
+                    paths_overlap(source, &script.source)
+                        || script
+                            .inputs
+                            .iter()
+                            .any(|input| paths_overlap(source, input))
+                })
             }) {
                 issues.push(format!(
                     "{}: script source overlaps a managed file source.",
@@ -191,6 +196,9 @@ impl Manifest {
             check_profiles(&script.id, &script.profiles, &known, true, &mut issues);
             check_references(&script.id, &script.requires, &tool_ids, &mut issues);
             check_references(&script.id, &script.requires_files, &file_ids, &mut issues);
+        }
+        if let Err(error) = crate::scripts::validate_graph(&self.scripts) {
+            issues.push(error.to_string());
         }
         // Runtime dependencies may differ by platform; do not combine mutually exclusive edges.
         for platform in [Platform::Macos, Platform::Linux] {

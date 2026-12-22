@@ -72,3 +72,8 @@ pub fn launch_directory() -> dort_core::Result<PathBuf> {
         source,
     })
 }
+
+/// Explicit script execution scope shared by CLI and TUI.
+pub(crate) fn script_context() -> dort_core::environment::ScriptContext {
+    dort_core::environment::ScriptContext::new(resolve_git().ok(), absolute_search_path())
+}

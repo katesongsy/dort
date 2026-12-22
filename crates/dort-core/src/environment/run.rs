@@ -36,10 +36,21 @@ pub(super) struct Step {
     progress: StepState,
 }
 #[derive(Clone, Serialize, Deserialize)]
+struct ScriptStep {
+    id: String,
+    progress: StepState,
+}
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Run {
     id: String,
     input: String,
     steps: Vec<Step>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    scripts: Vec<ScriptStep>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    awaiting_script_review: bool,
+    #[serde(skip)]
+    script_output: Option<String>,
     problem: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) abandoned: bool,
@@ -95,7 +106,7 @@ impl Run {
             })
     }
 
-    pub(super) fn review_resume(&self, plan: &Plan) -> Vec<String> {
+    pub(super) fn review_resume(&self, plan: &Plan, scripts: &ScriptPlan) -> Vec<String> {
         if self.abandoned {
             return vec!["This run was abandoned. Review a new environment plan.".into()];
         }
@@ -105,7 +116,8 @@ impl Run {
         if self.input != plan.input.stamp || self.steps.len() != plan.rows.len() {
             return vec!["Manifest or profile choices changed. Review a new plan.".into()];
         }
-        self.steps
+        let mut blockers: Vec<_> = self
+            .steps
             .iter()
             .zip(&plan.rows)
             .filter_map(|(step, row)| {
@@ -113,7 +125,29 @@ impl Run {
                     .err()
                     .map(|error| error.to_string())
             })
-            .collect()
+            .collect();
+        if self
+            .scripts
+            .iter()
+            .map(|s| &s.id)
+            .ne(scripts.active_ids().iter())
+        {
+            blockers
+                .push("Script declarations or active profiles changed. Review a new run.".into());
+        }
+        for step in &self.scripts {
+            let Some(row) = scripts.status(&step.id) else {
+                continue;
+            };
+            match &step.progress {
+                StepState::Confirmed { proof, .. } if row.fingerprint.as_deref() != Some(proof) || row.status != crate::scripts::ChangeStatus::UpToDate =>
+                    blockers.push(format!("Completed script {} changed. Abandon this run and review a new plan.", step.id)),
+                StepState::InProgress { .. } | StepState::Uncertain { .. } if row.status != crate::scripts::ChangeStatus::UpToDate =>
+                    blockers.push(format!("Script {} may have changed this machine. Reconcile its effects and explicitly rerun from Scripts, or abandon the run.", step.id)),
+                _ => {}
+            }
+        }
+        blockers
     }
 
     pub fn abandoned(&self) -> bool {
@@ -126,9 +160,31 @@ impl Run {
                 .steps
                 .iter()
                 .all(|step| matches!(step.progress, StepState::Confirmed { .. }))
+            && self
+                .scripts
+                .iter()
+                .all(|step| matches!(step.progress, StepState::Confirmed { .. }))
+    }
+
+    pub fn awaiting_script_review(&self) -> bool {
+        self.awaiting_script_review
+    }
+
+    pub fn script_output(&self) -> Option<&str> {
+        self.script_output.as_deref()
     }
     pub fn may_have_effects(&self) -> bool {
         self.steps.iter().any(|step| {
+            matches!(
+                step.progress,
+                StepState::InProgress { .. }
+                    | StepState::Uncertain { .. }
+                    | StepState::Confirmed {
+                        operation: Some(_),
+                        ..
+                    }
+            )
+        }) || self.scripts.iter().any(|step| {
             matches!(
                 step.progress,
                 StepState::InProgress { .. }
@@ -149,10 +205,16 @@ impl Run {
     }
 
     pub fn display_rows(&self) -> impl Iterator<Item = RunDisplayRow<'_>> {
-        self.steps.iter().map(|step| RunDisplayRow {
-            id: step.item.id(),
-            status: step.progress.label(),
-        })
+        self.steps
+            .iter()
+            .map(|step| RunDisplayRow {
+                id: step.item.id(),
+                status: step.progress.label(),
+            })
+            .chain(self.scripts.iter().map(|step| RunDisplayRow {
+                id: &step.id,
+                status: step.progress.label(),
+            }))
     }
 
     pub fn problem(&self) -> Option<&str> {
@@ -168,6 +230,10 @@ impl Run {
         }
         for RunDisplayRow { id, status } in self.display_rows() {
             text.push_str(&format!("{id}: {status}\n"));
+        }
+        if let Some(output) = self.script_output() {
+            text.push_str(output);
+            text.push('\n');
         }
         text
     }
@@ -279,6 +345,7 @@ impl AbandonApproval {
         dir.replace(name, &p.original)?;
         let mut run = p.run;
         run.abandoned = true;
+        run.awaiting_script_review = false;
         run.stale_check = p.new_stale_check;
         save(&dir, "run.json", &run)?;
         Ok(run)
@@ -312,11 +379,11 @@ impl PreparedRow {
     }
 }
 
-pub struct Approval(Preview);
+pub struct Approval(Preview, bool);
 
 impl Approval {
-    pub(super) fn new(preview: Preview) -> Self {
-        Self(preview)
+    pub(super) fn new(preview: Preview, scripts_approved: bool) -> Self {
+        Self(preview, scripts_approved)
     }
 }
 
@@ -443,17 +510,36 @@ impl Approval {
     pub fn execute(
         self,
         host: &HostContext,
+        observer: impl FnMut(&adoption::Event) -> Result<()>,
+        step_observer: impl FnMut(&StepEvent) -> Result<()>,
+        install_observer: impl FnMut(&str, crate::tools::install::Event),
+    ) -> Result<Run> {
+        self.execute_with_cancellation(host, observer, step_observer, install_observer, || false)
+    }
+
+    pub fn execute_with_cancellation(
+        self,
+        host: &HostContext,
         mut observer: impl FnMut(&adoption::Event) -> Result<()>,
         mut step_observer: impl FnMut(&StepEvent) -> Result<()>,
         mut install_observer: impl FnMut(&str, crate::tools::install::Event),
+        cancelled: impl Fn() -> bool,
     ) -> Result<Run> {
         let lock = WriterLock::acquire(host)?;
         journal::ensure_writable(host)?;
+        let scripts_approved = self.1;
         let p = self.0;
         let root = &p.plan.input.files.repository;
         crate::history::repository(root);
         let temporary = &p.plan.input.files.temporary_profiles;
-        let fresh = Preview::prepare(host, root, temporary, p.resume, p.plan.check.as_ref())?;
+        let fresh = Preview::prepare_with_scripts(
+            host,
+            root,
+            temporary,
+            p.resume,
+            p.plan.check.as_ref(),
+            p.scripts.context(),
+        )?;
         if fresh.blocked() || fresh.binding()? != p.binding()? {
             return Err(invalid("Environment review changed. Review again."));
         }
@@ -472,6 +558,17 @@ impl Approval {
                     .iter()
                     .map(PreparedRow::step)
                     .collect::<Result<_>>()?,
+                scripts: fresh
+                    .scripts
+                    .active_ids()
+                    .into_iter()
+                    .map(|id| ScriptStep {
+                        id,
+                        progress: StepState::Pending,
+                    })
+                    .collect(),
+                awaiting_script_review: false,
+                script_output: None,
                 problem: None,
                 abandoned: false,
                 stale_check: fresh.previous.and_then(|run| run.stale_check),
@@ -479,6 +576,8 @@ impl Approval {
         };
         crate::history::affected(crate::history::Item::Id(run.id.clone()));
         run.problem = None;
+        run.awaiting_script_review = false;
+        run.script_output = None;
         save(&dir, "run.json", &run)?;
         let mut check = fresh.plan.check;
         let mut verified: Option<Plan> = None;
@@ -617,6 +716,220 @@ impl Approval {
                 break;
             }
         }
+        if run.problem.is_none()
+            && !run.scripts.is_empty()
+            && let Err(error) = execute_script_phase(
+                host,
+                &lock,
+                &dir,
+                &p,
+                &mut run,
+                &mut check,
+                scripts_approved,
+                &mut step_observer,
+                cancelled,
+            )
+        {
+            for step in &mut run.scripts {
+                if let StepState::InProgress { check } = &step.progress {
+                    step.progress = StepState::Uncertain {
+                        check: check.clone(),
+                    };
+                }
+            }
+            run.problem = Some(error.to_string());
+            run.awaiting_script_review = false;
+            save(&dir, "run.json", &run)?;
+        }
         Ok(run)
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_script_phase(
+    host: &HostContext,
+    lock: &WriterLock,
+    dir: &PrivateDir,
+    approved: &Preview,
+    run: &mut Run,
+    check: &mut Option<Check>,
+    scripts_approved: bool,
+    step_observer: &mut impl FnMut(&StepEvent) -> Result<()>,
+    cancelled: impl Fn() -> bool,
+) -> Result<()> {
+    let root = &approved.plan.input.files.repository;
+    let temporary = &approved.plan.input.files.temporary_profiles;
+    let input = Inputs::read(host, root, temporary)?;
+    if input.stamp != run.input {
+        return Err(invalid("Environment inputs changed. Review a new plan."));
+    }
+    if let Some(check) = check {
+        refresh(host, &input, check, step_observer)?;
+    }
+    let plan = Plan::from_check(host, Inputs::read(host, root, temporary)?, check.as_ref())?;
+    if plan.input.stamp != run.input || run.steps.len() != plan.rows.len() {
+        return Err(invalid("Environment dependencies changed."));
+    }
+    for (step, row) in run.steps.iter().zip(&plan.rows) {
+        verify(step, row, check.as_ref())?;
+    }
+    let mut current = ScriptPlan::prepare(host, &plan, approved.scripts.context())?;
+    // Only an explicit approval for exactly this candidate can spawn a process.
+    let approved_next = scripts_approved.then(|| approved.scripts.next()).flatten();
+    settle_scripts(run, &current)?;
+    if let Some(candidate) = current.next()
+        && let Some(approved_candidate) = approved_next
+        && approved_candidate.id == candidate.id
+        && approved_candidate.fingerprint == candidate.fingerprint
+        && approved_candidate
+            .preview
+            .as_ref()
+            .map(|p| p.approval_fingerprint())
+            == candidate.preview.as_ref().map(|p| p.approval_fingerprint())
+    {
+        let candidate = current.take_next().expect("candidate exists");
+        let index = run
+            .scripts
+            .iter()
+            .position(|step| step.id == candidate.id)
+            .ok_or_else(|| invalid("Script was not part of the reviewed run."))?;
+        if !matches!(run.scripts[index].progress, StepState::Pending) {
+            return Err(invalid(
+                "Reconcile the previous script attempt before retrying.",
+            ));
+        }
+        let fingerprint = candidate
+            .fingerprint
+            .ok_or_else(|| invalid("Script change evidence unavailable."))?;
+        let preview = candidate
+            .preview
+            .ok_or_else(|| invalid("Script review unavailable."))?;
+        let context = approved
+            .scripts
+            .context()
+            .ok_or_else(|| invalid("Git script context unavailable."))?;
+        let git = crate::git::Git::new(
+            context
+                .git
+                .clone()
+                .ok_or_else(|| invalid("Git unavailable."))?,
+        )?;
+        run.scripts[index].progress = StepState::InProgress {
+            check: fingerprint.clone(),
+        };
+        save(dir, "run.json", run)?;
+        crate::history::affected(crate::history::Item::Id(candidate.id.clone()));
+        step_observer(&StepEvent::Applying {
+            item: Item::Script(candidate.id),
+            position: run.steps.len() + index + 1,
+            total: run.steps.len() + run.scripts.len(),
+        })?;
+        let result = preview.approve().execute_with_evidence(
+            host,
+            &git,
+            lock,
+            crate::scripts::ExecutionEvidence {
+                tools: &plan.tool_facts,
+                after: &candidate.after,
+                environment_run: Some(&run.id),
+            },
+            cancelled,
+        )?;
+        // Output stays in memory for the current CLI/TUI result, never in the record.
+        run.script_output = Some(format!(
+            "Script attempt {}: {:?}\nstdout:\n{}\nstderr:\n{}{}",
+            result.attempt.id,
+            result.attempt.status,
+            result.stdout,
+            result.stderr,
+            if result.attempt.stdout_truncated || result.attempt.stderr_truncated {
+                "\nOutput truncated."
+            } else {
+                ""
+            }
+        ));
+        if result.attempt.status != crate::scripts::Status::Succeeded {
+            return Err(invalid(format!(
+                "Script {} failed or was interrupted. Review its effects before retrying.",
+                result.attempt.script
+            )));
+        }
+        run.scripts[index].progress = StepState::Confirmed {
+            proof: fingerprint,
+            operation: Some(result.attempt.id),
+        };
+        save(dir, "run.json", run)?;
+        // A script may change its own inputs, or other prerequisites. Recheck
+        // everything before reporting completion or offering another script.
+        let after = Inputs::read(host, root, temporary)?;
+        if after.stamp != run.input {
+            return Err(invalid(
+                "Script changed the environment declarations. Review a new plan.",
+            ));
+        }
+        if let Some(check) = check {
+            refresh(host, &after, check, step_observer)?;
+        }
+        let after = Plan::from_check(host, Inputs::read(host, root, temporary)?, check.as_ref())?;
+        for (step, row) in run.steps.iter().zip(&after.rows) {
+            verify(step, row, check.as_ref())?;
+        }
+        current = ScriptPlan::prepare(host, &after, approved.scripts.context())?;
+        settle_scripts(run, &current)?;
+    }
+    if run
+        .scripts
+        .iter()
+        .all(|step| matches!(step.progress, StepState::Confirmed { .. }))
+    {
+        run.problem = None;
+    } else if current.next().is_some() {
+        run.awaiting_script_review = true;
+        run.problem =
+            Some("Scripts pending. Resume the environment to review the next script.".into());
+    } else {
+        run.awaiting_script_review = false;
+        run.problem = Some("Scripts blocked. Review the environment plan and resolve prerequisites before resuming.".into());
+    }
+    save(dir, "run.json", run)
+}
+fn settle_scripts(run: &mut Run, plan: &ScriptPlan) -> Result<()> {
+    if run
+        .scripts
+        .iter()
+        .map(|s| &s.id)
+        .ne(plan.active_ids().iter())
+    {
+        return Err(invalid("Active scripts changed. Review a new run."));
+    }
+    for step in &mut run.scripts {
+        let row = plan
+            .status(&step.id)
+            .ok_or_else(|| invalid("Script missing from current plan."))?;
+        if row.status == crate::scripts::ChangeStatus::UpToDate {
+            let proof = row
+                .fingerprint
+                .clone()
+                .ok_or_else(|| invalid("Script success evidence missing."))?;
+            if let StepState::Confirmed { proof: old, .. } = &step.progress {
+                if old != &proof {
+                    return Err(invalid(format!(
+                        "Completed script {} changed. Review a new run.",
+                        step.id
+                    )));
+                }
+            } else {
+                step.progress = StepState::Confirmed {
+                    proof,
+                    operation: None,
+                };
+            }
+        } else if !matches!(step.progress, StepState::Pending) {
+            return Err(invalid(format!(
+                "Script {} changed or has uncertain effects. Reconcile it before continuing.",
+                step.id
+            )));
+        }
+    }
+    Ok(())
 }

@@ -201,7 +201,7 @@ Dort does not choose between competing platform install rules, substitute a mana
 
 ## Scripts
 
-Scripts are Git-tracked shell files under `scripts/`. Choose **Scripts** from **F2 More** to add a declaration, review a script, or run it manually.
+Scripts are Git-tracked shell files under `scripts/`. Choose **Scripts** from **F2 More** to add a declaration, review a script, or run it manually or after a reviewed environment apply.
 
 ```toml
 [[scripts]]
@@ -213,7 +213,9 @@ profiles = ["base"]
 requires = ["neovim"]
 requires_files = ["nvim-config"]
 args = []
-policy = "manual"
+policy = "on-change"
+inputs = ["scripts/nvim-settings.conf"]
+after = []
 timeout_seconds = 300
 ```
 
@@ -225,7 +227,9 @@ timeout_seconds = 300
 - `requires`: installed tool IDs; Dort checks package-manager evidence before a run.
 - `requires_files`: active, deployed file IDs. Secret files are excluded.
 - `args`: up to 64 literal arguments, without shell expansion.
-- `policy`: `manual` only.
+- `policy`: `manual` (default) or `on-change`. Automatic selection happens only in an explicitly reviewed environment run.
+- `inputs`: up to 16 tracked UTF-8 text files under `scripts/` to copy into the private run snapshot. Changes to their contents make an on-change script pending. Each file is limited to 1 MiB; the combined script and input size is limited to 16 MiB.
+- `after`: script IDs that must be up to date before this on-change script can run. Dependencies must also use `on-change`; cycles and missing IDs are invalid.
 - `timeout_seconds`: 1–3600, default 300.
 
 See [Script commands](commands.md#scripts) for the review and run workflow.

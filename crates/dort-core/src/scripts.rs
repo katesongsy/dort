@@ -1,4 +1,5 @@
 //! Reviewed, explicitly invoked user-level scripts.
+mod change;
 mod process;
 use crate::{
     Error, Manifest, Result,
@@ -11,9 +12,11 @@ use crate::{
     profiles,
     state::{PrivateDir, WriterLock},
 };
+pub(crate) use change::{AutoCandidate, auto_candidates, validate_graph};
+pub use change::{ChangeStatus, ToolFacts, predecessor_evidence, verified_tool_facts};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -41,6 +44,7 @@ impl Interpreter {
 pub enum Policy {
     #[default]
     Manual,
+    OnChange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +64,10 @@ pub struct Declaration {
     pub requires_files: Vec<String>,
     #[serde(default)]
     pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
     #[serde(default)]
     pub policy: Policy,
     #[serde(default = "default_timeout")]
@@ -77,22 +85,34 @@ impl Declaration {
         if !crate::manifest::identifier(&self.id) || self.id.len() > 128 {
             issues.push("Invalid script ID.".into());
         }
-        if !crate::manifest::valid_source(&self.source)
-            || !self.source.starts_with("scripts")
-            || self.source == Path::new("scripts")
-            || self
-                .source
-                .components()
-                .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
-            || self
-                .source
-                .to_str()
-                .is_none_or(|p| p.split('/').any(str::is_empty))
-        {
+        if !valid_script_path(&self.source) {
             issues.push(format!(
                 "{}: choose a regular file under scripts/.",
                 self.id
             ));
+        }
+        if self.inputs.len() > 16 || self.inputs.iter().any(|path| !valid_script_path(path)) {
+            issues.push(format!(
+                "{}: choose up to 16 input files under scripts/.",
+                self.id
+            ));
+        }
+        let mut paths = BTreeSet::new();
+        paths.insert(&self.source);
+        for path in &self.inputs {
+            if paths
+                .iter()
+                .any(|other| crate::manifest::paths_overlap(other, path))
+            {
+                issues.push(format!(
+                    "{}: source and input paths must not overlap.",
+                    self.id
+                ));
+            }
+            paths.insert(path);
+        }
+        if self.policy == Policy::Manual && !self.after.is_empty() {
+            issues.push(format!("{}: after requires policy = on-change.", self.id));
         }
         if self.args.len() > 64 || self.args.iter().any(|a| a.len() > 4096 || a.contains('\0')) {
             issues.push(format!(
@@ -105,6 +125,26 @@ impl Declaration {
         }
         issues
     }
+}
+
+fn valid_script_path(path: &Path) -> bool {
+    crate::manifest::valid_source(path)
+        && path.starts_with("scripts")
+        && path != Path::new("scripts")
+        && !path
+            .components()
+            .any(|c| c.as_os_str().eq_ignore_ascii_case(".git"))
+        && path
+            .to_str()
+            .is_some_and(|p| !p.split('/').any(str::is_empty))
+}
+
+#[derive(Clone, Serialize)]
+pub struct InputFile {
+    pub path: PathBuf,
+    pub sha256: String,
+    pub text: String,
+    pub dirty: bool,
 }
 
 #[derive(Serialize)]
@@ -149,6 +189,7 @@ pub struct Review {
     pub dirty_source: bool,
     pub source_sha256: String,
     pub source_text: String,
+    pub inputs: Vec<InputFile>,
     pub interpreter: PathBuf,
     pub search_dirs: Vec<PathBuf>,
     pub required_files: Vec<Entry>,
@@ -160,6 +201,7 @@ pub struct Preview {
     config: Entry,
     interpreter: Entry,
     source: Entry,
+    input_entries: Vec<Entry>,
     temporary: Vec<String>,
     required_targets: Vec<Entry>,
     fingerprint: String,
@@ -182,6 +224,15 @@ impl Preview {
             .ok_or_else(|| invalid("Script not found."))?;
         if !profiles::selected(&declaration.profiles, &active) {
             return Err(invalid("Script profile is inactive."));
+        }
+        for id in &declaration.after {
+            if !manifest
+                .scripts
+                .iter()
+                .any(|s| &s.id == id && profiles::selected(&s.profiles, &active))
+            {
+                return Err(invalid(format!("Required script {id} is inactive.")));
+            }
         }
         let tool_order = manifest.dependency_order(host.platform, &active)?;
         for id in &declaration.requires {
@@ -210,6 +261,36 @@ impl Preview {
         if source_text.contains('\0') {
             return Err(invalid("Script must be text, without NUL bytes."));
         }
+        let mut inputs = Vec::new();
+        let mut input_entries = Vec::new();
+        let mut total_bytes = source_text.len();
+        for relative in &declaration.inputs {
+            git.script_tracked(root, relative)?;
+            let observed = observation::inspect(&root.join(relative), true)?.stable_parents();
+            let bytes = source_bytes(&observed)?;
+            total_bytes += bytes.len();
+            if total_bytes > 16 * 1024 * 1024 {
+                return Err(invalid("Script and inputs exceed 16 MiB."));
+            }
+            let text = String::from_utf8(bytes)
+                .map_err(|_| invalid("Script inputs must be UTF-8 text."))?;
+            if text.contains('\0') {
+                return Err(invalid("Script inputs must be text, without NUL bytes."));
+            }
+            inputs.push(InputFile {
+                path: relative.clone(),
+                sha256: crate::journal::digest(text.as_bytes()),
+                text,
+                dirty: status.entries.iter().any(|e| {
+                    Path::new(&e.path) == relative
+                        || e.original_path
+                            .as_deref()
+                            .is_some_and(|p| Path::new(p) == relative)
+                }),
+            });
+            input_entries.push(observed);
+        }
+        inputs.sort_by(|a, b| a.path.cmp(&b.path));
         let executable = declaration
             .interpreter
             .path()
@@ -309,6 +390,7 @@ impl Preview {
                 .clone()
                 .ok_or_else(|| invalid("Script cannot be fingerprinted."))?,
             source_text,
+            inputs,
             interpreter: executable,
             search_dirs: paths,
             required_files,
@@ -323,6 +405,7 @@ impl Preview {
                 &config,
                 &interpreter,
                 &source,
+                &input_entries,
                 &required_targets,
             ))
             .map_err(|_| invalid("Could not encode script review."))?,
@@ -332,6 +415,7 @@ impl Preview {
             manifest,
             config,
             source,
+            input_entries,
             interpreter,
             temporary: temporary.to_vec(),
             required_targets,
@@ -340,6 +424,16 @@ impl Preview {
     }
     pub fn review(&self) -> &Review {
         &self.review
+    }
+    pub(crate) fn approval_fingerprint(&self) -> &str {
+        &self.fingerprint
+    }
+    pub fn change_fingerprint(
+        &self,
+        tools: &ToolFacts,
+        after: &BTreeMap<String, String>,
+    ) -> Result<String> {
+        change::fingerprint(self, tools, after)
     }
     pub fn approve(self) -> Approval {
         Approval(self)
@@ -351,10 +445,12 @@ pub(crate) fn validate_source(root: &Path, script: &Declaration) -> Result<()> {
     if !issues.is_empty() {
         return Err(Error::Validation(issues));
     }
-    let entry = observation::inspect(&root.join(&script.source), true)?;
-    let bytes = source_bytes(&entry)?;
-    if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
-        return Err(invalid("Script must be UTF-8 text."));
+    for path in std::iter::once(&script.source).chain(&script.inputs) {
+        let entry = observation::inspect(&root.join(path), true)?;
+        let bytes = source_bytes(&entry)?;
+        if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+            return Err(invalid("Script and input files must be UTF-8 text."));
+        }
     }
     Ok(())
 }
@@ -381,6 +477,11 @@ fn source_bytes(entry: &Entry) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+pub struct ExecutionEvidence<'a> {
+    pub tools: &'a ToolFacts,
+    pub after: &'a BTreeMap<String, String>,
+    pub environment_run: Option<&'a str>,
+}
 pub struct Approval(Preview);
 impl Approval {
     /// Re-observe under the host mutation lock. The service must check provider
@@ -391,6 +492,50 @@ impl Approval {
         git: &Git,
         lock: &WriterLock,
         verified_tools: &BTreeSet<String>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<RunResult> {
+        self.execute_inner(host, git, lock, verified_tools, None, None, cancelled)
+    }
+    /// Explicitly reviewed run with stable package and predecessor evidence.
+    pub fn execute_with_evidence(
+        self,
+        host: &HostContext,
+        git: &Git,
+        lock: &WriterLock,
+        evidence: ExecutionEvidence<'_>,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<RunResult> {
+        let ExecutionEvidence {
+            tools,
+            after,
+            environment_run,
+        } = evidence;
+        let marker = if self.0.review.declaration.policy == Policy::OnChange {
+            Some(self.0.change_fingerprint(tools, after)?)
+        } else {
+            None
+        };
+        let verified = tools.keys().cloned().collect();
+        self.execute_inner(
+            host,
+            git,
+            lock,
+            &verified,
+            marker,
+            environment_run,
+            cancelled,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn execute_inner(
+        self,
+        host: &HostContext,
+        git: &Git,
+        lock: &WriterLock,
+        verified_tools: &BTreeSet<String>,
+        change_fingerprint: Option<String>,
+        environment_run: Option<&str>,
         cancelled: impl Fn() -> bool,
     ) -> Result<RunResult> {
         lock.check_context(host)?;
@@ -411,6 +556,7 @@ impl Approval {
             || old.config != current.config
             || old.source != current.source
             || old.interpreter != current.interpreter
+            || old.input_entries != current.input_entries
             || old.required_targets != current.required_targets
         {
             return Err(invalid("Script review changed. Review it again."));
@@ -424,6 +570,9 @@ impl Approval {
         {
             return Err(invalid("Check required tools before running this script."));
         }
+        if old.review.declaration.policy == Policy::OnChange && change_fingerprint.is_none() {
+            return Err(invalid("On-change scripts need verified change evidence."));
+        }
         let state = PrivateDir::open(&host.state_dir.join("scripts-attempts"), true)?
             .ok_or_else(|| invalid("Script history unavailable."))?;
         let id = crate::adoption::transaction_id();
@@ -432,16 +581,10 @@ impl Approval {
             .tempdir_in(&state.path)
             .map_err(|e| io_error("create private script snapshot", &state.path, e))?;
         let file = snapshot.path().join(&old.review.declaration.source);
-        std::fs::create_dir_all(file.parent().expect("validated script path"))
-            .map_err(|e| io_error("create script folder", &file, e))?;
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&file)
-            .and_then(|mut f| f.write_all(old.review.source_text.as_bytes()))
-            .map_err(|e| io_error("write approved script", &file, e))?;
+        write_snapshot_file(&file, old.review.source_text.as_bytes())?;
+        for input in &old.review.inputs {
+            write_snapshot_file(&snapshot.path().join(&input.path), input.text.as_bytes())?;
+        }
         let mut attempt = Attempt {
             schema: 1,
             id,
@@ -449,6 +592,9 @@ impl Approval {
             repository_id: old.review.repository_id.clone(),
             script: old.review.declaration.id.clone(),
             fingerprint: old.fingerprint,
+            change_fingerprint,
+            environment_run: environment_run.map(str::to_owned),
+            started_ns: Some(now_ns()),
             revision: old.review.revision.clone(),
             dirty_source: old.review.dirty_source,
             interpreter: old.review.interpreter.clone(),
@@ -476,6 +622,25 @@ impl Approval {
             stderr: outcome.stderr.safe_text(),
         })
     }
+}
+fn write_snapshot_file(file: &Path, bytes: &[u8]) -> Result<()> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    std::fs::create_dir_all(file.parent().expect("validated script path"))
+        .map_err(|e| io_error("create script folder", file, e))?;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(file)
+        .and_then(|mut f| f.write_all(bytes))
+        .map_err(|e| io_error("write approved script snapshot", file, e))
+}
+fn now_ns() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos()
+        .min(u64::MAX as u128) as u64
 }
 fn encode(value: &impl Serialize) -> Result<String> {
     serde_json::to_string(value).map_err(|_| invalid("Could not encode script history."))
@@ -505,6 +670,12 @@ pub struct Attempt {
     pub repository_id: String,
     pub script: String,
     pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_fingerprint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_run: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_ns: Option<u64>,
     pub revision: Vec<String>,
     pub dirty_source: bool,
     pub interpreter: PathBuf,
@@ -551,6 +722,14 @@ pub fn history(host: &HostContext, root: &Path) -> Result<Vec<Attempt>> {
             attempts.push(attempt);
         }
     }
-    attempts.sort_by(|a, b| b.started.cmp(&a.started).then(b.id.cmp(&a.id)));
+    attempts.sort_by(|a, b| {
+        b.started_ns
+            .unwrap_or_else(|| b.started.saturating_mul(1_000_000_000))
+            .cmp(
+                &a.started_ns
+                    .unwrap_or_else(|| a.started.saturating_mul(1_000_000_000)),
+            )
+            .then(b.id.cmp(&a.id))
+    });
     Ok(attempts)
 }

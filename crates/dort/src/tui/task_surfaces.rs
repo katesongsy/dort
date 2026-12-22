@@ -113,6 +113,7 @@ impl LogEntry {
                 label: match item {
                     Item::Tool(id) => format!("Install tool {id}"),
                     Item::File(id) => format!("Apply file change {id}"),
+                    Item::Script(id) => format!("Run script {id}"),
                 },
                 progress: Some(StepProgress {
                     position: *position,
@@ -165,6 +166,9 @@ impl ResultMessage {
                     run.display_rows()
                         .map(|row| ui::metadata(row.id, row.status)),
                 );
+                if let Some(output) = run.script_output() {
+                    lines.extend(styled_detail_lines(output));
+                }
                 lines
             }
         }

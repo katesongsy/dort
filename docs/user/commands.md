@@ -260,8 +260,28 @@ dort scripts history --id RECORD_ID
 
 Use `--repo PATH` and `scripts --profile NAME` to select the scope. List, Show and dry run support `--json`. Actual execution requires a terminal and explicit review, even if the script was run before. `--yes` does not approve a script run.
 
-Dort checks required tools and deployed files, reviews the full script, and runs a private copy. Changes detected after review require another review. Resolve active file pins before running. The script starts in a temporary snapshot directory with the reviewed source and a private temporary directory. It receives Home, account name, absolute PATH entries and a fixed C locale; other environment variables are not inherited. Scripts requiring additional repository files must manage them separately.
+Dort checks required tools and deployed files, reviews the full script, and runs a private copy. Changes detected after review require another review. Resolve active file pins before running. The script starts in a temporary snapshot directory with the reviewed source and a private temporary directory. It receives Home, account name, absolute PATH entries and a fixed C locale; other environment variables are not inherited. Declare any additional tracked text files under `scripts/` with `--input PATH` so they are copied into the reviewed snapshot.
 
 **Review scripts carefully.** They have your normal filesystem and network access. Dort does not sandbox or roll back scripts. Ctrl-C cancels; a timeout stops the process group. A deliberately detached process may survive. Output is limited to 64 KiB per stream and is not saved in history. An interrupted run may have made changes. Reconcile those effects before you explicitly run it again.
 
-Scripts run only on request; environment apply, clone and sync do not execute them.
+### On-change scripts
+
+Set the policy to `on-change` and optionally select tracked input paths and script dependencies:
+
+```sh
+dort scripts add setup-nvim scripts/setup-nvim.sh --policy on-change \
+  --requires neovim --input scripts/nvim-settings.conf
+
+dort environment plan
+dort environment check
+dort environment apply
+dort environment resume
+```
+
+Dort selects scripts after tools and files are verified. The first successful setup runs once; if the approved script bytes, literal arguments, shell, input content, relevant tool versions, deployed file content or an `after` dependency's successful fingerprint changes, the script becomes pending. Unrelated Git commits do not trigger a run.
+
+Environment Apply reviews each eligible script separately. After tool or file changes have finished, Dort prepares a fresh review. The interactive CLI continues through the reviews in dependency order; from the TUI choose Resume to review the next eligible script. A declined review leaves work pending.
+
+Use `dort environment apply --skip-scripts` to apply files and tools without scripts. `--yes` also never authorizes an on-change script, and pending scripts produce an incomplete run. Complete it later with interactive Environment Resume. A failed script stops later scripts. An interrupted attempt has unknown effects; reconcile them and explicitly rerun from Scripts, or abandon the environment run before reviewing a new plan. Dort never silently replays an uncertain script.
+
+Running a script explicitly from Scripts always requires review, even if it is up to date. Keep scripts idempotent. This change detector identifies declared inputs, not arbitrary drift on your machine. Clone, fetch, sync, attach and plan never execute script code.

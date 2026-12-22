@@ -105,20 +105,41 @@ pub(super) fn declared_tools(
     environment: bool,
 ) -> dort_core::Result<ExitCode> {
     let preview = prepare_check(cli, host, args, environment)?;
+    let script_plan = |checked: Option<&dort_core::environment::Check>| -> dort_core::Result<Option<dort_core::environment::Preview>> {
+        if !environment { return Ok(None); }
+        let local = LocalConfig::load(host)?;
+        let launch = crate::environment::launch_directory()?;
+        let explicit = cli.repo.as_ref().map(|p| crate::services::resolve_root(p, &launch, &host.home));
+        let root = local.select_repository(explicit.as_deref())?;
+        let (manifest, _) = dort_core::observation::read_manifest(&root.join("dort.toml"))?;
+        if manifest.scripts.is_empty() { return Ok(None); }
+        Ok(Some(dort_core::environment::Preview::prepare_with_scripts(host, &root, &args.profiles, false, checked, Some(&crate::environment::script_context()))?))
+    };
     if cli.dry_run {
+        let scripts = script_plan(None)?;
         if cli.json {
-            print_git_json(
-                &serde_json::json!({"check_review":preview.review(), "install_missing":install_missing, "preview_only":true}),
-            )?;
+            let mut report = serde_json::json!({"check_review":preview.review(), "install_missing":install_missing, "preview_only":true});
+            if let Some(plan) = &scripts {
+                report["scripts"] = serde_json::to_value(plan.script_rows())
+                    .map_err(|_| Error::Invalid("Could not encode script status.".into()))?;
+            }
+            print_git_json(&report)?;
         } else {
             print!(
                 "{}",
                 crate::services::presentation::check_review(&preview.review())
             );
+            if let Some(plan) = &scripts {
+                println!(
+                    "{}",
+                    crate::services::presentation::safe(&plan.script_summary())
+                );
+            }
         }
         return Ok(ExitCode::SUCCESS);
     }
     let checked = run_check(cli, host, preview)?;
+    let scripts = script_plan(checked.environment.as_deref())?;
     let statuses: Vec<_> = checked.reconciliation.plan.rows.iter().map(|r|
         serde_json::json!({"tool":r.id, "status":crate::services::declared_tools::status(r)})
     ).collect();
@@ -128,6 +149,12 @@ pub(super) fn declared_tools(
                 "{}: {}",
                 crate::services::presentation::inline(&row.id),
                 crate::services::declared_tools::status(row).label()
+            );
+        }
+        if let Some(plan) = &scripts {
+            println!(
+                "{}",
+                crate::services::presentation::safe(&plan.script_summary())
             );
         }
     }
@@ -206,7 +233,12 @@ pub(super) fn declared_tools(
             }
         }
     } else if cli.json {
-        print_git_json(&serde_json::json!({"check":checked, "statuses":statuses}))?;
+        let mut report = serde_json::json!({"check":checked, "statuses":statuses});
+        if let Some(plan) = &scripts {
+            report["scripts"] = serde_json::to_value(plan.script_rows())
+                .map_err(|_| Error::Invalid("Could not encode script status.".into()))?;
+        }
+        print_git_json(&report)?;
     }
     Ok(ExitCode::from(exit))
 }

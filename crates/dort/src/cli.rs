@@ -186,11 +186,21 @@ enum EnvironmentCommand {
     /// Review package-manager checks and print their results.
     Check(DeclaredToolsArgs),
     /// Check tools, then review and run the environment plan.
-    Apply(DeclaredToolsArgs),
+    Apply {
+        #[command(flatten)]
+        args: DeclaredToolsArgs,
+        #[arg(long)]
+        skip_scripts: bool,
+    },
     /// Review and abandon the unfinished run without undoing effects.
     Abandon,
     /// Review the last run and continue only after checking completed work.
-    Resume(DeclaredToolsArgs),
+    Resume {
+        #[command(flatten)]
+        args: DeclaredToolsArgs,
+        #[arg(long)]
+        skip_scripts: bool,
+    },
 }
 
 #[derive(Subcommand)]

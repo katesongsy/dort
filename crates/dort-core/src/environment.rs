@@ -13,7 +13,10 @@ use crate::{
     },
 };
 mod run;
+mod script_phase;
 pub use run::{AbandonApproval, AbandonPreview, Approval, Run, RunDisplayRow, StepEvent};
+pub use script_phase::ScriptContext;
+use script_phase::ScriptPlan;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -178,11 +181,12 @@ pub fn observe_check(
 pub enum Item {
     Tool(String),
     File(String),
+    Script(String),
 }
 impl Item {
     fn id(&self) -> &str {
         match self {
-            Self::Tool(id) | Self::File(id) => id,
+            Self::Tool(id) | Self::File(id) | Self::Script(id) => id,
         }
     }
 }
@@ -221,6 +225,7 @@ struct Plan {
     rows: Vec<PreparedRow>,
     check: Option<Check>,
     input: Inputs,
+    tool_facts: crate::scripts::ToolFacts,
 }
 impl Plan {
     fn from_check(host: &HostContext, input: Inputs, check: Option<&Check>) -> Result<Self> {
@@ -248,6 +253,16 @@ impl Plan {
         }
         let mut rows: Vec<PreparedRow> = vec![];
         let tool_plan = planning::plan(&input.manifest, host.platform, active, &observed)?;
+        let tool_facts = if input
+            .manifest
+            .scripts
+            .iter()
+            .any(|script| script.policy == crate::scripts::Policy::OnChange)
+        {
+            crate::scripts::verified_tool_facts(&tool_plan.rows)
+        } else {
+            Default::default()
+        };
         for tool in &tool_plan.rows {
             let declaration = tool.declaration.as_ref().expect("declared tool");
             let scope = catalogs.get(&tool.id).map(|idx| &reports[*idx].scope);
@@ -361,6 +376,7 @@ impl Plan {
             rows,
             check: check.cloned(),
             input,
+            tool_facts,
         })
     }
 }
@@ -479,6 +495,7 @@ pub struct Preview {
     previous: Option<Run>,
     resume: bool,
     blockers: Vec<String>,
+    scripts: ScriptPlan,
 }
 
 #[derive(Serialize)]
@@ -492,6 +509,10 @@ pub struct Review<'a> {
     blockers: &'a [String],
     checks: Vec<inspection::Description>,
     warning: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    scripts: Vec<script_phase::ScriptRow<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    script_review: Option<&'a crate::scripts::Review>,
 }
 
 const WARNING: &str = "Package managers may change caches and install dependencies. Dort stops on failure and does not roll back packages.";
@@ -504,7 +525,24 @@ impl Preview {
         resume: bool,
         check: Option<&Check>,
     ) -> Result<Self> {
+        Self::prepare_with_scripts(host, root, temporary, resume, check, None)
+    }
+
+    pub fn prepare_with_scripts(
+        host: &HostContext,
+        root: &Path,
+        temporary: &[String],
+        resume: bool,
+        check: Option<&Check>,
+        context: Option<&ScriptContext>,
+    ) -> Result<Self> {
         let plan = Plan::from_check(host, Inputs::read(host, root, temporary)?, check)?;
+        let scripts = ScriptPlan::prepare(host, &plan, context)?;
+        if plan.rows.len() + scripts.active_ids().len() > MAX_STEPS {
+            return Err(invalid(
+                "Too many environment steps. Choose fewer profiles.",
+            ));
+        }
         let previous = directory(host, &plan.input.repository_id, false)?
             .map(|dir| read::<Run>(&dir, "run.json"))
             .transpose()?
@@ -514,7 +552,7 @@ impl Preview {
             (None, true) => {
                 blockers.push("No run to resume. Review a new environment plan.".into())
             }
-            (Some(run), true) => blockers.extend(run.review_resume(&plan)),
+            (Some(run), true) => blockers.extend(run.review_resume(&plan, &scripts)),
             (Some(run), false) if !run.complete() && !run.abandoned => {
                 blockers.push("An unfinished run exists. Review Resume or Abandon environment run before starting another run.".into());
             }
@@ -535,6 +573,7 @@ impl Preview {
             previous,
             resume,
             blockers,
+            scripts,
         })
     }
 
@@ -585,6 +624,8 @@ impl Preview {
                 .map(|catalog| catalog.report.description.clone())
                 .collect(),
             warning: WARNING,
+            scripts: self.scripts.rows(),
+            script_review: self.scripts.review(),
         }
     }
 
@@ -659,6 +700,7 @@ impl Preview {
                 link.id, link.target
             );
         }
+        text.push_str(&self.scripts.human());
         if let Some(run) = &self.previous {
             let _ = writeln!(text, "\n{}", run.human());
         }
@@ -676,13 +718,50 @@ impl Preview {
         if self.blocked() {
             return Err(invalid("Fix the blocked rows and review again."));
         }
-        Ok(Approval::new(self))
+        Ok(Approval::new(self, false))
+    }
+
+    /// Status-only script report for Environment check.
+    pub fn script_rows(&self) -> impl Serialize + '_ {
+        self.scripts.rows()
+    }
+    pub fn script_summary(&self) -> String {
+        self.scripts
+            .rows()
+            .iter()
+            .map(|row| row.human())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// True only when the current plan contains an actual ready script review.
+    pub fn has_script_review(&self) -> bool {
+        self.scripts.review().is_some()
+    }
+
+    pub fn scripts_blocked(&self) -> bool {
+        self.scripts.blocked()
+    }
+
+    pub fn has_on_change_scripts(&self) -> bool {
+        !self.scripts.active_ids().is_empty()
+    }
+
+    /// Frontends call this only after a dedicated affirmative script review.
+    pub fn approve_script(self) -> Result<Approval> {
+        if self.blocked() || !self.has_script_review() {
+            return Err(invalid(
+                "No ready script to approve. Review the environment again.",
+            ));
+        }
+        Ok(Approval::new(self, true))
     }
 
     fn binding(&self) -> Result<String> {
         digest(&(
             &self.plan.input.stamp,
             &self.previous,
+            self.scripts.binding()?,
             self.plan.check.as_ref().map(|check| &check.generation),
             self.plan
                 .rows

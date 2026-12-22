@@ -118,4 +118,35 @@ fn scripts_cli_read_only_and_noninteractive_run_refused() {
         .assert()
         .success();
     assert!(repo.join("scripts/setup.sh").exists());
+    cmd()
+        .args([
+            "scripts",
+            "edit",
+            "setup",
+            "scripts/setup.sh",
+            "--policy",
+            "on-change",
+            "--yes",
+        ])
+        .assert()
+        .success();
+    cmd()
+        .args(["--json", "environment", "plan"])
+        .assert()
+        .success();
+    cmd()
+        .args(["--json", "--yes", "environment", "apply", "--skip-scripts"])
+        .assert()
+        .code(4);
+    assert!(!home.join("sentinel").exists());
+    cmd()
+        .args(["--json", "--yes", "environment", "resume"])
+        .assert()
+        .code(4);
+    assert!(!home.join("sentinel").exists());
+    cmd()
+        .args(["--json", "--yes", "environment", "check"])
+        .assert()
+        .success();
+    assert!(!home.join("sentinel").exists());
 }

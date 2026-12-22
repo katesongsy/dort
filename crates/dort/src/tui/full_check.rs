@@ -72,12 +72,13 @@ impl Approval {
                 profiles,
                 resume,
             } => {
-                let preview = environment::Preview::prepare(
+                let preview = environment::Preview::prepare_with_scripts(
                     host,
                     &root,
                     &profiles,
                     resume,
                     checked.environment.as_deref(),
+                    Some(&crate::environment::script_context()),
                 )?;
                 Ok(Output::EnvironmentChecked {
                     preview: Box::new(preview),

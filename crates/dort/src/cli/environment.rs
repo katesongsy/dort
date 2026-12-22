@@ -1,5 +1,5 @@
 use super::tools::declared_tools;
-use super::{Cli, EnvironmentCommand, approve, print_git_json};
+use super::{Cli, EnvironmentCommand, approve, confirmed, interactive, print_git_json};
 use crate::services::history::{self, record};
 use dort_core::context::HostContext;
 use dort_core::history::Action;
@@ -12,7 +12,7 @@ pub(super) fn run(
     local: &LocalConfig,
     command: &EnvironmentCommand,
 ) -> dort_core::Result<ExitCode> {
-    let (profiles, apply, resume) = match command {
+    let (profiles, apply, resume, skip_scripts) = match command {
         EnvironmentCommand::Check(args) => {
             return declared_tools(cli, host, args, false, true);
         }
@@ -39,9 +39,13 @@ pub(super) fn run(
             }
             return Ok(ExitCode::SUCCESS);
         }
-        EnvironmentCommand::Plan { profiles } => (profiles, None, false),
-        EnvironmentCommand::Apply(args) => (&args.profiles, Some(args), false),
-        EnvironmentCommand::Resume(args) => (&args.profiles, Some(args), true),
+        EnvironmentCommand::Plan { profiles } => (profiles, None, false, false),
+        EnvironmentCommand::Apply { args, skip_scripts } => {
+            (&args.profiles, Some(args), false, *skip_scripts)
+        }
+        EnvironmentCommand::Resume { args, skip_scripts } => {
+            (&args.profiles, Some(args), true, *skip_scripts)
+        }
     };
     let root = local.select_repository(cli.repo.as_deref())?;
     if apply.is_some_and(|args| args.manifest.is_some()) {
@@ -49,43 +53,89 @@ pub(super) fn run(
             "Environment commands use the registered repository. Omit --manifest.".into(),
         ));
     }
-    let mut preview =
-        dort_core::environment::Preview::prepare(host, &root, profiles, resume, None)?;
-    if let Some(args) = apply
-        && !cli.dry_run
-        && preview.has_tools()
-    {
-        let review = super::tools::prepare_check(cli, host, args, true)?;
-        let checked = super::tools::run_check(cli, host, review)?;
-        preview = dort_core::environment::Preview::prepare(
+    let context = crate::environment::script_context();
+    let mut resume = resume;
+    loop {
+        let mut preview = dort_core::environment::Preview::prepare_with_scripts(
             host,
             &root,
             profiles,
             resume,
-            checked.environment.as_deref(),
+            None,
+            Some(&context),
         )?;
-    }
-    if !cli.json {
-        print!("{}", crate::services::presentation::safe(&preview.human()));
-    }
-    let blocked = preview.blocked();
-    if apply.is_none() || cli.dry_run || blocked {
-        if cli.json {
-            print_git_json(&preview.review())?;
+        if let Some(args) = apply
+            && !cli.dry_run
+            && preview.has_tools()
+        {
+            let review = super::tools::prepare_check(cli, host, args, true)?;
+            let checked = super::tools::run_check(cli, host, review)?;
+            preview = dort_core::environment::Preview::prepare_with_scripts(
+                host,
+                &root,
+                profiles,
+                resume,
+                checked.environment.as_deref(),
+                Some(&context),
+            )?;
         }
-        return Ok(ExitCode::from(if blocked { 4 } else { 0 }));
+        if !cli.json {
+            print!("{}", crate::services::presentation::safe(&preview.human()));
+        }
+        let blocked = preview.blocked();
+        if apply.is_none() || cli.dry_run || blocked {
+            if cli.json {
+                print_git_json(&preview.review())?;
+            }
+            return Ok(ExitCode::from(if blocked || preview.scripts_blocked() {
+                4
+            } else {
+                0
+            }));
+        }
+        let script_review =
+            preview.has_script_review() && !skip_scripts && !cli.yes && interactive(cli);
+        let approval = if script_review {
+            if !confirmed("Run this reviewed on-change script? [y/N] ")? {
+                return Ok(ExitCode::from(4));
+            }
+            preview.approve_script()?
+        } else {
+            if preview.has_on_change_scripts() && (cli.yes || skip_scripts) && !cli.json {
+                println!(
+                    "--yes applies tools and files only. Pending scripts require a separate terminal review."
+                );
+            }
+            approve(cli)?;
+            preview.approve()?
+        };
+        let _cancellation = if script_review {
+            Some(super::scripts::Cancellation::install()?)
+        } else {
+            None
+        };
+        let run = record(host, Action::EnvironmentRun, Some(&root), vec![], || {
+            let run = approval.execute_with_cancellation(
+                host,
+                |_| Ok(()),
+                |_| Ok(()),
+                |_, _| {},
+                super::scripts::cancelled,
+            )?;
+            history::environment(&run);
+            Ok(run)
+        })?;
+        if cli.json {
+            print_git_json(&run)?;
+        } else {
+            println!("{}", crate::services::presentation::safe(&run.human()));
+        }
+        // Keep the workflow in the same interactive invocation, but prepare
+        // the next review afresh after every prerequisite/script effect.
+        if run.awaiting_script_review() && !skip_scripts && !cli.yes && interactive(cli) {
+            resume = true;
+            continue;
+        }
+        return Ok(ExitCode::from(if run.complete() { 0 } else { 4 }));
     }
-    approve(cli)?;
-    let approval = preview.approve()?;
-    let run = record(host, Action::EnvironmentRun, Some(&root), vec![], || {
-        let run = approval.execute(host, |_| Ok(()), |_| Ok(()), |_, _| {})?;
-        history::environment(&run);
-        Ok(run)
-    })?;
-    if cli.json {
-        print_git_json(&run)?;
-    } else {
-        println!("{}", crate::services::presentation::safe(&run.human()));
-    }
-    Ok(ExitCode::from(if run.complete() { 0 } else { 4 }))
 }

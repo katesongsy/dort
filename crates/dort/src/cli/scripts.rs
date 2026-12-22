@@ -12,7 +12,7 @@ use dort_core::{
     state::WriterLock,
 };
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::atomic::{AtomicBool, Ordering},
@@ -42,6 +42,11 @@ enum Shell {
     Sh,
     Bash,
 }
+#[derive(Clone, Copy, ValueEnum)]
+enum RunPolicy {
+    Manual,
+    OnChange,
+}
 #[derive(Args)]
 pub(super) struct Draft {
     id: String,
@@ -58,6 +63,12 @@ pub(super) struct Draft {
     requires_file: Vec<String>,
     #[arg(long = "arg", allow_hyphen_values = true)]
     args: Vec<String>,
+    #[arg(long, value_enum, default_value = "manual")]
+    policy: RunPolicy,
+    #[arg(long = "input")]
+    inputs: Vec<PathBuf>,
+    #[arg(long)]
+    after: Vec<String>,
     #[arg(long, default_value_t = 300)]
     timeout_seconds: u64,
 }
@@ -75,7 +86,12 @@ impl Draft {
             requires: self.requires.clone(),
             requires_files: self.requires_file.clone(),
             args: self.args.clone(),
-            policy: Policy::Manual,
+            inputs: self.inputs.clone(),
+            after: self.after.clone(),
+            policy: match self.policy {
+                RunPolicy::Manual => Policy::Manual,
+                RunPolicy::OnChange => Policy::OnChange,
+            },
             timeout_seconds: self.timeout_seconds,
         }
     }
@@ -179,7 +195,13 @@ fn list(host: &HostContext, root: &Path, profiles: &[String], json: bool) -> Res
         println!(
             "{}  {}  {:?}",
             row.declaration.id,
-            if row.active { "Manual" } else { "Inactive" },
+            if !row.active {
+                "Inactive"
+            } else if row.declaration.policy == Policy::OnChange {
+                "On-change"
+            } else {
+                "Manual"
+            },
             row.declaration.source
         );
     }
@@ -277,6 +299,14 @@ fn human_review(preview: &Preview) {
         );
     }
     println!("--- End source ---");
+    for input in &review.inputs {
+        println!(
+            "--- Input {:?} SHA-256 {} (dirty: {}) ---",
+            input.path, input.sha256, input.dirty
+        );
+        println!("{}", presentation::safe(&input.text));
+        println!("--- End input ---");
+    }
 }
 
 fn edit(
@@ -329,66 +359,59 @@ fn run(host: &HostContext, root: &Path, profiles: &[String], id: &str, git: &Git
             .map_err(|_| invalid("Could not encode tool review."))?;
         tool_check = Some((input, reviewed));
     }
-    let observe_tools = |input: &declared_tools::Input,
-                         reviewed: &[u8]|
-     -> Result<(BTreeSet<String>, Vec<u8>)> {
-        let check = input.prepare_for_tools(host, false)?;
-        let current = serde_json::to_vec(&check.review())
-            .map_err(|_| invalid("Could not encode tool review."))?;
-        if current != reviewed {
-            return Err(invalid("Package-manager review changed. Review it again."));
-        }
-        let checked = check.approve().check(host)?;
-        let mut verified = BTreeSet::new();
-        let mut facts = Vec::new();
-        for id in &requires {
-            let row = checked
-                .reconciliation
-                .plan
-                .rows
-                .iter()
-                .find(|r| &r.id == id)
-                .ok_or_else(|| invalid(format!("Tool {id} not checked.")))?;
-            if declared_tools::status(row) != declared_tools::Status::Installed
-                || !row.blockers.is_empty()
-            {
+    let observe_tools =
+        |input: &declared_tools::Input, reviewed: &[u8]| -> Result<scripts::ToolFacts> {
+            let check = input.prepare_for_tools(host, false)?;
+            let current = serde_json::to_vec(&check.review())
+                .map_err(|_| invalid("Could not encode tool review."))?;
+            if current != reviewed {
+                return Err(invalid("Package-manager review changed. Review it again."));
+            }
+            let checked = check.approve().check(host)?;
+            let facts = scripts::verified_tool_facts(&checked.reconciliation.plan.rows);
+            if let Some(id) = requires.iter().find(|id| !facts.contains_key(*id)) {
                 return Err(invalid(format!(
                     "Required tool {id} is not verified as installed."
                 )));
             }
-            verified.insert(id.clone());
-            facts.extend(
-                serde_json::to_vec(row).map_err(|_| invalid("Could not encode tool evidence."))?,
-            );
-        }
-        Ok((verified, facts))
-    };
-    let (mut verified, facts) = match &tool_check {
+            Ok(facts)
+        };
+    let facts = match &tool_check {
         Some((input, reviewed)) => observe_tools(input, reviewed)?,
-        None => (BTreeSet::new(), Vec::new()),
+        None => BTreeMap::new(),
     };
+    let after = scripts::predecessor_evidence(host, root, &preview.review().declaration)?;
     human_review(&preview);
-    if !facts.is_empty() {
+    if preview.review().declaration.policy == Policy::OnChange {
         println!(
-            "Verified provider evidence: {}",
-            presentation::safe(&String::from_utf8_lossy(&facts))
+            "Explicit rerun of an on-change script. Change fingerprint: {}",
+            preview.change_fingerprint(&facts, &after)?
         );
     }
     if !confirmed("Run this reviewed script? [y/N] ")? {
         return Err(invalid("Script run declined."));
     }
     let lock = WriterLock::acquire(host)?;
-    if let Some((input, reviewed)) = &tool_check {
-        let (new_verified, current_facts) = observe_tools(input, reviewed)?;
-        if current_facts != facts {
-            return Err(invalid("Required tools changed. Review again."));
-        }
-        verified = new_verified;
+    if let Some((input, reviewed)) = &tool_check
+        && observe_tools(input, reviewed)? != facts
+    {
+        return Err(invalid("Required tools changed. Review again."));
+    }
+    if scripts::predecessor_evidence(host, root, &preview.review().declaration)? != after {
+        return Err(invalid("Required script evidence changed. Review again."));
     }
     let _signal = Cancellation::install()?;
-    let result = preview.approve().execute(host, git, &lock, &verified, || {
-        CANCELLED.load(Ordering::Relaxed)
-    })?;
+    let result = preview.approve().execute_with_evidence(
+        host,
+        git,
+        &lock,
+        scripts::ExecutionEvidence {
+            tools: &facts,
+            after: &after,
+            environment_run: None,
+        },
+        cancelled,
+    )?;
     println!(
         "Attempt {}: {:?} (exit code: {:?}, signal: {:?})",
         result.attempt.id, result.attempt.status, result.attempt.exit_code, result.attempt.signal
@@ -404,13 +427,16 @@ fn run(host: &HostContext, root: &Path, profiles: &[String], id: &str, git: &Git
     }
     Ok(result.attempt.status == Status::Succeeded)
 }
+pub(super) fn cancelled() -> bool {
+    CANCELLED.load(Ordering::Relaxed)
+}
 static CANCELLED: AtomicBool = AtomicBool::new(false);
 extern "C" fn cancel(_: libc::c_int) {
     CANCELLED.store(true, Ordering::Relaxed);
 }
-struct Cancellation(Vec<(libc::c_int, libc::sigaction)>);
+pub(super) struct Cancellation(Vec<(libc::c_int, libc::sigaction)>);
 impl Cancellation {
-    fn install() -> Result<Self> {
+    pub(super) fn install() -> Result<Self> {
         CANCELLED.store(false, Ordering::Relaxed);
         let mut guard = Self(Vec::new());
         for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGQUIT] {
@@ -487,6 +513,20 @@ pub(crate) fn menu(host: &HostContext, root: &Path, dry_run: bool) -> Result<()>
                         serde_json::from_str(&args)
                             .map_err(|_| invalid("Enter a JSON array of strings."))?
                     };
+                    let policy =
+                        match answer("Policy [manual/on-change, default manual]: ")?.as_str() {
+                            "" | "manual" => Policy::Manual,
+                            "on-change" => Policy::OnChange,
+                            _ => return Err(invalid("Choose manual or on-change.")),
+                        };
+                    let input_text = answer("Input paths as JSON array (blank for []): ")?;
+                    let inputs = if input_text.is_empty() {
+                        vec![]
+                    } else {
+                        serde_json::from_str(&input_text)
+                            .map_err(|_| invalid("Enter a JSON array of paths."))?
+                    };
+                    let after = split(answer("After script IDs (space-separated): ")?);
                     let timeout = answer("Timeout seconds (default 300): ")?;
                     let timeout_seconds = if timeout.is_empty() {
                         300
@@ -508,7 +548,9 @@ pub(crate) fn menu(host: &HostContext, root: &Path, dry_run: bool) -> Result<()>
                             requires,
                             requires_files,
                             args,
-                            policy: Policy::Manual,
+                            inputs,
+                            after,
+                            policy,
                             timeout_seconds,
                         }),
                         dry_run,

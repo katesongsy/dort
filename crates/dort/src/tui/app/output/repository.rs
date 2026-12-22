@@ -127,12 +127,15 @@ impl App {
     ) -> Option<Task> {
         let abandoned = run.abandoned();
         let complete = run.complete();
-        self.result.next = None;
-        self.show_environment_result(Some(run), activity, !complete && !abandoned);
+        let awaiting = run.awaiting_script_review();
+        self.result.next = awaiting.then_some(ResultNext::RecoverRun);
+        self.show_environment_result(Some(run), activity, !complete && !abandoned && !awaiting);
         self.status = if abandoned {
             "Environment run abandoned. Completed effects were kept.".into()
         } else if complete {
             "Environment completed.".into()
+        } else if awaiting {
+            "Scripts pending. Resume to review the next script.".into()
         } else {
             "Environment stopped. Open Environment run in Recovery to review it.".into()
         };
