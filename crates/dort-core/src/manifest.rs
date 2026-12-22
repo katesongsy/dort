@@ -26,6 +26,8 @@ pub struct Manifest {
     pub files: Vec<ManagedFile>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub secrets: Vec<SecretEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scripts: Vec<crate::scripts::Declaration>,
 }
 
 impl Manifest {
@@ -159,6 +161,36 @@ impl Manifest {
                     secret.id
                 ));
             }
+        }
+        let file_ids: BTreeSet<_> = self
+            .files
+            .iter()
+            .filter(|f| f.mode != FileMode::Secret)
+            .map(|f| f.id.as_str())
+            .collect();
+        check_names(
+            "script IDs",
+            &self
+                .scripts
+                .iter()
+                .map(|s| s.id.clone())
+                .collect::<Vec<_>>(),
+            &mut issues,
+        );
+        for script in &self.scripts {
+            issues.extend(script.issues());
+            if self.files.iter().any(|f| {
+                f.source_paths()
+                    .any(|source| paths_overlap(source, &script.source))
+            }) {
+                issues.push(format!(
+                    "{}: script source overlaps a managed file source.",
+                    script.id
+                ));
+            }
+            check_profiles(&script.id, &script.profiles, &known, true, &mut issues);
+            check_references(&script.id, &script.requires, &tool_ids, &mut issues);
+            check_references(&script.id, &script.requires_files, &file_ids, &mut issues);
         }
         // Runtime dependencies may differ by platform; do not combine mutually exclusive edges.
         for platform in [Platform::Macos, Platform::Linux] {

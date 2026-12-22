@@ -89,6 +89,7 @@ enum Startup {
 pub(super) const LOADING_REPOSITORY: &str = "Loading repository data...";
 
 pub struct App {
+    pub(super) open_scripts: Option<PathBuf>,
     pub(super) open_secret_editor: Option<(PathBuf, String)>,
     pub(super) external_launch: Option<Launch>,
     pub(super) external_programs: Programs,
@@ -256,6 +257,7 @@ impl App {
             return_to_discover: false,
             rediscovering_after_adoption: false,
             files_page: FilesPage::Managed,
+            open_scripts: None,
             open_secret_editor: None,
             external_launch: None,
             external_programs: Programs::default(),
@@ -378,6 +380,7 @@ impl App {
             && !self.text_entry()
             && self.external_launch.is_none()
             && self.open_secret_editor.is_none()
+            && self.open_scripts.is_none()
             && !self.shell.open_template_editor
     }
 

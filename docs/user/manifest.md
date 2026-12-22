@@ -1,6 +1,6 @@
 # Manifest guide
 
-Dort stores shared configuration for files, tools, and profiles in `dort.toml`. Use the forms in Dort to review changes. Dort validates the manifest before saving. The examples below are for reference.
+Dort stores shared configuration for files, tools, scripts, and profiles in `dort.toml`. Use the forms in Dort to review changes. Dort validates the manifest before saving. The examples below are for reference.
 
 `schema = 1` is the manifest format version. Unknown fields, duplicate IDs, invalid paths and broken references are errors.
 
@@ -198,3 +198,34 @@ Run `dort manifest check --manifest /absolute/path/to/dort.toml` before applying
 4. Choose **Review attach** on the repair result to review registration for that folder.
 
 Dort does not choose between competing platform install rules, substitute a manager for APT or mise, or change an unsupported `schema` value. Use a compatible Dort version or migrate the manifest externally if the schema differs. For unsupported managers, choose a supported rule or manage the package separately and update the declaration and its references. Use an external editor for larger files, registered repositories, or files the draft refuses. The guarded TUI write needs the repository and Dort state on the same filesystem.
+
+## Scripts
+
+Scripts are Git-tracked shell files under `scripts/`. Choose **Scripts** from **F2 More** to add a declaration, review a script, or run it manually.
+
+```toml
+[[scripts]]
+id = "setup-nvim"
+source = "scripts/setup-nvim.sh"
+description = "Install Neovim plugins"
+interpreter = "sh"
+profiles = ["base"]
+requires = ["neovim"]
+requires_files = ["nvim-config"]
+args = []
+policy = "manual"
+timeout_seconds = 300
+```
+
+- `id`: unique script ID.
+- `source`: a tracked UTF-8 regular file under `scripts/`, up to 1 MiB.
+- `description`: optional description.
+- `interpreter`: `sh` (default) or `bash`; uses the system shell.
+- `profiles`: defaults to `["base"]`.
+- `requires`: installed tool IDs; Dort checks package-manager evidence before a run.
+- `requires_files`: active, deployed file IDs. Secret files are excluded.
+- `args`: up to 64 literal arguments, without shell expansion.
+- `policy`: `manual` only.
+- `timeout_seconds`: 1–3600, default 300.
+
+See [Script commands](commands.md#scripts) for the review and run workflow.

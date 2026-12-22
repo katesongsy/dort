@@ -151,6 +151,35 @@ impl Git {
         Ok(ignored)
     }
 
+    /// Require a single, resolved, regular-file index entry for a literal path.
+    pub(crate) fn script_tracked(&self, root: &Path, path: &Path) -> Result<()> {
+        let root = self.preflight(root)?;
+        let literal = format!(
+            ":(literal){}",
+            path.to_str()
+                .ok_or_else(|| failure("Invalid script path"))?
+        );
+        let bytes = self.checked(&root, &["ls-files", "--stage", "-z", "--", &literal])?;
+        let records = records(&bytes)?;
+        if records.len() != 1 {
+            return Err(failure(
+                "Track the script in Git and resolve any conflicts first.",
+            ));
+        }
+        let split = records[0]
+            .iter()
+            .position(|b| *b == b'\t')
+            .ok_or_else(|| failure("Invalid Git index entry"))?;
+        let (header, name) = (&records[0][..split], &records[0][split + 1..]);
+        if !(header.starts_with(b"100644 ") || header.starts_with(b"100755 "))
+            || !header.ends_with(b" 0")
+            || name != path.as_os_str().as_bytes()
+        {
+            return Err(failure("Script must be a tracked regular file."));
+        }
+        Ok(())
+    }
+
     pub fn status(&self, repository: &Path) -> Result<Status> {
         let root = self.guard_review_inputs(repository, false)?;
         let bytes = self.checked(

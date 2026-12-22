@@ -2,7 +2,7 @@
 pub mod compose;
 mod convert;
 mod deploy;
-mod inputs;
+pub(crate) mod inputs;
 pub mod local_inputs;
 mod record;
 mod recovery_archive;

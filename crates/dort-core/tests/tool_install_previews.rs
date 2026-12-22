@@ -30,6 +30,7 @@ fn manifest(tools: Vec<Tool>) -> Manifest {
         tools,
         files: vec![],
         secrets: vec![],
+        scripts: vec![],
     }
 }
 fn report(query: Query, values: &[(&str, &str)]) -> Report {

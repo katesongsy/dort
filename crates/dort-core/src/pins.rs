@@ -223,6 +223,13 @@ fn load_record(
     Ok((group, entry))
 }
 
+/// Read the active record without the inventory cache, for script review.
+pub(crate) fn scripts_pinned(host: &HostContext, id: &str) -> Result<bool> {
+    Ok(load_record(host, id, None)?
+        .0
+        .is_some_and(|group| !group.pins.is_empty()))
+}
+
 pub(crate) enum PinClaim {
     Missing,
     Released,

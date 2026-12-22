@@ -44,7 +44,7 @@ impl App {
             {
                 Some("Choose an intact pinned link in Files / Managed.")
             }
-            Action::Secrets
+            Action::Scripts | Action::Secrets
                 if self
                     .data
                     .as_ref()

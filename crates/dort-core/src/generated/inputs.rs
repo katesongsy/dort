@@ -89,7 +89,7 @@ pub(super) fn unreadable(host: &HostContext, key: &str) -> Option<Error> {
     HostInput::from_key(key).and_then(|input| input.resolve(host).err())
 }
 
-fn account_name() -> Option<String> {
+pub(crate) fn account_name() -> Option<String> {
     let mut entry = MaybeUninit::<libc::passwd>::uninit();
     let mut buffer = vec![0; 256 * 1024];
     let mut result = ptr::null_mut();

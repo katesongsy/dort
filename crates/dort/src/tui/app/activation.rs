@@ -761,6 +761,13 @@ impl App {
                 self.showing_diagnostics = true;
                 return Some(Task::Diagnostics);
             }
+            Action::Scripts => {
+                self.open_scripts = self
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.repository.clone())
+                    .or_else(|| self.repository.clone());
+            }
             Action::Secrets => return Some(Task::Secrets(crate::tui::secrets::Request::Open)),
             Action::About => self.shell.overlay = Some(Overlay::About),
             Action::Help => unreachable!("Help preserves the underlying surface"),

@@ -22,7 +22,7 @@ Run `dort` or `dort tui`.
 
 - `F1`: Help.
 - `Ctrl-P`: Choose a repository. On Overview, `p` also chooses a repository. `Ctrl-T`: Open its profiles. You can also click the scope in the header. Leave a review before switching.
-- `F2`: More actions, including About.
+- `F2`: More actions, including Scripts and About.
 - Sections: Overview `o`, Files `f`, Tools `t`, History `h`, Manifest `z`, Git `g`. Press `F5` to refresh the current page.
 - `r`: open Recovery to review interruptions.
 - `Enter`: open the selected item or invoke the primary action.
@@ -241,3 +241,27 @@ When local configuration cannot be read, `dort config reset` saves the original 
 | 4 | Blocked plan, incomplete generated update, recovery blocker, or a doctor check that needs attention |
 
 Exit 4 still prints the full report on stdout. JSON errors go to stderr.
+
+## Scripts
+
+Create a shell script in the repository's `scripts/` folder and track it with Git. From Dort, open **F2 More → Scripts** to manage declarations, review the source, run a script, or see its history. Quit the Scripts menu to return to the workbench.
+
+```sh
+dort scripts add setup-nvim scripts/setup-nvim.sh --requires neovim
+dort scripts list
+dort scripts show setup-nvim
+dort scripts run setup-nvim --dry-run
+dort scripts run setup-nvim
+dort scripts history
+dort scripts history --id RECORD_ID
+```
+
+`scripts edit` takes a complete replacement declaration with the same options as add. `scripts remove ID` removes the declaration only. Git and the local machine keep the script and its effects.
+
+Use `--repo PATH` and `scripts --profile NAME` to select the scope. List, Show and dry run support `--json`. Actual execution requires a terminal and explicit review, even if the script was run before. `--yes` does not approve a script run.
+
+Dort checks required tools and deployed files, reviews the full script, and runs a private copy. Changes detected after review require another review. Resolve active file pins before running. The script starts in a temporary snapshot directory with the reviewed source and a private temporary directory. It receives Home, account name, absolute PATH entries and a fixed C locale; other environment variables are not inherited. Scripts requiring additional repository files must manage them separately.
+
+**Review scripts carefully.** They have your normal filesystem and network access. Dort does not sandbox or roll back scripts. Ctrl-C cancels; a timeout stops the process group. A deliberately detached process may survive. Output is limited to 64 KiB per stream and is not saved in history. An interrupted run may have made changes. Reconcile those effects before you explicitly run it again.
+
+Scripts run only on request; environment apply, clone and sync do not execute them.

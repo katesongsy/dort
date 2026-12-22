@@ -38,6 +38,7 @@ pub fn check_with_git(root: &Path, manifest: &Manifest, git: Option<&Git>) -> Re
         .collect();
     let mut referenced: BTreeSet<PathBuf> = sources.iter().map(|path| path.to_path_buf()).collect();
     referenced.insert("secrets/recipients.txt".into());
+    referenced.extend(manifest.scripts.iter().map(|script| script.source.clone()));
     referenced.extend(
         manifest
             .secrets

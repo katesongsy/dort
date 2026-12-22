@@ -10,6 +10,7 @@ mod history;
 mod manifest;
 mod profiles;
 mod recovery;
+pub(crate) mod scripts;
 mod secrets;
 mod setup;
 mod tools;
@@ -127,6 +128,13 @@ enum Command {
     Tools {
         #[command(subcommand)]
         command: ToolsCommand,
+    },
+    /// Review and manually run repository scripts.
+    Scripts {
+        #[arg(long = "profile")]
+        profiles: Vec<String>,
+        #[command(subcommand)]
+        command: scripts::Command,
     },
     /// Check a manifest.
     Manifest {
@@ -751,6 +759,9 @@ fn execute(cli: &Cli) -> dort_core::Result<ExitCode> {
         Command::Recovery { command } => recovery::run(cli, &host, command),
         Command::Git { command } => git::run(cli, &host, &local, command),
         Command::Secrets { command } => secrets::secrets_command(cli, &host, &local, command),
+        Command::Scripts { profiles, command } => {
+            scripts::execute(cli, &host, &local, profiles, command)
+        }
         Command::Files { command } => files::run(cli, &host, &local, command),
         Command::Manifest {
             command: ManifestCommand::Check { manifest, profiles },

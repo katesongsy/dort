@@ -561,6 +561,20 @@ fn run_loop<'s>(
                 _ => (),
             }
             accept_declaration_poll &= app.can_reload_declarations();
+            if let Some(root) = app.open_scripts.take() {
+                let tty = std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open("/dev/tty")
+                    .map_err(terminal_error)?;
+                if let Err(error) = suspend_for_foreground(terminal, bracketed_paste, &tty, || {
+                    crate::cli::scripts::menu(host, &root, app.dry_run)
+                })? {
+                    app.error = Some(error.to_string());
+                }
+                dispatch(Task::Refresh, host, &mut app, worker, &mut queued)?;
+                break;
+            }
             if let Some((root, id)) = app.open_secret_editor.take() {
                 edit_secret(terminal, bracketed_paste, host, root, id, &mut app)?;
                 break;

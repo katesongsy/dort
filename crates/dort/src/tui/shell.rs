@@ -206,6 +206,7 @@ pub enum Action {
     ResetLocalConfiguration,
     About,
     Secrets,
+    Scripts,
     Help,
 }
 impl Action {
@@ -246,6 +247,7 @@ impl Action {
             Self::PreviewGenerated => "Preview generated file",
             Self::HostValues => "Host values",
             Self::Secrets => "Secrets",
+            Self::Scripts => "Scripts",
             Self::ConvertGenerated => "Convert to generated file",
             Self::LocalInputs => "Local inputs",
             Self::NewGenerated => "New generated file",

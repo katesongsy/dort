@@ -58,6 +58,7 @@ pub enum Change {
         new: String,
     },
     File(Box<FileChange>),
+    Script(Box<ScriptChange>),
     AddSecret(SecretEntry),
     RemoveSecret {
         id: String,
@@ -66,6 +67,12 @@ pub enum Change {
     DeleteFile {
         id: String,
     },
+}
+
+#[derive(Debug, Clone)]
+pub struct ScriptChange {
+    pub before: Option<crate::scripts::Declaration>,
+    pub after: Option<crate::scripts::Declaration>,
 }
 
 #[derive(Debug, Clone)]
@@ -205,7 +212,7 @@ fn edit_profile(doc: &mut DocumentMut, old: Option<&str>, new: Option<&Profile>)
     if let (Some(old), Some(name)) = (old, name)
         && old != name
     {
-        for section in ["files", "tools"] {
+        for section in ["files", "tools", "scripts"] {
             if let Some(tables) = doc.get_mut(section).and_then(Item::as_array_of_tables_mut) {
                 for table in tables.iter_mut() {
                     if let Some(names) = table.get_mut("profiles").and_then(Item::as_array_mut) {
@@ -422,6 +429,7 @@ impl Preview {
                             .iter()
                             .map(|f| (&f.id, &f.profiles))
                             .chain(manifest.tools.iter().map(|t| (&t.id, &t.profiles)))
+                            .chain(manifest.scripts.iter().map(|s| (&s.id, &s.profiles)))
                             .filter(|(_, profiles)| profiles.iter().any(|p| p == name))
                             .map(|(id, _)| id.as_str())
                             .collect();
@@ -564,6 +572,60 @@ impl Preview {
                         },
                         override_path(Platform::Macos),
                         override_path(Platform::Linux)
+                    )
+                }
+            }
+            Change::Script(change) => {
+                let ScriptChange { before, after } = change.as_ref();
+                let id = before
+                    .as_ref()
+                    .or(after.as_ref())
+                    .ok_or_else(|| invalid("Choose a script."))?
+                    .id
+                    .as_str();
+                let index = manifest.scripts.iter().position(|s| s.id == id);
+                if index.map(|i| &manifest.scripts[i]) != before.as_ref()
+                    || after.as_ref().is_some_and(|s| s.id != id)
+                {
+                    return Err(invalid(
+                        "Script declaration changed. Refresh and try again.",
+                    ));
+                }
+                if let Some(script) = after {
+                    crate::scripts::validate_source(repository, script)?;
+                    let serialized = toml::to_string(script)
+                        .map_err(|_| invalid("Could not encode script declaration."))?;
+                    let table = serialized
+                        .parse::<DocumentMut>()
+                        .map_err(|_| invalid("Could not prepare script declaration."))?
+                        .as_table()
+                        .clone();
+                    if doc.get("scripts").is_none()
+                        || doc
+                            .get("scripts")
+                            .and_then(Item::as_array)
+                            .is_some_and(Array::is_empty)
+                    {
+                        doc["scripts"] = Item::ArrayOfTables(ArrayOfTables::new());
+                    }
+                    let entries = doc["scripts"]
+                        .as_array_of_tables_mut()
+                        .ok_or_else(|| invalid("Use [[scripts]] tables."))?;
+                    if let Some(index) = index {
+                        *entries
+                            .get_mut(index)
+                            .ok_or_else(|| invalid("Script no longer exists."))? = table;
+                    } else {
+                        entries.push(table);
+                    }
+                    format!("Save script declaration {id:?}.\n{}", serialized)
+                } else {
+                    let entries = doc["scripts"]
+                        .as_array_of_tables_mut()
+                        .ok_or_else(|| invalid("Use [[scripts]] tables."))?;
+                    entries.remove(index.ok_or_else(|| invalid("Script not found."))?);
+                    format!(
+                        "Remove script {id:?} from dort.toml. Its source and effects stay in place."
                     )
                 }
             }
