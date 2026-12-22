@@ -280,17 +280,16 @@ fn entry(handle: &ParentHandle, path: &Path) -> Result<Option<Fingerprint>> {
         &handle.name,
         fs::AtFlags::SYMLINK_NOFOLLOW,
     ) {
-        Ok(stat)
-            if fs::FileType::from_raw_mode(stat.st_mode) == fs::FileType::RegularFile
-                && stat.st_uid == process::geteuid().as_raw()
-                && stat.st_nlink == 1
-                && stat.st_mode & 0o7022 == 0 =>
-        {
-            Ok(Some(Fingerprint::from_stat(&stat)))
+        Ok(stat) => {
+            let fingerprint = Fingerprint::from_stat(&stat);
+            if observation::trusted_file(&fingerprint) {
+                Ok(Some(fingerprint))
+            } else {
+                Err(invalid(
+                    "Use an owned regular file without links or unsafe permissions.",
+                ))
+            }
         }
-        Ok(_) => Err(invalid(
-            "Use an owned regular file without links or unsafe permissions.",
-        )),
         Err(Errno::NOENT) => Ok(None),
         Err(e) => Err(io_error("inspect file", path, e)),
     }

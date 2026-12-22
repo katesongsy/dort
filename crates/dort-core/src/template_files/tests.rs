@@ -288,10 +288,7 @@ target = "~/settings"
             editable: true
         }]
     );
-    assert_eq!(
-        f.show("templates/settings.jinja").unwrap().text(),
-        "hello"
-    );
+    assert_eq!(f.show("templates/settings.jinja").unwrap().text(), "hello");
 }
 
 #[test]

@@ -215,6 +215,13 @@ pub(crate) fn trusted_folder(
     owned && !group_write && !other_write
 }
 
+pub(crate) fn trusted_file(fingerprint: &Fingerprint) -> bool {
+    fingerprint.mode & 0o170000 == 0o100000
+        && trusted_folder(fingerprint, true, false)
+        && fingerprint.links == 1
+        && fingerprint.mode & 0o7000 == 0
+}
+
 fn parent_record(file: &File, path: &Path) -> Result<Parent> {
     Ok(Parent {
         path: path.to_owned(),
