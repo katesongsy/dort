@@ -183,6 +183,7 @@ fn a_group_writable_source_folder_inside_the_repository_converts() {
     let folder = f.repo.join("files");
     let source = folder.join("source");
     fs::create_dir(&folder).unwrap();
+    rustix::fs::chown(&folder, None, Some(rustix::process::getegid())).unwrap();
     fs::rename(f.source(), &source).unwrap();
     fs::write(
         f.repo.join("dort.toml"),
