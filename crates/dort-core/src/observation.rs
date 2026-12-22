@@ -209,7 +209,8 @@ pub(crate) fn trusted_folder(
 ) -> bool {
     let user = rustix::process::geteuid().as_raw();
     let owned = fingerprint.uid == user || (!owner_must_be_user && fingerprint.uid == 0);
-    let group_write = fingerprint.mode & 0o020 != 0 && !group_writable_by_us(fingerprint.gid);
+    let group_write =
+        fingerprint.mode & 0o020 != 0 && !group_writable_by_us(fingerprint.gid) && !sticky_ancestor;
     let other_write = fingerprint.mode & 0o002 != 0 && !sticky_ancestor;
     owned && !group_write && !other_write
 }
@@ -917,4 +918,43 @@ fn list_directory(directory: &File, path: &Path, limit: Option<usize>) -> Result
     }
     names.sort();
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(mode: u32, uid: u32, gid: u32) -> Fingerprint {
+        Fingerprint {
+            device: 0,
+            inode: 0,
+            links: 1,
+            mode,
+            uid,
+            gid,
+            size: 0,
+            modified: (0, 0),
+            changed: (0, 0),
+        }
+    }
+
+    #[test]
+    fn sticky_ancestors_accept_group_and_other_write() {
+        let other_gid = u32::MAX;
+        let sticky_shared = folder(0o41777, 0, other_gid);
+        assert!(trusted_folder(&sticky_shared, false, true));
+        assert!(!trusted_folder(&sticky_shared, false, false));
+    }
+
+    #[test]
+    fn group_write_is_trusted_only_for_our_groups() {
+        let user = rustix::process::geteuid().as_raw();
+        let gid = rustix::process::getegid().as_raw();
+        assert!(trusted_folder(&folder(0o40770, user, gid), true, false));
+        assert!(!trusted_folder(
+            &folder(0o40770, user, u32::MAX),
+            true,
+            false
+        ));
+    }
 }
