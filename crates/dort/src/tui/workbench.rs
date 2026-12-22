@@ -805,11 +805,16 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
             Target::Key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE)),
         );
     }
-    if app.environment_has_unfinished_run() {
+    if app.environment_blocked_by_unfinished_run() {
         app.presented(
-            Action::EnvironmentRecord.label(),
-            "e",
-            Target::Action(Action::EnvironmentRecord),
+            "Review resume",
+            "s",
+            Target::Action(Action::EnvironmentResume),
+        );
+        app.presented(
+            "Review abandon",
+            "x",
+            Target::Action(Action::EnvironmentAbandon),
         );
     }
     if app.environment_can_check() {

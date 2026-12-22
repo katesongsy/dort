@@ -941,10 +941,13 @@ impl App {
         )
     }
 
-    pub(super) fn environment_has_unfinished_run(&self) -> bool {
-        self.preview.as_ref().is_some_and(
-            |review| matches!(&review.pending, Pending::Environment(plan) if plan.has_unfinished_run()),
-        )
+    pub(super) fn environment_blocked_by_unfinished_run(&self) -> bool {
+        self.preview.as_ref().is_some_and(|review| {
+            matches!(
+                &review.pending,
+                Pending::Environment(plan) if plan.blocked_by_unfinished_run()
+            )
+        })
     }
 
     pub(super) fn invalidate_discovery(&mut self) {

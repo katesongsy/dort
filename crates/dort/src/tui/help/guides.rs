@@ -508,7 +508,7 @@ impl Topic {
             }
             Self::Environment => {
                 guide!("Review environment", "Read the tool and home file plan for the active profiles. Check the status and next action for each item before starting the run.";
-                    "Resolve blocks first" => "If a file needs a tool that has not been checked, run Environment check and review again. If an unfinished run blocks the plan, choose Environment run (e). Read unavailable or blocked items before deciding what to change.",
+                    "Resolve blocks first" => "If a file needs a tool that has not been checked, run Environment check and review again. If an unfinished run blocks the plan, choose Review resume (s) or Review abandon (x) directly on the plan. Read unavailable or blocked items before deciding what to change.",
                     "Before approving" => "Earlier tool installs or file changes may remain if a later step fails. Review the run record before resuming. Scroll to the end to find Run environment when ready.",
                 )
             }

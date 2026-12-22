@@ -371,13 +371,12 @@ impl App {
         {
             return self.activate(Action::EnvironmentCheck);
         }
-        if key.code == KeyCode::Char('e')
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            && self.environment_has_unfinished_run()
-        {
-            return self.activate(Action::EnvironmentRecord);
+        if key.modifiers == KeyModifiers::NONE && self.environment_blocked_by_unfinished_run() {
+            match key.code {
+                KeyCode::Char('s') => return self.activate(Action::EnvironmentResume),
+                KeyCode::Char('x') => return self.activate(Action::EnvironmentAbandon),
+                _ => (),
+            }
         }
         if let Some(preview) = &mut self.preview {
             if let Some(diff) = &preview.diff {

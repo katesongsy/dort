@@ -488,6 +488,8 @@ impl App {
             }
             Action::EnvironmentAbandon => {
                 self.result.next = None;
+                self.preview = None;
+                self.hits.invalidate_review();
                 return Some(Task::EnvironmentAbandon(
                     self.tools_view.declared.environment_check(),
                 ));

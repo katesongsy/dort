@@ -580,8 +580,7 @@ fn environment_run_batches_installed_tools_before_linking() {
     assert_eq!(f.calls().strip_prefix(&check_calls), Some("QQ"));
 }
 
-#[test]
-fn blocked_environment_plan_opens_unfinished_run_record_for_review() {
+fn blocked_environment_plan_fixture() -> (Fixture, super::app::App) {
     let f = Fixture::new();
     f.program(
         "brew",
@@ -628,27 +627,44 @@ fn blocked_environment_plan_opens_unfinished_run_record_for_review() {
         ),
         "{blocked}"
     );
-    assert!(blocked.contains("e Environment run"), "{blocked}");
+    assert!(!blocked.contains("e Environment run"), "{blocked}");
+    assert!(blocked.contains("s Review resume"), "{blocked}");
+    assert!(blocked.contains("x Review abandon"), "{blocked}");
+    let actions = super::workbench::actions(&app);
     assert!(
-        super::workbench::actions(&app).iter().any(|action| {
-            action.key == "e"
-                && action.label == "Environment run"
+        actions.iter().any(|action| {
+            action.key == "s"
+                && action.label == "Review resume"
                 && matches!(
                     action.target,
-                    super::input::Target::Action(Action::EnvironmentRecord)
+                    super::input::Target::Action(Action::EnvironmentResume)
                 )
         }),
-        "missing Environment run action"
+        "missing Review resume action"
     );
-    let task = key(&mut app, KeyCode::Char('e')).unwrap();
-    assert!(matches!(task, Task::EnvironmentRecord));
-    run(&f, &mut app, task);
-    assert!(app.preview.is_none());
-    let record = render(&app, 100, 24);
-    assert!(record.contains("s Review resume"), "{record}");
-    assert!(record.contains("x Review abandon"), "{record}");
+    assert!(
+        actions.iter().any(|action| {
+            action.key == "x"
+                && action.label == "Review abandon"
+                && matches!(
+                    action.target,
+                    super::input::Target::Action(Action::EnvironmentAbandon)
+                )
+        }),
+        "missing Review abandon action"
+    );
+    assert!(
+        !actions.iter().any(|action| action.key == "e"),
+        "unexpected e action"
+    );
+    (f, app)
+}
 
-    let task = super::tests::click_label(&mut app, 80, 24, "s Review resume").unwrap();
+#[test]
+fn blocked_environment_plan_offers_direct_review_resume() {
+    let (f, mut app) = blocked_environment_plan_fixture();
+    let task = key(&mut app, KeyCode::Char('s')).unwrap();
+    assert!(matches!(task, Task::Environment { resume: true, .. }));
     run(&f, &mut app, task);
     assert!(super::tests::approve_ready(&mut app, 80, 24).is_none());
     let Some(Task::EnvironmentCheck {
@@ -673,6 +689,46 @@ fn blocked_environment_plan_opens_unfinished_run_record_for_review() {
     assert_eq!(
         f.calls().chars().filter(|c| *c != 'Q').collect::<String>(),
         "AB"
+    );
+}
+
+#[test]
+fn blocked_environment_plan_abandons_and_refreshes() {
+    let (f, mut app) = blocked_environment_plan_fixture();
+    let task = key(&mut app, KeyCode::Char('x')).unwrap();
+    assert!(matches!(task, Task::EnvironmentAbandon(_)));
+    assert!(app.preview.is_none());
+    run(&f, &mut app, task);
+    assert!(matches!(
+        app.preview.as_ref().map(|preview| &preview.pending),
+        Some(super::actions::Pending::EnvironmentAbandon(_))
+    ));
+    let abandon = render(&app, 100, 30);
+    assert!(abandon.contains("Keep the old record"), "{abandon}");
+    let task = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    assert!(matches!(task, Task::Execute(_)));
+    run(&f, &mut app, task);
+    let result = render(&app, 100, 30);
+    assert!(
+        result.contains("Environment run abandoned. Completed effects were kept."),
+        "{result}"
+    );
+    assert!(result.contains("Enter Done"), "{result}");
+    assert!(key(&mut app, KeyCode::Enter).is_none());
+    assert!(!app.result.visible);
+    assert!(app.preview.is_none(), "stale blocked preview returned");
+
+    let task = key(&mut app, KeyCode::Char('3')).unwrap();
+    assert!(matches!(task, Task::Environment { resume: false, .. }));
+    run(&f, &mut app, task);
+    let refreshed = render(&app, 300, 50);
+    assert!(
+        !refreshed.contains("An unfinished run exists"),
+        "{refreshed}"
+    );
+    assert!(
+        refreshed.contains("Run a fresh Environment check after abandonment"),
+        "{refreshed}"
     );
 }
 

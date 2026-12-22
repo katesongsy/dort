@@ -556,10 +556,12 @@ impl Preview {
             .any(|row| matches!(row.row.item, Item::Tool(_)))
     }
 
-    pub fn has_unfinished_run(&self) -> bool {
-        self.previous
-            .as_ref()
-            .is_some_and(|run| !run.complete() && !run.abandoned())
+    pub fn blocked_by_unfinished_run(&self) -> bool {
+        !self.resume
+            && self
+                .previous
+                .as_ref()
+                .is_some_and(|run| !run.complete() && !run.abandoned())
     }
 
     pub fn blocked(&self) -> bool {
