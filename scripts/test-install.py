@@ -277,7 +277,8 @@ class InstallerCases(unittest.TestCase):
         self.assertIn("Missing git: Git commands and repository history. Install it with: sudo apt-get install git",
                       result.stdout)
         self.assertNotIn("Skipped git", result.stdout)
-        self.assertIn("Skipped node. Install it with:", result.stdout)
+        self.assertIn("Missing node: Node.js and npm for npm tool checks. Install it with: sudo apt-get install nodejs npm",
+                      result.stdout)
         self.assertEqual(sorted(path.name for path in (scope / "home").iterdir()), [],
                          "a prerequisite installer wrote into HOME")
         self.assertEqual(version_of(install_dir / "dort"), FAKE_VERSION)
