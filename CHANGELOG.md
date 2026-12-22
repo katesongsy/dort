@@ -7,6 +7,8 @@ Uncommitted changes are not included. Untagged history appears under Unreleased.
 
 ### Documentation
 
+- **install:** state Git and Node.js commands on s390x ([9845cbd](https://github.com/katesongsy/dort/commit/9845cbd1888d1b02eb5ea5560e9959d5513cb592))
+
 - **generated:** document unrecorded replacement ([533b912](https://github.com/katesongsy/dort/commit/533b912bd5a1b485449d6b4d459dccc213e879d3))
 
 ### Features
@@ -58,6 +60,8 @@ Uncommitted changes are not included. Untagged history appears under Unreleased.
 - **environment:** settle completed file transactions in lifecycle ([a8e5468](https://github.com/katesongsy/dort/commit/a8e5468f2fbc91845215aa0e53f84f90c6896f3b))
 
 ### Tests
+
+- **install:** expect the missing Node.js prerequisite message ([dfb54e6](https://github.com/katesongsy/dort/commit/dfb54e6a6038e4dbda38f520c655c17da1017e1e))
 
 - **generated:** set the folder group to the current group ([fc2f11d](https://github.com/katesongsy/dort/commit/fc2f11def773d0abe59e236245320594fd97f879))
 
