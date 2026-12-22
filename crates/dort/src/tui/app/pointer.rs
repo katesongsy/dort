@@ -90,8 +90,7 @@ impl App {
                 if self.tab == Tab::Git {
                     self.git_view.scroll_metadata_details(code);
                 } else {
-                    crate::tui::components::reader::ScrollKeys::DETAILS
-                        .apply(&mut self.details_scroll, code);
+                    self.scroll_details_by(code, 1, 2);
                 }
                 return None;
             }
@@ -102,8 +101,7 @@ impl App {
                     || self.result.visible)
             {
                 self.hits.clear();
-                crate::tui::components::reader::ScrollKeys::DETAILS
-                    .apply(&mut self.details_scroll, code);
+                self.scroll_details_by(code, 1, 2);
                 return None;
             }
             if matches!(wheel, Wheel::SavedCopies) && !self.is_busy() {
@@ -219,7 +217,6 @@ impl App {
         self.activate_target(target, width, height)
     }
     fn wheel_tools(&mut self, code: KeyCode) -> bool {
-        use crate::tui::components::reader::ScrollKeys;
         if self.tab != Tab::Tools {
             return false;
         }
@@ -250,9 +247,7 @@ impl App {
             && self.tools_view.declared.check_preview.is_none()
             && self.tools_view.declared.install_preview.is_none()
         {
-            ScrollKeys::new(1, 6)
-                .with_end()
-                .apply(&mut self.details_scroll, code);
+            self.scroll_details_by(code, 1, 6);
             return true;
         }
         false

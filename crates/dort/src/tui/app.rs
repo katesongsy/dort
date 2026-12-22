@@ -941,6 +941,34 @@ impl App {
         )
     }
 
+    pub(super) fn clamp_details_scroll(&mut self) {
+        // A report that fits has rendered end 0; leave its paging state alone.
+        if let Some(end) = self.hits.rendered_end()
+            && end > 0
+        {
+            self.details_scroll = self
+                .details_scroll
+                .min(end.min(usize::from(u16::MAX)) as u16);
+        }
+    }
+    pub(super) fn scroll_details_by(&mut self, code: KeyCode, line: u16, page: u16) -> bool {
+        use crate::tui::components::reader::ScrollKeys;
+        if matches!(code, KeyCode::Up | KeyCode::PageUp) {
+            self.clamp_details_scroll();
+        }
+        let old = self.details_scroll;
+        let handled = ScrollKeys::new(line, page).apply(&mut self.details_scroll, code);
+        if handled
+            && matches!(code, KeyCode::Down | KeyCode::PageDown)
+            && let Some(end) = self.hits.rendered_end()
+            && end > 0
+            && usize::from(old) >= end
+        {
+            self.details_scroll = end.min(usize::from(u16::MAX)) as u16;
+        }
+        handled
+    }
+
     pub(super) fn environment_blocked_by_unfinished_run(&self) -> bool {
         self.preview.as_ref().is_some_and(|review| {
             matches!(

@@ -90,12 +90,14 @@ pub struct Hits {
     workspace: Cell<Option<super::workspace::Workspace>>,
     actions: RefCell<Vec<super::components::ActionButton>>,
     review: Cell<Option<RenderedReview>>,
+    rendered_end: Cell<Option<usize>>,
     page_rows: Cell<u16>,
 }
 impl Hits {
     pub fn begin(&self, area: Rect) {
         self.clear();
         self.invalidate_review();
+        self.rendered_end.set(None);
         self.workspace.set(None);
         self.size.set((area.width, area.height));
         self.input_focus.set(true);
@@ -106,6 +108,12 @@ impl Hits {
     }
     pub fn set_page_rows(&self, rows: u16) {
         self.page_rows.set(rows.max(1));
+    }
+    pub fn observe_render(&self, rows: VisibleRows) {
+        self.rendered_end.set(Some(rows.end));
+    }
+    pub fn rendered_end(&self) -> Option<usize> {
+        self.rendered_end.get()
     }
     pub fn observe_review(&self, stage: ReviewStage, rows: VisibleRows) {
         self.review.set(Some(RenderedReview {

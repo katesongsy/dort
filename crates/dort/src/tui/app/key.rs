@@ -309,11 +309,10 @@ impl App {
                 self.interaction_notice = Some(reason);
                 self.status = reason.into();
             }
-            let page = self.hits.page_rows();
             match key.code {
-                KeyCode::Home => self.details_scroll = 0,
-                KeyCode::PageDown => self.details_scroll = self.details_scroll.saturating_add(page),
-                KeyCode::PageUp => self.details_scroll = self.details_scroll.saturating_sub(page),
+                KeyCode::Home | KeyCode::PageDown | KeyCode::PageUp => {
+                    self.scroll_details(key.code);
+                }
                 _ => (),
             }
             return None;
@@ -1108,8 +1107,7 @@ impl App {
     }
     fn scroll_details(&mut self, code: KeyCode) -> bool {
         let page = self.hits.page_rows();
-        crate::tui::components::reader::ScrollKeys::new(1, page)
-            .apply(&mut self.details_scroll, code)
+        self.scroll_details_by(code, 1, page)
     }
     fn archive_confirmation_active(&self) -> bool {
         self.preview

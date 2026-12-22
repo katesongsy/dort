@@ -217,6 +217,57 @@ fn task_panel_wheel_moves_two_rows_while_keys_page_by_rendered_height() {
     assert_eq!(app.details_scroll, page);
     assert_eq!(render(&app, 48, 14), paged);
 }
+#[test]
+fn long_task_report_pages_back_from_the_bottom_immediately() {
+    use ratatui::crossterm::event::{MouseEvent, MouseEventKind};
+    for action in ["PageUp", "Ctrl-B", "WheelUp"] {
+        let mut app = App::new(false);
+        begin(&mut app, &Task::Refresh, true);
+        for index in 0..40 {
+            app.activity
+                .as_mut()
+                .unwrap()
+                .record(LogEntry::from_work(&format!("Checking item {index}"), None));
+        }
+        render(&app, 48, 14);
+        for _ in 0..20 {
+            assert!(key(&mut app, KeyCode::PageDown).is_none());
+        }
+        let bottom = render(&app, 48, 14);
+        let before = app.details_scroll;
+        assert!(before > 0, "{action}");
+        match action {
+            "PageUp" => assert!(key(&mut app, KeyCode::PageUp).is_none()),
+            "Ctrl-B" => assert!(
+                app.key(
+                    KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL),
+                    48,
+                    14
+                )
+                .is_none()
+            ),
+            "WheelUp" => assert!(
+                app.mouse(
+                    MouseEvent {
+                        kind: MouseEventKind::ScrollUp,
+                        column: 10,
+                        row: 6,
+                        modifiers: KeyModifiers::NONE,
+                    },
+                    48,
+                    14,
+                )
+                .is_none()
+            ),
+            _ => unreachable!(),
+        }
+        let after = app.details_scroll;
+        assert!(after < before, "{action}: {after} !< {before}");
+        let moved = render(&app, 48, 14);
+        assert_ne!(moved, bottom, "{action}: view did not move");
+    }
+}
+
 fn retained_preview() -> crate::tui::app::Preview {
     crate::tui::app::Preview {
         pending: super::actions::Pending::GeneratedRecovery(dort_core::generated::UpdateLocation {

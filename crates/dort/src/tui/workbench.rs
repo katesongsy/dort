@@ -918,7 +918,7 @@ fn overlay(frame: &mut Frame, inner: Rect, app: &App, overlay: &Overlay) {
                 inner,
                 document(views::overlay_text(app, overlay, inner.height, inner.width)),
                 app.shell.scroll,
-            )
+            );
         }
     }
     if app.shell.form_details {
