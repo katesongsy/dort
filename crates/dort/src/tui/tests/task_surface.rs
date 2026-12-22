@@ -217,6 +217,57 @@ fn task_panel_wheel_moves_two_rows_while_keys_page_by_rendered_height() {
     assert_eq!(app.details_scroll, page);
     assert_eq!(render(&app, 48, 14), paged);
 }
+#[test]
+fn long_task_report_pages_back_from_the_bottom_immediately() {
+    use ratatui::crossterm::event::{MouseEvent, MouseEventKind};
+    for action in ["PageUp", "Ctrl-B", "WheelUp"] {
+        let mut app = App::new(false);
+        begin(&mut app, &Task::Refresh, true);
+        for index in 0..40 {
+            app.activity
+                .as_mut()
+                .unwrap()
+                .record(LogEntry::from_work(&format!("Checking item {index}"), None));
+        }
+        render(&app, 48, 14);
+        for _ in 0..20 {
+            assert!(key(&mut app, KeyCode::PageDown).is_none());
+        }
+        let bottom = render(&app, 48, 14);
+        let before = app.details_scroll;
+        assert!(before > 0, "{action}");
+        match action {
+            "PageUp" => assert!(key(&mut app, KeyCode::PageUp).is_none()),
+            "Ctrl-B" => assert!(
+                app.key(
+                    KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL),
+                    48,
+                    14
+                )
+                .is_none()
+            ),
+            "WheelUp" => assert!(
+                app.mouse(
+                    MouseEvent {
+                        kind: MouseEventKind::ScrollUp,
+                        column: 10,
+                        row: 6,
+                        modifiers: KeyModifiers::NONE,
+                    },
+                    48,
+                    14,
+                )
+                .is_none()
+            ),
+            _ => unreachable!(),
+        }
+        let after = app.details_scroll;
+        assert!(after < before, "{action}: {after} !< {before}");
+        let moved = render(&app, 48, 14);
+        assert_ne!(moved, bottom, "{action}: view did not move");
+    }
+}
+
 fn retained_preview() -> crate::tui::app::Preview {
     crate::tui::app::Preview {
         pending: super::actions::Pending::GeneratedRecovery(dort_core::generated::UpdateLocation {
@@ -759,6 +810,46 @@ fn message_result_keeps_full_log_with_done_and_failed_symbols() {
             assert!(!screen.contains("✓ Applying change"), "{screen}");
         }
     }
+}
+
+#[test]
+fn failed_environment_result_shows_problem_before_actions_and_rows() {
+    let mut app = App::new(false);
+    let mut activity = Activity::for_task(&Task::Refresh, &app);
+    activity.operation = "Run environment";
+    for index in 0..8 {
+        activity.record(LogEntry::from_work(&format!("Checking item {index}"), None));
+    }
+    app.activity = Some(activity);
+    app.start(true);
+    let steps: Vec<_> = (0..30)
+        .map(|n| {
+            serde_json::json!({
+                "item": {"kind": "file", "id": format!("file-{n}")},
+                "approved": "approved",
+                "progress": {"state": "confirmed", "proof": "proof"},
+            })
+        })
+        .collect();
+    let run: dort_core::environment::Run = serde_json::from_value(serde_json::json!({
+        "id": "run-id",
+        "input": "stamp",
+        "steps": steps,
+        "problem": "Install result is uncertain.",
+    }))
+    .unwrap();
+    assert!(app.complete(Ok(Output::EnvironmentRun(run))).is_none());
+    let screen = render(&app, 100, 80);
+    assert_eq!(
+        screen.matches("Install result is uncertain.").count(),
+        1,
+        "{screen}"
+    );
+    let problem = row_of(&screen, "Install result is uncertain.");
+    let actions = row_of(&screen, "Actions");
+    let first_row = row_of(&screen, "file-0");
+    assert!(problem < actions, "{screen}");
+    assert!(problem < first_row, "{screen}");
 }
 
 #[test]
@@ -1477,6 +1568,53 @@ fn environment_step_events_coalesce_checks_and_render_numbered_actions() {
     assert!(screen.contains("✓ Checking installed tools"), "{screen}");
     assert!(
         screen.contains("▸ Apply file change editor-config · 2 of 2"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn environment_mixed_install_steps_include_the_tool_name() {
+    let mut app = App::new(false);
+    begin(&mut app, &Task::Refresh, true);
+    app.activity
+        .as_mut()
+        .unwrap()
+        .record(LogEntry::from_step(&StepEvent::Applying {
+            item: Item::Tool("neovim".into()),
+            position: 1,
+            total: 3,
+        }));
+    app.activity
+        .as_mut()
+        .unwrap()
+        .record(LogEntry::from_install(
+            "neovim",
+            dort_core::tools::install::Event::Installing,
+        ));
+    let screen = render(&app, 120, 40);
+    assert!(
+        screen.contains("Installing package neovim · 10-minute limit"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("Checking package details for neovim"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("Installing package · 10-minute limit")
+            && !screen.contains("Checking package details ·"),
+        "{screen}"
+    );
+    app.activity
+        .as_mut()
+        .unwrap()
+        .record(LogEntry::from_install(
+            "neovim",
+            dort_core::tools::install::Event::PostInspection,
+        ));
+    let screen = render(&app, 120, 40);
+    assert!(
+        screen.contains("▸ Checking package details for neovim · 5 of 6"),
         "{screen}"
     );
 }

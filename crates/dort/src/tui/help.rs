@@ -351,7 +351,7 @@ pub fn draw(frame: &mut Frame, mut area: Rect, app: &App, help: &State) {
     let rows = ui::help::draw(frame, area, help.topic.guide(), help.reader.get().offset);
     help.reader.set(Reader {
         offset: rows.start,
-        end: rows.end,
+        end: rows.max_scroll,
         page: usize::from(rows.area.height).saturating_sub(1).max(1),
     });
 }

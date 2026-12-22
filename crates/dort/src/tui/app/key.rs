@@ -309,11 +309,10 @@ impl App {
                 self.interaction_notice = Some(reason);
                 self.status = reason.into();
             }
-            let page = self.hits.page_rows();
             match key.code {
-                KeyCode::Home => self.details_scroll = 0,
-                KeyCode::PageDown => self.details_scroll = self.details_scroll.saturating_add(page),
-                KeyCode::PageUp => self.details_scroll = self.details_scroll.saturating_sub(page),
+                KeyCode::Home | KeyCode::PageDown | KeyCode::PageUp => {
+                    self.scroll_details(key.code);
+                }
                 _ => (),
             }
             return None;
@@ -371,13 +370,12 @@ impl App {
         {
             return self.activate(Action::EnvironmentCheck);
         }
-        if key.code == KeyCode::Char('e')
-            && !key
-                .modifiers
-                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-            && self.environment_has_unfinished_run()
-        {
-            return self.activate(Action::EnvironmentRecord);
+        if key.modifiers == KeyModifiers::NONE && self.environment_blocked_by_unfinished_run() {
+            match key.code {
+                KeyCode::Char('s') => return self.activate(Action::EnvironmentResume),
+                KeyCode::Char('x') => return self.activate(Action::EnvironmentAbandon),
+                _ => (),
+            }
         }
         if let Some(preview) = &mut self.preview {
             if let Some(diff) = &preview.diff {
@@ -1109,8 +1107,7 @@ impl App {
     }
     fn scroll_details(&mut self, code: KeyCode) -> bool {
         let page = self.hits.page_rows();
-        crate::tui::components::reader::ScrollKeys::new(1, page)
-            .apply(&mut self.details_scroll, code)
+        self.scroll_details_by(code, 1, page)
     }
     fn archive_confirmation_active(&self) -> bool {
         self.preview

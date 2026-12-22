@@ -149,7 +149,7 @@ fn paged_cells(app: &mut App, modal: bool) -> String {
         } else {
             app.details_scroll
         },
-        offset - page
+        offset.saturating_sub(page)
     );
     assert!(key(app, KeyCode::Home).is_none());
     assert_eq!(

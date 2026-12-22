@@ -192,13 +192,15 @@ impl<'a> Reader<'a> {
     ) {
         self.hits.wheel(area, self.wheel);
         self.hits.set_page_rows(titled_pane_rows(area));
-        report(frame, area, title, body, offset, focus);
+        let rows = report(frame, area, title, body, offset, focus);
+        self.hits.observe_render(rows);
     }
 
     pub fn wrapped(&self, frame: &mut Frame, area: Rect, body: Text<'static>, offset: u16) {
         self.hits.wheel(area, self.wheel);
         self.hits.set_page_rows(area.height);
-        text_view(frame, area, body, offset);
+        let rows = text_view(frame, area, body, offset);
+        self.hits.observe_render(rows);
     }
 
     pub fn review(
@@ -242,11 +244,11 @@ pub enum ReviewStage {
 pub struct VisibleRows {
     pub area: Rect,
     pub start: usize,
-    pub end: usize,
+    pub max_scroll: usize,
 }
 impl VisibleRows {
     pub fn shows_tail(self) -> bool {
-        !self.area.is_empty() && self.start == self.end
+        !self.area.is_empty() && self.start == self.max_scroll
     }
 }
 
@@ -337,14 +339,14 @@ pub fn report(
     body: Text<'static>,
     offset: u16,
     focus: impl Into<PaneFocus>,
-) {
+) -> VisibleRows {
     let block = pane(title, focus);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    text_view(frame, inner, body, offset);
+    text_view(frame, inner, body, offset)
 }
-pub fn text_view(frame: &mut Frame, inner: Rect, body: Text<'static>, offset: u16) {
-    text_view_at(frame, inner, &body, usize::from(offset));
+pub fn text_view(frame: &mut Frame, inner: Rect, body: Text<'static>, offset: u16) -> VisibleRows {
+    text_view_at(frame, inner, &body, usize::from(offset))
 }
 fn row_prefix(mut pieces: impl Iterator<Item = (usize, bool)>, width: usize) -> usize {
     let mut len = 0;
@@ -423,8 +425,8 @@ pub fn text_view_at(
     offset: usize,
 ) -> VisibleRows {
     let lines = visual_rows(body, usize::from(inner.width).max(1));
-    let end = lines.len().saturating_sub(usize::from(inner.height));
-    let start = offset.min(end);
+    let max_scroll = lines.len().saturating_sub(usize::from(inner.height));
+    let start = offset.min(max_scroll);
     frame.render_widget(
         Paragraph::new(Text::from(
             lines
@@ -438,6 +440,6 @@ pub fn text_view_at(
     VisibleRows {
         area: inner,
         start,
-        end,
+        max_scroll,
     }
 }

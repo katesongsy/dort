@@ -218,10 +218,9 @@ pub(crate) fn execute_environment(
 ) -> Result<Option<String>> {
     planner::confirm_sensitive_names(plan.sensitive_name_ids(), &[])?;
     let digest = journal::digest(canonical(&plan)?.as_bytes());
-    Ok(
-        execute_inner(host, lock, Approval { plan, digest }, Some(id), observer)?
-            .map(|write| write.transaction_id),
-    )
+    let write = execute_inner(host, lock, Approval { plan, digest }, Some(id), observer)?;
+    crate::recovery_index::settle(host)?;
+    Ok(write.map(|write| write.transaction_id))
 }
 
 fn execute_inner(

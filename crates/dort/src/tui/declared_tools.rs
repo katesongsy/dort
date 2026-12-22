@@ -174,9 +174,13 @@ impl State {
 }
 fn scroll(app: &mut App, code: KeyCode) {
     let page = app.hits.page_rows();
-    ui::reader::ScrollKeys::new(1, page)
-        .with_end()
-        .apply(&mut app.details_scroll, code);
+    if code == KeyCode::End {
+        ui::reader::ScrollKeys::new(1, page)
+            .with_end()
+            .apply(&mut app.details_scroll, code);
+    } else {
+        app.scroll_details_by(code, 1, page);
+    }
 }
 pub fn key(app: &mut App, key: KeyEvent) -> Option<Option<Task>> {
     let code = key.code;

@@ -162,11 +162,12 @@ impl Run {
     pub fn human(&self) -> String {
         let mut text = self.heading();
         text.push('\n');
-        for RunDisplayRow { id, status } in self.display_rows() {
-            text.push_str(&format!("{id}: {status}\n"));
-        }
         if let Some(problem) = self.problem() {
             text.push_str(problem);
+            text.push('\n');
+        }
+        for RunDisplayRow { id, status } in self.display_rows() {
+            text.push_str(&format!("{id}: {status}\n"));
         }
         text
     }

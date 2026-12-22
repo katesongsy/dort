@@ -56,7 +56,7 @@ pub fn draw(
             "Lines {}-{} of {}  PgUp/PgDn",
             rows.start + 1,
             rows.start + height,
-            rows.end + height
+            rows.max_scroll + height
         );
         frame.render_widget(
             Line::styled(progress, note()),

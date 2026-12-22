@@ -556,10 +556,12 @@ impl Preview {
             .any(|row| matches!(row.row.item, Item::Tool(_)))
     }
 
-    pub fn has_unfinished_run(&self) -> bool {
-        self.previous
-            .as_ref()
-            .is_some_and(|run| !run.complete() && !run.abandoned())
+    pub fn blocked_by_unfinished_run(&self) -> bool {
+        !self.resume
+            && self
+                .previous
+                .as_ref()
+                .is_some_and(|run| !run.complete() && !run.abandoned())
     }
 
     pub fn blocked(&self) -> bool {
@@ -599,6 +601,9 @@ impl Preview {
         );
         for profile in &self.plan.input.files.profiles {
             let _ = writeln!(text, "Profile {}", profile.label());
+        }
+        for blocker in &self.blockers {
+            let _ = writeln!(text, "\nBlocked: {blocker}");
         }
         for (i, row) in self.plan.rows.iter().map(|p| &p.row).enumerate() {
             let _ = writeln!(text, "\n{}. {}: {}", i + 1, row.item.id(), row.status);
@@ -653,9 +658,6 @@ impl Preview {
                 "\n{}: No longer selected. Keep {:?} in place.",
                 link.id, link.target
             );
-        }
-        for blocker in &self.blockers {
-            let _ = writeln!(text, "\nBlocked: {blocker}");
         }
         if let Some(run) = &self.previous {
             let _ = writeln!(text, "\n{}", run.human());

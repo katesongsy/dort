@@ -90,12 +90,14 @@ pub struct Hits {
     workspace: Cell<Option<super::workspace::Workspace>>,
     actions: RefCell<Vec<super::components::ActionButton>>,
     review: Cell<Option<RenderedReview>>,
+    max_scroll: Cell<Option<usize>>,
     page_rows: Cell<u16>,
 }
 impl Hits {
     pub fn begin(&self, area: Rect) {
         self.clear();
         self.invalidate_review();
+        self.max_scroll.set(None);
         self.workspace.set(None);
         self.size.set((area.width, area.height));
         self.input_focus.set(true);
@@ -106,6 +108,13 @@ impl Hits {
     }
     pub fn set_page_rows(&self, rows: u16) {
         self.page_rows.set(rows.max(1));
+    }
+    pub fn observe_render(&self, rows: VisibleRows) {
+        self.max_scroll
+            .set((rows.max_scroll > 0).then_some(rows.max_scroll));
+    }
+    pub fn max_scroll(&self) -> Option<usize> {
+        self.max_scroll.get()
     }
     pub fn observe_review(&self, stage: ReviewStage, rows: VisibleRows) {
         self.review.set(Some(RenderedReview {
@@ -127,7 +136,7 @@ impl Hits {
         self.review
             .get()
             .filter(|review| review.stage == stage)
-            .map(|review| review.rows.end)
+            .map(|review| review.rows.max_scroll)
     }
     pub fn review_tail_drawn(&self, stage: ReviewStage) -> bool {
         self.review.get().is_some_and(|review| {

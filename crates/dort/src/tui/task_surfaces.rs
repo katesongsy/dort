@@ -27,6 +27,14 @@ const INSTALL_STEPS: [&str; INSTALL_TOTAL] = [
     "Checking package details",
     "Saving result",
 ];
+fn install_step_label(tool: &str, position: usize) -> String {
+    let label = INSTALL_STEPS[position - 1];
+    if position == 4 {
+        format!("Installing package {tool} · 10-minute limit")
+    } else {
+        format!("{label} for {tool}")
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventKey {
     InstallStep {
@@ -67,7 +75,7 @@ impl LogEntry {
                 tool: tool.to_owned(),
                 position,
             },
-            label: INSTALL_STEPS[position - 1].to_owned(),
+            label: install_step_label(tool, position),
             progress: Some(StepProgress {
                 position,
                 total: INSTALL_TOTAL,
@@ -157,9 +165,6 @@ impl ResultMessage {
                     run.display_rows()
                         .map(|row| ui::metadata(row.id, row.status)),
                 );
-                if let Some(problem) = run.problem() {
-                    lines.extend(styled_detail_lines(problem));
-                }
                 lines
             }
         }
@@ -1031,27 +1036,34 @@ pub(super) fn append_actions(
         lines.push(action_line(&entry.label, entry.progress, entry_state));
     }
     if state == RenderState::Running
-        && activity
+        && let Some(tool) = activity
             .log
             .iter()
-            .any(|entry| matches!(entry.key, EventKey::InstallStep { .. }))
+            .rev()
+            .find_map(|entry| match &entry.key {
+                EventKey::InstallStep { tool, .. } => Some(tool.as_str()),
+                _ => None,
+            })
     {
         let max = activity
             .log
             .iter()
             .filter_map(|entry| match &entry.key {
-                EventKey::InstallStep { position, .. } => Some(*position),
+                EventKey::InstallStep {
+                    tool: current,
+                    position,
+                } if current == tool => Some(*position),
                 _ => None,
             })
             .max()
             .unwrap_or(0);
         for position in max + 1..=INSTALL_TOTAL {
-            let label = INSTALL_STEPS[position - 1];
+            let label = install_step_label(tool, position);
             let progress = Some(StepProgress {
                 position,
                 total: INSTALL_TOTAL,
             });
-            lines.push(action_line(label, progress, EntryState::Pending));
+            lines.push(action_line(&label, progress, EntryState::Pending));
         }
     }
     true
@@ -1274,6 +1286,16 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         };
         let activity = app.result.activity.as_ref();
         let mut lines = Vec::new();
+        if let ResultMessage::EnvironmentRun(run) = result
+            && let Some(problem) = run.problem()
+        {
+            lines.extend(
+                problem
+                    .lines()
+                    .map(|line| Line::styled(ui::inline(line), ui::danger())),
+            );
+            lines.push(Line::raw(""));
+        }
         if activity.is_some_and(|activity| !activity.log.is_empty()) {
             append_finished_progress(&mut lines, activity, state, usize::from(area.width));
             scope(&mut lines, activity);
