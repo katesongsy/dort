@@ -75,7 +75,10 @@ pub fn review(change: &UpdateReview<'_>) -> Result<String> {
         let _ = writeln!(
             text,
             "Last deployed permissions: {}",
-            change.recorded_permissions
+            change
+                .recorded_permissions
+                .as_deref()
+                .unwrap_or("None recorded")
         );
         if let Some(path) = &change.retained {
             let _ = writeln!(text, "Retain local file at: {path:?}");

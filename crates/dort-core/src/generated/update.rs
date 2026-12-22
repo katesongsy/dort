@@ -50,7 +50,8 @@ impl UpdateAction {
     pub fn for_drift(status: DriftStatus) -> Option<Self> {
         match status {
             DriftStatus::UpdateAvailable => Some(Self::Update),
-            DriftStatus::LocallyEdited
+            DriftStatus::UnrecordedExisting
+            | DriftStatus::LocallyEdited
             | DriftStatus::LocalPermissionsChanged
             | DriftStatus::LocallyEditedAndPermissionsChanged => Some(Self::Replace),
             DriftStatus::LocallyDeleted => Some(Self::Recreate),
@@ -69,7 +70,7 @@ pub struct UpdateReview<'a> {
     pub resolved_inputs: &'a super::ResolvedInputs,
     pub deployed: &'a [u8],
     pub deployed_permissions: Option<String>,
-    pub recorded_permissions: String,
+    pub recorded_permissions: Option<String>,
     pub proposed: &'a str,
     pub proposed_permissions: String,
     pub action: UpdateAction,
@@ -120,7 +121,7 @@ struct Prepared {
     slot: Slot,
     preview: Preview,
     mode: Mode,
-    prior: DeploymentRecord,
+    prior: Option<DeploymentRecord>,
     old: Preimage,
     bytes: Vec<u8>,
     detected: DriftStatus,
@@ -153,9 +154,9 @@ impl Preimage {
         }
     }
 
-    fn file<'a>(&'a self, prior: &'a Stamp) -> Option<(&'a Fingerprint, &'a Stamp)> {
+    fn file<'a>(&'a self, prior: Option<&'a Stamp>) -> Option<(&'a Fingerprint, &'a Stamp)> {
         match self {
-            Self::Tracked(fp) => Some((fp, prior)),
+            Self::Tracked(fp) => prior.map(|prior| (fp, prior)),
             Self::Local { fingerprint, stamp } => Some((fingerprint, stamp)),
             Self::Missing => None,
         }
@@ -172,7 +173,7 @@ struct Intent {
     stage: Fingerprint,
     old: Preimage,
     candidate: Fingerprint,
-    prior: DeploymentRecord,
+    prior: Option<DeploymentRecord>,
     proposed: Stamp,
 }
 
@@ -235,9 +236,12 @@ impl Update {
             deployed: &p.bytes,
             deployed_permissions: p
                 .old
-                .file(&p.prior.deployed)
+                .file(p.prior.as_ref().map(|prior| &prior.deployed))
                 .map(|(_, stamp)| Mode(stamp.mode).label()),
-            recorded_permissions: Mode(p.prior.deployed.mode).label(),
+            recorded_permissions: p
+                .prior
+                .as_ref()
+                .map(|prior| Mode(prior.deployed.mode).label()),
             proposed: &p.preview.rendered,
             proposed_permissions: p.mode.label(),
             action: self.action(),
@@ -372,11 +376,7 @@ fn prepare(
     action: UpdateAction,
 ) -> Result<Prepared> {
     let declaration = read_declaration(host, explicit, id, profiles)?;
-    let Some(prior) = declaration.record.load().map_err(|_| record::invalid())? else {
-        return Err(Error::Invalid(
-            "No deployment record for this generated file.".into(),
-        ));
-    };
+    let prior = declaration.record.load().map_err(|_| record::invalid())?;
     if !declaration.mode.permits_update() {
         return Err(Error::Invalid("Set permissions that let the owner read the file and stop group and others from writing it. Then review again.".into()));
     }
@@ -416,8 +416,10 @@ fn prepare(
         preview,
         mode,
     } = declaration.render(host)?;
-    let (old, bytes, detected) = match file {
-        Some((fingerprint, bytes)) if preview.destination_status == DestinationStatus::Existing => {
+    let (old, bytes, detected) = match (prior.as_ref(), file) {
+        (Some(prior), Some((fingerprint, bytes)))
+            if preview.destination_status == DestinationStatus::Existing =>
+        {
             let stamp = Stamp::new(&bytes, Mode(fingerprint.mode & 0o7777));
             let proposed = Stamp::new(preview.rendered.as_bytes(), mode);
             let detected = prior.deployed.compare(&stamp, &proposed);
@@ -428,9 +430,20 @@ fn prepare(
             };
             (old, bytes, detected)
         }
-        None if preview.destination_status == DestinationStatus::Missing => {
+        (Some(_), None) if preview.destination_status == DestinationStatus::Missing => {
             (Preimage::Missing, Vec::new(), DriftStatus::LocallyDeleted)
         }
+        (None, Some((fingerprint, bytes)))
+            if preview.destination_status == DestinationStatus::Existing =>
+        {
+            let stamp = Stamp::new(&bytes, Mode(fingerprint.mode & 0o7777));
+            (
+                Preimage::Local { fingerprint, stamp },
+                bytes,
+                DriftStatus::UnrecordedExisting,
+            )
+        }
+        (None, None) => (Preimage::Missing, Vec::new(), DriftStatus::Missing),
         _ => return Err(stale()),
     };
     if UpdateAction::for_drift(detected) != Some(action) {
@@ -620,20 +633,20 @@ impl Intent {
     }
 
     fn valid_preimage(&self) -> bool {
-        let prior = &self.prior.deployed;
+        let prior = self.prior.as_ref().map(|record| &record.deployed);
         match &self.old {
-            Preimage::Tracked(fp) => {
+            Preimage::Tracked(fp) => prior.is_some_and(|prior| {
                 fp.mode & 0o7777 == prior.mode
                     && Mode(prior.mode).permits_update()
                     && self.proposed != *prior
-            }
+            }),
             Preimage::Local { fingerprint, stamp } => {
                 stamp.valid()
                     && Mode(stamp.mode).permits_update()
                     && fingerprint.mode & 0o7777 == stamp.mode
-                    && stamp != prior
+                    && prior.is_none_or(|prior| stamp != prior)
             }
-            Preimage::Missing => true,
+            Preimage::Missing => prior.is_some(),
         }
     }
 
@@ -677,7 +690,10 @@ impl Intent {
                 exchanged,
             )
         };
-        let (before, published) = match self.old.file(&self.prior.deployed) {
+        let (before, published) = match self
+            .old
+            .file(self.prior.as_ref().map(|prior| &prior.deployed))
+        {
             Some((fp, stamp)) => (live(fp, stamp, false), private(fp, stamp, true)),
             None => (
                 missing(&handle.directory, &handle.name),
@@ -751,7 +767,7 @@ impl Intent {
                 location.destination.parent().expect("destination parent"),
             )?;
             sync(stage, location.artifact.parent().expect("artifact parent"))?;
-            if slot.load()?.as_ref() != Some(&self.prior)
+            if slot.load()?.as_ref() != self.prior.as_ref()
                 || self.placement(handle, stage) != Placement::Published
             {
                 return Err(conflict());
@@ -763,7 +779,12 @@ impl Intent {
                     error,
                 )
             })?;
-            slot.replace(self.terminal_receipt())?;
+            let receipt = self.terminal_receipt();
+            if self.prior.is_some() {
+                slot.replace(receipt)?;
+            } else {
+                slot.save_record(receipt)?;
+            }
             at(Boundary::Receipt).map_err(|error| {
                 io_error(
                     "check committed generated update",
@@ -847,7 +868,7 @@ fn validate_pending(
         || !record::transaction_id_valid(&intent.id)
         || !intent.proposed.valid()
         || !Mode(intent.proposed.mode).permits_update()
-        || !intent.prior.valid()
+        || intent.prior.as_ref().is_some_and(|prior| !prior.valid())
         || !intent.valid_preimage()
     {
         return Err(invalid_intent(state));
@@ -930,7 +951,7 @@ fn recover_pending(
                 Err(error) => intent.needs_recovery(ExchangeStatus::Completed, error.to_string()),
             });
         }
-        if receipt.as_ref() != Some(&intent.prior) {
+        if receipt.as_ref() != intent.prior.as_ref() {
             return Err(conflict());
         }
         match placement {
