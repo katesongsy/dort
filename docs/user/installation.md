@@ -12,7 +12,7 @@ Use the installer to get the latest release:
 curl -fsSL https://raw.githubusercontent.com/katesongsy/dort/main/install.sh | bash
 ```
 
-The script detects your host, offers to install missing prerequisites, verifies the release SHA-256 and installs `dort` into `/usr/local/bin` when that is writable, otherwise `~/.local/bin`. It prints the export line when the install directory is missing from PATH. Answers come from the terminal, so piping the script into `bash` works. On s390x, Homebrew is not available, so the script prints the Git install command instead of offering one.
+The script detects your host, offers to install missing prerequisites, verifies the release SHA-256 and installs `dort` into `/usr/local/bin` when that is writable, otherwise `~/.local/bin`. It prints the export line when the install directory is missing from PATH. Answers come from the terminal, so piping the script into `bash` works. On s390x, Homebrew is not available, so the script prints the Git and Node.js install commands instead of offering them.
 
 | Option | Effect |
 | --- | --- |

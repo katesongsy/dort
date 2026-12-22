@@ -28,7 +28,7 @@ Script:
 curl -fsSL https://raw.githubusercontent.com/katesongsy/dort/main/install.sh | bash
 ```
 
-The script picks the archive for your host, checks its SHA-256, offers to install missing Homebrew, Git and Node.js, and installs `dort` into `/usr/local/bin` or `~/.local/bin`. On s390x it skips Homebrew and prints the Git install command.
+The script picks the archive for your host, checks its SHA-256, offers to install missing Homebrew, Git and Node.js, and installs `dort` into `/usr/local/bin` or `~/.local/bin`. On s390x it skips Homebrew and prints the Git and Node.js install commands.
 
 Homebrew:
 
