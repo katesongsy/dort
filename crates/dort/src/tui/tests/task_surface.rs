@@ -1522,6 +1522,53 @@ fn environment_step_events_coalesce_checks_and_render_numbered_actions() {
 }
 
 #[test]
+fn environment_mixed_install_steps_include_the_tool_name() {
+    let mut app = App::new(false);
+    begin(&mut app, &Task::Refresh, true);
+    app.activity
+        .as_mut()
+        .unwrap()
+        .record(LogEntry::from_step(&StepEvent::Applying {
+            item: Item::Tool("neovim".into()),
+            position: 1,
+            total: 3,
+        }));
+    app.activity
+        .as_mut()
+        .unwrap()
+        .record(LogEntry::from_install(
+            "neovim",
+            dort_core::tools::install::Event::Installing,
+        ));
+    let screen = render(&app, 120, 40);
+    assert!(
+        screen.contains("Installing package neovim · 10-minute limit"),
+        "{screen}"
+    );
+    assert!(
+        screen.contains("Checking package details for neovim"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("Installing package · 10-minute limit")
+            && !screen.contains("Checking package details ·"),
+        "{screen}"
+    );
+    app.activity
+        .as_mut()
+        .unwrap()
+        .record(LogEntry::from_install(
+            "neovim",
+            dort_core::tools::install::Event::PostInspection,
+        ));
+    let screen = render(&app, 120, 40);
+    assert!(
+        screen.contains("▸ Checking package details for neovim · 5 of 6"),
+        "{screen}"
+    );
+}
+
+#[test]
 fn busy_operation_with_empty_log_shows_actions_with_operation_name() {
     let mut app = App::new(false);
     begin(&mut app, &Task::Refresh, false);
