@@ -476,6 +476,48 @@ fn attach_adopt_status_apply_keep_and_guarded_rollback_work_end_to_end() {
     );
 }
 #[test]
+fn files_apply_does_not_link_template_mappings() {
+    let s = Sandbox::new();
+    s.init();
+    fs::create_dir(s.repo.join("files")).unwrap();
+    fs::create_dir(s.repo.join("templates")).unwrap();
+    fs::write(s.repo.join("files/a"), "link settings\n").unwrap();
+    fs::write(s.repo.join("templates/b.jinja"), "template settings\n").unwrap();
+    fs::write(
+        s.repo.join("dort.toml"),
+        "schema = 1\n[[files]]\nid = \"a\"\nmode = \"link\"\nsource = \"files/a\"\ntarget = \"~/.a\"\n[[files]]\nid = \"b\"\nmode = \"template\"\nsource = \"templates/b.jinja\"\ntarget = \"~/.b\"\npermissions = \"0644\"\n",
+    )
+    .unwrap();
+    s.repo()
+        .args(["--json", "--yes", "files", "apply"])
+        .assert()
+        .success();
+    assert!(
+        fs::symlink_metadata(s.home.join(".a"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert!(!s.home.join(".b").exists());
+    let history = s.history();
+    let tx = history["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tx| tx["journal_schema"] == 2)
+        .expect("files apply records a lifecycle journal");
+    s.cmd()
+        .args(["--json", "--yes", "rollback"])
+        .args([
+            tx["repository_id"].as_str().unwrap(),
+            tx["transaction_id"].as_str().unwrap(),
+        ])
+        .assert()
+        .success();
+    assert!(fs::symlink_metadata(s.home.join(".a")).is_err());
+    assert!(!s.home.join(".b").exists());
+}
+
+#[test]
 fn remove_binds_selected_id_and_optional_guard_must_match_and_removes_unused_source() {
     let s = Sandbox::new();
     s.init();

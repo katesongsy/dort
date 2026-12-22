@@ -181,6 +181,46 @@ fn batch_adoption_makes_absolute_home_targets_portable() {
 }
 
 #[test]
+fn batch_apply_does_not_link_template_mappings_and_rolls_back() {
+    let home = support::TestHome::new();
+    let repo = home.repository("repo");
+    fs::write(
+        repo.join("dort.toml"),
+        "schema=1\n[[files]]\nid='a'\nsource='files/a'\ntarget='~/.a'\nmode='link'\n[[files]]\nid='b'\nsource='templates/b.jinja'\ntarget='~/.b'\nmode='template'\npermissions='0644'\n",
+    )
+    .unwrap();
+    fs::create_dir_all(repo.join("files")).unwrap();
+    fs::create_dir_all(repo.join("templates")).unwrap();
+    fs::write(repo.join("files/a"), "ordinary a\n").unwrap();
+    fs::write(repo.join("templates/b.jinja"), "ordinary b\n").unwrap();
+    let lock = WriterLock::acquire(&home.host).unwrap();
+    let id = RepositoryRegistry::register(&home.host, &lock, &repo).unwrap();
+    let plan = batch::plan(
+        batch::observe(
+            &home.host,
+            &repo,
+            &[],
+            Request::Apply(vec!["a".into(), "b".into()]),
+        )
+        .unwrap(),
+    );
+    assert!(!plan.has_blockers());
+    let tid = batch::execute(
+        &home.host,
+        &lock,
+        Approval::from_plan(plan).unwrap(),
+        |_| Ok(()),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(home.host.home.join(".a").is_symlink());
+    assert!(!home.host.home.join(".b").exists());
+    batch::rollback(&home.host, &lock, &id, &tid, |_| Ok(())).unwrap();
+    assert!(fs::symlink_metadata(home.host.home.join(".a")).is_err());
+    assert!(!home.host.home.join(".b").exists());
+}
+
+#[test]
 fn marked_adoption_warns_for_one_file_and_keeps_rollback_available() {
     let f = Fixture::new(Action::Adopt);
     let path = f.home.host.home.join(".b");
