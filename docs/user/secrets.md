@@ -51,7 +51,7 @@ dort secrets edit credentials
 dort secrets deploy credentials
 ```
 
-Deploy writes a readable local copy with mode `0600` (only you can read or write it). Create the local parent folder before deploying. Use a parent owned by you or root and not writable by group or others. Dort refuses symlinked paths and hardlinked or non-regular files.
+Deploy writes a readable local copy with mode `0600` (only you can read or write it). Create the local parent folder before deploying. Use a parent owned by you or root and not writable by others. Dort refuses symlinked paths and hardlinked or non-regular files.
 
 Reviews show the affected paths and any encrypted backup. File contents stay hidden. In the CLI, confirm at the prompt or use `--yes` in scripts. `--dry-run` previews without writing or opening the editor.
 

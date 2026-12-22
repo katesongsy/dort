@@ -57,10 +57,10 @@ pub(super) fn verify_repair_scope(
         || root
             .fingerprint
             .as_ref()
-            .is_none_or(|f| f.uid != rustix::process::geteuid().as_raw() || f.mode & 0o022 != 0)
+            .is_none_or(|f| !observation::trusted_folder(f, true, false))
     {
         return Err(invalid(
-            "Use an exact, owned Git working-tree root, not a link or shared directory.",
+            "Use an exact, owned Git working-tree root, not a link or directory writable by others.",
         ));
     }
     if git.kind != Kind::Regular

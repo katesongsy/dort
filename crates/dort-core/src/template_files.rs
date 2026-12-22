@@ -256,12 +256,11 @@ fn safe_text(text: &str) -> bool {
 fn trusted_parent(root: &Path, path: &Path) -> Result<ParentHandle> {
     observation::parent_handle_with(path, |dir, path| {
         let stat = fs::fstat(dir).map_err(|e| io_error("inspect folder", path, e))?;
-        let uid = process::geteuid().as_raw();
+        let fp = observation::Fingerprint::from_stat(&stat);
         let trusted = if path.starts_with(root) {
-            stat.st_uid == uid && stat.st_mode & 0o7022 == 0
+            observation::trusted_folder(&fp, true, false) && fp.mode & 0o7000 == 0
         } else {
-            (stat.st_uid == uid || stat.st_uid == 0)
-                && (stat.st_mode & 0o022 == 0 || stat.st_mode & 0o1000 != 0)
+            observation::trusted_folder(&fp, false, fp.mode & 0o1000 != 0)
         };
         if !trusted {
             return Err(invalid(

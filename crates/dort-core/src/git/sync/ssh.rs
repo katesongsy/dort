@@ -216,7 +216,7 @@ fn observe_socket(path: &Path) -> Result<Entry> {
         || parent
             .parents
             .last()
-            .is_none_or(|p| p.fingerprint.uid != user || p.fingerprint.mode & 0o022 != 0)
+            .is_none_or(|p| !observation::trusted_folder(&p.fingerprint, true, false))
     {
         return Err(failure(AGENT_REQUIRED));
     }

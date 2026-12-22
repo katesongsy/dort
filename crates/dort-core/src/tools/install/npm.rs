@@ -286,13 +286,13 @@ pub(super) fn sources(scope: &super::Scope) -> Result<Sources> {
     for path in paths {
         let e = observation::inspect(&path, false)?;
         if !matches!(e.kind, Kind::Missing | Kind::Directory)
-            || e.fingerprint.as_ref().is_some_and(|f| {
-                f.uid != rustix::process::geteuid().as_raw() || f.mode & 0o022 != 0
-            })
+            || e.fingerprint
+                .as_ref()
+                .is_some_and(|f| !observation::trusted_folder(f, true, false))
             || (path == scope.home && e.kind != Kind::Directory)
         {
             return Err(invalid(
-                "npm prefix parents must be physical owned directories without group/world write access",
+                "npm prefix parents must be physical owned directories not writable by others",
             ));
         }
         directories.push(e);

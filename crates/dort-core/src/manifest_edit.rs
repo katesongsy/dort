@@ -901,9 +901,10 @@ impl Approval {
             .ok_or_else(|| invalid("The manifest must be an owned regular file without hard links or special permissions."))?;
         let parent = fs::fstat(&handle.directory)
             .map_err(|e| io_error("inspect manifest parent", path, e))?;
-        if parent.st_uid != process::geteuid().as_raw() || parent.st_mode & 0o022 != 0 {
+        if !observation::trusted_folder(&observation::Fingerprint::from_stat(&parent), true, false)
+        {
             return Err(invalid(
-                "The repository folder must be owned and not group/world writable.",
+                "The repository folder must be owned and not writable by others.",
             ));
         }
         let backup_path = p.backup_root.join(transaction_id());

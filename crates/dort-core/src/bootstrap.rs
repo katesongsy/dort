@@ -167,9 +167,9 @@ impl ClonePreview {
         }
         let stat = fs::fstat(&parent.directory)
             .map_err(|e| io_error("inspect clone parent", destination, e))?;
-        if stat.st_uid != rustix::process::geteuid().as_raw() || stat.st_mode & 0o022 != 0 {
+        if !observation::trusted_folder(&observation::Fingerprint::from_stat(&stat), true, false) {
             return Err(invalid(
-                "Clone parent must be owned and not group/world writable",
+                "Clone parent must be owned and not writable by others",
             ));
         }
         if local::LocalConfig::load(host)?
@@ -324,18 +324,18 @@ pub fn preview(host: &HostContext, root: &Path, git: &Path) -> Result<Preview> {
     }
     let stat =
         fs::fstat(&parent.directory).map_err(|e| io_error("inspect repository parent", root, e))?;
-    if stat.st_uid != rustix::process::geteuid().as_raw() || stat.st_mode & 0o022 != 0 {
+    if !observation::trusted_folder(&observation::Fingerprint::from_stat(&stat), true, false) {
         return Err(invalid(
-            "repository parent must be owned and not group/world writable",
+            "repository parent must be owned and not writable by others",
         ));
     }
     if root_entry
         .fingerprint
         .as_ref()
-        .is_some_and(|f| f.uid != rustix::process::geteuid().as_raw() || f.mode & 0o022 != 0)
+        .is_some_and(|f| !observation::trusted_folder(f, true, false))
     {
         return Err(invalid(
-            "repository root must be owned and not group/world writable",
+            "repository root must be owned and not writable by others",
         ));
     }
     let create = root_entry.kind == Kind::Missing;
@@ -635,9 +635,14 @@ pub(crate) fn scan(
                 for e in &p.tree {
                     observation::validate_output_path(&e.path)?;
                     if e.fingerprint.as_ref().is_none_or(|f| {
-                        f.uid != rustix::process::geteuid().as_raw()
+                        let folder_unsafe =
+                            !observation::trusted_folder(f, true, false) || f.mode & 0o7000 != 0;
+                        let file_unsafe = f.uid != rustix::process::geteuid().as_raw()
                             || f.mode & 0o7022 != 0
-                            || (e.kind == Kind::Regular && (f.links != 1 || e.sha256.is_none()))
+                            || f.links != 1
+                            || e.sha256.is_none();
+                        (e.kind == Kind::Directory && folder_unsafe)
+                            || (e.kind == Kind::Regular && file_unsafe)
                     }) {
                         return Err(invalid("unsafe bootstrap tree metadata"));
                     }
@@ -724,10 +729,14 @@ fn tree(root: &Path, sync: bool) -> Result<Vec<Entry>> {
             .fingerprint
             .as_ref()
             .ok_or_else(|| invalid("missing bootstrap tree entry"))?;
-        if fp.uid != rustix::process::geteuid().as_raw()
+        let folder_unsafe = !observation::trusted_folder(fp, true, false) || fp.mode & 0o7000 != 0;
+        let file_unsafe = fp.uid != rustix::process::geteuid().as_raw()
             || fp.mode & 0o7022 != 0
-            || !matches!(e.kind, Kind::Regular | Kind::Directory)
-            || (e.kind == Kind::Regular && (fp.links != 1 || e.sha256.is_none()))
+            || fp.links != 1
+            || e.sha256.is_none();
+        if !matches!(e.kind, Kind::Regular | Kind::Directory)
+            || (e.kind == Kind::Directory && folder_unsafe)
+            || (e.kind == Kind::Regular && file_unsafe)
         {
             return Err(invalid("unsafe bootstrap tree entry"));
         }

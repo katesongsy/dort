@@ -393,7 +393,7 @@ fn inspect(
             )),
             other => other,
         })?;
-    observation::trusted_source_parents(repository, &source.parents)?;
+    observation::trusted_parents(&source.parents)?;
     let source = source.stable_parents();
     render_error(id, &text)?;
     let permissions = source
@@ -564,17 +564,11 @@ fn check_template_path(
 fn trusted(repository: &Path, path: &Path) -> Result<ParentHandle> {
     observation::parent_handle_with(path, |dir, path| {
         let stat = fs::fstat(dir).map_err(|error| io_error("inspect folder", path, error))?;
-        let uid = process::geteuid().as_raw();
-        let below = path
-            .strip_prefix(repository)
-            .is_ok_and(|relative| relative.components().next().is_some());
-        let trusted = if below {
-            stat.st_uid == uid && stat.st_mode & 0o7002 == 0
-        } else if path.starts_with(repository) {
-            stat.st_uid == uid && stat.st_mode & 0o7022 == 0
+        let fp = Fingerprint::from_stat(&stat);
+        let trusted = if path.starts_with(repository) {
+            observation::trusted_folder(&fp, true, false) && fp.mode & 0o7000 == 0
         } else {
-            (stat.st_uid == uid || stat.st_uid == 0)
-                && (stat.st_mode & 0o022 == 0 || stat.st_mode & 0o1000 != 0)
+            observation::trusted_folder(&fp, false, fp.mode & 0o1000 != 0)
         };
         if !trusted {
             return Err(invalid(format!(
