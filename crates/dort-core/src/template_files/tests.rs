@@ -262,6 +262,39 @@ fn template_files_list_ignores_an_undeclared_templates_path() {
 }
 
 #[test]
+fn template_files_accept_group_writable_manifest_and_template_owned_by_us() {
+    let f = Fixture::with_templates();
+    f.manifest(
+        r#"
+[[files]]
+id = "settings"
+mode = "template"
+source = "templates/settings.jinja"
+target = "~/settings"
+"#,
+    );
+    f.write("templates/settings.jinja", "hello");
+    let gid = rustix::process::getegid();
+    for path in ["dort.toml", "templates/settings.jinja"] {
+        let absolute = f.root.join(path);
+        rustix::fs::chown(&absolute, None, Some(gid)).unwrap();
+        fs::set_permissions(&absolute, fs::Permissions::from_mode(0o664)).unwrap();
+    }
+    assert_eq!(
+        list(&f.host, &f.root).unwrap(),
+        [Row {
+            path: "templates/settings.jinja".into(),
+            mappings: 1,
+            editable: true
+        }]
+    );
+    assert_eq!(
+        f.show("templates/settings.jinja").unwrap().text(),
+        "hello"
+    );
+}
+
+#[test]
 fn template_files_edit_keeps_exact_predecessor_and_mode() {
     let f = Fixture::with_templates();
     let path = "templates/settings.jinja";
