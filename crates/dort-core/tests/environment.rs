@@ -340,6 +340,32 @@ fn abandoning_uncertain_install_archives_run_and_invalidates_current_evidence() 
 }
 
 #[test]
+fn long_environment_run_settles_completed_file_steps() {
+    let f = Fixture::new();
+    let mut manifest = String::from("schema = 1\n\n");
+    for n in 0..30 {
+        fs::write(f.repo.join(format!("source-{n}")), format!("content {n}\n")).unwrap();
+        manifest.push_str(&format!(
+            "[[files]]\nid = 'file-{n}'\nsource = 'source-{n}'\ntarget = '~/.file-{n}'\nmode = 'link'\n\n"
+        ));
+    }
+    fs::write(f.repo.join("dort.toml"), manifest).unwrap();
+    let run = f
+        .preview(false, None)
+        .approve()
+        .unwrap()
+        .execute(&f.home.host, |_| Ok(()), |_| Ok(()), |_, _| {})
+        .unwrap();
+    assert!(run.complete(), "{}", run.human());
+    for n in 0..30 {
+        assert_eq!(
+            fs::read_link(f.home.host.home.join(format!(".file-{n}"))).unwrap(),
+            f.repo.join(format!("source-{n}"))
+        );
+    }
+}
+
+#[test]
 fn file_only_run_reports_the_file_change_without_a_tool_check() {
     let f = Fixture::new();
     fs::write(
