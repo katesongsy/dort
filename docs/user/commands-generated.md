@@ -13,11 +13,13 @@ Generate a regular home file from a repository template. Dort fills in values fo
 3. Select the saved row and choose **Preview generated file** (`Enter`). Check the values, output, and destination status. Create the destination's parent folder before deploying. Use a destination that does not exist yet.
 4. Press `Enter` for **Review deployment**. Check the destination, permissions, and escaped output. Scroll to the end and approve **Deploy generated file**. The result names the file Dort wrote. General **Apply** does not deploy generated files.
 
+If the destination already exists without a deployment record, the preview reports **Unrecorded existing file** and offers **Review replacement** for its contents and permissions. Keep the existing file or choose another destination instead.
+
 ### Update or remove a generated mapping
 
 Open a saved row with **Preview generated file**. If the template changed and the local file still matches the previous deployment, **Update available** appears. Press `Enter` for **Review update**. Read the permissions and the `OLD` and `NEW` lines before approving **Update generated file**.
 
-Local changes take precedence over template changes. Press `Enter` for **Review replacement** for local edits or changed permissions. If you approve, Dort keeps the previous file at the private path in the review. For a tracked deletion, press `Enter` for **Review recreation**. Dort creates the file only if the destination is still missing and its parent folder exists. Press `Esc` to leave the local state alone.
+Local changes take precedence over template changes. Press `Enter` for **Review replacement** for local edits, changed permissions, or an existing destination file without a deployment record. The review shows the detected status, current permissions, proposed permissions, exact old and new contents, and the private path where Dort keeps the old file. When Dort has no record, last deployed permissions read `None recorded`. If you approve, Dort keeps the previous file at the private path in the review and records the deployment. For a tracked deletion, press `Enter` for **Review recreation**. Dort creates the file only if the destination is still missing and its parent folder exists. Press `Esc` to leave the local state alone.
 
 If an update, replacement, or recreation stops, keep any files in place and open **Review generated recovery** in **Recovery**. Recovery checks the destination and private paths. It never creates or replaces the file.
 
@@ -116,7 +118,7 @@ Dort updates only a file that still matches its last deployment. Read the resolv
 
 The update replaces the file and keeps the previous file in a private folder beside it. Dort reports the path. The destination filesystem must support exchanging the two files. A local edit, permission change or deletion prevents an update.
 
-### Replace or recreate a tracked generated file
+### Replace or recreate a generated file
 
 ```sh
 dort files replace-generated editor-settings --dry-run
@@ -125,7 +127,7 @@ dort files recreate-generated editor-settings --dry-run
 dort files recreate-generated editor-settings
 ```
 
-`replace-generated` requires local edits or changed permissions. Read the escaped comparison, permission changes and private path. Dort keeps the exact local file at that path on success. As with an update, the filesystem must support exchanging files.
+`replace-generated` requires local edits, changed permissions, or an existing destination file without a deployment record. Read the detected status, escaped comparison, permission changes, and private path. For an unrecorded existing file, preview reports **Unrecorded existing file**, the review shows current permissions, proposed permissions, and `None recorded` for last deployed permissions, and approval records the deployment so later previews report **Up to date**. Dort refuses sensitive content, unreadable or unsafe targets, and concurrent changes. On success Dort keeps the exact existing file at the private path and adds it to saved copies. As with an update, the filesystem must support exchanging files. `deploy-generated` still creates only missing files, and `update-generated` and `recreate-generated` still require a deployment record.
 
 `recreate-generated` requires a tracked deletion and an existing, safe destination folder. Read the exact escaped output and permissions. Dort leaves any file that appears at the destination untouched. The filesystem must support moving a file without replacing an existing one.
 

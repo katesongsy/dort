@@ -159,9 +159,7 @@ impl DriftStatus {
         match self {
             Self::Missing => "Review first deployment to create the file.",
             Self::MissingParent => "Create the destination folder, then preview again.",
-            Self::UnrecordedExisting => {
-                "Dort leaves the existing file alone. Choose a different destination to deploy."
-            }
+            Self::UnrecordedExisting => "Keep the existing file or review a replacement.",
             Self::UpToDate => "No action needed.",
             Self::UpdateAvailable => {
                 "The template output or permissions changed. Dort leaves the deployed file alone."

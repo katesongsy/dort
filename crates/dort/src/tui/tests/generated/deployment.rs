@@ -345,6 +345,73 @@ fn local_generated_reviews_keep_by_default_and_apply_only_the_named_action_at_th
 }
 
 #[test]
+fn unrecorded_existing_preview_opens_replacement_review_and_retains_the_file() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let mut w = Workshop::new(80, 24);
+    fs::write(
+        w.repo.join("dort.toml"),
+        "schema=1\n[[files]]\nid='settings'\nmode='template'\ntarget='~/settings'\nsource='file.tmpl'\npermissions='0600'\n",
+    )
+    .unwrap();
+    fs::write(w.repo.join("file.tmpl"), b"proposed\n").unwrap();
+    let target = w.host.home.join("settings");
+    let old = b"keep\nlocal\n";
+    fs::write(&target, old).unwrap();
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+    let inode = fs::metadata(&target).unwrap().ino();
+    w.run(Task::Refresh);
+    w.screen();
+    w.press(KeyCode::Enter);
+    let screen = w.screen();
+    assert!(screen.contains("Unrecorded existing file"), "{screen}");
+    assert!(screen.contains("review a replacement"), "{screen}");
+    assert!(screen.contains("Review replacement"), "{screen}");
+    w.press(KeyCode::Enter);
+    let screen = w.screen();
+    assert!(screen.contains("Review generated replacement"), "{screen}");
+    let review = w.review();
+    assert!(review.contains("Detected: Unrecorded existing file"));
+    assert!(review.contains("Permissions: 0640 -> 0600"));
+    assert!(review.contains("Last deployed permissions: None recorded"));
+    assert!(review.contains("Retain local file at"));
+    assert!(review.contains("OLD | keep\\n"));
+    assert!(review.contains("OLD | local\\n"));
+    assert!(review.contains("NEW | proposed\\n"));
+    w.press(KeyCode::Esc);
+    assert_eq!(fs::read(&target).unwrap(), old);
+
+    w.run(Task::PreviewGenerated("settings".into()));
+    w.screen();
+    w.press(KeyCode::Enter);
+    w.screen();
+    w.press(KeyCode::End);
+    w.screen();
+    w.approve();
+    let screen = w.screen();
+    assert!(
+        screen.contains("Generated replacement recorded"),
+        "{screen}"
+    );
+    assert_eq!(fs::read(&target).unwrap(), b"proposed\n");
+    assert_eq!(fs::metadata(&target).unwrap().mode() & 0o7777, 0o600);
+    let artifact = fs::read_dir(&w.host.home)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.is_dir())
+        .unwrap()
+        .join("file");
+    assert_eq!(fs::read(&artifact).unwrap(), old);
+    let retained = fs::metadata(&artifact).unwrap();
+    assert_eq!(retained.ino(), inode);
+    assert_eq!(retained.mode() & 0o7777, 0o640);
+    w.press(KeyCode::Esc);
+    w.run(Task::PreviewGenerated("settings".into()));
+    let screen = w.screen();
+    assert!(screen.contains("Up to date"), "{screen}");
+    assert!(!screen.contains("Review replacement"), "{screen}");
+}
+
+#[test]
 fn update_refuses_when_the_full_review_exceeds_the_display_limit() {
     let mut w = Workshop::new(80, 24);
     let (source, target) = tracked(&mut w);

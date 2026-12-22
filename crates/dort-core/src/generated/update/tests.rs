@@ -56,6 +56,21 @@ impl Fixture {
         f
     }
 
+    fn unrecorded(root: &Path) -> Self {
+        let f = Self::paths(root);
+        fs::create_dir_all(f.repo.join(".git")).unwrap();
+        fs::create_dir_all(f.dest.parent().unwrap()).unwrap();
+        fs::write(f.repo.join("dort.toml"), "schema = 1\n[[files]]\nid = 'settings'\nmode = 'template'\nsource = 'source'\ntarget = '~/app/file'\n").unwrap();
+        {
+            let lock = WriterLock::acquire(&f.host).unwrap();
+            RepositoryRegistry::register(&f.host, &lock, &f.repo).unwrap();
+        }
+        fs::write(f.repo.join("source"), NEXT).unwrap();
+        fs::write(&f.dest, LOCAL).unwrap();
+        fs::set_permissions(&f.dest, fs::Permissions::from_mode(0o640)).unwrap();
+        f
+    }
+
     fn approve(&self) -> UpdateApproval {
         Update::prepare(&self.host, None, "settings", &[])
             .unwrap()
@@ -362,7 +377,7 @@ fn local_replacement_uses_the_reviewed_bytes_modes_and_retains_the_local_inode()
     );
     assert_eq!(view.deployed, LOCAL);
     assert_eq!(view.deployed_permissions.as_deref(), Some("0640"));
-    assert_eq!(view.recorded_permissions, "0600");
+    assert_eq!(view.recorded_permissions.as_deref(), Some("0600"));
     assert_eq!(view.proposed.as_bytes(), proposed);
     assert_eq!(view.proposed_permissions, "0644");
     let retained = view.retained.unwrap();
@@ -623,6 +638,104 @@ fn recover_after_crash(action: UpdateAction, point: &str) {
     assert_eq!(inode_at(candidate_name), candidate_inode);
     journal::ensure_writable(&f.host).unwrap();
     assert!(WriterLock::acquire(&f.host).is_ok());
+}
+
+#[test]
+fn unrecorded_replacement_recovers_after_process_exit() {
+    for point in ["intent", "exchange", "receipt"] {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let f = Fixture::unrecorded(&root);
+        assert_eq!(f.status(), DriftStatus::UnrecordedExisting);
+        let old_bytes = fs::read(&f.dest).unwrap();
+        let old_inode = fs::metadata(&f.dest).unwrap().ino();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", CHILD])
+            .env("DORT_GENERATED_CRASH_ROOT", &root)
+            .env("DORT_GENERATED_CRASH_POINT", point)
+            .env("DORT_GENERATED_CRASH_ACTION", "Replace")
+            .output()
+            .unwrap();
+        assert_eq!(
+            status.status.code(),
+            Some(71),
+            "{}",
+            String::from_utf8_lossy(&status.stderr)
+        );
+        let where_ = pending_update(&f.host).unwrap().unwrap();
+        assert_eq!(where_.action, UpdateAction::Replace);
+        let before = point == "intent";
+        let (old_name, candidate_name) = if before {
+            (&f.dest, &where_.artifact)
+        } else {
+            (&where_.artifact, &f.dest)
+        };
+        assert_eq!(fs::read(old_name).unwrap(), old_bytes);
+        assert_eq!(fs::read(candidate_name).unwrap(), NEXT.as_bytes());
+        let inode_at = |path: &Path| fs::metadata(path).ok().map(|meta| meta.ino());
+        let candidate_inode = inode_at(candidate_name);
+        assert_eq!(inode_at(old_name), Some(old_inode));
+        assert_eq!(fs::metadata(candidate_name).unwrap().mode() & 0o7777, 0o600);
+        assert_eq!(f.slot().load().unwrap().is_some(), point == "receipt");
+        assert!(journal::ensure_writable(&f.host).is_err());
+        match recover_reviewed_update(&f.host, &where_) {
+            Ok(Some(UpdateOutcome::NotExchanged { location, .. })) if before => {
+                assert_eq!(location, where_)
+            }
+            Ok(Some(UpdateOutcome::Updated { location })) if !before => {
+                assert_eq!(location, where_)
+            }
+            result => panic!("wrong recovery for {point}: {result:?}"),
+        }
+        assert!(recover_update(&f.host).unwrap().is_none());
+        assert_eq!(
+            f.status(),
+            if before {
+                DriftStatus::UnrecordedExisting
+            } else {
+                DriftStatus::UpToDate
+            }
+        );
+        assert_eq!(inode_at(old_name), Some(old_inode));
+        assert_eq!(inode_at(candidate_name), candidate_inode);
+        if before {
+            assert!(f.slot().load().unwrap().is_none());
+            assert_eq!(fs::read(&f.dest).unwrap(), old_bytes);
+        } else {
+            let receipt = f.slot().load().unwrap().unwrap();
+            assert!(receipt.retained.as_deref() == Some(where_.artifact.as_path()));
+            assert_eq!(fs::read(&where_.artifact).unwrap(), old_bytes);
+            assert_eq!(
+                fs::metadata(&where_.artifact).unwrap().mode() & 0o7777,
+                0o640
+            );
+        }
+        journal::ensure_writable(&f.host).unwrap();
+        assert!(WriterLock::acquire(&f.host).is_ok());
+    }
+}
+
+#[test]
+fn unrecorded_replacement_review_and_approval_refuse_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let f = Fixture::unrecorded(&root.path().canonicalize().unwrap());
+    let update = f.prepare(UpdateAction::Replace).unwrap();
+    let view = update.review();
+    assert_eq!(view.detected, DriftStatus::UnrecordedExisting);
+    assert_eq!(view.deployed, LOCAL);
+    assert_eq!(view.deployed_permissions.as_deref(), Some("0640"));
+    assert_eq!(view.recorded_permissions, None);
+    assert_eq!(view.proposed.as_bytes(), NEXT.as_bytes());
+    assert_eq!(view.proposed_permissions, "0600");
+    assert!(view.retained.is_some());
+    assert!(f.prepare(UpdateAction::Update).is_err());
+    assert!(f.prepare(UpdateAction::Recreate).is_err());
+    let approval = update.approve();
+    fs::write(f.repo.join("source"), "changed since review").unwrap();
+    assert!(matches!(approval.execute(), Err(Error::Invalid(_))));
+    assert_eq!(fs::read(&f.dest).unwrap(), LOCAL);
+    assert!(f.slot().load().unwrap().is_none());
+    assert_eq!(fs::read_dir(f.dest.parent().unwrap()).unwrap().count(), 1);
 }
 
 #[test]
