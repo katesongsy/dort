@@ -135,6 +135,7 @@ impl Appearance {
         self.color_depth = if matches!(colorterm.as_str(), "truecolor" | "24bit")
             || term.contains("-direct")
             || term.contains("truecolor")
+            || term.contains("ghostty")
         {
             ColorDepth::Direct
         } else if term.contains("256color") {
