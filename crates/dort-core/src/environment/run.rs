@@ -595,11 +595,7 @@ impl Approval {
                         invalid("Result is uncertain. Check or repair the step before resuming.")
                     })?;
                 run.steps[idx].progress = StepState::Confirmed { proof, operation };
-                save(&dir, "run.json", &run)?;
-                // A long run holds one lock across many file steps. Settle each completed
-                // transaction now so finished work cannot fill the live-operation limit.
-                crate::recovery_index::settle(host)?;
-                Ok(())
+                save(&dir, "run.json", &run)
             })();
             if let Err(error) = result {
                 if let StepState::InProgress { check } = &run.steps[idx].progress {
