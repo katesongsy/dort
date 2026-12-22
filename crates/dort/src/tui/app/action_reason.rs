@@ -44,7 +44,10 @@ impl App {
             {
                 Some("Choose an intact pinned link in Files / Managed.")
             }
-            Action::Scripts | Action::Secrets
+            Action::Scripts if !self.registered_repository() => {
+                Some("Choose a registered repository.")
+            }
+            Action::Secrets
                 if self
                     .data
                     .as_ref()

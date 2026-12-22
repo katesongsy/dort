@@ -612,6 +612,7 @@ pub struct ApplyTakeoverPreview {
 }
 
 pub enum Pending {
+    Scripts(Box<super::scripts::Review>),
     Sync(sync::Preview),
     Handoff(Box<handoff::Preview>),
     ApplyTakeover(Box<ApplyTakeoverPreview>),
@@ -648,6 +649,7 @@ pub enum Pending {
 impl Pending {
     pub fn report(&self) -> Result<String> {
         Ok(match self {
+            Self::Scripts(p) => p.human(),
             Self::Sync(preview) => preview.human(),
             Self::Handoff(preview) => super::review::handoff_report(preview),
             Self::ApplyTakeover(preview) => {
@@ -750,6 +752,7 @@ impl Pending {
             return "Review sensitive names";
         }
         match self {
+            Self::Scripts(p) => p.label(),
             Self::Sync(preview) => preview.label(),
             Self::Handoff(preview) => preview.action().label(),
             Self::ApplyTakeover(_) => "Force take over and apply",
@@ -858,6 +861,7 @@ impl Pending {
 
     pub fn approve(self, removal: Option<&str>, confirmed_names: &[String]) -> Result<Approved> {
         match self {
+            Self::Scripts(p) => Ok(Approved::Scripts(Box::new(p.approve()))),
             Self::Sync(preview) => preview.approve().map(Approved::Sync),
             Self::Handoff(preview) => handoff::Approval::from_preview(*preview)
                 .map(|approval| Approved::Handoff(Box::new(approval))),
@@ -970,6 +974,7 @@ impl Pending {
 }
 
 pub enum Approved {
+    Scripts(Box<super::scripts::Approval>),
     Sync(sync::Approval),
     Handoff(Box<handoff::Approval>),
     ApplyTakeover {
@@ -1024,6 +1029,11 @@ impl Approved {
         let mut root = None;
         let mut items = vec![];
         let action = match self {
+            Self::Scripts(p) => {
+                return p
+                    .journal_action()
+                    .map(|(action, root)| (action, Some(root), vec![]));
+            }
             Self::FullCheck(_)
             | Self::Backup(_)
             | Self::BackupRestore(_)
@@ -1100,6 +1110,7 @@ impl Approved {
 fn record_output(output: &Output, action: HistoryAction) {
     use dort_core::history::{Outcome, outcome, unchanged};
     match output {
+        Output::ScriptFinished(_, _, true) => outcome(Outcome::Partial),
         Output::EnvironmentRun(run) => action_history::environment(run),
         Output::TemplateWritten(result, _) => action_history::template(result),
         Output::SecretSaved(result) => action_history::secret(result),
@@ -1145,6 +1156,10 @@ impl Approved {
     ) -> Result<Output> {
         let mut update = Update::Reload;
         let (operation, transaction_id, repository) = match self {
+            Self::Scripts(p) => {
+                work_observer(p.label(), None);
+                return p.execute(host);
+            }
             Self::Sync(approval) => match approval {
                 sync::Approval::Fetch(approval) => {
                     work_observer("Fetching from remote", None);
@@ -1445,6 +1460,7 @@ impl HandoffRequest {
 }
 
 pub enum Task {
+    Scripts(Box<super::scripts::Request>),
     Secrets(super::secrets::Request),
     ReviewSecretSetup(PathBuf, super::secrets::Setup),
     Configuration(Box<super::configuration::Request>),
@@ -1568,6 +1584,9 @@ pub enum Task {
     Execute(Approved),
 }
 pub enum Output {
+    Scripts(Box<super::scripts::Page>),
+    ScriptSource(Box<dort_core::template_files::Source>, bool),
+    ScriptFinished(Box<super::scripts::Page>, String, bool),
     Secrets(Box<super::secrets::Page>),
     SecretSaved(dort_core::secrets::SecretResult),
     SecretDeleted(Box<super::secrets::Page>, Option<PathBuf>),
@@ -1734,6 +1753,9 @@ pub fn perform_scoped_with_install_progress(
         work: mut work_observer,
     } = observers;
     match task {
+        Task::Scripts(request) => {
+            super::scripts::dispatch(host, repository.as_deref(), requested, *request)
+        }
         Task::Secrets(super::secrets::Request::Open) => {
             work_observer("Reading secrets", None);
             let root = LocalConfig::load(host)?.select_repository(repository.as_deref())?;

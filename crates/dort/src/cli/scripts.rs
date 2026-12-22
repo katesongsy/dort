@@ -1,6 +1,6 @@
 //! Shared terminal script review and management workflow.
-use super::{Cli, answer, confirmed, interactive, print_git_json};
-use crate::services::{declared_tools, presentation};
+use super::{Cli, confirmed, interactive, print_git_json};
+use crate::services::{presentation, scripts as service};
 use clap::{Args, Subcommand, ValueEnum};
 use dort_core::{
     Error, Result,
@@ -9,10 +9,8 @@ use dort_core::{
     local::LocalConfig,
     manifest_edit,
     scripts::{self, Declaration, Interpreter, Policy, Preview, Status},
-    state::WriterLock,
 };
 use std::{
-    collections::BTreeMap,
     path::{Path, PathBuf},
     process::ExitCode,
     sync::atomic::{AtomicBool, Ordering},
@@ -30,6 +28,14 @@ pub(super) enum Command {
     History {
         #[arg(long)]
         id: Option<String>,
+    },
+    Reconcile {
+        id: String,
+        #[arg(long)]
+        cleanup: bool,
+    },
+    Cleanup {
+        id: String,
     },
     Add(Draft),
     Edit(Draft),
@@ -150,6 +156,38 @@ pub(super) fn execute(
                 }
             });
         }
+        Command::Reconcile { id, .. } | Command::Cleanup { id } => {
+            let (reconcile, clean) = match command {
+                Command::Reconcile { cleanup, .. } => (true, *cleanup),
+                _ => (false, true),
+            };
+            let preview = scripts::RecoveryPreview::prepare(host, &root, id, reconcile, clean)?;
+            if cli.json {
+                print_git_json(preview.review())?;
+            } else {
+                println!(
+                    "{}",
+                    presentation::safe(&service::recovery_text(preview.review()))
+                );
+            }
+            if !cli.dry_run {
+                if cli.yes
+                    || !interactive(cli)
+                    || !confirmed("Approve this script recovery? [y/N] ")?
+                {
+                    return Err(invalid(
+                        "Script recovery requires a dedicated terminal review.",
+                    ));
+                }
+                let result = preview.approve().execute(host)?;
+                println!("{}", presentation::safe(&service::recovery_result(&result)));
+                return Ok(ExitCode::from(if result.cleanup_error.is_some() {
+                    4
+                } else {
+                    0
+                }));
+            }
+        }
         Command::Add(draft) | Command::Edit(draft) => {
             let before = if matches!(command, Command::Edit(_)) {
                 Some(find(host, &root, profiles, &draft.id)?)
@@ -223,6 +261,12 @@ fn history(host: &HostContext, root: &Path, id: Option<&str>, json: bool) -> Res
             "{}  {:?}  {:?}  started {} (Unix time)",
             row.id, row.script, row.status, row.started
         );
+        if row.reconciled_at.is_some() {
+            println!("  Reconciled; no success recorded.");
+        }
+        if row.snapshot.is_some() && !row.snapshot_cleaned {
+            println!("  Snapshot cleanup may be pending.");
+        }
     }
     Ok(())
 }
@@ -246,67 +290,9 @@ fn show(preview: &Preview, json: bool) -> Result<()> {
     if json {
         return print_git_json(preview.review());
     }
-    human_review(preview);
+    println!("{}", service::review_text(preview.review()));
     println!("Review only. No script has run.");
     Ok(())
-}
-fn human_review(preview: &Preview) {
-    let review = preview.review();
-    let requires = &review.declaration.requires;
-    println!(
-        "{}",
-        presentation::safe(&format!(
-            "Repository: {:?}\nScript: {:?}\nRevision: {:?}\nDirty source: {}\nInterpreter: {:?}\nArguments: {:?}\nTimeout: {}s\nSource SHA-256: {}\nPATH: {:?}\nRequired tools: {:?}\nRequired files: {:?}",
-            review.repository,
-            review.declaration.id,
-            review.revision,
-            review.dirty_source,
-            review.interpreter,
-            review.declaration.args,
-            review.declaration.timeout_seconds,
-            review.source_sha256,
-            review.search_dirs,
-            requires,
-            review.declaration.requires_files
-        ))
-    );
-    for entry in &review.required_files {
-        println!(
-            "{}",
-            presentation::safe(&format!(
-                "Verified file: {:?}; SHA-256: {:?}",
-                entry.path, entry.sha256
-            ))
-        );
-    }
-    println!(
-        "Working directory: private script snapshot.\n{}\n\n--- Source ---",
-        scripts::WARNING
-    );
-    // Preserve line boundaries; escape all non-ASCII and control characters.
-    for line in review.source_text.split('\n') {
-        println!(
-            "{}",
-            line.chars()
-                .flat_map(|c| if c == '\t' {
-                    vec!['\\', 't']
-                } else if c.is_ascii_graphic() || c == ' ' {
-                    vec![c]
-                } else {
-                    c.escape_default().collect()
-                })
-                .collect::<String>()
-        );
-    }
-    println!("--- End source ---");
-    for input in &review.inputs {
-        println!(
-            "--- Input {:?} SHA-256 {} (dirty: {}) ---",
-            input.path, input.sha256, input.dirty
-        );
-        println!("{}", presentation::safe(&input.text));
-        println!("--- End input ---");
-    }
 }
 
 fn edit(
@@ -336,95 +322,25 @@ fn edit(
     }
     Ok(())
 }
-fn run(host: &HostContext, root: &Path, profiles: &[String], id: &str, git: &Git) -> Result<bool> {
-    if rustix::process::geteuid().as_raw() == 0 {
-        return Err(invalid("Run Dort as a normal user, not root."));
-    }
-    let preview = prepare(host, root, profiles, id, git)?;
-    let requires = preview.review().declaration.requires.clone();
-    let mut tool_check = None;
-    // Review provider commands separately. Nothing runs during dry run.
-    if !requires.is_empty() {
-        let input = declared_tools::Input {
-            manifest: root.join("dort.toml"),
-            profiles: profiles.to_vec(),
-            detection: crate::environment::inspection_inputs(),
-        };
-        let check = input.prepare_for_tools(host, false)?;
-        print!("{}", presentation::check_review(&check.review()));
-        if !confirmed("Check required tools? Package-manager configuration may run. [y/N] ")? {
-            return Err(invalid("Tool check declined."));
+fn run(host: &HostContext, root: &Path, profiles: &[String], id: &str, _git: &Git) -> Result<bool> {
+    let prepared = service::prepare(host, root, profiles, id)?;
+    let review = match prepared {
+        service::Preparation::Check(check) => {
+            println!("{}", presentation::safe(&check.human()));
+            if !confirmed("Check required tools? Package-manager configuration may run. [y/N] ")? {
+                return Err(invalid("Tool check declined."));
+            }
+            check.approve().execute(host)?
         }
-        let reviewed = serde_json::to_vec(&check.review())
-            .map_err(|_| invalid("Could not encode tool review."))?;
-        tool_check = Some((input, reviewed));
-    }
-    let observe_tools =
-        |input: &declared_tools::Input, reviewed: &[u8]| -> Result<scripts::ToolFacts> {
-            let check = input.prepare_for_tools(host, false)?;
-            let current = serde_json::to_vec(&check.review())
-                .map_err(|_| invalid("Could not encode tool review."))?;
-            if current != reviewed {
-                return Err(invalid("Package-manager review changed. Review it again."));
-            }
-            let checked = check.approve().check(host)?;
-            let facts = scripts::verified_tool_facts(&checked.reconciliation.plan.rows);
-            if let Some(id) = requires.iter().find(|id| !facts.contains_key(*id)) {
-                return Err(invalid(format!(
-                    "Required tool {id} is not verified as installed."
-                )));
-            }
-            Ok(facts)
-        };
-    let facts = match &tool_check {
-        Some((input, reviewed)) => observe_tools(input, reviewed)?,
-        None => BTreeMap::new(),
+        service::Preparation::Run(review) => *review,
     };
-    let after = scripts::predecessor_evidence(host, root, &preview.review().declaration)?;
-    human_review(&preview);
-    if preview.review().declaration.policy == Policy::OnChange {
-        println!(
-            "Explicit rerun of an on-change script. Change fingerprint: {}",
-            preview.change_fingerprint(&facts, &after)?
-        );
-    }
+    println!("{}", review.human());
     if !confirmed("Run this reviewed script? [y/N] ")? {
         return Err(invalid("Script run declined."));
     }
-    let lock = WriterLock::acquire(host)?;
-    if let Some((input, reviewed)) = &tool_check
-        && observe_tools(input, reviewed)? != facts
-    {
-        return Err(invalid("Required tools changed. Review again."));
-    }
-    if scripts::predecessor_evidence(host, root, &preview.review().declaration)? != after {
-        return Err(invalid("Required script evidence changed. Review again."));
-    }
     let _signal = Cancellation::install()?;
-    let result = preview.approve().execute_with_evidence(
-        host,
-        git,
-        &lock,
-        scripts::ExecutionEvidence {
-            tools: &facts,
-            after: &after,
-            environment_run: None,
-        },
-        cancelled,
-    )?;
-    println!(
-        "Attempt {}: {:?} (exit code: {:?}, signal: {:?})",
-        result.attempt.id, result.attempt.status, result.attempt.exit_code, result.attempt.signal
-    );
-    if !result.stdout.is_empty() {
-        println!("stdout:\n{}", result.stdout);
-    }
-    if !result.stderr.is_empty() {
-        println!("stderr:\n{}", result.stderr);
-    }
-    if result.attempt.stdout_truncated || result.attempt.stderr_truncated {
-        println!("Output truncated to 64 KiB per stream.");
-    }
+    let result = review.approve().execute(host, cancelled)?;
+    println!("{}", presentation::safe(&service::result_text(&result)));
     Ok(result.attempt.status == Status::Succeeded)
 }
 pub(super) fn cancelled() -> bool {
@@ -462,115 +378,5 @@ impl Drop for Cancellation {
                 libc::sigaction(*signal, prior, std::ptr::null_mut());
             }
         }
-    }
-}
-/// Foreground menu reached from the TUI. Both interfaces use the same review.
-pub(crate) fn menu(host: &HostContext, root: &Path, dry_run: bool) -> Result<()> {
-    let profiles = Vec::new();
-    let git = Git::new(crate::environment::resolve_git()?)?;
-    loop {
-        list(host, root, &profiles, false)?;
-        println!("Scripts: [s]how [r]un [a]dd [e]dit [d] remove declaration [h]istory [q]uit");
-        let choice = answer("Action: ")?;
-        if choice.is_empty() || choice == "q" {
-            return Ok(());
-        }
-        let action = (|| -> Result<()> {
-            if choice == "h" {
-                return history(host, root, None, false);
-            }
-            let id = answer("Script ID: ")?;
-            match choice.as_str() {
-                "s" => show(&prepare(host, root, &profiles, &id, &git)?, false),
-                "r" if !dry_run => run(host, root, &profiles, &id, &git).map(|_| ()),
-                "r" => show(&prepare(host, root, &profiles, &id, &git)?, false),
-                "a" | "e" => {
-                    let before = if choice == "e" {
-                        Some(find(host, root, &profiles, &id)?)
-                    } else {
-                        None
-                    };
-                    let source = answer("Source under scripts/: ")?;
-                    let interpreter = match answer("Interpreter [sh/bash, default sh]: ")?.as_str()
-                    {
-                        "" | "sh" => Interpreter::Sh,
-                        "bash" => Interpreter::Bash,
-                        _ => return Err(invalid("Choose sh or bash.")),
-                    };
-                    let description = answer("Description (optional): ")?;
-                    let split =
-                        |s: String| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
-                    let mut selected = split(answer("Profiles (space-separated, default base): ")?);
-                    if selected.is_empty() {
-                        selected.push("base".into());
-                    }
-                    let requires = split(answer("Required tool IDs (space-separated): ")?);
-                    let requires_files = split(answer("Required file IDs (space-separated): ")?);
-                    let args = answer("Literal arguments as JSON array (blank for []): ")?;
-                    let args = if args.is_empty() {
-                        vec![]
-                    } else {
-                        serde_json::from_str(&args)
-                            .map_err(|_| invalid("Enter a JSON array of strings."))?
-                    };
-                    let policy =
-                        match answer("Policy [manual/on-change, default manual]: ")?.as_str() {
-                            "" | "manual" => Policy::Manual,
-                            "on-change" => Policy::OnChange,
-                            _ => return Err(invalid("Choose manual or on-change.")),
-                        };
-                    let input_text = answer("Input paths as JSON array (blank for []): ")?;
-                    let inputs = if input_text.is_empty() {
-                        vec![]
-                    } else {
-                        serde_json::from_str(&input_text)
-                            .map_err(|_| invalid("Enter a JSON array of paths."))?
-                    };
-                    let after = split(answer("After script IDs (space-separated): ")?);
-                    let timeout = answer("Timeout seconds (default 300): ")?;
-                    let timeout_seconds = if timeout.is_empty() {
-                        300
-                    } else {
-                        timeout
-                            .parse()
-                            .map_err(|_| invalid("Enter seconds as a number."))?
-                    };
-                    edit(
-                        host,
-                        root,
-                        before,
-                        Some(Declaration {
-                            id,
-                            source: source.into(),
-                            description: (!description.is_empty()).then_some(description),
-                            interpreter,
-                            profiles: selected,
-                            requires,
-                            requires_files,
-                            args,
-                            inputs,
-                            after,
-                            policy,
-                            timeout_seconds,
-                        }),
-                        dry_run,
-                        false,
-                    )
-                }
-                "d" => edit(
-                    host,
-                    root,
-                    Some(find(host, root, &profiles, &id)?),
-                    None,
-                    dry_run,
-                    false,
-                ),
-                _ => Err(invalid("Choose an action from the menu.")),
-            }
-        })();
-        if let Err(error) = action {
-            println!("{}", presentation::inline(&error.to_string()));
-        }
-        let _ = answer("Press Enter to continue.")?;
     }
 }

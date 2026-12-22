@@ -1,6 +1,7 @@
 //! Reviewed, explicitly invoked user-level scripts.
 mod change;
 mod process;
+mod recovery;
 use crate::{
     Error, Manifest, Result,
     context::HostContext,
@@ -14,6 +15,9 @@ use crate::{
 };
 pub(crate) use change::{AutoCandidate, auto_candidates, validate_graph};
 pub use change::{ChangeStatus, ToolFacts, predecessor_evidence, verified_tool_facts};
+pub use recovery::{
+    RecoveryApproval, RecoveryPreview, RecoveryResult, RecoveryReview, SnapshotRef,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -21,7 +25,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const MAX_SOURCE: u64 = 1024 * 1024;
+pub(crate) const MAX_SOURCE: u64 = 1024 * 1024;
 pub const WARNING: &str = "This script runs with your ordinary filesystem and network access. It can read credentials and make irreversible changes. Dort does not sandbox or roll back scripts.";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +131,7 @@ impl Declaration {
     }
 }
 
-fn valid_script_path(path: &Path) -> bool {
+pub(crate) fn valid_script_path(path: &Path) -> bool {
     crate::manifest::valid_source(path)
         && path.starts_with("scripts")
         && path != Path::new("scripts")
@@ -576,10 +580,13 @@ impl Approval {
         let state = PrivateDir::open(&host.state_dir.join("scripts-attempts"), true)?
             .ok_or_else(|| invalid("Script history unavailable."))?;
         let id = crate::adoption::transaction_id();
+        use std::os::unix::fs::PermissionsExt;
         let snapshot = tempfile::Builder::new()
             .prefix("script-")
+            .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir_in(&state.path)
             .map_err(|e| io_error("create private script snapshot", &state.path, e))?;
+        let reference = SnapshotRef::capture(snapshot.path())?;
         let file = snapshot.path().join(&old.review.declaration.source);
         write_snapshot_file(&file, old.review.source_text.as_bytes())?;
         for input in &old.review.inputs {
@@ -595,6 +602,9 @@ impl Approval {
             change_fingerprint,
             environment_run: environment_run.map(str::to_owned),
             started_ns: Some(now_ns()),
+            snapshot: Some(reference.clone()),
+            snapshot_cleaned: false,
+            reconciled_at: None,
             revision: old.review.revision.clone(),
             dirty_source: old.review.dirty_source,
             interpreter: old.review.interpreter.clone(),
@@ -608,7 +618,8 @@ impl Approval {
         };
         let record = format!("{}.json", attempt.id);
         state.create(&record, encode(&attempt)?.as_bytes())?;
-        let outcome = process::run(host, &old.review, snapshot.path(), &file, cancelled);
+        let snapshot = snapshot.keep();
+        let outcome = process::run(host, &old.review, &snapshot, &file, cancelled);
         attempt.ended = Some(now());
         attempt.status = outcome.status;
         attempt.exit_code = outcome.exit_code;
@@ -616,6 +627,12 @@ impl Approval {
         attempt.stdout_truncated = outcome.stdout.truncated;
         attempt.stderr_truncated = outcome.stderr.truncated;
         state.replace(&record, &encode(&attempt)?)?;
+        if attempt.status != Status::Interrupted
+            && recovery::cleanup_after_run(&state, &reference).is_ok()
+        {
+            attempt.snapshot_cleaned = true;
+            state.replace(&record, &encode(&attempt)?)?;
+        }
         Ok(RunResult {
             attempt,
             stdout: outcome.stdout.safe_text(),
@@ -661,7 +678,7 @@ pub enum Status {
     Cancelled,
     Interrupted,
 }
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Attempt {
     pub schema: u32,
@@ -676,6 +693,12 @@ pub struct Attempt {
     pub environment_run: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_ns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<SnapshotRef>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snapshot_cleaned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciled_at: Option<u64>,
     pub revision: Vec<String>,
     pub dirty_source: bool,
     pub interpreter: PathBuf,

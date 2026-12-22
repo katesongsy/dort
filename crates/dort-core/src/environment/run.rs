@@ -142,8 +142,8 @@ impl Run {
             match &step.progress {
                 StepState::Confirmed { proof, .. } if row.fingerprint.as_deref() != Some(proof) || row.status != crate::scripts::ChangeStatus::UpToDate =>
                     blockers.push(format!("Completed script {} changed. Abandon this run and review a new plan.", step.id)),
-                StepState::InProgress { .. } | StepState::Uncertain { .. } if row.status != crate::scripts::ChangeStatus::UpToDate =>
-                    blockers.push(format!("Script {} may have changed this machine. Reconcile its effects and explicitly rerun from Scripts, or abandon the run.", step.id)),
+                StepState::InProgress { check } | StepState::Uncertain { check } if row.status != crate::scripts::ChangeStatus::UpToDate && row.reconciliation.as_ref() != Some(&(self.id.clone(), check.clone())) =>
+                    blockers.push(format!("Script {} may have changed this machine. Reconcile its effects in Scripts History, then review Resume, or abandon the run.", step.id)),
                 _ => {}
             }
         }
@@ -379,11 +379,20 @@ impl PreparedRow {
     }
 }
 
-pub struct Approval(Preview, bool);
+pub struct Approval(
+    Preview,
+    bool,
+    Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+);
 
 impl Approval {
     pub(super) fn new(preview: Preview, scripts_approved: bool) -> Self {
-        Self(preview, scripts_approved)
+        Self(
+            preview,
+            scripts_approved,
+            scripts_approved
+                .then(|| std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))),
+        )
     }
 }
 
@@ -507,6 +516,10 @@ pub enum StepEvent {
 }
 
 impl Approval {
+    pub fn cancellation_handle(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        self.2.clone()
+    }
+
     pub fn execute(
         self,
         host: &HostContext,
@@ -514,7 +527,12 @@ impl Approval {
         step_observer: impl FnMut(&StepEvent) -> Result<()>,
         install_observer: impl FnMut(&str, crate::tools::install::Event),
     ) -> Result<Run> {
-        self.execute_with_cancellation(host, observer, step_observer, install_observer, || false)
+        let cancellation = self.cancellation_handle();
+        self.execute_with_cancellation(host, observer, step_observer, install_observer, || {
+            cancellation
+                .as_ref()
+                .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+        })
     }
 
     pub fn execute_with_cancellation(
@@ -924,6 +942,9 @@ fn settle_scripts(run: &mut Run, plan: &ScriptPlan) -> Result<()> {
                     operation: None,
                 };
             }
+        } else if matches!(&step.progress, StepState::InProgress { check } | StepState::Uncertain { check } if row.reconciliation.as_ref() == Some(&(run.id.clone(), check.clone())))
+        {
+            step.progress = StepState::Pending;
         } else if !matches!(step.progress, StepState::Pending) {
             return Err(invalid(format!(
                 "Script {} changed or has uncertain effects. Reconcile it before continuing.",

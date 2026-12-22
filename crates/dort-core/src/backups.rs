@@ -460,11 +460,12 @@ fn template_origin(slot: &Path) -> Option<PathBuf> {
 }
 
 fn valid_template_origin(path: &Path) -> bool {
-    path.starts_with("templates")
-        && path.components().count() > 1
-        && path
-            .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    crate::scripts::valid_script_path(path)
+        || (path.starts_with("templates")
+            && path.components().count() > 1
+            && path
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_))))
 }
 
 fn secret_slot_id(name: &std::ffi::OsStr) -> Option<&str> {

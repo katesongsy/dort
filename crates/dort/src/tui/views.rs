@@ -19,7 +19,7 @@ pub(super) fn overlay_text(app: &App, overlay: &Overlay, _height: u16, _width: u
         | Overlay::Repositories { .. }
         | Overlay::Generated(_)
         | Overlay::HostValues(_)
-        | Overlay::Secrets(_) => {
+        | Overlay::Secrets(_) | Overlay::Scripts(_) => {
             unreachable!("typed overlay renderer")
         }
         Overlay::Form(Form::Adopt) => format!(

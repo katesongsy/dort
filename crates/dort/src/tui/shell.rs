@@ -124,6 +124,7 @@ pub enum Overlay {
     },
     About,
     Secrets(Box<super::secrets::Page>),
+    Scripts(Box<super::scripts::Page>),
     DraftAbout(Form),
     Generated(Box<super::generated::Report>),
     HostValues(Box<super::host_values::Page>),
@@ -633,7 +634,7 @@ impl Shell {
             self.scroll = 0;
         }
         match self.overlay.as_mut()? {
-            Overlay::Secrets(_) => (),
+            Overlay::Secrets(_) | Overlay::Scripts(_) => (),
             Overlay::Ignored { paths, selected } => match key.code {
                 KeyCode::Esc => self.overlay = None,
                 KeyCode::Down | KeyCode::Char('j') => {

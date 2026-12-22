@@ -109,6 +109,15 @@ impl Topic {
                     "Review before saving" => "Check the resolved values and rendered text. Save generated file only updates dort.toml. Your Home files stay in place.",
                 )
             }
+            Self::Scripts => {
+                guide!("Scripts", "Manage reviewed repository scripts and private execution history.";
+                    "Create source" => "Choose Create source (c), enter a path under scripts/, edit the source, then Ctrl-S reviews changes. Track the saved file with Git before running.",
+                    "Declare and edit" => "Choose Add (n) or Edit (e). Tab moves through fields. Enter reviews the declaration. Remove (d) leaves the source file and previous effects in place.",
+                    "Run and cancel" => "Enter reviews the selected script. Required package checks have their own review. Read the full source and approve with y. Ctrl-C requests cancellation while the script runs.",
+                    "On-change" => "Environment plans show current change status. Apply and Resume select pending scripts after tool and file prerequisites. Every pending script requires review.",
+                    "Recovery" => "Choose History (2). Enter opens attempt details. Reconcile (u) acknowledges effects without claiming success; cleanup (x) removes the reviewed private snapshot after effects are reconciled.",
+                )
+            }
             Self::Secrets => {
                 guide!("Secrets", "Keep an encrypted copy in your repository.";
                     "Add a secret" => "Choose Add secret (n). Enter a unique name and a local file path under Home, then review and save.",

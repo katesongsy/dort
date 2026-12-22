@@ -762,11 +762,7 @@ impl App {
                 return Some(Task::Diagnostics);
             }
             Action::Scripts => {
-                self.open_scripts = self
-                    .data
-                    .as_ref()
-                    .and_then(|d| d.repository.clone())
-                    .or_else(|| self.repository.clone());
+                return Some(Task::Scripts(Box::new(crate::tui::scripts::Request::Open)));
             }
             Action::Secrets => return Some(Task::Secrets(crate::tui::secrets::Request::Open)),
             Action::About => self.shell.overlay = Some(Overlay::About),
@@ -918,6 +914,11 @@ impl App {
         };
         match approval {
             Ok(approval) => {
+                self.script_cancel = match &approval {
+                    crate::tui::actions::Approved::Scripts(p) => p.cancellation(),
+                    crate::tui::actions::Approved::Environment(p) => p.cancellation_handle(),
+                    _ => None,
+                };
                 if matches!(self.shell.overlay, Some(Overlay::Versions { .. })) {
                     self.shell.back();
                 }

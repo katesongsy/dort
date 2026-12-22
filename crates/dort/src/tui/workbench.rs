@@ -856,6 +856,10 @@ fn overlay(frame: &mut Frame, inner: Rect, app: &App, overlay: &Overlay) {
     app.hits.wheel(inner, Wheel::Overlay);
     match overlay {
         Overlay::HostValues(page) => page.draw(frame, inner, app),
+        Overlay::Scripts(page) => {
+            page.draw(frame, inner, app);
+            return;
+        }
         Overlay::Secrets(page) => {
             page.draw(frame, inner, app);
             return;

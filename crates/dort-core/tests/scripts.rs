@@ -474,3 +474,160 @@ fn stable_fingerprint_changes_with_verified_tool_facts_not_unrelated_tool_facts(
         before
     );
 }
+
+#[test]
+fn script_source_creation_and_edit_use_reviewed_writes() {
+    use dort_core::template_files::{self, Change, Outcome};
+    let Some(f) = Fixture::new("true\n", "") else {
+        return;
+    };
+    let path = std::path::Path::new("scripts/new.sh");
+    let review = template_files::Preview::prepare_script(
+        &f.home.host,
+        &f.root,
+        Change::Create(path.into()),
+        "#!/bin/sh\ntrue\n".into(),
+    )
+    .unwrap();
+    assert!(!f.root.join(path).exists());
+    assert!(matches!(
+        review.approve().execute(&f.home.host).unwrap(),
+        Outcome::Created { .. }
+    ));
+    assert_eq!(
+        fs::read_to_string(f.root.join(path)).unwrap(),
+        "#!/bin/sh\ntrue\n"
+    );
+    let before = template_files::show_script(&f.home.host, &f.root, path).unwrap();
+    let review = template_files::Preview::prepare_script(
+        &f.home.host,
+        &f.root,
+        Change::Edit(before),
+        "false\n".into(),
+    )
+    .unwrap();
+    fs::write(f.root.join(path), "# competing\n").unwrap();
+    assert!(review.approve().execute(&f.home.host).is_err());
+    assert_eq!(
+        fs::read_to_string(f.root.join(path)).unwrap(),
+        "# competing\n"
+    );
+    let before = template_files::show_script(&f.home.host, &f.root, path).unwrap();
+    let outcome = template_files::Preview::prepare_script(
+        &f.home.host,
+        &f.root,
+        Change::Edit(before),
+        "printf ok\n".into(),
+    )
+    .unwrap()
+    .approve()
+    .execute(&f.home.host)
+    .unwrap();
+    assert!(matches!(outcome, Outcome::Edited(_)));
+    assert_eq!(
+        fs::read_to_string(f.root.join(path)).unwrap(),
+        "printf ok\n"
+    );
+    assert!(
+        template_files::Preview::prepare_script(
+            &f.home.host,
+            &f.root,
+            Change::Create("files/no.sh".into()),
+            "true\n".into()
+        )
+        .is_err()
+    );
+    assert!(!f.home.host.home.join("sentinel").exists());
+}
+
+fn interrupted_snapshot(f: &Fixture) -> (String, PathBuf) {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let attempt = scripts::history(&f.home.host, &f.root).unwrap().remove(0);
+    let id = attempt.id.clone();
+    let state = f.home.host.state_dir.join("scripts-attempts");
+    let snapshot = state.join("script-synthetic-orphan");
+    fs::create_dir(&snapshot).unwrap();
+    fs::set_permissions(&snapshot, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::create_dir(snapshot.join("scripts")).unwrap();
+    fs::write(snapshot.join("scripts/setup.sh"), "true\n").unwrap();
+    let metadata = fs::metadata(&snapshot).unwrap();
+    let path = state.join(format!("{id}.json"));
+    let mut record: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let proof = record["change_fingerprint"].clone();
+    record["status"] = "interrupted".into();
+    record["ended"] = serde_json::Value::Null;
+    record["snapshot"] = serde_json::json!({"name":"script-synthetic-orphan","device":metadata.dev(),"inode":metadata.ino()});
+    record["snapshot_cleaned"] = false.into();
+    fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    let run = dort_core::local::repository_state_path(&f.home.host, &attempt.repository_id)
+        .unwrap()
+        .join("environment/run.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&run).unwrap()).unwrap();
+    saved["scripts"][0]["progress"] = serde_json::json!({"state":"uncertain","check":proof});
+    saved["problem"] = "Interrupted".into();
+    fs::write(run, serde_json::to_vec(&saved).unwrap()).unwrap();
+    (id, snapshot)
+}
+#[test]
+fn reconcile_interrupted_attempt_does_not_mark_success_and_resume_needs_review() {
+    let Some(f) = Fixture::new("printf x >> \"$HOME/sentinel\"\n", "policy='on-change'\n") else {
+        return;
+    };
+    assert!(apply(&f, false, true).complete());
+    let (id, snapshot) = interrupted_snapshot(&f);
+    assert!(environment(&f, true).blocked());
+    let review = scripts::RecoveryPreview::prepare(&f.home.host, &f.root, &id, true, true).unwrap();
+    assert!(snapshot.exists());
+    let result = review.approve().execute(&f.home.host).unwrap();
+    assert_eq!(result.attempt.status, Status::Interrupted);
+    assert!(result.attempt.reconciled_at.is_some());
+    assert!(result.attempt.snapshot_cleaned);
+    assert!(result.cleanup_error.is_none());
+    assert!(!snapshot.exists());
+    let preview = environment(&f, true);
+    assert!(!preview.blocked() && preview.has_script_review());
+    assert!(apply(&f, true, false).awaiting_script_review()); // generic approval still cannot run it
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "x"
+    );
+    assert!(apply(&f, true, true).complete());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "xx"
+    );
+}
+#[test]
+fn stale_snapshot_review_refuses_cleanup_before_mutating_record_or_tree() {
+    let Some(f) = Fixture::new("true\n", "policy='on-change'\n") else {
+        return;
+    };
+    assert!(apply(&f, false, true).complete());
+    let (id, snapshot) = interrupted_snapshot(&f);
+    let review = scripts::RecoveryPreview::prepare(&f.home.host, &f.root, &id, true, true).unwrap();
+    fs::write(snapshot.join("new-file"), "keep").unwrap();
+    assert!(review.approve().execute(&f.home.host).is_err());
+    assert!(snapshot.join("scripts/setup.sh").exists());
+    assert!(snapshot.join("new-file").exists());
+    let attempt = scripts::history(&f.home.host, &f.root).unwrap().remove(0);
+    assert!(attempt.reconciled_at.is_none());
+}
+#[test]
+fn snapshot_cleanup_unlinks_symlink_without_touching_external_target() {
+    let Some(f) = Fixture::new(
+        "ln -s \"$HOME/precious\" tmp/link\nprintf safe > tmp/log\n",
+        "",
+    ) else {
+        return;
+    };
+    fs::write(f.home.host.home.join("precious"), "keep").unwrap();
+    let result = f.run(f.preview().unwrap(), false).unwrap();
+    assert_eq!(result.attempt.status, Status::Succeeded);
+    assert!(result.attempt.snapshot_cleaned);
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("precious")).unwrap(),
+        "keep"
+    );
+}

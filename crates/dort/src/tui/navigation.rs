@@ -94,6 +94,7 @@ pub fn local_catalog(group: usize) -> &'static [(&'static str, Place)] {
             ("1 Repository", Place::Destination(Tab::Overview)),
             ("2 Profiles", Place::Action(Action::ProfilesPage)),
             ("3 Environment", Place::Action(Action::EnvironmentPlan)),
+            ("4 Scripts", Place::Action(Action::Scripts)),
         ],
         2 => &[
             ("1 Managed", Place::Files(FilesPage::Managed)),

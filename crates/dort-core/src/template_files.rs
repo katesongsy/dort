@@ -29,6 +29,33 @@ const BEFORE: &str = "reviewed-before";
 const DISPLACED: &str = "previous-entry";
 const REMOVED: &str = "removed";
 const INVENTORY_LIMIT: usize = 4096;
+/// Shared guarded repository-source writer; script text is not a Jinja template.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourceKind {
+    Template,
+    Script,
+}
+impl SourceKind {
+    fn directory(self) -> &'static str {
+        match self {
+            Self::Template => DIRECTORY,
+            Self::Script => "scripts",
+        }
+    }
+    fn limit(self) -> usize {
+        match self {
+            Self::Template => SOURCE_LIMIT,
+            Self::Script => crate::scripts::MAX_SOURCE as usize,
+        }
+    }
+    fn writable(self, path: &Path) -> bool {
+        match self {
+            Self::Template => writable_name(path),
+            Self::Script => crate::scripts::valid_script_path(path),
+        }
+    }
+}
+
 const DIRECTORY_FLAGS: fs::OFlags = fs::OFlags::RDONLY
     .union(fs::OFlags::DIRECTORY)
     .union(fs::OFlags::NOFOLLOW)
@@ -69,10 +96,14 @@ struct Repository<'a> {
     manifest: Entry,
     mappings: Manifest,
     protected: Vec<PathBuf>,
+    kind: SourceKind,
 }
 
 impl<'a> Repository<'a> {
     fn open(host: &HostContext, root: &'a Path) -> Result<Self> {
+        Self::open_kind(host, root, SourceKind::Template)
+    }
+    fn open_kind(host: &HostContext, root: &'a Path, kind: SourceKind) -> Result<Self> {
         if root.parent().is_none()
             || may_overlap(root, &host.config_dir)
             || may_overlap(root, &host.state_dir)
@@ -99,12 +130,22 @@ impl<'a> Repository<'a> {
                     .strip_prefix("~")
                     .map_or_else(|_| file.target.clone(), |path| host.home.join(path)),
             );
-            if file.mode != FileMode::Template {
+            if kind == SourceKind::Script || file.mode != FileMode::Template {
                 protected.extend(file.source_paths().map(|path| root.join(path)));
             }
         }
+        if kind == SourceKind::Template {
+            protected.extend(
+                mappings
+                    .scripts
+                    .iter()
+                    .flat_map(|s| std::iter::once(&s.source).chain(&s.inputs))
+                    .map(|path| root.join(path)),
+            );
+        }
         Ok(Self {
             root,
+            kind,
             manifest: manifest.stable_parents(),
             mappings,
             protected,
@@ -112,6 +153,14 @@ impl<'a> Repository<'a> {
     }
 
     fn references(&self, path: &Path) -> usize {
+        if self.kind == SourceKind::Script {
+            return self
+                .mappings
+                .scripts
+                .iter()
+                .filter(|s| s.source == path || s.inputs.iter().any(|p| p == path))
+                .count();
+        }
         self.mappings
             .files
             .iter()
@@ -138,6 +187,9 @@ impl<'a> Repository<'a> {
     }
 
     fn checked_path(&self, path: &Path) -> Result<PathBuf> {
+        if self.kind == SourceKind::Script && !self.kind.writable(path) {
+            return Err(invalid("Choose a safe file under scripts/."));
+        }
         let valid = path.to_str().is_some_and(|text| {
             !text.is_empty()
                 && safe_text(text)
@@ -172,7 +224,7 @@ impl<'a> Repository<'a> {
     fn inspect(&self, path: &Path) -> Result<(Row, ParentHandle, Fingerprint)> {
         let absolute = self.checked_path(path)?;
         let mappings = self.references(path);
-        let editable = writable_name(path);
+        let editable = self.kind.writable(path);
         if !editable && mappings == 0 {
             return Err(invalid(
                 "Choose a declared template or a .jinja file under templates/.",
@@ -181,8 +233,12 @@ impl<'a> Repository<'a> {
         let handle = trusted_parent(self.root, &absolute)?;
         let fingerprint =
             entry(&handle, &absolute)?.ok_or_else(|| invalid("Template file is missing."))?;
-        if !(0..=SOURCE_LIMIT as i64).contains(&fingerprint.size) {
-            return Err(invalid("Template exceeds 64 KiB."));
+        if !(0..=self.kind.limit() as i64).contains(&fingerprint.size) {
+            return Err(invalid(if self.kind == SourceKind::Template {
+                "Template exceeds 64 KiB."
+            } else {
+                "Script exceeds 1 MiB."
+            }));
         }
         Ok((
             Row {
@@ -201,7 +257,7 @@ impl<'a> Repository<'a> {
             &handle,
             &self.root.join(path),
             &fingerprint,
-            SOURCE_LIMIT as u64,
+            self.kind.limit() as u64,
         )?;
         if observation::sensitive_content(&bytes) {
             return Err(invalid("Template may contain sensitive content."));
@@ -323,6 +379,12 @@ pub fn show(host: &HostContext, root: &Path, path: &Path) -> Result<Source> {
     Repository::open(host, root)?.read(path)
 }
 
+/// Read one existing script source through the shared no-follow source boundary.
+pub fn show_script(host: &HostContext, root: &Path, path: &Path) -> Result<Source> {
+    registered(&LocalConfig::load(host)?, root)?;
+    Repository::open_kind(host, root, SourceKind::Script)?.read(path)
+}
+
 pub enum Change {
     Create(PathBuf),
     Edit(Source),
@@ -382,6 +444,7 @@ pub struct Preview {
     parents: Vec<Parent>,
     mappings: usize,
     folder: Option<Folder>,
+    kind: SourceKind,
 }
 
 pub struct Review<'a> {
@@ -430,12 +493,36 @@ pub enum Outcome {
 
 impl Preview {
     pub fn prepare(host: &HostContext, root: &Path, change: Change, text: String) -> Result<Self> {
+        Self::prepare_kind(host, root, change, text, SourceKind::Template)
+    }
+
+    pub fn prepare_script(
+        host: &HostContext,
+        root: &Path,
+        change: Change,
+        text: String,
+    ) -> Result<Self> {
+        if matches!(change, Change::Delete(_)) {
+            return Err(invalid(
+                "Remove the script declaration; delete source files through Git.",
+            ));
+        }
+        Self::prepare_kind(host, root, change, text, SourceKind::Script)
+    }
+
+    fn prepare_kind(
+        host: &HostContext,
+        root: &Path,
+        change: Change,
+        text: String,
+        kind: SourceKind,
+    ) -> Result<Self> {
         let (config, binding) = LocalConfig::load_bound(host)?;
         let id = registered(&config, root)?;
-        let repo = Repository::open(host, root)?;
+        let repo = Repository::open_kind(host, root, kind)?;
         let path = change.path();
         let absolute = repo.checked_path(path)?;
-        if !writable_name(path) {
+        if !kind.writable(path) {
             return Err(invalid(
                 "Only .jinja files under templates/ can be changed.",
             ));
@@ -443,14 +530,16 @@ impl Preview {
         let handle = trusted_parent(root, &absolute)?;
         let folder = match (handle.missing, path.parent()) {
             (false, _) => None,
-            (true, Some(parent)) if parent == Path::new(DIRECTORY) => Some(Folder {
-                path: PathBuf::from(DIRECTORY),
+            (true, Some(parent)) if parent == Path::new(kind.directory()) => Some(Folder {
+                path: PathBuf::from(kind.directory()),
                 permissions: FOLDER_PERMISSIONS,
             }),
             (true, _) => {
-                return Err(invalid(
-                    "Template folder is missing. Create templates/ and any needed subfolder in the repository, then review again.",
-                ));
+                return Err(invalid(if kind == SourceKind::Script {
+                    "Create scripts/ and any needed subfolder before reviewing this source."
+                } else {
+                    "Template folder is missing. Create templates/ and any needed subfolder in the repository, then review again."
+                }));
             }
         };
         check_entry(&repo, &change, &handle, &absolute)?;
@@ -458,10 +547,23 @@ impl Preview {
             Change::Delete(_) => unreferenced(&repo, path)?,
             _ => {
                 if !safe_text(&text) {
-                    return Err(invalid("Template must be plain text."));
+                    return Err(invalid(if kind == SourceKind::Script {
+                        "Script must be plain text."
+                    } else {
+                        "Template must be plain text."
+                    }));
                 }
-                Template::compile(path.to_str().expect("checked path"), &text)
-                    .map_err(|e| Error::Invalid(e.to_string()))?;
+                if kind == SourceKind::Script && text.len() > kind.limit() {
+                    return Err(invalid("Script exceeds 1 MiB."));
+                }
+                if kind == SourceKind::Template {
+                    Template::compile(path.to_str().expect("checked path"), &text)
+                        .map_err(|e| Error::Invalid(e.to_string()))?;
+                } else if observation::sensitive_content(text.as_bytes()) {
+                    return Err(invalid(
+                        "Script may contain sensitive content. Keep credentials out of Git.",
+                    ));
+                }
             }
         }
         let backup = repository_state_path(host, id)?
@@ -480,6 +582,7 @@ impl Preview {
             parents: handle.parents,
             mappings,
             folder,
+            kind,
         })
     }
 
@@ -531,7 +634,7 @@ impl Preview {
     fn recheck_base(&self, host: &HostContext) -> Result<Repository<'_>> {
         let (config, binding) = LocalConfig::load_bound(host)?;
         registered(&config, &self.root)?;
-        let repo = Repository::open(host, &self.root)?;
+        let repo = Repository::open_kind(host, &self.root, self.kind)?;
         if binding.stable_parents() != self.config || repo.manifest != self.manifest {
             return Err(stale());
         }
@@ -690,10 +793,14 @@ impl Approval {
         mut progress: impl FnMut(&'static str),
     ) -> Result<Outcome> {
         let p = self.0;
-        crate::history::action(match p.change.action() {
-            Action::Create => crate::history::Action::CreateTemplate,
-            Action::Edit => crate::history::Action::EditTemplate,
-            Action::Delete => crate::history::Action::DeleteTemplate,
+        crate::history::action(if p.kind == SourceKind::Script {
+            crate::history::Action::ScriptSource
+        } else {
+            match p.change.action() {
+                Action::Create => crate::history::Action::CreateTemplate,
+                Action::Edit => crate::history::Action::EditTemplate,
+                Action::Delete => crate::history::Action::DeleteTemplate,
+            }
         });
         crate::history::repository(&p.root);
         crate::history::affected(crate::history::Item::Path(p.change.path().to_owned()));

@@ -94,6 +94,8 @@ jobs:
         run: python3 scripts/test-cross-device-macos.py --self-test
       - name: Disposable terminal lifecycle gate
         run: python3 scripts/test-terminal.py
+      - name: Native script terminal workflow
+        run: python3 scripts/test-script-terminal.py
       - name: Cargo source package guards
         run: |
           python3 scripts/check-crates.py --self-test

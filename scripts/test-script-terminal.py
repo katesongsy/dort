@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Native Scripts journey with disposable HOME and a real local Git index."""
+import json
+import os
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import tomllib
+
+helper = runpy.run_path(str(Path(__file__).with_name("test-terminal.py")))
+Session = helper["Session"]
+artifact = helper["artifact"]
+
+def run(binary):
+    git = shutil.which("git")
+    assert git, "Git required for tracked script fixtures"
+    with tempfile.TemporaryDirectory(prefix="dort-scripts-pty-") as tmp:
+        root = Path(tmp).resolve()
+        home = root / "home"
+        repo = root / "repo"
+        home.mkdir()
+        (repo / "scripts").mkdir(parents=True)
+        env = {"HOME": str(home), "PATH": os.pathsep.join([str(Path(git).parent), "/usr/bin", "/bin"]),
+               "TERM": "xterm-256color", "LANG": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}
+        def call(args, cwd=repo):
+            result = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, check=False)
+            assert result.returncode == 0, result.stderr + result.stdout
+            return result.stdout
+        def git_call(*args):
+            return call([git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", *args])
+        (repo / "dort.toml").write_text('schema=1\n[[scripts]]\nid="setup"\nsource="scripts/setup.sh"\ntimeout_seconds=15\n')
+        (repo / "scripts/setup.sh").write_text('printf started > "$HOME/started"\nsleep 12\nprintf unexpected > "$HOME/unexpected"\n')
+        git_call("init", "--initial-branch=main")
+        git_call("add", "--all")
+        git_call("commit", "-m", "fixture")
+        call([binary, "--yes", "init", str(repo)])
+        with Session([binary, "tui"], env, size=(50, 150)) as session:
+            session.wait(b"loaded.")
+            session.press(b"4", b"POLICY / LAST ATTEMPT")
+            # Create reviewed source without running it.
+            session.send(b"c")
+            session.wait(b"New source under scripts/")
+            session.send(b"\r")
+            session.wait(b"Edit script source")
+            session.send(b"\x13")  # Ctrl-S
+            session.ready_review(b"y Save script source")
+            assert not (repo / "scripts/new.sh").exists()
+            session.send(b"y")
+            session.wait(b"Script source saved")
+            session.done()
+            session.wait(b"POLICY / LAST ATTEMPT")
+            assert (repo / "scripts/new.sh").exists()
+            # Add a declaration using the native form.
+            session.send(b"n")
+            session.wait(b"Script ID")
+            session.send(b"native\tnew.sh")
+            session.send(b"\r")
+            session.ready_review(b"y Save script declaration")
+            session.send(b"y")
+            session.wait(b"Script declaration saved")
+            session.done()
+            session.wait(b"POLICY / LAST ATTEMPT")
+            assert any(s["id"] == "native" for s in tomllib.loads((repo / "dort.toml").read_text())["scripts"])
+            assert not (home / "started").exists()
+            git_call("add", "scripts/new.sh")
+            # Select setup, review, then explicitly approve and cancel.
+            session.send(b"\x1b[H")
+            session.send(b"\r")
+            session.ready_review(b"y Run reviewed script")
+            assert not (home / "started").exists()
+            session.send(b"y")
+            deadline = time.monotonic() + 10
+            while not (home / "started").exists() and time.monotonic() < deadline:
+                session.pump()
+            assert (home / "started").exists(), "Approved script did not start"
+            session.send(b"\x03")
+            session.wait(b"Cancelled")
+            session.done()
+            session.wait(b"POLICY / LAST ATTEMPT")
+            session.send(b"2")
+            session.wait(b"ATTEMPT STATUS")
+            session.send(b"\r")
+            session.wait(b"Script attempt")
+            session.send(b"\x1b")
+            session.wait(b"ATTEMPT STATUS")
+            session.send(b"q")
+            session.finish()
+        assert not (home / "unexpected").exists(), "Cancellation did not stop script"
+        history = json.loads(call([binary,"--json","scripts","history"]))
+        assert len(history)==1 and history[0]["status"]=="cancelled"
+        assert history[0]["snapshot_cleaned"], history
+        print("PASS native script create/declaration/review/run/cancel/history on disposable HOME")
+
+if __name__ == "__main__":
+    run(sys.argv[1] if len(sys.argv)>1 else artifact(["build","-p","dort"],"binary"))

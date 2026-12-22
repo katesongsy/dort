@@ -350,6 +350,8 @@ impl App {
             Target::ChoiceRow(index) => {
                 if let Some(choice) = &mut self.choice {
                     choice.click_row(index);
+                } else if let Some(page) = self.scripts_page() {
+                    page.row(index);
                 } else {
                     self.select_secret_row(index);
                 }
@@ -603,6 +605,12 @@ impl App {
                     .and_then(|intent| self.intent(intent))
             }
             Target::FormControl(index, activate) => {
+                if self.entering_script_input() {
+                    if let Some(page) = self.scripts_page() {
+                        page.focus(index);
+                    }
+                    return None;
+                }
                 if self.entering_secret_input() {
                     self.focus_secret_input(index);
                     return None;

@@ -244,7 +244,12 @@ Exit 4 still prints the full report on stdout. JSON errors go to stderr.
 
 ## Scripts
 
-Create a shell script in the repository's `scripts/` folder and track it with Git. From Dort, open **F2 More → Scripts** to manage declarations, review the source, run a script, or see its history. Quit the Scripts menu to return to the workbench.
+Create a shell script in the repository's `scripts/` folder and track it with Git. Open **Overview / 4 Scripts**, or **F2 More → Scripts**, for the native Scripts screen.
+
+- **1 Declared:** Create source (c), Add declaration (n), Edit declaration (e), Remove declaration (d), View source (v), and Edit source (w). Enter reviews the selected script. Create or edit source under `scripts/` in the text editor; Ctrl-S opens the save review. Track saved source and input files with Git before execution. Removing a declaration leaves source and previous effects in place.
+- **2 History:** Enter opens the attempt details. Reconcile effects (u) acknowledges an unsuccessful or interrupted attempt; Review cleanup (x) removes a reviewed remaining private snapshot after reconciliation. Esc returns to the workbench.
+
+Read the review and press y to approve. Ctrl-C requests cancellation of a running script; it does not roll back existing effects.
 
 ```sh
 dort scripts add setup-nvim scripts/setup-nvim.sh --requires neovim
@@ -282,6 +287,14 @@ Dort selects scripts after tools and files are verified. The first successful se
 
 Environment Apply reviews each eligible script separately. After tool or file changes have finished, Dort prepares a fresh review. The interactive CLI continues through the reviews in dependency order; from the TUI choose Resume to review the next eligible script. A declined review leaves work pending.
 
-Use `dort environment apply --skip-scripts` to apply files and tools without scripts. `--yes` also never authorizes an on-change script, and pending scripts produce an incomplete run. Complete it later with interactive Environment Resume. A failed script stops later scripts. An interrupted attempt has unknown effects; reconcile them and explicitly rerun from Scripts, or abandon the environment run before reviewing a new plan. Dort never silently replays an uncertain script.
+Use `dort environment apply --skip-scripts` to apply files and tools without scripts. `--yes` also never authorizes an on-change script, and pending scripts produce an incomplete run. Complete it later with interactive Environment Resume. A failed script stops later scripts. An interrupted attempt has unknown effects; reconcile them and explicitly rerun from Scripts, or abandon the environment run before reviewing a new plan. Dort never silently replays an uncertain script. Once you have checked that the script and detached children have stopped and reconciled the machine, open Scripts / History and choose Reconcile effects. Use Review cleanup for a verified leftover snapshot. The next Environment Resume still requires a fresh script review.
+
+```sh
+dort scripts reconcile ATTEMPT_ID --dry-run
+dort scripts reconcile ATTEMPT_ID --cleanup
+dort scripts cleanup ATTEMPT_ID
+```
+
+These commands require dedicated terminal review. Reconciliation is not a successful execution and does not update the success fingerprint. Older attempts without a recorded snapshot identity cannot be cleaned automatically.
 
 Running a script explicitly from Scripts always requires review, even if it is up to date. Keep scripts idempotent. This change detector identifies declared inputs, not arbitrary drift on your machine. Clone, fetch, sync, attach and plan never execute script code.

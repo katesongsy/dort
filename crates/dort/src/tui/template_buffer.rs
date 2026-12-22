@@ -19,6 +19,7 @@ struct Viewport {
 
 pub(super) struct TemplateBuffer {
     text: String,
+    limit: usize,
     cursor: usize,
     preferred_column: Option<usize>,
     view: Cell<Viewport>,
@@ -39,9 +40,16 @@ impl TemplateBuffer {
         Self {
             cursor: text.len(),
             text,
+            limit: TEMPLATE_LIMIT,
             preferred_column: None,
             view: Cell::default(),
         }
+    }
+
+    pub fn script(text: String) -> Self {
+        let mut buffer = Self::new(text);
+        buffer.limit = 1024 * 1024;
+        buffer
     }
 
     pub fn text(&self) -> &str {
@@ -50,13 +58,22 @@ impl TemplateBuffer {
 
     pub fn replace(&mut self, text: String) {
         if text != self.text {
+            let limit = self.limit;
             *self = Self::new(text);
+            self.limit = limit;
         }
     }
 
     pub fn paste(&mut self, text: &str) -> Result<()> {
-        if text.len() > TEMPLATE_LIMIT {
-            return Err(Error::Invalid("Template exceeds 64 KiB.".into()));
+        if text.len() > self.limit {
+            return Err(Error::Invalid(
+                if self.limit == TEMPLATE_LIMIT {
+                    "Template exceeds 64 KiB."
+                } else {
+                    "Script exceeds 1 MiB."
+                }
+                .into(),
+            ));
         }
         validate_plain_text(text)?;
         let text = if text.contains('\r') {
@@ -64,8 +81,15 @@ impl TemplateBuffer {
         } else {
             Cow::Borrowed(text)
         };
-        if text.len() > TEMPLATE_LIMIT.saturating_sub(self.text.len()) {
-            return Err(Error::Invalid("Template exceeds 64 KiB.".into()));
+        if text.len() > self.limit.saturating_sub(self.text.len()) {
+            return Err(Error::Invalid(
+                if self.limit == TEMPLATE_LIMIT {
+                    "Template exceeds 64 KiB."
+                } else {
+                    "Script exceeds 1 MiB."
+                }
+                .into(),
+            ));
         }
         self.text.insert_str(self.cursor, &text);
         self.cursor += text.len();

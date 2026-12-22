@@ -25,6 +25,7 @@ impl App {
             details,
         });
         self.result.message = None;
+        self.script_cancel = None;
         self.result.activity = None;
         self.result.activity_failed = false;
         self.result.visible = true;
@@ -96,6 +97,35 @@ impl App {
                 | Output::DeclarationsReloaded(..)
                 | Output::RecoveryRequired(_),
             ) => unreachable!(),
+            Ok(Output::Scripts(mut page)) => {
+                if let Some(Overlay::Scripts(old)) = &self.shell.overlay {
+                    page.restore(old);
+                }
+                self.preview = None;
+                self.result = Default::default();
+                self.shell.overlay = Some(Overlay::Scripts(page));
+                self.status = "".into();
+                None
+            }
+            Ok(Output::ScriptSource(source, edit)) => {
+                if let Some(page) = self.scripts_page() {
+                    page.source(*source, edit);
+                }
+                None
+            }
+            Ok(Output::ScriptFinished(mut page, text, failed)) => {
+                if let Some(Overlay::Scripts(old)) = &self.shell.overlay {
+                    page.restore(old);
+                }
+                self.shell.overlay = Some(Overlay::Scripts(page));
+                self.result.receipt = None;
+                self.result.set_message(text);
+                self.result.activity = activity;
+                self.result.activity_failed = failed;
+                self.result.visible = true;
+                self.details_scroll = 0;
+                None
+            }
             Ok(Output::Secrets(page)) => self.accept_secrets(page),
             Ok(Output::SecretSaved(result)) => self.accept_secret_saved(result, activity),
             Ok(Output::SecretDeleted(page, backup)) => {

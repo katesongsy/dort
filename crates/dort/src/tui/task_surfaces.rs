@@ -203,6 +203,7 @@ impl Activity {
     }
     pub fn for_task(task: &Task, app: &App) -> Self {
         let operation = match task {
+            Task::Scripts(_) => "Prepare script workflow",
             Task::Secrets(super::secrets::Request::Add(..)) => "Check secret settings",
             Task::Secrets(super::secrets::Request::Import(..)) => "Prepare encrypted copy",
             Task::Secrets(super::secrets::Request::Delete(..)) => "Review secret deletion",
@@ -314,6 +315,7 @@ impl Activity {
                     return reviewed.clone();
                 }
                 match approved {
+                    Approved::Scripts(p) => p.label(),
                     Approved::Sync(_) => "Pinned version change",
                     Approved::Handoff(_) => "Repository handoff",
                     Approved::ApplyTakeover { .. } => "Force take over and apply",
@@ -544,6 +546,7 @@ impl Activity {
     }
     pub fn for_pending(pending: &Pending) -> Self {
         let (operation, scope) = match pending {
+            Pending::Scripts(p) => (p.label(), vec![]),
             Pending::Sync(preview) => (preview.label(), vec![]),
             Pending::Handoff(preview) => {
                 let verified = preview

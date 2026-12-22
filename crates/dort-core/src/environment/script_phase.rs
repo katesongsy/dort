@@ -111,6 +111,10 @@ impl ScriptPlan {
         digest(&(
             &self.context,
             self.rows(),
+            self.candidates
+                .iter()
+                .map(|r| &r.reconciliation)
+                .collect::<Vec<_>>(),
             self.next()
                 .and_then(|n| n.preview.as_ref())
                 .map(|p| p.approval_fingerprint()),

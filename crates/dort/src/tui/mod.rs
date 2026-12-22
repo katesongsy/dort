@@ -110,6 +110,7 @@ mod recovery_tests;
 #[path = "tests/responsiveness.rs"]
 mod responsiveness_tests;
 mod review;
+mod scripts;
 mod secrets;
 mod shell;
 mod startup;
@@ -500,7 +501,8 @@ fn run_loop<'s>(
                     shell::Form::Generated | shell::Form::LocalInputs | shell::Form::TemplateFile
                 ))
             );
-            let generated_flow = generated_flow || app.entering_secret_input();
+            let generated_flow =
+                generated_flow || app.entering_secret_input() || app.entering_script_input();
             if generated_flow != bracketed_paste {
                 if generated_flow {
                     ratatui::crossterm::execute!(std::io::stdout(), event::EnableBracketedPaste)
@@ -551,7 +553,11 @@ fn run_loop<'s>(
                 }
                 Event::Paste(text) if bracketed_paste => {
                     let size = terminal.size().map_err(terminal_error)?;
-                    if app.entering_secret_input() {
+                    if app.entering_script_input() {
+                        if let Some(page) = app.scripts_page() {
+                            page.paste(&text);
+                        }
+                    } else if app.entering_secret_input() {
                         app.paste_secret_input(&text);
                     } else if !app.paste_resolution(&text) {
                         app.paste_generated(&text, size.width, size.height);
@@ -561,20 +567,6 @@ fn run_loop<'s>(
                 _ => (),
             }
             accept_declaration_poll &= app.can_reload_declarations();
-            if let Some(root) = app.open_scripts.take() {
-                let tty = std::fs::OpenOptions::new()
-                    .read(true)
-                    .write(true)
-                    .open("/dev/tty")
-                    .map_err(terminal_error)?;
-                if let Err(error) = suspend_for_foreground(terminal, bracketed_paste, &tty, || {
-                    crate::cli::scripts::menu(host, &root, app.dry_run)
-                })? {
-                    app.error = Some(error.to_string());
-                }
-                dispatch(Task::Refresh, host, &mut app, worker, &mut queued)?;
-                break;
-            }
             if let Some((root, id)) = app.open_secret_editor.take() {
                 edit_secret(terminal, bracketed_paste, host, root, id, &mut app)?;
                 break;
@@ -666,6 +658,7 @@ fn dispatch(
 fn writes(task: &Task) -> bool {
     match task {
         Task::Execute(actions::Approved::FullCheck(_)) => false,
+        Task::Execute(actions::Approved::Scripts(p)) if p.check_only() => false,
         Task::Execute(_)
         | Task::ToolClose(_)
         | Task::ToolsInstallMissing(_)

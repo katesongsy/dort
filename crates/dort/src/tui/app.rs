@@ -89,7 +89,7 @@ enum Startup {
 pub(super) const LOADING_REPOSITORY: &str = "Loading repository data...";
 
 pub struct App {
-    pub(super) open_scripts: Option<PathBuf>,
+    pub(super) script_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     pub(super) open_secret_editor: Option<(PathBuf, String)>,
     pub(super) external_launch: Option<Launch>,
     pub(super) external_programs: Programs,
@@ -257,7 +257,7 @@ impl App {
             return_to_discover: false,
             rediscovering_after_adoption: false,
             files_page: FilesPage::Managed,
-            open_scripts: None,
+            script_cancel: None,
             open_secret_editor: None,
             external_launch: None,
             external_programs: Programs::default(),
@@ -380,7 +380,6 @@ impl App {
             && !self.text_entry()
             && self.external_launch.is_none()
             && self.open_secret_editor.is_none()
-            && self.open_scripts.is_none()
             && !self.shell.open_template_editor
     }
 
@@ -878,23 +877,24 @@ impl App {
         }
     }
     pub fn text_entry(&self) -> bool {
-        self.form_has_focus()
-            && (self
-                .batch_editor
-                .as_ref()
-                .is_some_and(|e| e.open && e.item_form && !e.details)
-                || self.shell.text_entry()
-                || (self.tab == Tab::Git && self.git_view.text_entry())
-                || (self.tab == Tab::Tools && self.tools_view.text_entry())
-                || (self.tab == Tab::Recovery
-                    && if self.history.page == super::recovery::Page::Backups {
-                        self.history.backups.search.editing
-                    } else {
-                        self.history.search.editing
-                    })
-                || (self.shell.overlay.is_none()
-                    && self.tab == Tab::Files
-                    && self.inventory.search(self.files_page).editing))
+        self.entering_script_input()
+            || self.form_has_focus()
+                && (self
+                    .batch_editor
+                    .as_ref()
+                    .is_some_and(|e| e.open && e.item_form && !e.details)
+                    || self.shell.text_entry()
+                    || (self.tab == Tab::Git && self.git_view.text_entry())
+                    || (self.tab == Tab::Tools && self.tools_view.text_entry())
+                    || (self.tab == Tab::Recovery
+                        && if self.history.page == super::recovery::Page::Backups {
+                            self.history.backups.search.editing
+                        } else {
+                            self.history.search.editing
+                        })
+                    || (self.shell.overlay.is_none()
+                        && self.tab == Tab::Files
+                        && self.inventory.search(self.files_page).editing))
     }
     pub fn discovering(&self) -> bool {
         self.files_page == FilesPage::Discover

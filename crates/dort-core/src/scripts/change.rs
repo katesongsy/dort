@@ -210,6 +210,7 @@ pub(crate) struct AutoCandidate {
     pub preview: Option<Preview>,
     pub fingerprint: Option<String>,
     pub after: BTreeMap<String, String>,
+    pub reconciliation: Option<(String, String)>,
 }
 impl AutoCandidate {
     fn new(id: &str, status: ChangeStatus, reason: Option<String>) -> Self {
@@ -220,6 +221,7 @@ impl AutoCandidate {
             preview: None,
             fingerprint: None,
             after: BTreeMap::new(),
+            reconciliation: None,
         }
     }
 }
@@ -252,6 +254,7 @@ pub(crate) fn auto_candidates(
             AutoCandidate::new(id, ChangeStatus::Manual, None)
         } else if let Some(latest) = history.iter().find(|attempt| attempt.script == id)
             && latest.status == Status::Interrupted
+            && latest.reconciled_at.is_none()
         {
             AutoCandidate::new(
                 id,
@@ -328,6 +331,9 @@ pub(crate) fn auto_candidates(
                         preview: status.eligible().then_some(preview),
                         fingerprint: Some(fingerprint),
                         after,
+                        reconciliation: latest.filter(|a| a.reconciled_at.is_some()).and_then(
+                            |a| Some((a.environment_run.clone()?, a.change_fingerprint.clone()?)),
+                        ),
                     }
                 }
                 Err(error) => {

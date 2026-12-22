@@ -19,6 +19,7 @@ pub mod presentation;
 pub mod reconciliation;
 pub mod recovery;
 
+pub mod scripts;
 pub mod secrets;
 pub mod sync;
 pub mod template_files;

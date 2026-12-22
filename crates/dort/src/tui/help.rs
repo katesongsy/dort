@@ -25,6 +25,7 @@ pub(super) enum Topic {
     GeneratedContent,
     LocalInputs,
     Secrets,
+    Scripts,
     SecretAdd,
     SecretKeys,
     SecretReview,
@@ -237,6 +238,7 @@ impl Topic {
                 }
                 Overlay::HostValues(_) => Some(Self::GeneratedFiles),
                 Overlay::Secrets(page) => Some(page.help_topic()),
+                Overlay::Scripts(_) => Some(Self::Scripts),
                 Overlay::About | Overlay::DraftAbout(_) => Some(Self::About),
                 Overlay::Repositories { .. } => Some(Self::Repositories),
                 Overlay::Profiles(_) => Some(Self::StandaloneProfiles),

@@ -41,6 +41,14 @@ impl App {
     ) -> Option<Task> {
         if width >= 48
             && height >= 14
+            && self.entering_script_input()
+            && key.code != KeyCode::F(1)
+            && !(key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL)
+        {
+            return self.scripts_key(key);
+        }
+        if width >= 48
+            && height >= 14
             && self.entering_secret_input()
             && !matches!(
                 key.code,
@@ -109,6 +117,14 @@ impl App {
         }
         let interrupt =
             key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL);
+        if interrupt
+            && self.is_busy()
+            && let Some(flag) = &self.script_cancel
+        {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.status = "Cancellation requested. Waiting for the script process to stop.".into();
+            return None;
+        }
         if !interrupt && self.archive_confirmation_active() {
             self.resize(width, height);
             if width >= 48 && height >= 14 {
@@ -423,6 +439,9 @@ impl App {
         }
         if key.modifiers.is_empty() && self.handle_path_key(key.code) {
             return None;
+        }
+        if matches!(self.shell.overlay, Some(Overlay::Scripts(_))) {
+            return self.scripts_key(key);
         }
         if matches!(self.shell.overlay, Some(Overlay::Secrets(_))) {
             let key = if self.focused_path().is_some()
