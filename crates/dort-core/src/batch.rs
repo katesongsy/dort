@@ -395,7 +395,7 @@ pub(crate) fn legacy_binding(plan: &Plan) -> Result<String> {
 pub(crate) fn journal_binding(plan: &Plan) -> Result<String> {
     let mut live = plan.inputs.clone();
     live.items
-        .retain(|item| item.files.iter().all(|file| file.pinned.is_none()));
+        .retain(|item| item.files.iter().all(planner::FileSnapshot::live_link));
     binding(&self::plan(live))
 }
 

@@ -281,7 +281,7 @@ pub fn execute_with_metadata(
         .items
         .iter()
         .flat_map(|s| &s.files)
-        .filter(|f| f.pinned.is_none())
+        .filter(|f| f.live_link())
         .map(|f| {
             Ok(Watch {
                 mapping: f.mapping.clone(),

@@ -280,7 +280,7 @@ fn execute_inner(
         .inputs
         .files
         .iter()
-        .filter(|f| f.pinned.is_none())
+        .filter(|f| f.live_link())
         .map(|f| {
             Ok(Watch {
                 mapping: f.mapping.clone(),
@@ -837,9 +837,13 @@ fn validate_scope(host: &HostContext, j: &Journal) -> Result<()> {
         .cloned()
         .collect();
     mappings.sort_by(|a, b| a.id.cmp(&b.id));
-    if journal::encode(&mappings)?
-        != journal::encode(&h.watches.iter().map(|w| &w.mapping).collect::<Vec<_>>())?
-    {
+    let links: Vec<_> = mappings
+        .iter()
+        .filter(|m| m.mode == crate::model::FileMode::Link)
+        .cloned()
+        .collect();
+    let watched = journal::encode(&h.watches.iter().map(|w| &w.mapping).collect::<Vec<_>>())?;
+    if journal::encode(&mappings)? != watched && journal::encode(&links)? != watched {
         return Err(Error::Invalid(
             "journal watches do not match original manifest".into(),
         ));

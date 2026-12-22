@@ -68,6 +68,12 @@ pub struct FileSnapshot {
     pub sources: Vec<DeclaredSource>,
 }
 
+impl FileSnapshot {
+    pub(crate) fn live_link(&self) -> bool {
+        self.pinned.is_none() && self.mapping.mode == FileMode::Link
+    }
+}
+
 /// A repository source of a mapping being removed, for this or another platform.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
