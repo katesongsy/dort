@@ -762,6 +762,46 @@ fn message_result_keeps_full_log_with_done_and_failed_symbols() {
 }
 
 #[test]
+fn failed_environment_result_shows_problem_before_actions_and_rows() {
+    let mut app = App::new(false);
+    let mut activity = Activity::for_task(&Task::Refresh, &app);
+    activity.operation = "Run environment";
+    for index in 0..8 {
+        activity.record(LogEntry::from_work(&format!("Checking item {index}"), None));
+    }
+    app.activity = Some(activity);
+    app.start(true);
+    let steps: Vec<_> = (0..30)
+        .map(|n| {
+            serde_json::json!({
+                "item": {"kind": "file", "id": format!("file-{n}")},
+                "approved": "approved",
+                "progress": {"state": "confirmed", "proof": "proof"},
+            })
+        })
+        .collect();
+    let run: dort_core::environment::Run = serde_json::from_value(serde_json::json!({
+        "id": "run-id",
+        "input": "stamp",
+        "steps": steps,
+        "problem": "Install result is uncertain.",
+    }))
+    .unwrap();
+    assert!(app.complete(Ok(Output::EnvironmentRun(run))).is_none());
+    let screen = render(&app, 100, 80);
+    assert_eq!(
+        screen.matches("Install result is uncertain.").count(),
+        1,
+        "{screen}"
+    );
+    let problem = row_of(&screen, "Install result is uncertain.");
+    let actions = row_of(&screen, "Actions");
+    let first_row = row_of(&screen, "file-0");
+    assert!(problem < actions, "{screen}");
+    assert!(problem < first_row, "{screen}");
+}
+
+#[test]
 fn message_result_without_activity_clears_stale_log() {
     let mut app = App::new(false);
     let mut activity = Activity::for_task(&Task::Refresh, &app);

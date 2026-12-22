@@ -366,6 +366,55 @@ fn long_environment_run_settles_completed_file_steps() {
 }
 
 #[test]
+fn plan_blocker_is_shown_before_long_rows() {
+    let f = Fixture::new();
+    let check = f.check();
+    f.fail_install(&check);
+    let mut manifest = String::from("schema = 1\n\n");
+    for n in 0..30 {
+        fs::write(f.repo.join(format!("source-{n}")), format!("content {n}\n")).unwrap();
+        manifest.push_str(&format!(
+            "[[files]]\nid = 'file-{n}'\nsource = 'source-{n}'\ntarget = '~/.file-{n}'\nmode = 'link'\n\n"
+        ));
+    }
+    fs::write(f.repo.join("dort.toml"), manifest).unwrap();
+    let preview = f.preview(false, None);
+    assert!(preview.blocked());
+    let text = preview.human();
+    let blocker = text
+        .find("Blocked: An unfinished run exists.")
+        .unwrap_or_else(|| panic!("{text}"));
+    let first_row = text.find("1. file-0:").unwrap_or_else(|| panic!("{text}"));
+    assert!(blocker < first_row, "{text}");
+}
+
+#[test]
+fn run_human_shows_problem_before_rows() {
+    let steps: Vec<_> = (0..30)
+        .map(|n| {
+            serde_json::json!({
+                "item": {"kind": "file", "id": format!("file-{n}")},
+                "approved": "approved",
+                "progress": {"state": "confirmed", "proof": "proof"},
+            })
+        })
+        .collect();
+    let run: Run = serde_json::from_value(serde_json::json!({
+        "id": "run-id",
+        "input": "stamp",
+        "steps": steps,
+        "problem": "Install result is uncertain.",
+    }))
+    .unwrap();
+    let text = run.human();
+    let heading = text.find("Environment run run-id").unwrap();
+    let problem = text.find("Install result is uncertain.").unwrap();
+    let first_row = text.find("file-0: Confirmed").unwrap();
+    assert!(heading < problem, "{text}");
+    assert!(problem < first_row, "{text}");
+}
+
+#[test]
 fn file_only_run_reports_the_file_change_without_a_tool_check() {
     let f = Fixture::new();
     fs::write(

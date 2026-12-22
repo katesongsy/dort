@@ -157,9 +157,6 @@ impl ResultMessage {
                     run.display_rows()
                         .map(|row| ui::metadata(row.id, row.status)),
                 );
-                if let Some(problem) = run.problem() {
-                    lines.extend(styled_detail_lines(problem));
-                }
                 lines
             }
         }
@@ -1274,6 +1271,16 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         };
         let activity = app.result.activity.as_ref();
         let mut lines = Vec::new();
+        if let ResultMessage::EnvironmentRun(run) = result
+            && let Some(problem) = run.problem()
+        {
+            lines.extend(
+                problem
+                    .lines()
+                    .map(|line| Line::styled(ui::inline(line), ui::danger())),
+            );
+            lines.push(Line::raw(""));
+        }
         if activity.is_some_and(|activity| !activity.log.is_empty()) {
             append_finished_progress(&mut lines, activity, state, usize::from(area.width));
             scope(&mut lines, activity);

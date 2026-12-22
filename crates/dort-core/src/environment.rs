@@ -602,6 +602,9 @@ impl Preview {
         for profile in &self.plan.input.files.profiles {
             let _ = writeln!(text, "Profile {}", profile.label());
         }
+        for blocker in &self.blockers {
+            let _ = writeln!(text, "\nBlocked: {blocker}");
+        }
         for (i, row) in self.plan.rows.iter().map(|p| &p.row).enumerate() {
             let _ = writeln!(text, "\n{}. {}: {}", i + 1, row.item.id(), row.status);
             if !row.requires.is_empty() {
@@ -655,9 +658,6 @@ impl Preview {
                 "\n{}: No longer selected. Keep {:?} in place.",
                 link.id, link.target
             );
-        }
-        for blocker in &self.blockers {
-            let _ = writeln!(text, "\nBlocked: {blocker}");
         }
         if let Some(run) = &self.previous {
             let _ = writeln!(text, "\n{}", run.human());
