@@ -277,14 +277,15 @@ Dort manages local dotfiles and tools from the terminal or command line.
 
 ## What's new
 
-- Browse operation history, compare a saved copy with the current file, and restore verified originals. Use **Copy to new path** to keep a backup outside automatic cleanup.
-- Recover interrupted operations, inspect damaged local configuration and history with `dort doctor`, and resolve blocked records after review.
-- Review tool install attempts in Tools History, open Yazi from a repository Overview, and reload externally edited manifests without reopening Dort.
-- Page long views with `Ctrl-F` and `Ctrl-B`, and follow action logs and progress for blocking operations.
+- Replace an existing generated file without a deployment record through **Review replacement**. Dort shows the detected status, permissions and contents, keeps the old file in a private folder, and records the deployment.
+- Resume or abandon a blocked environment plan directly from the plan, and see blockers and problems before the rows.
+- Recover environment runs that stop mid-way, settling completed file changes and keeping the remaining steps reviewable.
+- Accept group-writable folders owned by you and group-writable source folders inside a repository.
+- Install Node.js through Homebrew in `install.sh`, and use the verified native launcher for Linuxbrew split layouts.
 
 ## Upgrade notes
 
-0.7.0 uses a new local `state.db` format and does not migrate earlier SQLite files. Before upgrading, finish Recovery, switch pinned links back to live sources, and move the old state directory aside. Start with a new state directory and use only 0.7.0 or later with it.
+0.8.0 keeps the 0.7.0 local `state.db` format. Existing files, links and saved copies continue to work. Upgrade from 0.7.0 or later.
 
 ## Installation
 Choose the archive matching your CPU and OS. Linux binaries require Ubuntu 24.04+ (glibc 2.39+); macOS binaries require macOS 15+. Verify its SHA-256 against `SHA256SUMS`, extract into an empty directory and run `./dort --version`. Checksums detect corruption, not an independent publisher signature. Each archive includes the MIT license, third-party dependency and Rust standard-library notices, and build provenance.

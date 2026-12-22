@@ -3,6 +3,73 @@
 Generated with git-cliff from committed Git history. Do not edit entries by hand.
 Uncommitted changes are not included. Untagged history appears under Unreleased.
 
+## v0.8.0 — 2026-12-22
+
+### Documentation
+
+- **generated:** document unrecorded replacement ([533b912](https://github.com/katesongsy/dort/commit/533b912bd5a1b485449d6b4d459dccc213e879d3))
+
+### Features
+
+- **generated:** replace unrecorded existing files ([d4ca31d](https://github.com/katesongsy/dort/commit/d4ca31d831280af451ea17e86770f6a3d61cb91b))
+
+### Fixes
+
+- **folders:** accept sticky ancestors that are group-writable ([2845c91](https://github.com/katesongsy/dort/commit/2845c91bb4e27f1988ceb1d1db8de54f7806d946))
+
+- **tui:** recognize Ghostty truecolor terminal ([d57701f](https://github.com/katesongsy/dort/commit/d57701f845727adeb313ffb1f2c0c9a37fe1b163))
+
+- **folders:** accept group-writable folders owned by the user ([6b89a5f](https://github.com/katesongsy/dort/commit/6b89a5f616876379d9f2c8e06041498d813d6450))
+
+- **generated:** allow group-writable source folders inside a repository ([efaa3da](https://github.com/katesongsy/dort/commit/efaa3da5a4150a94165d6959a2e9dbcf61bd7ad4))
+
+- **tui:** clamp report scroll to the rendered maximum ([c4f0ac4](https://github.com/katesongsy/dort/commit/c4f0ac415ff443540f8ba67b1c838b044f334e23))
+
+- **tui:** name the tool in mixed environment install steps ([f2d8bb0](https://github.com/katesongsy/dort/commit/f2d8bb0b631d48e2c773da645cc8292bd5a1c15d))
+
+- **environment:** show blockers and problems before rows ([a0c2530](https://github.com/katesongsy/dort/commit/a0c2530e1b6670873d0852800aa87a1d6f50051a))
+
+- **tui:** offer resume and abandon directly on a blocked environment plan ([eca38b1](https://github.com/katesongsy/dort/commit/eca38b1b49640b664327534ab9d668f81f09530c))
+
+- **environment:** settle completed steps during long runs ([abf6720](https://github.com/katesongsy/dort/commit/abf672071414d9e76e47c87090a04e6d3b187946))
+
+- **tui:** offer environment run on blocked plan ([0def461](https://github.com/katesongsy/dort/commit/0def46115da423cbbaaa9d28312bd086ef9bf129))
+
+- **brew:** use the verified native launcher for split layouts ([5e33adc](https://github.com/katesongsy/dort/commit/5e33adc39bc1631659b4c5eb054605d44c7deae0))
+
+### Maintenance
+
+- Merge pull request #91 from katesongsy/fix/tui-ghostty-color ([5f69b59](https://github.com/katesongsy/dort/commit/5f69b595e1a58398d4f9dfc88c52393769d5428e))
+
+- Merge pull request #92 from katesongsy/feat/generated-replace-unrecorded ([178ce86](https://github.com/katesongsy/dort/commit/178ce86583552e20e54c3300221538347e8a9ab4))
+
+- Merge pull request #90 from katesongsy/fix/environment-followups ([95f8291](https://github.com/katesongsy/dort/commit/95f8291260452080df3490ea66ead1088e3cb0ad))
+
+- Merge pull request #89 from katesongsy/fix/tui-environment-recovery ([2d2f232](https://github.com/katesongsy/dort/commit/2d2f23229c463d2e404d977826d82015c78645e0))
+
+- Merge pull request #88 from katesongsy/fix/linuxbrew-launcher ([81d73b9](https://github.com/katesongsy/dort/commit/81d73b958205493ecac1f96fa35a31134b27c9da))
+
+- **install:** install Node.js with Homebrew instead of nvm ([4bc2219](https://github.com/katesongsy/dort/commit/4bc221962aed34c4523cde429fe91274375fb216))
+
+### Refactoring
+
+- **tui:** name maximum report scroll explicitly ([2763a76](https://github.com/katesongsy/dort/commit/2763a76ec83955e51b93dc28452e2a77afacc1a4))
+
+- **environment:** settle completed file transactions in lifecycle ([a8e5468](https://github.com/katesongsy/dort/commit/a8e5468f2fbc91845215aa0e53f84f90c6896f3b))
+
+### Tests
+
+- **generated:** set the folder group to the current group ([fc2f11d](https://github.com/katesongsy/dort/commit/fc2f11def773d0abe59e236245320594fd97f879))
+
+- **tui:** reproduce xterm-ghostty basic color depth ([7ad5e24](https://github.com/katesongsy/dort/commit/7ad5e24aeb834d7268290aa562b26c6f929702c0))
+
+- **generated:** cover CLI and TUI unrecorded replacement ([c82a8a7](https://github.com/katesongsy/dort/commit/c82a8a79ec2c983f7f0771928cc866d63e5da370))
+
+- **generated:** reproduce group-writable source folder rejection ([89a09af](https://github.com/katesongsy/dort/commit/89a09af8dcef339545dce3e65fe549146e2d7d72))
+
+- **tui:** reproduce missing environment run action on blocked plan ([ce29b8f](https://github.com/katesongsy/dort/commit/ce29b8f0215b2e3c97cc7be6af192ee031e64d75))
+
+- **environment:** reproduce the Linuxbrew launcher failure ([bba5247](https://github.com/katesongsy/dort/commit/bba52474afda661158514ea2a4f394bf7df3fc48))
 ## v0.7.0 — 2026-12-21
 
 ### Documentation
