@@ -441,6 +441,98 @@ fn tracked_generated_update_cli_is_reviewed_scoped_and_single_use() {
 }
 
 #[test]
+fn unrecorded_generated_replacement_cli_reviews_then_replaces_and_records() {
+    use dort_core::{
+        context::HostContext,
+        local::RepositoryRegistry,
+        platform::{Architecture, Platform},
+        state::WriterLock,
+    };
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let sandbox = Sandbox::new();
+    let manifest = sandbox.manifest(
+        "schema = 1\n[[files]]\nid = 'settings'\nmode = 'template'\nsource = 'file.tmpl'\ntarget = '~/settings'\npermissions = '0644'\n",
+    );
+    let root = manifest.parent().unwrap();
+    fs::create_dir(root.join(".git")).unwrap();
+    let host = HostContext::new(
+        sandbox.home.clone(),
+        None,
+        None,
+        Platform::Linux,
+        Architecture::X86_64,
+    )
+    .unwrap();
+    RepositoryRegistry::register(&host, &WriterLock::acquire(&host).unwrap(), root).unwrap();
+    fs::write(root.join("file.tmpl"), b"template output\n").unwrap();
+    let dest = sandbox.home.join("settings");
+    let old = b"existing local\n";
+    fs::write(&dest, old).unwrap();
+    fs::set_permissions(&dest, fs::Permissions::from_mode(0o640)).unwrap();
+    let inode = fs::metadata(&dest).unwrap().ino();
+    let command = |action: &str| {
+        let mut cmd = sandbox.command();
+        cmd.args(["--repo", "repository", "files", action, "settings"]);
+        cmd
+    };
+    for action in ["deploy-generated", "update-generated", "recreate-generated"] {
+        command(action).arg("--yes").assert().code(2);
+    }
+    assert_eq!(fs::read(&dest).unwrap(), old);
+
+    let preview = command("replace-generated")
+        .args(["--json", "--dry-run", "--yes"])
+        .assert()
+        .success();
+    let json: serde_json::Value = serde_json::from_slice(&preview.get_output().stdout).unwrap();
+    assert_eq!(json["action"], "replace");
+    assert_eq!(json["detected"], "unrecorded_existing");
+    assert_eq!(json["deployed_permissions"], "0640");
+    assert_eq!(json["proposed_permissions"], "0644");
+    assert!(json["recorded_permissions"].is_null());
+    let review = json["review"].as_str().unwrap();
+    assert!(review.contains("Detected: Unrecorded existing file"));
+    assert!(review.contains("Permissions: 0640 -> 0644"));
+    assert!(review.contains("Last deployed permissions: None recorded"));
+    assert!(review.contains("Retain local file at"));
+    assert!(review.contains("OLD | existing\\x20local\\n"));
+    assert!(review.contains("NEW | template\\x20output\\n"));
+    assert_eq!(fs::read(&dest).unwrap(), old);
+
+    let receipt = command("replace-generated")
+        .args(["--json", "--yes"])
+        .assert()
+        .success();
+    let json: serde_json::Value = serde_json::from_slice(&receipt.get_output().stdout).unwrap();
+    assert_eq!(json["location"]["action"], "replace");
+    let private = json["location"]["artifact"].as_str().unwrap();
+    assert_eq!(fs::read(private).unwrap(), old);
+    assert_eq!(fs::metadata(private).unwrap().ino(), inode);
+    assert_eq!(fs::metadata(private).unwrap().mode() & 0o7777, 0o640);
+    assert_eq!(fs::read(&dest).unwrap(), b"template output\n");
+    assert_eq!(fs::metadata(&dest).unwrap().mode() & 0o7777, 0o644);
+
+    let status = sandbox
+        .command()
+        .args([
+            "--repo",
+            "repository",
+            "--json",
+            "files",
+            "preview-generated",
+            "settings",
+        ])
+        .assert()
+        .success();
+    let json: serde_json::Value = serde_json::from_slice(&status.get_output().stdout).unwrap();
+    assert_eq!(json["drift_status"], "up_to_date");
+    for action in ["deploy-generated", "update-generated", "recreate-generated"] {
+        command(action).arg("--yes").assert().code(2);
+    }
+    assert_eq!(fs::read(&dest).unwrap(), b"template output\n");
+}
+
+#[test]
 fn file_backed_jinja_cli_reports_escaped_input_sources_before_deploy_and_update() {
     use dort_core::{context::HostContext, local::RepositoryRegistry, state::WriterLock};
 

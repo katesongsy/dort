@@ -3,7 +3,8 @@ use dort_core::{
     Error, Result,
     backups::{self, Availability, Index, Kind},
     generated::{
-        Deployment, DriftStatus, Preview, Update, UpdateOutcome, pending_update, recover_update,
+        Deployment, DriftStatus, Preview, Update, UpdateAction, UpdateOutcome, pending_update,
+        recover_update,
     },
     local::{LocalConfig, RepositoryRegistry, repository_state_path},
     state::WriterLock,
@@ -358,14 +359,127 @@ fn drift_fails_closed_for_replacements_sensitive_content_and_unreadable_or_large
 }
 
 #[test]
-fn explicit_local_actions_require_a_record_and_a_safe_destination() {
+fn unrecorded_replacement_retains_the_exact_file_and_records_the_deployment() {
+    let f = Fixture::new();
+    let path = f.destination();
+    let old = b"unrecorded local \xff\tbytes\r\n";
+    fs::write(&path, old).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+    let inode = fs::metadata(&path).unwrap().ino();
+    assert_eq!(f.status(), DriftStatus::UnrecordedExisting);
+    assert!(f.blocked().contains("already exists"));
+    for action in [UpdateAction::Update, UpdateAction::Recreate] {
+        assert!(
+            Update::prepare_action(&f.home.host, None, "settings", &[], action).is_err(),
+            "{action:?}"
+        );
+    }
+
+    let update =
+        Update::prepare_action(&f.home.host, None, "settings", &[], UpdateAction::Replace).unwrap();
+    let view = update.review();
+    assert_eq!(view.detected, DriftStatus::UnrecordedExisting);
+    assert_eq!(view.deployed, old);
+    assert_eq!(view.deployed_permissions.as_deref(), Some("0640"));
+    assert_eq!(view.recorded_permissions, None);
+    assert_eq!(view.proposed.as_bytes(), RENDERED);
+    assert_eq!(view.proposed_permissions, "0600");
+    let retained = view.retained.clone().unwrap();
+    assert!(!retained.exists());
+    let UpdateOutcome::Updated { location } = update.approve().execute().unwrap() else {
+        panic!("expected completed replacement");
+    };
+    assert_eq!(location.action, UpdateAction::Replace);
+    assert_eq!(location.artifact, retained);
+    assert_eq!(fs::read(&retained).unwrap(), old);
+    let retained_meta = fs::metadata(&retained).unwrap();
+    assert_eq!(retained_meta.ino(), inode);
+    assert_eq!(retained_meta.mode() & 0o7777, 0o640);
+    assert_eq!(fs::read(&path).unwrap(), RENDERED);
+    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o7777, 0o600);
+    assert_eq!(f.status(), DriftStatus::UpToDate);
+    assert!(pending_update(&f.home.host).unwrap().is_none());
+    assert!(recover_update(&f.home.host).unwrap().is_none());
+    assert!(f.blocked().contains("already exists"));
+    for action in [
+        UpdateAction::Update,
+        UpdateAction::Recreate,
+        UpdateAction::Replace,
+    ] {
+        assert!(
+            Update::prepare_action(&f.home.host, None, "settings", &[], action).is_err(),
+            "{action:?}"
+        );
+    }
+
+    let catalog = backups::catalog(&f.home.host).unwrap();
+    let saved = catalog
+        .rows
+        .into_iter()
+        .find(|row| row.kind() == Kind::Generated && row.source() == retained)
+        .unwrap();
+    let copy = f.home.host.home.join("previous-settings");
+    let review = backups::preview(&f.home.host, saved, &copy).unwrap();
+    backups::copy(&f.home.host, review.approve()).unwrap();
+    assert_eq!(fs::read(copy).unwrap(), old);
+    assert_eq!(fs::read(&path).unwrap(), RENDERED);
+}
+
+#[test]
+fn unrecorded_replacement_refuses_sensitive_unreadable_unsafe_and_changed_files() {
+    let f = Fixture::new();
+    let path = f.destination();
+    let prepare =
+        || Update::prepare_action(&f.home.host, None, "settings", &[], UpdateAction::Replace);
+    fs::write(&path, "token=do-not-report-this").unwrap();
+    assert!(prepare().is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"token=do-not-report-this");
+    fs::write(&path, b"safe local bytes").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(prepare().is_err());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), b"safe local bytes");
+
+    let other = f.home.host.home.join("other");
+    fs::write(&other, b"untouched").unwrap();
+    fs::remove_file(&path).unwrap();
+    symlink(&other, &path).unwrap();
+    assert!(prepare().is_err());
+    assert_eq!(fs::read_link(&path).unwrap(), other);
+    assert_eq!(fs::read(&other).unwrap(), b"untouched");
+    fs::remove_file(&path).unwrap();
+    fs::hard_link(&other, &path).unwrap();
+    assert!(prepare().is_err());
+    fs::remove_file(&path).unwrap();
+
+    fs::write(&path, b"safe local bytes").unwrap();
+    let approval = prepare().unwrap().approve();
+    fs::write(&path, b"changed after review").unwrap();
+    assert!(matches!(approval.execute(), Err(Error::Invalid(_))));
+    assert_eq!(fs::read(&path).unwrap(), b"changed after review");
+    assert_eq!(fs::read_dir(&f.folder).unwrap().count(), 1);
+    assert_eq!(f.status(), DriftStatus::UnrecordedExisting);
+}
+
+#[test]
+fn explicit_local_actions_require_matching_drift_and_a_safe_destination() {
     use dort_core::generated::UpdateAction::{Recreate, Replace};
     let f = Fixture::new();
     let path = f.destination();
     let prepare = |action| Update::prepare_action(&f.home.host, None, "settings", &[], action);
-    assert!(prepare(Recreate).is_err());
+    for action in [UpdateAction::Update, Replace, Recreate] {
+        let Err(error) = prepare(action) else {
+            panic!("expected missing destination to refuse {action:?}");
+        };
+        assert!(error.to_string().contains("Review first deployment"));
+    }
     fs::write(&path, b"unrecorded local file").unwrap();
-    assert!(prepare(Replace).is_err());
+    assert_eq!(
+        prepare(Replace).unwrap().review().detected,
+        DriftStatus::UnrecordedExisting
+    );
+    assert!(prepare(UpdateAction::Update).is_err());
+    assert!(prepare(Recreate).is_err());
     assert_eq!(fs::read(&path).unwrap(), b"unrecorded local file");
     fs::remove_file(&path).unwrap();
     f.deploy();
