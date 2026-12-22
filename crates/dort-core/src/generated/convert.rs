@@ -350,7 +350,7 @@ fn inspect(
             }
             other => other,
         })?;
-    trusted_parents(&entry.parents)?;
+    observation::trusted_parents(&entry.parents)?;
     let file = find_file(&manifest, id)?;
     if file.mode != FileMode::Link {
         return Err(invalid(
@@ -393,7 +393,7 @@ fn inspect(
             )),
             other => other,
         })?;
-    trusted_parents(&source.parents)?;
+    observation::trusted_source_parents(repository, &source.parents)?;
     let source = source.stable_parents();
     render_error(id, &text)?;
     let permissions = source
@@ -565,7 +565,12 @@ fn trusted(repository: &Path, path: &Path) -> Result<ParentHandle> {
     observation::parent_handle_with(path, |dir, path| {
         let stat = fs::fstat(dir).map_err(|error| io_error("inspect folder", path, error))?;
         let uid = process::geteuid().as_raw();
-        let trusted = if path.starts_with(repository) {
+        let below = path
+            .strip_prefix(repository)
+            .is_ok_and(|relative| relative.components().next().is_some());
+        let trusted = if below {
+            stat.st_uid == uid && stat.st_mode & 0o7002 == 0
+        } else if path.starts_with(repository) {
             stat.st_uid == uid && stat.st_mode & 0o7022 == 0
         } else {
             (stat.st_uid == uid || stat.st_uid == 0)
@@ -573,28 +578,12 @@ fn trusted(repository: &Path, path: &Path) -> Result<ParentHandle> {
         };
         if !trusted {
             return Err(invalid(format!(
-                "Folder {} is not trusted. Use a repository owned by you and not writable by group or others.",
+                "Folder {} is not trusted. Use a repository owned by you and not writable by others.",
                 path.display()
             )));
         }
         Ok(())
     })
-}
-
-fn trusted_parents(parents: &[Parent]) -> Result<()> {
-    let user = process::geteuid().as_raw();
-    for (index, parent) in parents.iter().enumerate() {
-        let fp = &parent.fingerprint;
-        let owned = fp.uid == user || fp.uid == 0;
-        let sticky_ancestor = fp.mode & 0o1000 != 0 && index + 1 < parents.len();
-        if !owned || (fp.mode & 0o022 != 0 && !sticky_ancestor) {
-            return Err(invalid(format!(
-                "Folder {} is not trusted. Use a folder owned by you or root and not writable by group or others.",
-                parent.path.display()
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Live parents may include the folder this review creates.

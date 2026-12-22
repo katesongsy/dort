@@ -2,7 +2,7 @@ use super::{DestinationStatus, DriftStatus, Mode, Preview, find_file, record};
 #[cfg(target_os = "macos")]
 use crate::observation::acl;
 pub(super) use crate::observation::checked_parent;
-use crate::observation::trusted_parents;
+use crate::observation::{trusted_parents, trusted_source_parents};
 use crate::{
     Error, Manifest, Result, adoption,
     context::HostContext,
@@ -314,7 +314,7 @@ impl Declaration {
         )?;
         let mut preview = preview.map_err(|setup| invalid(setup.guidance()))?;
         if let Some(source) = &source {
-            trusted_parents(&source.parents)?;
+            trusted_source_parents(&self.repository, &source.parents)?;
         }
         self.scope.source = source.map(Entry::stable_parents);
         preview.permissions = Some(self.mode.label());

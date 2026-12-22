@@ -184,14 +184,38 @@ pub(crate) fn checked_parent(path: &Path) -> Result<ParentHandle> {
 }
 
 pub(crate) fn trusted_parents(parents: &[Parent]) -> Result<()> {
+    trusted_parents_for(None, parents)
+}
+
+/// Trusted parents for a source inside a repository.
+///
+/// Folders strictly below `repository` may be group-writable but not writable by others.
+/// The repository itself and its ancestors keep the strict rules.
+pub(crate) fn trusted_source_parents(repository: &Path, parents: &[Parent]) -> Result<()> {
+    trusted_parents_for(Some(repository), parents)
+}
+
+fn trusted_parents_for(repository: Option<&Path>, parents: &[Parent]) -> Result<()> {
     let user = rustix::process::geteuid().as_raw();
     for (index, parent) in parents.iter().enumerate() {
         let fp = &parent.fingerprint;
         let owned = fp.uid == user || fp.uid == 0;
-        let sticky_ancestor = fp.mode & 0o1000 != 0 && index + 1 < parents.len();
-        if !owned || (fp.mode & 0o022 != 0 && !sticky_ancestor) {
+        let inside = repository.is_some_and(|repository| {
+            parent
+                .path
+                .strip_prefix(repository)
+                .is_ok_and(|relative| relative.components().next().is_some())
+        });
+        let writable = if inside {
+            fp.mode & 0o002 != 0
+        } else {
+            let sticky_ancestor = fp.mode & 0o1000 != 0 && index + 1 < parents.len();
+            fp.mode & 0o022 != 0 && !sticky_ancestor
+        };
+        if !owned || writable {
+            let scope = if inside { "others" } else { "group or others" };
             return Err(Error::Invalid(format!(
-                "Folder {} is not trusted. Use a folder owned by you or root and not writable by group or others.",
+                "Folder {} is not trusted. Use a folder owned by you or root and not writable by {scope}.",
                 parent.path.display()
             )));
         }
