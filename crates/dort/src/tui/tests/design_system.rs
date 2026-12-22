@@ -594,7 +594,7 @@ fn structured_reader_keeps_roles_in_color_and_monochrome() {
             Color::Gray,
         ),
     ];
-    for term in ["xterm-direct", "xterm-256color", "xterm"] {
+    for term in ["xterm-direct", "xterm-ghostty", "xterm-256color", "xterm"] {
         let mut rendered = color.clone();
         Appearance::default()
             .with_color_depth(Some(term), None)
@@ -602,7 +602,7 @@ fn structured_reader_keeps_roles_in_color_and_monochrome() {
         assert_eq!(text(&rendered), text(color));
         for (pos, symbol, emphasis, direct, indexed, basic) in roles {
             let fg = match term {
-                "xterm-direct" => direct,
+                "xterm-direct" | "xterm-ghostty" => direct,
                 "xterm-256color" => Color::Indexed(indexed),
                 _ => basic,
             };
