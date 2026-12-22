@@ -942,13 +942,10 @@ impl App {
     }
 
     pub(super) fn clamp_details_scroll(&mut self) {
-        // A report that fits has rendered end 0; leave its paging state alone.
-        if let Some(end) = self.hits.rendered_end()
-            && end > 0
-        {
+        if let Some(max_scroll) = self.hits.max_scroll() {
             self.details_scroll = self
                 .details_scroll
-                .min(end.min(usize::from(u16::MAX)) as u16);
+                .min(max_scroll.min(usize::from(u16::MAX)) as u16);
         }
     }
     pub(super) fn scroll_details_by(&mut self, code: KeyCode, line: u16, page: u16) -> bool {
@@ -960,11 +957,10 @@ impl App {
         let handled = ScrollKeys::new(line, page).apply(&mut self.details_scroll, code);
         if handled
             && matches!(code, KeyCode::Down | KeyCode::PageDown)
-            && let Some(end) = self.hits.rendered_end()
-            && end > 0
-            && usize::from(old) >= end
+            && let Some(max_scroll) = self.hits.max_scroll()
+            && usize::from(old) >= max_scroll
         {
-            self.details_scroll = end.min(usize::from(u16::MAX)) as u16;
+            self.details_scroll = max_scroll.min(usize::from(u16::MAX)) as u16;
         }
         handled
     }

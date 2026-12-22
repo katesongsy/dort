@@ -244,11 +244,11 @@ pub enum ReviewStage {
 pub struct VisibleRows {
     pub area: Rect,
     pub start: usize,
-    pub end: usize,
+    pub max_scroll: usize,
 }
 impl VisibleRows {
     pub fn shows_tail(self) -> bool {
-        !self.area.is_empty() && self.start == self.end
+        !self.area.is_empty() && self.start == self.max_scroll
     }
 }
 
@@ -425,8 +425,8 @@ pub fn text_view_at(
     offset: usize,
 ) -> VisibleRows {
     let lines = visual_rows(body, usize::from(inner.width).max(1));
-    let end = lines.len().saturating_sub(usize::from(inner.height));
-    let start = offset.min(end);
+    let max_scroll = lines.len().saturating_sub(usize::from(inner.height));
+    let start = offset.min(max_scroll);
     frame.render_widget(
         Paragraph::new(Text::from(
             lines
@@ -440,6 +440,6 @@ pub fn text_view_at(
     VisibleRows {
         area: inner,
         start,
-        end,
+        max_scroll,
     }
 }
