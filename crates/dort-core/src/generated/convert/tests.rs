@@ -177,6 +177,32 @@ fn a_reviewed_conversion_copies_exact_bytes_and_removes_the_original() {
 }
 
 #[test]
+fn a_group_writable_source_folder_inside_the_repository_converts() {
+    let root = tempfile::tempdir().unwrap();
+    let f = Fixture::new(&root.path().canonicalize().unwrap());
+    let folder = f.repo.join("files");
+    let source = folder.join("source");
+    fs::create_dir(&folder).unwrap();
+    fs::rename(f.source(), &source).unwrap();
+    fs::write(
+        f.repo.join("dort.toml"),
+        MANIFEST.replace("source = 'source'", "source = 'files/source'"),
+    )
+    .unwrap();
+    fs::remove_file(&f.dest).unwrap();
+    symlink(&source, &f.dest).unwrap();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o775)).unwrap();
+
+    let result = converted(f.approve().execute().unwrap());
+    assert_eq!(result.template, f.template());
+    assert_eq!(
+        fs::symlink_metadata(&source).unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    f.assert_mapped();
+}
+
+#[test]
 fn a_source_with_template_syntax_refuses_and_names_the_line() {
     let root = tempfile::tempdir().unwrap();
     let f = Fixture::new(&root.path().canonicalize().unwrap());
