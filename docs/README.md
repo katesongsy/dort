@@ -15,7 +15,6 @@ Start with the [user guide](user/README.md).
 - [Design guide](design-system.md)
 - [Validation](validation.md)
 - [Release mechanics](releases.md)
-- [Roadmap](roadmap.md)
 - [Agent rules](../AGENTS.md)
 - [Changelog](../CHANGELOG.md)
 

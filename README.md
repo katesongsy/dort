@@ -53,7 +53,6 @@ After installing, [manage your first file](docs/user/first-dotfile.md).
 - [Manifest guide](docs/user/manifest.md)
 - [Command reference](docs/user/commands.md)
 - [Safety and troubleshooting](docs/user/safety.md)
-- [Roadmap](docs/roadmap.md)
 - [Changelog](CHANGELOG.md)
 
 See [Contributing](CONTRIBUTING.md) to report bugs, suggest features, or open a pull request. Use the [security policy](SECURITY.md) to report vulnerabilities privately.
