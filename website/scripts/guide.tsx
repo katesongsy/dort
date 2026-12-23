@@ -18,12 +18,64 @@ interface GuideSection {
 }
 
 const guideSections: readonly GuideSection[] = [
-  { title: "Start here", files: ["README.md", "getting-started.md", "first-dotfile.md", "another-machine.md"] },
-  { title: "Everyday tasks", files: ["manage-dotfiles.md", "profiles-and-tools.md", "sync.md"] },
-  { title: "Special cases", files: ["commands-generated.md", "secrets.md"] },
-  { title: "Get unstuck", files: ["safety.md", "commands-recovery.md"] },
-  { title: "Reference", files: ["installation.md", "manifest.md", "commands.md", "commands-tools.md", "commands-git.md"] },
+  { title: "Getting started", files: ["README.md", "getting-started.md", "installation.md", "first-dotfile.md", "another-machine.md"] },
+  { title: "Concepts", files: ["repositories.md", "file-modes.md", "concepts-profiles.md", "reviews.md"] },
+  { title: "How-to guides", files: ["manage-dotfiles.md", "tools.md", "profiles-and-tools.md", "environment.md", "scripts.md", "commands-generated.md", "secrets.md", "sync.md"] },
+  { title: "Reference", files: ["commands.md", "tui.md", "manifest.md", "commands-tools.md", "commands-git.md", "commands-recovery.md"] },
+  { title: "Troubleshooting", files: ["safety.md", "recovery.md", "upgrade.md"] },
 ]
+
+// Keep previously published fragment URLs usable after splitting guide pages.
+// When content moved to another page, the old page links to the new guide.
+const publishedAnchors: Readonly<Partial<Record<string, Readonly<Record<string, string>>>>> = {
+  "README.md": {
+    "special-cases": "everyday-tasks",
+    "what-works": "how-dort-works",
+  },
+  "another-machine.md": {
+    "choose-what-to-use-here": "select-the-setup-for-this-machine",
+    "bring-over-other-parts-of-your-setup": "deploy-other-file-modes",
+  },
+  "commands.md": {
+    "command-reference": "cli-command-reference",
+    "overview": "interactive-interface",
+    "files-1": "files",
+    "generated-files": "generated-files-and-templates",
+    "tools": "choose-a-command-group",
+  },
+  "first-dotfile.md": {
+    "manage-your-first-file": "quick-start-your-first-environment",
+    "create-the-repository": "1-create-a-repository",
+    "adopt-your-file": "3-adopt-the-file",
+    "commit-your-settings": "6-commit-your-setup",
+  },
+  "getting-started.md": {
+    "script": "installation",
+    "homebrew": "installation",
+    "prebuilt-archives": "installation",
+    "cargo-or-source": "installation",
+    "use-an-existing-repository": "open-dort",
+    "tools": "what-would-you-like-to-do",
+    "next-steps": "what-would-you-like-to-do",
+  },
+  "manage-dotfiles.md": {
+    "start-with-a-file-in-your-home-folder": "adopt-an-existing-file",
+    "start-with-a-file-already-in-the-repository": "add-a-file-already-in-the-repository",
+    "edit-or-stop-managing-a-file": "edit-and-verify",
+  },
+  "profiles-and-tools.md": { "check-or-install-tools": "check-and-install-tools" },
+  "commands-tools.md": { "tool-settings": "provider-settings" },
+}
+
+markdown.renderer.rules.heading_open = (tokens, index, options, env, renderer) => {
+  const id = tokens[index].attrGet("id")
+  const aliases = (env as { publishedAnchors?: Readonly<Record<string, string>> }).publishedAnchors ?? {}
+  const anchors = Object.entries(aliases)
+    .filter(([, target]) => target === id)
+    .map(([alias]) => `<span id="${markdown.utils.escapeHtml(alias)}" aria-hidden="true"></span>`)
+    .join("")
+  return renderer.renderToken(tokens, index, options) + anchors
+}
 
 interface GuidePage {
   file: string
@@ -31,6 +83,7 @@ interface GuidePage {
   title: string
   headingIds: Set<string>
   tokens: Token[]
+  publishedAnchors: Readonly<Record<string, string>>
 }
 
 function readPage(file: string, sourceDir: string): GuidePage {
@@ -57,7 +110,14 @@ function readPage(file: string, sourceDir: string): GuidePage {
   }
 
   if (!title) throw new Error(`Missing title in ${file}`)
-  return { file, path: file === "README.md" ? "/docs/" : `/docs/${slug}/`, title, headingIds, tokens }
+  const aliases = publishedAnchors[file] ?? {}
+  for (const [alias, target] of Object.entries(aliases)) {
+    if (!slugPattern.test(alias) || headingIds.has(alias) || !headingIds.has(target)) {
+      throw new Error(`Invalid published heading alias in ${file}: ${alias} → ${target}`)
+    }
+  }
+  for (const alias of Object.keys(aliases)) headingIds.add(alias)
+  return { file, path: file === "README.md" ? "/docs/" : `/docs/${slug}/`, title, headingIds, tokens, publishedAnchors: aliases }
 }
 
 function rewriteLinks(page: GuidePage, pages: ReadonlyMap<string, GuidePage>) {
@@ -129,7 +189,7 @@ function guideHtml(page: GuidePage, sections: readonly { title: string; pages: r
             {nav("menu")}
           </details>
           <main id="main" tabIndex={-1}>
-            <article className="guide-article" dangerouslySetInnerHTML={{ __html: markdown.renderer.render(page.tokens, markdown.options, {}) }} />
+            <article className="guide-article" dangerouslySetInnerHTML={{ __html: markdown.renderer.render(page.tokens, markdown.options, { publishedAnchors: page.publishedAnchors }) }} />
           </main>
         </div>
         <SiteFooter />

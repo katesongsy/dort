@@ -1,25 +1,66 @@
 # Use your setup on another machine
 
-Start with a trusted Git repository configured for Dort. On the original machine, use Git outside Dort to stage, commit, and push `dort.toml` and the repository files it refers to. Keep plaintext credentials and private keys out of Git. To share secrets, follow [Secrets](secrets.md#set-up-keys).
+You have a Dort repository containing the configuration, tool declarations and scripts you want. This guide restores the selected parts of that setup on another computer while keeping control over what gets changed.
+
+Before leaving your original machine, commit and push `dort.toml` and the source files it references using Git. Keep plaintext secrets and private keys out of Git; see [Secrets](secrets.md) for private material.
 
 ## Open the repository
 
-[Install Dort](getting-started.md) and make sure a trusted Git executable is on PATH. Run `dort` in a terminal. In **Overview**, choose one path:
+[Install Dort](installation.md) on the new computer, ensure Git is on PATH, and launch `dort`.
 
 - **Clone repository**. Press `Tab` to edit the fields. Enter a credential-free HTTPS URL, an SSH source, or an absolute local Git source in **Git source**. SSH uses system OpenSSH, your SSH agent and `~/.ssh/known_hosts`; load your key with `ssh-add` before cloning. Use an unused path for **New folder** and make sure its parent exists. Choose **Review clone and registration**. Check the source and destination, then approve **Clone and register**. Choose **Done** after a successful clone.
 - **Create or attach**. If you already cloned the repository, press `Tab` to enter its folder in **Path**. The checkout must contain a valid `dort.toml`. Choose **Review read-only preview**, then approve **Confirm changes**. Choose **Done** after a successful attach. For a private HTTPS remote that needs a token or password, clone with Git outside Dort and use this path to attach the checkout.
 
-Cloning or attaching chooses a repository without installing packages or changing your home files. If Dort keeps a clone but cannot register it, see [Repair an unregistered clone](manifest.md#repair-an-unregistered-clone).
+| Situation | Action |
+| --- | --- |
+| A trusted HTTPS URL without embedded credentials, or a local Git source | **Clone repository** |
+| You have already cloned the repository | **Create or attach**, pointing to the existing checkout |
+| A private SSH repository or one requiring ordinary Git authentication | Clone with Git outside Dort, then attach the checkout |
 
-## Choose what to use here
+For Dort's clone workflow, use an unused destination folder with an existing parent. Review its source and destination before confirming. The cloned repository must have a valid `dort.toml` to register.
 
-1. In **Overview**, open **Profiles**. Use **Local choice** to select the groups you want on this machine. `base` stays on. See [Choose profiles and check tools](profiles-and-tools.md#choose-profiles-on-this-machine).
-2. Open **Overview → Environment**. Read the plan for the selected tools and home files. If the plan needs fresh tool results, choose **Check environment**. Read the package-manager commands, then approve **Run checks**. Results last for this session. Checking leaves tools and files unchanged. A setup without tools can skip this check.
-3. Read the updated plan or fix any blockers it names. If the plan shows changes, check the paths and packages, then approve **Run environment**. Read the result, then press `Esc` to go back. Installs and link changes completed before a failure can stay in place. See [Safety and troubleshooting](safety.md) if the run stops.
-4. Open **Files**, then **Managed**. Press `F5` to refresh the managed list and read the current links. Check that each intended link says **Linked**. Open its details if the status differs.
+Cloning or attaching does not deploy files, install packages, execute scripts or change profile choices. If the clone remains unregistered because its manifest is invalid, [repair the manifest](manifest.md#repair-an-unregistered-clone) before continuing.
 
-## Bring over other parts of your setup
+## Select the setup for this machine
 
-- [Pin a live link](sync.md#pin-a-live-link) if you want it to stay at an approved commit. Pinning and later activation through **Git → Check incoming** require their own reviews.
-- [Deploy generated files](commands-generated.md#generated-files) from **Files → Generated**. Review the output for this machine before deploying.
-- [Deploy secrets](secrets.md#edit-or-deploy-an-encrypted-copy) separately from **Files → Secrets**. This machine needs a key that can read the saved copy.
+In **Overview → Profiles**, set **Local choice** for profiles you want here. The base profile remains active. Review the selection and save it; choosing a profile changes local intent only.
+
+For a work machine, you might enable a work profile and leave personal extras off. See [Profiles](profiles-and-tools.md) for how defaults and local choices interact.
+
+## Review and apply
+
+If your setup declares npm packages, choose a Node installation and npm install location in **Tools → 4 Settings**. If Node is not installed yet, install the declared prerequisite from Tools or use your preferred installation method, then select the runtime. Homebrew settings also live here. These choices are local to this registered repository on this host.
+
+1. Open **Overview → Environment**. The review shows selected tools, files and pending on-change scripts.
+2. If tools need checking, choose **Check environment**. Inspect and approve the package-manager queries.
+3. Read the updated plan. Check required tool versions and every destination that will change. If Dort blocks a change because a local file already exists, inspect and preserve that file before deciding how to reconcile it.
+4. Approve **Run environment** only when the proposed changes match what you want.
+
+Dort installs missing supported packages and applies eligible ordinary links in dependency order. Pending on-change scripts require a fresh review after tools and files are verified. In the TUI, choose Resume for each next script review. Skip or decline a script if you want to inspect it first. If the run stops, steps already completed may remain in place. Use [environment recovery](environment.md#resume-a-stopped-run) rather than retrying blindly.
+
+## Deploy other file modes
+
+If your repository includes more than ordinary links:
+
+- [Generated files](commands-generated.md): preview and deploy the rendered output for this machine.
+- [Secrets](secrets.md): give this machine access to encrypted copies and deploy them separately.
+- [Pinned links](sync.md): explicitly select and approve a pinned version after applying a live link.
+
+The environment run does not deploy templates or secrets or activate incoming pinned revisions.
+
+## Verify the setup
+
+Refresh **Files → Managed** and inspect the expected links. Check the tools from **Tools → Declared** to confirm their current package-manager status. Open the generated and secret views for the items you deployed separately. Inspect completed attempts in [Scripts → History](scripts.md#history-and-recovery). Open Environment again to review any pending setup steps.
+
+If you prefer the CLI, after cloning or attaching:
+
+```sh
+dort --repo "$HOME/dotfiles" profiles list
+dort --repo "$HOME/dotfiles" environment check
+dort --repo "$HOME/dotfiles" environment apply
+dort --repo "$HOME/dotfiles" files list
+```
+
+Use the actual registered repository path. Review each command before confirming its effects.
+
+You're ready to work on this machine. [Learn how to keep your machines in sync](sync.md).

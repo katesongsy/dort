@@ -1,68 +1,98 @@
 # Secrets
 
-Use Secrets to keep a private file encrypted in your Dort repository and deploy a readable copy on this machine. Dort uses age X25519 keys. You do not need to install age to use Dort.
+Use Secrets for files that contain information you intentionally want to keep private while synchronizing a configuration. Dort encrypts repository copies using age X25519 keys. The deployed file in your home directory is readable by you and the application that needs it.
+
+You do not need an external age program for Dort to create and deploy secrets. You may need one to recover an encrypted backup manually.
+
+## Understand the three parts
+
+- The private identity on your machine decrypts files. Keep it out of Git and back it up securely.
+- The repository's public recipients file lists keys that can decrypt newly encrypted files.
+- The secret's `.age` file contains encrypted contents. The home target is a separate readable local file.
+
+Only commit the public recipients and ciphertext along with the declaration. Never commit plaintext credentials.
 
 ## Add a secret
 
-1. Select your repository and open **Files → Secrets → Add secret**.
-2. Enter a unique ID, such as `credentials`, and a local file path, such as `~/.config/my-app/credentials`.
-3. Choose **Review changes**, then **Save name and path**.
-
-For the CLI, quote the path and confirm the review:
+Select **Files → Secrets → Add secret**. Enter a unique ID such as `credentials` and a home-relative destination such as `~/.config/my-app/credentials`. Review and save the declaration.
 
 ```sh
 dort secrets add credentials '~/.config/my-app/credentials'
 ```
 
-Start the ID with a letter or number. Use letters, numbers, dots, dashes, or underscores. The ID sets the encrypted filename, such as `secrets/credentials.age`. Choose a path under your home folder, outside Git repositories and Dort config and state. It cannot overlap another managed path. Dort saves an absolute path under Home as `~/…`.
+The ID must begin with a letter or number and may contain letters, numbers, dots, dashes and underscores. The encrypted source is `secrets/credentials.age`. A secret target must stay under HOME, outside repositories and Dort config/state, and cannot overlap other managed paths.
+
+The declaration records the name and destination only; it does not encrypt or deploy content.
 
 ## Set up keys
 
-Your private key unlocks files and stays on this computer. The repository's public keys determine which computers can unlock new saves.
+In **Files → Secrets** (`6`), open **Keys** (`i`) → **Set up key** (`n`), review and confirm. Choose **Add this key** to add the current computer's public key to the repository recipients.
 
-In **Files → Secrets** (`6`), choose **Keys** (`i`), then **Set up key** (`n`) and confirm. Choose **Add this key** (`a`) so this computer can unlock new saves. **Keys** shows public keys and the paths to your private key and the repository's public keys file.
-
-In the CLI, set up your private key and add its public key:
+The CLI alternatives are:
 
 ```sh
-dort --yes secrets init
-dort --yes secrets recipients add
+dort secrets init
+dort secrets recipients add
 ```
 
-To let another computer read new saves, choose **Keys → Add public key** or run `dort --yes secrets recipients add PUBLIC_KEY`. Share and paste only public `age1…` keys. Adding a public key leaves older encrypted files and backups unchanged.
+Keys shows the path of the private identity and the public recipients file. Share only the public key beginning with `age1`, never the private identity.
 
 ## Save the first encrypted copy
 
-Select your secret in **Files → Secrets**. The action depends on what Dort finds:
+Select the declared secret. If the local target already exists, choose **Import existing file** to save an encrypted copy without changing the original or its permissions. If there is no local file, choose **Create new secret**, enter the content in a trusted editor and close it. Closing a new empty file saves nothing.
 
-- **Import existing file** saves an encrypted copy of your local file without opening an editor. The local file and its permissions stay unchanged.
-- **Create new secret** opens your editor when there is no local file. Enter content, save and exit. Closing the empty file saves nothing.
+```sh
+dort secrets import credentials
+```
 
-Press Enter to start, then review and confirm the save. Import saves only the encrypted copy. To import in the CLI, run `dort secrets import ID`.
+Review the operation. Dort hides file contents from the review. Import creates the repository copy only.
+
+For editors, configure a trusted terminal editor through VISUAL or EDITOR. Disable swap, history, backups and sync; avoid terminal recording. Dort uses a private temporary edit file and removes it when the editor closes.
 
 ## Edit or deploy an encrypted copy
 
-Select a saved secret and choose **Edit encrypted copy** (e) or **Review deploy** (Enter). Deploy is separate from saving the encrypted copy.
+Choose **Edit encrypted copy** to change the repository's encrypted version. Saving without changing its content leaves the existing ciphertext unchanged.
 
-For editing or creating a new secret, set `VISUAL` or `EDITOR` to a trusted terminal editor. Turn off swap, backups, history and account sync. Avoid terminal recording. Dort edits a private temporary file and removes it when the editor closes. Saving without changes keeps the existing encrypted file.
+Choose **Review deploy** to write a separate private local copy. Create the destination's parent folder first; it must be safely owned and writable. Dort refuses unsafe path components, symlinks, hard links and special files. The deployed file uses mode `0600`.
 
 ```sh
 dort secrets edit credentials
 dort secrets deploy credentials
 ```
 
-Deploy writes a readable local copy with mode `0600` (only you can read or write it). Create the local parent folder before deploying. Use a parent owned by you or root and not writable by others. Dort refuses symlinked paths and hardlinked or non-regular files.
+Review and approve each step. An ordinary file Apply, environment run or pin activation does not deploy secrets.
 
-Reviews show the affected paths and any encrypted backup. File contents stay hidden. In the CLI, confirm at the prompt or use `--yes` in scripts. `--dry-run` previews without writing or opening the editor.
+To share your encrypted configuration, review and commit `dort.toml`, `secrets/recipients.txt` and the encrypted `.age` files with Git.
 
-Commit `dort.toml`, `secrets/recipients.txt` and the `.age` files. Keep the decrypted files, private keys and local backups out of Git. General file operations do not deploy declared secrets.
+## Use a secret on another machine
+
+A new computer's private key cannot decrypt ciphertext created for another recipient automatically.
+
+1. Attach the trusted repository on the new computer and use Keys → Set up key. Copy its public `age1…` key.
+2. On the original trusted computer, open Keys → Add public key and add the new public key, or run:
+
+   ```sh
+   dort secrets recipients add PUBLIC_KEY
+   ```
+
+3. Ensure the original trusted computer has a private key that can decrypt the secret. Adding a public key alone changes the recipient list, not existing ciphertext or backups.
+4. When you legitimately update the secret using Edit encrypted copy, Dort encrypts the changed content for the current recipient list. **An unchanged edit is not a re-encryption operation.** If the content must stay exactly the same, either recover it with a matching existing private identity following your secure key-management process, or perform a separately verified re-encryption outside Dort with an age tool. Do not delete or modify a valid secret just to trigger an edit.
+5. Commit and push the recipient list and the updated ciphertext when applicable. On the new computer, obtain that commit with Git, then choose Review deploy and verify it succeeds.
+
+The old ciphertext and backups may still be readable only by their original recipients. Revoking access or rotating credentials requires a separate security decision; deleting a secret or changing recipient files does not rewrite Git history.
 
 ## Delete a secret
 
-Select a secret and choose **Review deletion** (`d`). Confirm **Delete secret** to remove its entry and encrypted repository copy. Dort saves an encrypted backup and leaves the local file unchanged. Deletion leaves earlier Git commits unchanged.
+Select the secret, choose **Review deletion** and inspect the effects. **Delete secret** removes its manifest entry and encrypted repository copy and creates an encrypted backup. The local deployed file remains. Earlier Git commits retain their contents.
 
 ## Save a recovery copy
 
-Find your private key path in **Keys** and back up that file in a private location. Anyone with that key can decrypt versions saved for it. If you lose the key, restore the copy on the intended host with file permissions `0600` and keep the Dort config directory private (`0700`). Do not paste the private key into Dort or pass it on the command line. Without a matching private key, ciphertext cannot be recovered. To use a second host, you can instead add its own public key before saving future versions.
+Back up your private identity in a secure, access-controlled location. Keys shows its path. Anyone with that identity can decrypt files saved for it. If you restore an identity, keep the file at mode `0600` and its private configuration folder at `0700`.
 
-Dort saves encrypted backups before replacing either the encrypted file or the local copy. Find them under `${XDG_STATE_HOME:-$HOME/.local/state}/dort/secret-backups/` or in the write receipt. Backups of repository files keep their original recipients. Backups of local copies use this host's key. Use a matching private key and an age tool to recover a backup to a private location. Check the restored file before using it. Recovery is manual.
+Without a matching key there is no way to recover ciphertext through Dort.
+
+Dort preserves encrypted backups before replacing encrypted or local versions. Look under `${XDG_STATE_HOME:-$HOME/.local/state}/dort/secret-backups/` or use the saved-copy path in the operation receipt. Repository backups keep their encryption recipients; local-file backups use the host's key.
+
+Use an age tool and matching identity to recover an encrypted backup to a new private filename, not over the live target. Inspect the recovered file privately before restoring it. Keep local backups, decrypted files and private identities out of Git and command history.
+
+See [recovery guidance](recovery.md) and [secret CLI commands](commands.md#secrets).

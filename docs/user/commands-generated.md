@@ -2,7 +2,31 @@
 
 [User guide](README.md) · [Command reference](commands.md)
 
-Generate a regular home file from a repository template. Dort fills in values for this machine, then shows the exact output before you deploy it. Keep secrets out of both templates and inputs.
+Generate a regular home file from a repository template when the configuration differs slightly between machines. For example, you can share a Git configuration structure and supply different non-secret email addresses, or render this machine's hostname into a settings file.
+
+Dort renders Jinja templates with three input sources:
+
+| Input | Example | Stored in |
+| --- | --- | --- |
+| Shared | `{{ inputs.theme }}` | Manifest, committed to Git |
+| Host | `{{ host.hostname }}` | Observed on this machine |
+| Local | `{{ local.email }}` | Local Dort settings, outside Git |
+
+Choose a disposable, absent destination under HOME for the first example. Keep credentials out of all of these inputs; use [Secrets](secrets.md) for private files. A generated mapping creates a regular file only when you approve deployment.
+
+## Choose the action
+
+| Desired outcome | Action |
+| --- | --- |
+| Record or edit a template | Save generated file / Edit generated file |
+| View the proposed output | Preview generated file |
+| Deploy to a missing, unrecorded destination | Deploy generated file |
+| Source has changed but the deployed output is intact | Update generated file |
+| Existing contents or permissions differ, or target is unrecorded | Review replacement |
+| Previously deployed target was deleted | Review recreation |
+| Stop managing the configuration | Delete generated file (leaves the actual file) |
+
+Bulk file and environment apply leave generated targets alone.
 
 ## Interactive interface
 
@@ -50,6 +74,17 @@ Press `n` for **New template file**, or press `Enter` in an editable source view
 Use `Tab` to move between fields. In **Template**, `Enter` adds a line. Press `Esc` to leave the field, then `Enter` to review. Read the escaped source and scroll to the end before pressing `y`. Saving leaves mappings and Home files unchanged. An edit shows the private paths where Dort kept the reviewed and replaced copies. Keep secrets out of template files.
 
 Choose **Open in editor** (`F5`) in the template field to edit the draft in `VISUAL` or `EDITOR`. The editor gets a temporary copy, and only the draft changes. Save and exit the editor to return to the field.
+
+## Convert a live link to a generated file
+
+Use this when you want to start templating a previously adopted configuration. Select a supported live mapping in Managed and choose **Convert to generated file**. Inspect Review conversion carefully: Dort creates a template, changes the manifest mapping and replaces the home link with a regular generated file. Review the actual paths, before/after content, permissions and whether the original repository source will be removed (a source still in use by other mappings is protected).
+
+```sh
+dort files convert-generated editor-settings --dry-run
+dort files convert-generated editor-settings
+```
+
+Use the existing live mapping ID. Correct any reported blockers before conversion. If the operation stops, use [reviewed conversion recovery](commands-recovery.md#command-reference), not a new conversion. Once complete, edit the generated mapping/template as needed.
 
 ## CLI
 

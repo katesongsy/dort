@@ -2,7 +2,7 @@
 
 **Your development environment, everywhere.**
 
-Dort describes a development environment in Git: dotfiles, profiles and the tools you expect. It reconciles that description without replacing Git or your package manager.
+Dort describes a development environment in Git: dotfiles, profiles, tools and setup scripts. It reconciles that description without replacing Git or your package manager.
 
 ## Status
 
@@ -15,7 +15,8 @@ Working today:
 - Generate files from Jinja templates with manifest inputs, private machine-local values and six host values. Preview, deploy, update, replace and convert, with drift detection.
 - [Age-encrypted secrets](docs/user/secrets.md) with reviewed editing, deployment and encrypted backups.
 - Git status and diff, plus [reviewed updates to pinned files](docs/user/sync.md).
-- Homebrew and npm tool checks, missing-tool installs and declaration editing.
+- Homebrew and npm tool checks, missing-tool installs and host-local provider settings.
+- [Manual and on-change setup scripts](docs/user/scripts.md) with explicit reviews and local attempt history.
 - CLI and TUI workflows for the supported tasks.
 
 ## Install
@@ -50,6 +51,8 @@ After installing, [manage your first file](docs/user/first-dotfile.md).
 
 - [User guide](docs/user/README.md)
 - [Install and open Dort](docs/user/getting-started.md)
+- [Reproduce an environment](docs/user/environment.md)
+- [Run setup scripts](docs/user/scripts.md)
 - [Manifest guide](docs/user/manifest.md)
 - [Command reference](docs/user/commands.md)
 - [Safety and troubleshooting](docs/user/safety.md)

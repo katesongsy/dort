@@ -31,7 +31,7 @@ The result needs no repository or tool declaration. With a selected repository, 
 
 `4` opens Settings. Select Homebrew or npm and press Enter to edit its settings, even before declaring tools.
 
-All Homebrew tools in this repository share one local Homebrew program. All npm tools share one local Node runtime and install location. Node does not need its own declaration. Saving a provider replaces any older per-tool settings for that provider.
+All Homebrew tools in this repository share one local Homebrew program. All npm tools share one local Node runtime and install location. Node does not need its own declaration. Saving a provider replaces any older per-tool settings for that provider. A successful unambiguous npm check can save the detected selection; conflicting older npm choices require you to select one.
 
 Dort derives the command search path automatically from PATH and existing local settings. Review the exact command and search path before running a package-manager check or install.
 

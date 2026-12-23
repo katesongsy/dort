@@ -1,6 +1,6 @@
 # History and recovery commands
 
-[User guide](README.md) · [Command reference](commands.md)
+[History, backups and recovery guide](recovery.md) · [CLI command reference](commands.md) · [TUI controls](tui.md)
 
 ## Browse History
 
@@ -88,7 +88,7 @@ dort recovery archive-generated update
 - `rollback`: reverse an unchanged file or declaration operation, or restore an interrupted pin change.
 - `resume`: continue an intact repository setup.
 - `abandon`: mark an incomplete setup abandoned. It keeps any published repository and registration.
-- `resolve`: keep current files and archive an unfinished or damaged operation after review. In scripts, review with `--dry-run`, then pass `--yes --confirm-operation OPERATION_ID`. `--yes` alone does not approve.
+- `resolve`: keep current files and archive an unfinished or damaged operation after review. For unattended commands, review with `--dry-run`, then pass `--yes --confirm-operation OPERATION_ID`. `--yes` alone does not approve.
 - `archive-generated`: keep current files and archive a pending generated update or conversion after review. Use the same `--dry-run` and `--confirm-operation OPERATION_ID` checks.
 
 For an interrupted generated update, replacement or recreation, open **Recovery** and choose **Review generated recovery** (`u`), or run:
@@ -100,6 +100,15 @@ dort recovery recover-update
 
 The new file may already be at the destination. Recovery checks the destination, private path and deployment record before closing the action. It never publishes a staged file. After a successful recreation the private file is absent. If recovery stops, keep any files and check the reported paths. If the destination folder moved, use the reported private folder device and inode to identify it. If you cannot reconcile the destination, template, and record, archive the pending operation with `dort recovery archive-generated update` or `dort recovery archive-generated conversion`. Review with `--dry-run`, then pass `--yes --confirm-operation OPERATION_ID`. Dort blocks other writes across all repositories until recovery finishes.
 
+If a link-to-generated conversion was interrupted, review its conversion recovery in the TUI or use:
+
+```sh
+dort recovery recover-conversion --dry-run
+dort recovery recover-conversion
+```
+
+To rebuild the saved copies list from verified records without changing saved file bytes, use `dort backups repair`. This command requires neither repository selection nor dry run.
+
 Recovery checks current files and refuses changed state. It never runs automatically. An unresolved or damaged record can block new writes until you inspect it and either finish it, undo it, or keep the current files.
 
-This version stores local records in one `state.db` and does not migrate earlier SQLite files. Finish Recovery and switch pinned links back to live sources before moving the old state directory aside. Use only upgraded binaries with the new state directory.
+For state database changes and keeping an older state directory safely, see [Upgrade and migration](upgrade.md#state-format-changes).

@@ -1,8 +1,23 @@
 # Update pinned files from Git
 
+Keep your machines in sync by committing and pushing intended environment changes, then choosing when they take effect. There are two different update paths.
+
+## Choose your update workflow
+
+| Link type | How to update | What changes |
+| --- | --- | --- |
+| Live | Use your ordinary Git workflow | Checkout and linked contents can change immediately |
+| Pinned | Check incoming and approve activation in Dort | Pinned copies change; checkout stays in place |
+
 A live link reads from the checkout. Local edits, branch switches, and `git pull` can change what you use immediately. A pinned link stays at its approved commit until you change it in Dort.
 
 Use Git outside Dort to stage, commit, and push your changes. On another computer, use Dort to decide when those changes reach your pinned files.
+
+## Update live links
+
+On the machine where you edit configuration, edit the repository source, inspect the Git diff and commit and push the intended change. On another machine, inspect local Git status and pull/merge through your normal Git workflow if appropriate. Review uncommitted files and resolve conflicts before integrating. Any live home links see changes to their source immediately.
+
+If a pushed manifest changes tool declarations or adds/removes mappings, inspect and review the local environment separately. Pulling does not install tools, reconcile profile selections or deploy secrets/generated files.
 
 ## Pin a live link
 

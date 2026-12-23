@@ -1,20 +1,44 @@
 # Choose profiles and check tools
 
-A profile selects a group of files and tools for Dort to consider. Check **Managed** for live links and **Declared** for tool status. `base` is always on. Turning off another profile leaves its existing links and installed packages in place.
+Profiles select parts of your repository for one computer. Start here when you want a different combination of files, tools and scripts for work, personal projects or a different platform.
+
+For the provider-specific setup and package installation guide, see [Declare and install tools](tools.md).
 
 ## Choose profiles on this machine
 
-1. In **Overview**, open **Profiles**. Select a profile to see whether it's active and why.
-2. Choose **Local choice**. Pick **On**, **Off**, or **Use defaults** to follow the repository and platform defaults.
-3. Review the choice and approve **Save profile choice**. The choice applies to this repository on this machine. It leaves `dort.toml` unchanged. Choose **Done**, then return to **Overview** when finished.
+1. Open **Overview → Profiles** and select the profile.
+2. Inspect whether it is active and why.
+3. Choose **Local choice**, select On, Off or Use defaults, then review and confirm.
+4. Return to Overview and open Environment to see the new selection.
 
-To share a profile or change its defaults in the repository, use **New profile** or **Edit profile defaults**. Dort saves validated changes after review. See the [manifest reference](manifest.md#profiles) for the rules.
+The base profile is always active. Local choices stay on this computer and leave the manifest untouched. Disabling a profile does not uninstall its packages or unlink files already deployed.
 
-## Check or install tools
+## Create or change a shared profile
 
-1. Open **Tools**, then **Declared**. This list shows what the repository asks for. To add a tool to the list without installing it, choose **Add declaration** in **F2 More**.
-2. Choose **Check installed**. Read the package-manager commands and paths before approving **Run checks**. A check may read configuration or change caches. See [package-manager risks](safety.md#tool-checks-and-installs) before approving.
-3. Read the results. **Installed** means the package manager reports the package. Open its details to see the package and version.
-4. If a tool is missing and you want to install it, choose **Install missing**. Read the proposed packages and commands. Installers can run package code and change shared files. Approve only if you want to install every package in the review. Dort stops on the first failure and leaves earlier changes in place.
+In the Profiles view, choose **New profile**, or edit an existing profile's defaults. Enter a name and choose the defaults:
 
-Check again before another install. For an uncertain result, see [Safety and troubleshooting](safety.md#recovery-and-blocked-writes). For inventory, settings, and command syntax, see [Tool commands](commands-tools.md).
+- All hosts: selected by default on every supported host.
+- macOS or Linux: selected by default on that platform.
+- None: optional until selected locally or for a command.
+
+Review the manifest change before saving. Use the same view to rename or delete unused profiles. You can edit file, tool and script declarations to assign them to a profile.
+
+See [Profiles and tools](concepts-profiles.md) for selection rules and [manifest examples](manifest.md#profiles).
+
+## Check selected profiles from the CLI
+
+```sh
+dort profiles list
+dort profiles set work on
+dort profiles set work off
+dort profiles set work defaults
+dort profiles list --profile work
+```
+
+Use a declared name in place of work. Review the saved choice when prompted. The flag `--profile work` adds the selection for a particular command without saving a local choice.
+
+## Check and install tools
+
+In **Tools → Declared**, choose **Check installed** to inspect package-manager status for the active selection. Then review **Install missing** if you want to install eligible packages, or use [Environment](environment.md) to review tools, dependent files and pending on-change scripts together.
+
+Continue with [tool management](tools.md) for the command syntax, npm runtime setup and troubleshooting.

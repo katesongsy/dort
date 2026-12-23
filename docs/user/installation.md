@@ -2,7 +2,15 @@
 
 [Install and open Dort](getting-started.md)
 
-Dort runs on macOS, Linux, and WSL. Repository workflows need a trusted Git executable on PATH.
+Choose one of the installation methods below. Dort uses a standalone binary; you do not need Rust unless you build from source.
+
+| Platform | Current packaged support |
+| --- | --- |
+| macOS | Apple Silicon and Intel; macOS 15+ for the tap |
+| Linux / WSL | x86_64 and ARM64; prebuilt archives need glibc 2.39+ |
+| IBM Z Linux | s390x release archive or source; Homebrew is unavailable |
+
+Repository workflows require trusted Git on PATH. Homebrew and Node are needed only for their respective tooling workflows. Dort is experimental and pre-1.0. Use the release notes to check compatibility when upgrading.
 
 ## Script
 
@@ -16,7 +24,7 @@ The script detects your host, offers to install missing prerequisites, verifies 
 
 | Option | Effect |
 | --- | --- |
-| `--tag TAG` | Install a specific release, for example `v0.2.0`. Default: the latest release. |
+| `--tag TAG` | Install a specific release, for example `v0.8.0`. Default: the latest release. |
 | `--install-dir DIR` | Install `dort` into `DIR`. |
 | `--yes` | Accept every prerequisite install. |
 | `--skip-deps` | Leave Homebrew, Git and Node.js alone. |
@@ -26,10 +34,10 @@ The script detects your host, offers to install missing prerequisites, verifies 
 Pass options through the pipe with `bash -s --`:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/katesongsy/dort/main/install.sh | bash -s -- --tag v0.2.0
+curl -fsSL https://raw.githubusercontent.com/katesongsy/dort/main/install.sh | bash -s -- --tag v0.8.0
 ```
 
-The install needs `curl` or `wget`, and `sha256sum` or `shasum`. The checksum matches the archive against the release `SHA256SUMS` file, which detects a corrupt download.
+The install needs `curl` or `wget`, and `sha256sum` or `shasum`. The checksum matches downloaded bytes to the release `SHA256SUMS` file. It detects a corrupted or mismatched archive; it is not an independent verification of publisher identity. If you prefer to inspect the installer before running it, download it as a file and read it first.
 
 ## Homebrew
 
@@ -56,7 +64,7 @@ Download `SHA256SUMS` and the archive for your host from the same [GitHub releas
 Verify the checksum before extracting. Set `archive` to the filename you downloaded:
 
 ```sh
-archive=dort-v0.2.0-aarch64-apple-darwin.tar.gz
+archive=dort-v0.8.0-aarch64-apple-darwin.tar.gz
 # macOS:
 grep -F "  $archive" SHA256SUMS | shasum -a 256 -c -
 # Linux:
@@ -79,3 +87,15 @@ From a checkout:
 cargo build --workspace --locked
 target/debug/dort --version
 ```
+
+## Verify and launch
+
+```sh
+dort --version
+git --version
+dort
+```
+
+If Dort is not found, follow the installer's printed PATH instruction or check the directory where you installed the executable. If Git is missing, install it through an appropriate trusted package manager for your operating system before creating a repository.
+
+[Quick start](first-dotfile.md) · [Upgrade guidance](upgrade.md)

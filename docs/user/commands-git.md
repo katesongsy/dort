@@ -1,6 +1,8 @@
 # Git commands
 
-[User guide](README.md) · [Command reference](commands.md)
+[Daily Git sync guide](sync.md) · [CLI command reference](commands.md) · [TUI controls](tui.md)
+
+Git remains responsible for staging, committing, pushing and ordinary branch operations. Dort shows Git status and provides a separate, reviewed pinned-file workflow.
 
 Open **Git** (`g`) to see staged, unstaged, and untracked changes. Select a file to see its details below the patch on the right. On a narrow screen, press `Enter` to open the reader. If a file has both staged and unstaged changes, the patch shows both.
 

@@ -6,6 +6,8 @@ Start with the [user guide](user/README.md).
 
 - [Getting started](user/getting-started.md)
 - [Manifest guide](user/manifest.md)
+- [Reproduce an environment](user/environment.md)
+- [Run setup scripts](user/scripts.md)
 - [Command reference](user/commands.md)
 - [Safety and troubleshooting](user/safety.md)
 
