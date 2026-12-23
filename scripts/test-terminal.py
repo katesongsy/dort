@@ -2008,12 +2008,12 @@ def run():
                 session.wait(label)
             session.click_label("1 History")
             session.wait(b"Dort / History")
-            session.send(b"/123")
-            session.wait(b"Search history [123")
+            session.send(b"/not-present")
+            session.wait(b"Search history [not-present")
             session.click_label("3 Interruptions")
             session.settle()
             screen = session.screen.text()
-            assert b"Dort / History" in screen and b"Search history [123" in screen
+            assert b"Dort / History" in screen and b"Search history [not-present" in screen
             session.press(b"\r", b"No matches")
             session.press(b"3", b"Recovery / Interruptions")
             session.press(b'\x1b[15~', b'Recovery refreshed')
