@@ -31,6 +31,7 @@ pub enum Tab {
     Checks,
     Git,
     Tools,
+    Scripts,
 }
 pub struct Preview {
     pub pending: Pending,
@@ -364,6 +365,9 @@ impl App {
                 self.git_task()
             }
             Tab::Files if self.files_page == FilesPage::Templates => self.load_templates(),
+            Tab::Scripts if self.registered_repository() => Some(Task::Scripts(Box::new(
+                super::scripts::Request::Open(super::scripts::Kind::Declared),
+            ))),
             _ => None,
         }
     }
@@ -523,6 +527,9 @@ impl App {
     fn workspace_region(&self, scope: Scope) -> Option<Region> {
         if let Some(overlay) = &self.shell.overlay {
             return match (scope, overlay) {
+                (Scope::Scripts, Overlay::Scripts(page)) if page.is_destination() => {
+                    Some(page.region())
+                }
                 (Scope::Ignored, Overlay::Ignored { .. })
                 | (Scope::Repositories, Overlay::Repositories { .. })
                 | (Scope::Profiles, Overlay::Profiles(_))
@@ -563,6 +570,11 @@ impl App {
         if self.workspace_region(scope).is_some() {
             match scope {
                 Scope::Recovery => self.focus_history(region),
+                Scope::Scripts => {
+                    if let Some(page) = self.scripts_page() {
+                        page.set_region(region);
+                    }
+                }
                 Scope::Ignored | Scope::Repositories | Scope::Profiles | Scope::Versions => {
                     self.shell.picker_details = region == Region::Details
                 }
@@ -918,7 +930,8 @@ impl App {
             && self.error.is_none()
             && self.preview.is_none()
             && !self.result.visible
-            && self.shell.overlay.is_none()
+            && (self.shell.overlay.is_none()
+                || matches!(&self.shell.overlay, Some(Overlay::Scripts(page)) if page.is_destination()))
             && !self.text_entry()
             && self.batch_editor.as_ref().is_none_or(|editor| !editor.open)
             && (self.tab != Tab::Tools

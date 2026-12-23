@@ -81,6 +81,8 @@ impl App {
                 .is_some_and(|panel| panel.dirty()),
             _ => false,
         };
+        let dirty =
+            dirty || matches!(&self.shell.overlay, Some(Overlay::Scripts(page)) if page.editing());
         if dirty {
             self.draft_exit = Some(exit);
             self.hits.invalidate_review();
@@ -133,7 +135,11 @@ impl App {
             KeyCode::Char('d') => self.draft_exit.take()?,
             _ => return None,
         };
+        if let Some(page) = self.scripts_page() {
+            page.back();
+        }
         match exit {
+            DraftExit::Back if self.scripts_page().is_some() => None,
             DraftExit::Back => {
                 self.back_from_template_form();
                 None

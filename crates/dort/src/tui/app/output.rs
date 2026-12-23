@@ -903,6 +903,11 @@ impl App {
         self.shell.back();
         self.replace_data(data);
         self.status = "Repository selected for this session only; configuration unchanged.".into();
+        if self.tab == Tab::Scripts && self.registered_repository() {
+            return Some(Task::Scripts(Box::new(crate::tui::scripts::Request::Open(
+                crate::tui::scripts::Kind::Declared,
+            ))));
+        }
 
         None
     }

@@ -37,25 +37,27 @@ impl ListViewport {
 }
 
 /// Stable internal IDs are separate from presentation order; rail and keys share this order.
-pub const SECTION_ORDER: [usize; 7] = [1, 2, 6, 3, 4, 5, 0];
+pub const SECTION_ORDER: [usize; 8] = [1, 2, 6, 7, 3, 4, 5, 0];
 pub fn section_tab(group: usize) -> Option<Tab> {
     match group {
         1 => Some(Tab::Overview),
         2 => Some(Tab::Files),
         6 => Some(Tab::Tools),
+        7 => Some(Tab::Scripts),
         3 => Some(Tab::Recovery),
         4 => Some(Tab::Checks),
         5 => Some(Tab::Git),
         _ => None,
     }
 }
-const SECTION_HINTS: [(&str, char); 6] = [
+const SECTION_HINTS: [(&str, char); 7] = [
     ("Overview", 'o'),
     ("Files", 'f'),
     ("History", 'h'),
     ("Manifest", 'z'),
     ("Git", 'g'),
     ("Tools", 't'),
+    ("Scripts", 'S'),
 ];
 pub fn section_shortcut(key: char) -> Option<Place> {
     if key == 'r' {
@@ -94,7 +96,6 @@ pub fn local_catalog(group: usize) -> &'static [(&'static str, Place)] {
             ("1 Repository", Place::Destination(Tab::Overview)),
             ("2 Profiles", Place::Action(Action::ProfilesPage)),
             ("3 Environment", Place::Action(Action::EnvironmentPlan)),
-            ("4 Scripts", Place::Action(Action::Scripts)),
         ],
         2 => &[
             ("1 Managed", Place::Files(FilesPage::Managed)),
@@ -108,6 +109,20 @@ pub fn local_catalog(group: usize) -> &'static [(&'static str, Place)] {
             ("1 Manifest checks", Place::Manifest),
             ("2 Diagnostics", Place::Action(Action::Diagnostics)),
         ],
+        7 => &[
+            (
+                "1 Declared",
+                Place::Action(Action::Scripts(super::scripts::Kind::Declared)),
+            ),
+            (
+                "2 Sources",
+                Place::Action(Action::Scripts(super::scripts::Kind::Sources)),
+            ),
+            (
+                "3 History",
+                Place::Action(Action::Scripts(super::scripts::Kind::History)),
+            ),
+        ],
         6 => &[
             ("1 Declared", Place::Destination(Tab::Tools)),
             ("2 Installed", Place::Action(Action::ToolsInstalled)),
@@ -118,8 +133,8 @@ pub fn local_catalog(group: usize) -> &'static [(&'static str, Place)] {
 }
 #[derive(Default)]
 pub struct State {
-    selected: [usize; 6],
-    scroll: [u16; 6],
+    selected: [usize; 7],
+    scroll: [u16; 7],
 }
 impl State {
     pub(super) fn file_cursor<'a>(&'a mut self, tab: Tab, current: &'a mut usize) -> &'a mut usize {
@@ -139,6 +154,7 @@ fn index(tab: Tab) -> usize {
         Tab::Checks => 3,
         Tab::Git => 4,
         Tab::Tools => 5,
+        Tab::Scripts => 6,
     }
 }
 pub fn group(app: &App) -> usize {
@@ -156,6 +172,10 @@ pub fn location(app: &App) -> &'static str {
             | super::tools_install::Mode::CloseReview => "Tools / Close record",
         },
         Tab::Tools => "Tools / Declared tools",
+        Tab::Scripts => match &app.shell.overlay {
+            Some(super::shell::Overlay::Scripts(page)) => page.location(),
+            _ => "Scripts / Declared",
+        },
         Tab::Files => app.files_page.location(),
         Tab::Recovery => match app.history.page {
             super::recovery::Page::Interruptions => "Recovery / Interruptions",
@@ -203,6 +223,16 @@ impl App {
         if self.defer_draft_exit(DraftExit::Navigate(place)) {
             return None;
         }
+        if let Place::Action(Action::Scripts(kind)) = place
+            && self.preview.is_none()
+            && let Some(page) = self.scripts_page()
+            && page.is_destination()
+        {
+            page.switch(kind);
+            self.status = "".into();
+            self.interaction_notice = None;
+            return None;
+        }
         self.leave_page_for_navigation();
         match place {
             Place::Manifest => {
@@ -247,6 +277,10 @@ fn current(app: &App, group: usize) -> Place {
         Tab::Files => Place::Files(app.files_page),
         Tab::Checks if app.showing_diagnostics => Place::Action(Action::Diagnostics),
         Tab::Checks => Place::Manifest,
+        Tab::Scripts => Place::Action(Action::Scripts(match &app.shell.overlay {
+            Some(super::shell::Overlay::Scripts(page)) => page.kind(),
+            _ => super::scripts::Kind::Declared,
+        })),
         Tab::Tools if app.tools_view.installed_open => Place::Action(Action::ToolsInstalled),
         Tab::Tools if app.tools_view.install_open => Place::Action(Action::ToolAttempts),
         tab => Place::Destination(tab),
@@ -269,6 +303,9 @@ pub fn local_available(app: &App) -> bool {
     let files_page = app.tab == Tab::Files
         && (matches!(app.shell.overlay, Some(Overlay::Ignored { .. }))
             || matches!(&app.shell.overlay, Some(Overlay::Secrets(page)) if page.is_destination()));
+    let scripts = app.tab == Tab::Scripts
+        && (app.shell.overlay.is_none()
+            || matches!(&app.shell.overlay, Some(Overlay::Scripts(page)) if page.is_destination()));
     let overview = app.tab == Tab::Overview && app.registered_repository();
     if app.tab == Tab::Overview && !overview {
         return false;
@@ -278,10 +315,11 @@ pub fn local_available(app: &App) -> bool {
         || app.preview.is_some() && !(overview && app.environment_review_open())
         || app.result.visible
         || app.batch_editor.as_ref().is_some_and(|editor| editor.open)
-        || app.shell.overlay.is_some() && !files_page
+        || app.shell.overlay.is_some() && !files_page && !scripts
         || app.tab == Tab::Git && app.git_view.editing_root
         || app.page_title().is_some()
             && !files_page
+            && !scripts
             && !(overview && (app.profiles.open || app.environment_review_open()))
             && !matches!(app.tab, Tab::Files | Tab::Git)
             && !(app.tab == Tab::Tools && app.tools_view.workspace_visible())

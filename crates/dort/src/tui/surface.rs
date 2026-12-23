@@ -107,7 +107,7 @@ impl App {
             Some(Overlay::Generated(_)) => return Some("Files / Generated file preview"),
             Some(Overlay::HostValues(_)) => return Some("Files / Host values"),
             Some(Overlay::Secrets(_)) => return Some("Files / Secrets"),
-            Some(Overlay::Scripts(_)) => return Some("Scripts"),
+            Some(Overlay::Scripts(ref page)) => return Some(page.location()),
             _ => (),
         }
         if self.tab == Tab::Files && (self.inventory.details || self.content.focused) {

@@ -733,3 +733,45 @@ fn template_file_writes_stream_progress_phases() {
         ]
     );
 }
+
+#[test]
+fn script_sources_list_undeclared_files_and_never_follow_links() {
+    let f = Fixture::registered();
+    assert!(list_scripts(&f.host, &f.root).unwrap().is_empty());
+    fs::create_dir_all(f.root.join("scripts/nested")).unwrap();
+    f.manifest("[[scripts]]\nid = \"test\"\nsource = \"scripts/declared.sh\"\n");
+    f.write("scripts/declared.sh", "echo declared");
+    f.write("scripts/nested/extra.sh", "echo undeclared");
+    f.write("outside.sh", "echo outside");
+    symlink(f.root.join("outside.sh"), f.root.join("scripts/linked.sh")).unwrap();
+    symlink(
+        f.root.join("scripts/nested"),
+        f.root.join("scripts/linked-dir"),
+    )
+    .unwrap();
+    let rows = list_scripts(&f.host, &f.root).unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|r| (r.path.as_path(), r.mappings))
+            .collect::<Vec<_>>(),
+        vec![
+            (Path::new("scripts/declared.sh"), 1),
+            (Path::new("scripts/nested/extra.sh"), 0)
+        ]
+    );
+    assert_eq!(
+        show_script(&f.host, &f.root, Path::new("scripts/nested/extra.sh"))
+            .unwrap()
+            .text(),
+        "echo undeclared"
+    );
+}
+
+#[test]
+fn script_sources_reject_linked_scripts_directory() {
+    let f = Fixture::registered();
+    fs::create_dir(f.root.join("outside")).unwrap();
+    f.write("outside/test.sh", "echo outside");
+    symlink(f.root.join("outside"), f.root.join("scripts")).unwrap();
+    assert!(list_scripts(&f.host, &f.root).is_err());
+}

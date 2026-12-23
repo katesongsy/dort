@@ -207,7 +207,7 @@ pub enum Action {
     ResetLocalConfiguration,
     About,
     Secrets,
-    Scripts,
+    Scripts(super::scripts::Kind),
     Help,
 }
 impl Action {
@@ -219,6 +219,7 @@ impl Action {
             Self::Destination(Tab::Checks) => "Manifest: validate dort.toml",
             Self::Destination(Tab::Git) => "Git: Status",
             Self::Destination(Tab::Tools) => "Tools: declared, installed and history",
+            Self::Destination(Tab::Scripts) => "Scripts",
             Self::ToolDeclaration => "Tools: add a tool declaration (no install)",
             Self::ToolsConfigure => "Tools: settings for the selected tool",
             Self::ToolsCheck => "Tools: check declared tools (review detected package managers)",
@@ -248,7 +249,7 @@ impl Action {
             Self::PreviewGenerated => "Preview generated file",
             Self::HostValues => "Host values",
             Self::Secrets => "Secrets",
-            Self::Scripts => "Scripts",
+            Self::Scripts(kind) => kind.location(),
             Self::ConvertGenerated => "Convert to generated file",
             Self::LocalInputs => "Local inputs",
             Self::NewGenerated => "New generated file",

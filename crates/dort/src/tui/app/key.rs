@@ -164,7 +164,8 @@ impl App {
             }
         }
         if section_shortcuts
-            && key.modifiers == KeyModifiers::NONE
+            && (key.modifiers == KeyModifiers::NONE
+                || key.code == KeyCode::Char('S') && key.modifiers == KeyModifiers::SHIFT)
             && !self.key_text_entry()
             && let KeyCode::Char(letter) = key.code
             && let Some(place) = crate::tui::navigation::section_shortcut(letter)

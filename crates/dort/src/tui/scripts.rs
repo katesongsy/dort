@@ -3,10 +3,12 @@ use super::{
     actions::{Output, Pending, Task},
     app::App,
     components as ui,
-    input::Target,
+    input::{Target, Wheel},
     line_edit::LineEdit,
+    navigation::ListViewport,
     shell::Overlay,
     template_buffer::TemplateBuffer,
+    workspace::{Region, Scope, Workspace},
 };
 use crate::services::{presentation, scripts as service};
 use dort_core::{
@@ -22,6 +24,7 @@ use ratatui::{
     Frame,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     layout::{Constraint, Layout, Rect},
+    widgets::Row as TableRow,
 };
 use std::{
     path::{Path, PathBuf},
@@ -32,7 +35,7 @@ fn invalid(s: impl Into<String>) -> Error {
     Error::Invalid(s.into())
 }
 pub enum Request {
-    Open,
+    Open(Kind),
     Reload(PathBuf, Vec<String>),
     Declaration(PathBuf, Vec<String>, Box<manifest_edit::ScriptChange>),
     Source(PathBuf, PathBuf, bool),
@@ -201,11 +204,11 @@ pub fn dispatch(
     request: Request,
 ) -> Result<Output> {
     let preview = match request {
-        Request::Open => {
+        Request::Open(kind) => {
             let root = LocalConfig::load(host)?.select_repository(repository)?;
-            return Ok(Output::Scripts(Box::new(Page::load(
-                host, &root, requested,
-            )?)));
+            let mut page = Page::load(host, &root, requested)?;
+            page.switch(kind);
+            return Ok(Output::Scripts(Box::new(page)));
         }
         Request::Reload(root, profiles) => {
             return Ok(Output::Scripts(Box::new(Page::load(
@@ -242,21 +245,40 @@ pub fn dispatch(
     Ok(Output::Preview(Pending::Scripts(Box::new(preview))))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Declared,
+    Sources,
+    History,
+}
+impl Kind {
+    pub fn location(self) -> &'static str {
+        match self {
+            Self::Declared => "Scripts / Declared",
+            Self::Sources => "Scripts / Sources",
+            Self::History => "Scripts / History",
+        }
+    }
+}
 pub struct Page {
     root: PathBuf,
     profiles: Vec<String>,
     rows: Vec<scripts::Listing>,
     attempts: Vec<scripts::Attempt>,
+    sources: Vec<template_files::Row>,
+    sources_error: Option<String>,
+    kind: Kind,
+    source_selected: usize,
+    viewport: ListViewport,
+    region: Region,
+    details_scroll: u16,
     mode: Mode,
     selected: usize,
     history_selected: usize,
     feedback: Option<String>,
-    discard: bool,
 }
 enum Mode {
-    Declared,
-    History,
-    Attempt(u16),
+    List,
     Declaration(Box<Draft>),
     SourceName(LineEdit),
     SourceView(Box<template_files::Source>, u16),
@@ -372,16 +394,26 @@ impl Draft {
 }
 impl Page {
     pub fn load(host: &HostContext, root: &Path, profiles: &[String]) -> Result<Self> {
+        let (sources, sources_error) = match template_files::list_scripts(host, root) {
+            Ok(rows) => (rows, None),
+            Err(error) => (vec![], Some(error.to_string())),
+        };
         Ok(Self {
             root: root.to_owned(),
             profiles: profiles.to_vec(),
             rows: scripts::list(host, root, profiles)?,
             attempts: scripts::history(host, root)?,
-            mode: Mode::Declared,
+            sources,
+            sources_error,
+            kind: Kind::Declared,
+            mode: Mode::List,
             selected: 0,
             history_selected: 0,
+            source_selected: 0,
+            viewport: ListViewport::default(),
+            region: Region::Queue,
+            details_scroll: 0,
             feedback: None,
-            discard: false,
         })
     }
     pub fn restore(&mut self, old: &Page) {
@@ -393,13 +425,57 @@ impl Page {
                     .position(|r| &r.declaration.id == id)
                     .unwrap_or(0);
             }
-            if matches!(old.mode, Mode::History | Mode::Attempt(_)) {
-                self.mode = Mode::History;
-                self.history_selected = old
-                    .history_selected
-                    .min(self.attempts.len().saturating_sub(1));
+            self.switch(old.kind);
+            if let Some(id) = old.history().map(|a| &a.id) {
+                self.history_selected = self.attempts.iter().position(|a| &a.id == id).unwrap_or(0);
+            }
+            let source = match &old.mode {
+                Mode::SourceEditor(d) => match &d.change {
+                    template_files::Change::Create(path) => Some(path),
+                    template_files::Change::Edit(source)
+                    | template_files::Change::Delete(source) => Some(&source.row().path),
+                },
+                _ => old.source_row().map(|row| &row.path),
+            };
+            if let Some(path) = source {
+                self.source_selected = self
+                    .sources
+                    .iter()
+                    .position(|r| &r.path == path)
+                    .unwrap_or(0);
             }
         }
+    }
+    pub fn kind(&self) -> Kind {
+        self.kind
+    }
+    pub fn location(&self) -> &'static str {
+        match self.mode {
+            Mode::Declaration(_) => "Scripts / Declared / Edit declaration",
+            Mode::SourceName(_) => "Scripts / Sources / New source",
+            Mode::SourceEditor(_) => "Scripts / Sources / Edit source",
+            Mode::SourceView(..) => "Scripts / Sources / View source",
+            Mode::List => self.kind.location(),
+        }
+    }
+    pub fn is_destination(&self) -> bool {
+        matches!(self.mode, Mode::List)
+    }
+    pub fn region(&self) -> Region {
+        self.region
+    }
+    pub fn set_region(&mut self, region: Region) {
+        self.region = region;
+    }
+    pub fn switch(&mut self, kind: Kind) {
+        self.kind = kind;
+        self.back();
+    }
+    pub fn back(&mut self) {
+        self.mode = Mode::List;
+        self.region = Region::Queue;
+        self.details_scroll = 0;
+        self.feedback = None;
     }
     pub fn editing(&self) -> bool {
         matches!(
@@ -425,14 +501,28 @@ impl Page {
     fn history(&self) -> Option<&scripts::Attempt> {
         self.attempts.get(self.history_selected)
     }
+    fn source_row(&self) -> Option<&template_files::Row> {
+        self.sources.get(self.source_selected)
+    }
+    fn selection(&self) -> usize {
+        match self.kind {
+            Kind::Declared => self.selected,
+            Kind::Sources => self.source_selected,
+            Kind::History => self.history_selected,
+        }
+    }
     pub fn row(&mut self, index: usize) {
-        match self.mode {
-            Mode::Declared => self.selected = index.min(self.rows.len().saturating_sub(1)),
-            Mode::History => {
+        if !self.is_destination() {
+            return;
+        }
+        match self.kind {
+            Kind::Declared => self.selected = index.min(self.rows.len().saturating_sub(1)),
+            Kind::Sources => self.source_selected = index.min(self.sources.len().saturating_sub(1)),
+            Kind::History => {
                 self.history_selected = index.min(self.attempts.len().saturating_sub(1))
             }
-            _ => (),
         }
+        self.details_scroll = 0;
     }
     pub fn focus(&mut self, index: usize) {
         if let Mode::Declaration(d) = &mut self.mode {
@@ -456,26 +546,6 @@ impl Page {
     pub fn key(&mut self, key: KeyEvent, page_rows: u16) -> Option<Task> {
         let root = self.root.clone();
         let profiles = self.profiles.clone();
-        if self.discard {
-            match key.code {
-                ui::approval::Approval::CODE => {
-                    self.mode = Mode::Declared;
-                    self.discard = false;
-                    self.feedback = None;
-                }
-                KeyCode::Char('n') | KeyCode::Esc => {
-                    self.discard = false;
-                    self.feedback = None;
-                }
-                _ => (),
-            }
-            return None;
-        }
-        if self.editing() && key.code == KeyCode::Esc {
-            self.discard = true;
-            self.feedback = Some("Discard this draft? y / n".into());
-            return None;
-        }
         let mut error = None;
         match &mut self.mode {
             Mode::Declaration(d) => match key.code {
@@ -534,8 +604,8 @@ impl Page {
             }
             Mode::SourceView(source, scroll) => {
                 if key.code == KeyCode::Esc {
-                    self.mode = Mode::Declared;
-                } else if key.code == KeyCode::Char('w') {
+                    self.back();
+                } else if key.code == KeyCode::Char('e') {
                     let buffer = TemplateBuffer::script(source.text().to_owned());
                     self.mode = Mode::SourceEditor(Box::new(SourceDraft {
                         change: template_files::Change::Edit((**source).clone()),
@@ -547,57 +617,68 @@ impl Page {
                         .apply(scroll, key.code);
                 }
             }
-            Mode::Attempt(scroll) => {
+            Mode::List => {
+                let hist = self.kind == Kind::History;
+                let declared = self.kind == Kind::Declared;
+                let sources = self.kind == Kind::Sources;
                 if key.code == KeyCode::Esc {
-                    self.mode = Mode::History;
-                } else {
-                    ui::reader::ScrollKeys::new(1, page_rows)
-                        .with_end()
-                        .apply(scroll, key.code);
+                    self.region = Region::Queue;
+                    self.details_scroll = 0;
+                    return None;
                 }
-            }
-            Mode::Declared | Mode::History => {
-                let hist = matches!(self.mode, Mode::History);
+                if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+                    self.region = self.region.other();
+                    return None;
+                }
+                if self.region == Region::Details
+                    && ui::reader::ScrollKeys::new(1, page_rows)
+                        .with_end()
+                        .apply(&mut self.details_scroll, key.code)
+                {
+                    return None;
+                }
                 match key.code {
-                    KeyCode::Char('1') => self.mode = Mode::Declared,
-                    KeyCode::Char('2') => self.mode = Mode::History,
                     KeyCode::Up
+                    | KeyCode::Char('k')
                     | KeyCode::Down
+                    | KeyCode::Char('j')
                     | KeyCode::PageUp
                     | KeyCode::PageDown
                     | KeyCode::Home
                     | KeyCode::End => {
-                        let current = if hist {
-                            self.history_selected
-                        } else {
-                            self.selected
-                        };
+                        let current = self.selection();
                         let index = match key.code {
-                            KeyCode::Up => current.saturating_sub(1),
-                            KeyCode::Down => current + 1,
-                            KeyCode::PageUp => current.saturating_sub(usize::from(page_rows)),
-                            KeyCode::PageDown => current + usize::from(page_rows),
+                            KeyCode::Up | KeyCode::Char('k') => current.saturating_sub(1),
+                            KeyCode::Down | KeyCode::Char('j') => current.saturating_add(1),
+                            KeyCode::PageUp => current.saturating_sub(self.viewport.page()),
+                            KeyCode::PageDown => current.saturating_add(self.viewport.page()),
                             KeyCode::Home => 0,
                             _ => usize::MAX,
                         };
                         self.row(index);
                     }
                     KeyCode::F(5) => return self.task(Request::Reload(root, profiles)),
-                    KeyCode::Enter if hist => {
-                        self.history()?;
-                        self.mode = Mode::Attempt(0);
+                    KeyCode::Enter if sources => {
+                        return self.task(Request::Source(
+                            root,
+                            self.source_row()?.path.clone(),
+                            false,
+                        ));
                     }
                     KeyCode::Enter => {
+                        self.region = Region::Details;
+                    }
+                    KeyCode::Char('R') if declared => {
                         return self.task(Request::Run(root, profiles, self.current()?.id.clone()));
                     }
-                    KeyCode::Char('n') if !hist => {
-                        self.mode = Mode::Declaration(Box::new(Draft::new(None)))
+                    KeyCode::Char('a') if declared => {
+                        self.mode = Mode::Declaration(Box::new(Draft::new(None)));
                     }
-                    KeyCode::Char('e') if !hist => {
+                    KeyCode::Char('e') if declared => {
                         self.mode =
-                            Mode::Declaration(Box::new(Draft::new(Some(self.current()?.clone()))))
+                            Mode::Declaration(Box::new(Draft::new(Some(self.current()?.clone()))));
                     }
-                    KeyCode::Char('d') if !hist => {
+                    KeyCode::Char('d') if declared => {
                         return self.task(Request::Declaration(
                             root,
                             profiles,
@@ -607,35 +688,42 @@ impl Page {
                             }),
                         ));
                     }
-                    KeyCode::Char('c') if !hist => {
-                        self.mode = Mode::SourceName("scripts/new.sh".into())
+                    KeyCode::Char('n') if sources => {
+                        self.mode = Mode::SourceName("scripts/new.sh".into());
                     }
-                    KeyCode::Char('v' | 'w') if !hist => {
+                    KeyCode::Char('e') if sources => {
                         return self.task(Request::Source(
                             root,
-                            self.current()?.source.clone(),
-                            key.code == KeyCode::Char('w'),
+                            self.source_row()?.path.clone(),
+                            true,
                         ));
                     }
                     KeyCode::Char('u') if hist => {
                         let a = self.history()?;
-                        return self.task(Request::Recover(
-                            root,
-                            profiles,
-                            a.id.clone(),
-                            true,
-                            false,
-                        ));
+                        if a.status != Status::Succeeded && a.reconciled_at.is_none() {
+                            return self.task(Request::Recover(
+                                root,
+                                profiles,
+                                a.id.clone(),
+                                true,
+                                false,
+                            ));
+                        }
                     }
                     KeyCode::Char('x') if hist => {
                         let a = self.history()?;
-                        return self.task(Request::Recover(
-                            root,
-                            profiles,
-                            a.id.clone(),
-                            false,
-                            true,
-                        ));
+                        if a.snapshot.is_some()
+                            && !a.snapshot_cleaned
+                            && (a.status == Status::Succeeded || a.reconciled_at.is_some())
+                        {
+                            return self.task(Request::Recover(
+                                root,
+                                profiles,
+                                a.id.clone(),
+                                false,
+                                true,
+                            ));
+                        }
                     }
                     _ => (),
                 }
@@ -650,119 +738,7 @@ impl Page {
             tone: ui::design::Tone::Attention,
         });
         match &self.mode {
-            Mode::Declared | Mode::History => {
-                let hist = matches!(self.mode, Mode::History);
-                let rows: Vec<(String, String)> = if hist {
-                    self.attempts
-                        .iter()
-                        .map(|a| {
-                            (
-                                format!(
-                                    "{} / {}",
-                                    a.script,
-                                    a.id.chars().take(12).collect::<String>()
-                                ),
-                                format!(
-                                    "{:?}{}{}",
-                                    a.status,
-                                    if a.reconciled_at.is_some() {
-                                        " · reconciled"
-                                    } else {
-                                        ""
-                                    },
-                                    if a.snapshot.is_some() && !a.snapshot_cleaned {
-                                        " · cleanup pending"
-                                    } else {
-                                        ""
-                                    }
-                                ),
-                            )
-                        })
-                        .collect()
-                } else {
-                    self.rows
-                        .iter()
-                        .map(|r| {
-                            (
-                                r.declaration.id.clone(),
-                                format!(
-                                    "{} · {}",
-                                    if !r.active {
-                                        "Inactive"
-                                    } else if r.declaration.policy == Policy::OnChange {
-                                        "On-change"
-                                    } else {
-                                        "Manual"
-                                    },
-                                    self.attempts
-                                        .iter()
-                                        .find(|a| a.script == r.declaration.id)
-                                        .map_or("Not run".into(), |a| format!("{:?}", a.status))
-                                ),
-                            )
-                        })
-                        .collect()
-                };
-                let borrowed = rows
-                    .iter()
-                    .map(|(a, b)| (a.as_str(), b.as_str()))
-                    .collect::<Vec<_>>();
-                ui::choice::draw(
-                    frame,
-                    area,
-                    &app.hits,
-                    ui::choice::View {
-                        rows: &borrowed,
-                        column: if hist {
-                            "ATTEMPT STATUS"
-                        } else {
-                            "POLICY / LAST ATTEMPT"
-                        },
-                        described: false,
-                        selected: if hist {
-                            self.history_selected
-                        } else {
-                            self.selected
-                        },
-                        details: false,
-                        scroll: 0,
-                        note: Some(if hist {
-                            "Select an attempt to inspect its outcome or review recovery."
-                        } else {
-                            "Scripts run only after review. Environment shows current on-change readiness."
-                        }),
-                        feedback: None,
-                    },
-                );
-                button(app, "Declared", "1", KeyCode::Char('1'));
-                button(app, "History", "2", KeyCode::Char('2'));
-                button(app, "Refresh", "F5", KeyCode::F(5));
-                if hist {
-                    if let Some(a) = self.history() {
-                        button(app, "Attempt details", "Enter", KeyCode::Enter);
-                        if a.status != Status::Succeeded && a.reconciled_at.is_none() {
-                            button(app, "Reconcile effects", "u", KeyCode::Char('u'));
-                        }
-                        if a.snapshot.is_some()
-                            && !a.snapshot_cleaned
-                            && (a.status == Status::Succeeded || a.reconciled_at.is_some())
-                        {
-                            button(app, "Review cleanup", "x", KeyCode::Char('x'));
-                        }
-                    }
-                } else {
-                    button(app, "Add declaration", "n", KeyCode::Char('n'));
-                    button(app, "Create source", "c", KeyCode::Char('c'));
-                    if self.current().is_some() {
-                        button(app, "Review run", "Enter", KeyCode::Enter);
-                        button(app, "Edit declaration", "e", KeyCode::Char('e'));
-                        button(app, "Remove declaration", "d", KeyCode::Char('d'));
-                        button(app, "View source", "v", KeyCode::Char('v'));
-                        button(app, "Edit source", "w", KeyCode::Char('w'));
-                    }
-                }
-                button(app, "Back", "Esc", KeyCode::Esc);
-            }
+            Mode::List => self.draw_list(frame, area, app),
             Mode::Declaration(d) => {
                 let fields = LABELS
                     .iter()
@@ -839,32 +815,367 @@ impl Page {
                 );
             }
             Mode::SourceView(source, scroll) => {
-                ui::report(
-                    frame,
-                    area,
-                    "Script source",
-                    ui::review_text(&presentation::safe(source.text())),
-                    *scroll,
-                    false,
-                );
-                button(app, "Edit source", "w", KeyCode::Char('w'));
-                button(app, "Back", "Esc", KeyCode::Esc);
-            }
-            Mode::Attempt(scroll) => {
-                if let Some(a) = self.history() {
-                    ui::report(
+                ui::reader::Reader::new(&app.hits)
+                    .with_wheel(Wheel::Overlay)
+                    .report(
                         frame,
                         area,
-                        "Script attempt",
-                        ui::review_text(&serde_json::to_string_pretty(a).unwrap_or_default()),
+                        "Script source",
+                        ratatui::text::Text::from(presentation::safe(source.text())),
                         *scroll,
                         false,
                     );
-                }
+                button(app, "Edit source", "e", KeyCode::Char('e'));
                 button(app, "Back", "Esc", KeyCode::Esc);
             }
         }
     }
+    fn draw_list(&self, frame: &mut Frame, area: Rect, app: &App) {
+        use ui::collection::{Collection, Header, RowTargets};
+        let (labels, rows, empty): (_, Vec<[String; 2]>, _) = match self.kind {
+            Kind::Declared => (
+                ["Script", "Policy"],
+                self.rows
+                    .iter()
+                    .map(|r| {
+                        [
+                            r.declaration.id.clone(),
+                            if !r.active {
+                                "Inactive"
+                            } else if r.declaration.policy == Policy::OnChange {
+                                "On-change"
+                            } else {
+                                "Manual"
+                            }
+                            .into(),
+                        ]
+                    })
+                    .collect(),
+                "No declared scripts. Add a declaration to run a source.",
+            ),
+            Kind::Sources => (
+                ["Source path", "References"],
+                self.sources
+                    .iter()
+                    .map(|r| [r.path.display().to_string(), r.mappings.to_string()])
+                    .collect(),
+                "No script sources. Create a file under scripts/.",
+            ),
+            Kind::History => (
+                ["Script / attempt", "Status"],
+                self.attempts
+                    .iter()
+                    .map(|a| {
+                        [
+                            format!(
+                                "{} / {}",
+                                a.script,
+                                a.id.chars().take(8).collect::<String>()
+                            ),
+                            status_label(a.status).into(),
+                        ]
+                    })
+                    .collect(),
+                "No script attempts recorded.",
+            ),
+        };
+        match self.kind {
+            Kind::Declared => {
+                button(app, "Add declaration", "a", KeyCode::Char('a'));
+                if self.current().is_some() {
+                    button(app, "Details", "Enter", KeyCode::Enter);
+                    button(app, "Review run", "R", KeyCode::Char('R'));
+                    button(app, "Edit declaration", "e", KeyCode::Char('e'));
+                    button(app, "Remove declaration", "d", KeyCode::Char('d'));
+                }
+            }
+            Kind::Sources => {
+                button(app, "New source", "n", KeyCode::Char('n'));
+                if self.source_row().is_some() {
+                    button(app, "View source", "Enter", KeyCode::Enter);
+                    button(app, "Edit source", "e", KeyCode::Char('e'));
+                }
+            }
+            Kind::History => {
+                if let Some(a) = self.history() {
+                    button(app, "Details", "Enter", KeyCode::Enter);
+                    if a.status != Status::Succeeded && a.reconciled_at.is_none() {
+                        button(app, "Reconcile effects", "u", KeyCode::Char('u'));
+                    }
+                    if a.snapshot.is_some()
+                        && !a.snapshot_cleaned
+                        && (a.status == Status::Succeeded || a.reconciled_at.is_some())
+                    {
+                        button(app, "Review cleanup", "x", KeyCode::Char('x'));
+                    }
+                }
+            }
+        }
+        button(app, "Refresh", "F5", KeyCode::F(5));
+        if rows.is_empty() {
+            ui::prose(
+                frame,
+                area,
+                if self.kind == Kind::Sources {
+                    self.sources_error.as_deref().unwrap_or(empty)
+                } else {
+                    empty
+                },
+                ui::muted(),
+            );
+            return;
+        }
+        let active = self.region;
+        let workspace = Workspace::new(Scope::Scripts, area, active, true);
+        workspace.bind(&app.hits);
+        if workspace.is_split() {
+            button(app, "Switch pane", "Tab", KeyCode::Tab);
+        }
+        if let Some(pane) = workspace.details {
+            let (title, detail) = self.details();
+            ui::reader::Reader::new(&app.hits)
+                .with_wheel(Wheel::Overlay)
+                .report(
+                    frame,
+                    pane,
+                    title,
+                    detail,
+                    self.details_scroll,
+                    active == Region::Details,
+                );
+        }
+        if active == Region::Details {
+            button(app, "Back", "Esc", KeyCode::Esc);
+        }
+        if let Some(queue) = workspace.queue {
+            let collection = Collection::new(
+                [Constraint::Min(14), Constraint::Length(14)],
+                Header::Heading(labels),
+            );
+            let window =
+                collection.window(queue, &self.viewport, rows.len(), Some(self.selection()));
+            app.hits.set_page_rows(collection.capacity(queue) as u16);
+            collection.draw(
+                frame,
+                queue,
+                window.range.map(|i| {
+                    let [name, detail] = &rows[i];
+                    (i, TableRow::new([ui::inline(name), ui::inline(detail)]))
+                }),
+                window.selection,
+                RowTargets {
+                    hits: &app.hits,
+                    wheel: Some(Wheel::Choices),
+                    target: Target::ChoiceRow,
+                },
+            );
+        }
+    }
+    fn details(&self) -> (&'static str, ratatui::text::Text<'static>) {
+        use ratatui::text::{Line, Text};
+        use ui::{
+            design::Tone,
+            reader::{field, section},
+        };
+        let lines = match self.kind {
+            Kind::Declared => {
+                let Some(d) = self.current() else {
+                    return ("Script details", Text::default());
+                };
+                let mut lines = vec![section(&d.id)];
+                if let Some(description) = &d.description {
+                    lines.push(Line::raw(ui::inline(description)));
+                }
+                let last = self.attempts.iter().find(|a| a.script == d.id);
+                lines.extend([
+                    field("Source", &d.source.display().to_string(), Tone::Neutral),
+                    field(
+                        "Policy",
+                        if d.policy == Policy::OnChange {
+                            "On-change"
+                        } else {
+                            "Manual"
+                        },
+                        Tone::Neutral,
+                    ),
+                    field(
+                        "Shell",
+                        if d.interpreter == Interpreter::Sh {
+                            "sh"
+                        } else {
+                            "bash"
+                        },
+                        Tone::Neutral,
+                    ),
+                    field("Profiles", &d.profiles.join(", "), Tone::Neutral),
+                    field(
+                        "Active",
+                        if self.rows[self.selected].active {
+                            "Yes"
+                        } else {
+                            "No"
+                        },
+                        Tone::Neutral,
+                    ),
+                    field(
+                        "Last attempt",
+                        last.map_or("Not run", |a| status_label(a.status)),
+                        last.map_or(Tone::Neutral, |a| status_tone(a.status)),
+                    ),
+                    field("Required tools", &d.requires.join(", "), Tone::Neutral),
+                    field(
+                        "Required files",
+                        &d.requires_files.join(", "),
+                        Tone::Neutral,
+                    ),
+                    field("Arguments", &format!("{:?}", d.args), Tone::Neutral),
+                    field("Inputs", &format!("{:?}", d.inputs), Tone::Neutral),
+                    field("After", &d.after.join(", "), Tone::Neutral),
+                    field(
+                        "Timeout",
+                        &format!("{} seconds", d.timeout_seconds),
+                        Tone::Neutral,
+                    ),
+                ]);
+                ("Script details", lines)
+            }
+            Kind::Sources => {
+                let Some(row) = self.source_row() else {
+                    return ("Source details", Text::default());
+                };
+                let declarations = self
+                    .rows
+                    .iter()
+                    .filter(|r| {
+                        r.declaration.source == row.path || r.declaration.inputs.contains(&row.path)
+                    })
+                    .map(|r| r.declaration.id.as_str())
+                    .collect::<Vec<_>>();
+                (
+                    "Source details",
+                    vec![
+                        section(&row.path.display().to_string()),
+                        field("References", &row.mappings.to_string(), Tone::Neutral),
+                        field(
+                            "Declared by",
+                            &if declarations.is_empty() {
+                                "None".to_owned()
+                            } else {
+                                declarations.join(", ")
+                            },
+                            Tone::Neutral,
+                        ),
+                        Line::raw("Enter opens the source."),
+                    ],
+                )
+            }
+            Kind::History => {
+                let Some(a) = self.history() else {
+                    return ("Script attempt", Text::default());
+                };
+                (
+                    "Script attempt",
+                    vec![
+                        section(&a.script),
+                        field("Status", status_label(a.status), status_tone(a.status)),
+                        field("Attempt", &a.id, Tone::Neutral),
+                        field("Started", &timestamp(a.started), Tone::Neutral),
+                        field(
+                            "Ended",
+                            &a.ended.map_or("Unknown".into(), timestamp),
+                            Tone::Neutral,
+                        ),
+                        field(
+                            "Interpreter",
+                            &a.interpreter.display().to_string(),
+                            Tone::Neutral,
+                        ),
+                        field(
+                            "Exit code",
+                            &a.exit_code.map_or("None".into(), |n| n.to_string()),
+                            Tone::Neutral,
+                        ),
+                        field(
+                            "Signal",
+                            &a.signal.map_or("None".into(), |n| n.to_string()),
+                            Tone::Neutral,
+                        ),
+                        field("Revision", &a.revision.join(", "), Tone::Neutral),
+                        field(
+                            "Source modified",
+                            if a.dirty_source { "Yes" } else { "No" },
+                            Tone::Neutral,
+                        ),
+                        field(
+                            "Output truncated",
+                            if a.stdout_truncated || a.stderr_truncated {
+                                "Yes"
+                            } else {
+                                "No"
+                            },
+                            Tone::Neutral,
+                        ),
+                        field(
+                            "Reconciled",
+                            if a.reconciled_at.is_some() {
+                                "Yes"
+                            } else {
+                                "No"
+                            },
+                            Tone::Neutral,
+                        ),
+                        field(
+                            "Snapshot",
+                            if a.snapshot_cleaned {
+                                "Cleaned"
+                            } else if a.snapshot.is_some() {
+                                "Retained"
+                            } else {
+                                "None recorded"
+                            },
+                            Tone::Neutral,
+                        ),
+                        field(
+                            "Environment run",
+                            a.environment_run.as_deref().unwrap_or("Manual"),
+                            Tone::Neutral,
+                        ),
+                    ],
+                )
+            }
+        };
+        (lines.0, Text::from(lines.1))
+    }
+}
+fn status_label(status: Status) -> &'static str {
+    match status {
+        Status::Succeeded => "Succeeded",
+        Status::Failed => "Failed",
+        Status::SpawnFailed => "Could not start",
+        Status::TimedOut => "Timed out",
+        Status::Cancelled => "Cancelled",
+        Status::Interrupted => "Interrupted",
+    }
+}
+fn status_tone(status: Status) -> ui::design::Tone {
+    use ui::design::Tone;
+    match status {
+        Status::Succeeded => Tone::Success,
+        Status::Failed | Status::SpawnFailed => Tone::Error,
+        Status::TimedOut | Status::Cancelled | Status::Interrupted => Tone::Attention,
+    }
+}
+fn timestamp(seconds: u64) -> String {
+    let Ok(time) = time::OffsetDateTime::from_unix_timestamp(seconds as i64) else {
+        return "Unknown".into();
+    };
+    format!(
+        "{} {:02}:{:02}:{:02} UTC",
+        time.date(),
+        time.hour(),
+        time.minute(),
+        time.second()
+    )
 }
 fn paste_field(field: &mut LineEdit, text: &str) -> Result<()> {
     if text.chars().any(char::is_control) || field.len() + text.len() > 4096 {
@@ -889,6 +1200,7 @@ impl App {
     }
     pub(super) fn entering_script_input(&self) -> bool {
         self.preview.is_none()
+            && self.draft_exit.is_none()
             && self.error.is_none()
             && !self.is_busy()
             && !self.result.visible
@@ -899,9 +1211,9 @@ impl App {
     }
     pub(super) fn scripts_key(&mut self, key: KeyEvent) -> Option<Task> {
         if key.code == KeyCode::Esc
-            && matches!(&self.shell.overlay,Some(Overlay::Scripts(page)) if matches!(page.mode,Mode::Declared|Mode::History))
+            && matches!(&self.shell.overlay, Some(Overlay::Scripts(page)) if page.editing())
+            && self.defer_draft_exit(super::app::DraftExit::Back)
         {
-            self.shell.overlay = None;
             return None;
         }
         let rows = self.hits.page_rows();

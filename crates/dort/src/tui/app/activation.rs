@@ -605,6 +605,14 @@ impl App {
                 });
             }
             Action::Destination(Tab::Git) => return self.git_task(),
+            Action::Destination(Tab::Scripts) => {
+                self.go_tab(Tab::Scripts);
+                if self.registered_repository() {
+                    return Some(Task::Scripts(Box::new(crate::tui::scripts::Request::Open(
+                        crate::tui::scripts::Kind::Declared,
+                    ))));
+                }
+            }
             Action::Destination(tab) => {
                 let entering_recovery = tab == Tab::Recovery
                     && (self.tab != Tab::Recovery
@@ -761,8 +769,11 @@ impl App {
                 self.showing_diagnostics = true;
                 return Some(Task::Diagnostics);
             }
-            Action::Scripts => {
-                return Some(Task::Scripts(Box::new(crate::tui::scripts::Request::Open)));
+            Action::Scripts(kind) => {
+                self.go_tab(Tab::Scripts);
+                return Some(Task::Scripts(Box::new(crate::tui::scripts::Request::Open(
+                    kind,
+                ))));
             }
             Action::Secrets => return Some(Task::Secrets(crate::tui::secrets::Request::Open)),
             Action::About => self.shell.overlay = Some(Overlay::About),

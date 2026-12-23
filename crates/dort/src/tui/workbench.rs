@@ -246,6 +246,7 @@ pub fn actions(app: &App) -> Vec<ui::ActionButton> {
     if !app.is_busy()
         && (app.page_title().is_some() || app.dialog_title().is_some())
         && !matches!(&app.shell.overlay, Some(Overlay::Secrets(page)) if page.is_destination())
+        && !matches!(&app.shell.overlay, Some(Overlay::Scripts(page)) if page.is_destination())
         && !(app.tab == Tab::Overview
             && app.profiles.open
             && super::navigation::local_available(app))
@@ -619,6 +620,7 @@ fn title(app: &App) -> &'static str {
         Tab::Checks => "Manifest",
         Tab::Git => super::navigation::location(app),
         Tab::Tools => "Tools",
+        Tab::Scripts => super::navigation::location(app),
     }
 }
 fn document(text: String) -> Text<'static> {
@@ -1167,6 +1169,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 Tab::Git => app.git_view.follows_files && !app.git_view.editing_root,
                 Tab::Checks => !app.showing_diagnostics,
                 Tab::Tools => app.tools_view.landing(),
+                Tab::Scripts => true,
                 Tab::Recovery => false,
             }
         {
@@ -1203,6 +1206,16 @@ pub fn draw(frame: &mut Frame, app: &App) {
                     super::declared_tools::draw(frame, body, app)
                 }
                 Tab::Tools => app.tools_view.draw(frame, body, app),
+                Tab::Scripts => ui::prose(
+                    frame,
+                    body,
+                    if app.registered_repository() {
+                        "Choose Declared, Sources or History."
+                    } else {
+                        "Choose a registered repository to manage scripts."
+                    },
+                    ui::muted(),
+                ),
                 Tab::Overview if app.profiles.open => super::profiles::draw(frame, body, app),
                 Tab::Overview => super::observations::overview(frame, body, app),
                 Tab::Checks => super::observations::checks(frame, body, app),

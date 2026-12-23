@@ -201,7 +201,7 @@ Dort does not choose between competing platform install rules, substitute a mana
 
 ## Scripts
 
-Scripts are Git-tracked shell files under `scripts/`. Choose **Overview / 4 Scripts** or **Scripts** from **F2 More** to create and edit source files, manage declarations, review execution, or open attempt history. Track created source files with Git.
+Scripts are Git-tracked shell files under `scripts/`. Choose **Scripts (S)** to create and edit source files, manage declarations, review execution, or open attempt history. Track created source files with Git.
 
 ```toml
 [[scripts]]

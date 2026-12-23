@@ -32,6 +32,7 @@ pub enum Scope {
     Files(super::inventory::Page),
     Git,
     DeclaredTools,
+    Scripts,
     InstalledTools,
     InstallAttempts,
     Ignored,

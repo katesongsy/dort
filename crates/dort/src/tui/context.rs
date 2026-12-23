@@ -150,6 +150,7 @@ pub fn entries(app: &App) -> Vec<Entry> {
                 view(ClearFilter, None),
             ],
         ),
+        Tab::Scripts => (vec![], vec![]),
         Tab::Tools => (
             vec![
                 view(ToolsCheck, Some(0)),

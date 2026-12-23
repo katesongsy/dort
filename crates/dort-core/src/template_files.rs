@@ -374,6 +374,81 @@ pub fn list(host: &HostContext, root: &Path) -> Result<Vec<Row>> {
         .collect())
 }
 
+/// List safe existing sources under scripts/, including files not yet declared.
+pub fn list_scripts(host: &HostContext, root: &Path) -> Result<Vec<Row>> {
+    registered(&LocalConfig::load(host)?, root)?;
+    let repo = Repository::open_kind(host, root, SourceKind::Script)?;
+    let base = root.join("scripts");
+    let handle = trusted_parent(root, &base)?;
+    let dir = match fs::openat(
+        &handle.directory,
+        &handle.name,
+        DIRECTORY_FLAGS,
+        fs::Mode::empty(),
+    ) {
+        Ok(fd) => File::from(fd),
+        Err(Errno::NOENT) => return Ok(vec![]),
+        Err(error) => return Err(io_error("open scripts folder", &base, error)),
+    };
+    let mut rows = vec![];
+    let mut remaining = INVENTORY_LIMIT;
+    script_rows(
+        &repo,
+        &dir,
+        Path::new("scripts"),
+        0,
+        &mut remaining,
+        &mut rows,
+    )?;
+    rows.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(rows)
+}
+
+fn script_rows(
+    repo: &Repository<'_>,
+    directory: &File,
+    relative: &Path,
+    depth: usize,
+    remaining: &mut usize,
+    rows: &mut Vec<Row>,
+) -> Result<()> {
+    let absolute = repo.root.join(relative);
+    let stat =
+        fs::fstat(directory).map_err(|e| io_error("inspect scripts folder", &absolute, e))?;
+    let fp = Fingerprint::from_stat(&stat);
+    if !observation::trusted_folder(&fp, true, false) || fp.mode & 0o7000 != 0 {
+        return Ok(());
+    }
+    if depth >= 32 {
+        return Err(invalid("Script folders are nested too deeply."));
+    }
+    let names = observation::directory_names(directory, &absolute, *remaining)?;
+    *remaining -= names.len();
+    for name in names {
+        let path = relative.join(&name);
+        if repo.checked_path(&path).is_err() {
+            continue;
+        }
+        let Ok(stat) = fs::statat(directory, &name, fs::AtFlags::SYMLINK_NOFOLLOW) else {
+            continue;
+        };
+        match fs::FileType::from_raw_mode(stat.st_mode) {
+            fs::FileType::Directory => {
+                if let Ok(fd) = fs::openat(directory, &name, DIRECTORY_FLAGS, fs::Mode::empty()) {
+                    script_rows(repo, &File::from(fd), &path, depth + 1, remaining, rows)?;
+                }
+            }
+            fs::FileType::RegularFile => {
+                if let Ok((row, _, _)) = repo.inspect(&path) {
+                    rows.push(row);
+                }
+            }
+            _ => (),
+        }
+    }
+    Ok(())
+}
+
 pub fn show(host: &HostContext, root: &Path, path: &Path) -> Result<Source> {
     registered(&LocalConfig::load(host)?, root)?;
     Repository::open(host, root)?.read(path)

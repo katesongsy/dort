@@ -23,7 +23,7 @@ Run `dort` or `dort tui`.
 - `F1`: Help.
 - `Ctrl-P`: Choose a repository. On Overview, `p` also chooses a repository. `Ctrl-T`: Open its profiles. You can also click the scope in the header. Leave a review before switching.
 - `F2`: More actions, including Scripts and About.
-- Sections: Overview `o`, Files `f`, Tools `t`, History `h`, Manifest `z`, Git `g`. Press `F5` to refresh the current page.
+- Sections: Overview `o`, Files `f`, Tools `t`, Scripts `S`, History `h`, Manifest `z`, Git `g`. Press `F5` to refresh the current page.
 - `r`: open Recovery to review interruptions.
 - `Enter`: open the selected item or invoke the primary action.
 - `Esc`: back.
@@ -244,10 +244,13 @@ Exit 4 still prints the full report on stdout. JSON errors go to stderr.
 
 ## Scripts
 
-Create a shell script in the repository's `scripts/` folder and track it with Git. Open **Overview / 4 Scripts**, or **F2 More → Scripts**, for the native Scripts screen.
+Create a shell script in the repository's `scripts/` folder and track it with Git. Open **Scripts (S)** then use **1 Declared**, **2 Sources** or **3 History**.
 
-- **1 Declared:** Create source (c), Add declaration (n), Edit declaration (e), Remove declaration (d), View source (v), and Edit source (w). Enter reviews the selected script. Create or edit source under `scripts/` in the text editor; Ctrl-S opens the save review. Track saved source and input files with Git before execution. Removing a declaration leaves source and previous effects in place.
-- **2 History:** Enter opens the attempt details. Reconcile effects (u) acknowledges an unsuccessful or interrupted attempt; Review cleanup (x) removes a reviewed remaining private snapshot after reconciliation. Esc returns to the workbench.
+- **1 Declared:** Add (a), Edit (e), Remove (d). Enter opens details; **Review run (R)** prepares the selected script. Removing a declaration leaves its source and previous effects in place.
+- **2 Sources:** Lists files under `scripts/`, including undeclared sources. New source (n), Enter to view, Edit (e). Ctrl-S opens the save review. Track saved sources and inputs with Git before execution.
+- **3 History:** Enter opens attempt details. Reconcile effects (u) acknowledges an unsuccessful or interrupted attempt; Review cleanup (x) removes a reviewed remaining private snapshot after reconciliation.
+
+Use Tab to switch between the list and details, Esc to go back from details, and F5 to refresh.
 
 Read the review and press y to approve. Ctrl-C requests cancellation of a running script; it does not roll back existing effects.
 

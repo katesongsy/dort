@@ -235,3 +235,35 @@ fn task_actions_are_not_local_destinations_and_shell_keys_remain_global() {
     assert!(matches!(task, Task::ToolsCheckPrepare(_)));
     assert!(f.calls().is_empty());
 }
+
+#[test]
+fn scripts_has_a_main_section_with_three_stable_destinations() {
+    use super::navigation::{Place, SECTION_ORDER, local_catalog, section_shortcut, section_tab};
+    use super::scripts::Kind;
+    let sections = SECTION_ORDER
+        .iter()
+        .copied()
+        .filter_map(section_tab)
+        .collect::<Vec<_>>();
+    let scripts = sections
+        .iter()
+        .position(|tab| *tab == Tab::Scripts)
+        .unwrap();
+    assert!(sections[scripts - 1] == Tab::Tools);
+    assert!(sections[scripts + 1] == Tab::Recovery);
+    let items = local_catalog(7);
+    assert_eq!(
+        items.iter().map(|(label, _)| *label).collect::<Vec<_>>(),
+        ["1 Declared", "2 Sources", "3 History"]
+    );
+    assert!(items[0].1 == Place::Action(Action::Scripts(Kind::Declared)));
+    assert!(items[1].1 == Place::Action(Action::Scripts(Kind::Sources)));
+    assert!(items[2].1 == Place::Action(Action::Scripts(Kind::History)));
+    assert!(section_shortcut('S') == Some(Place::Destination(Tab::Scripts)));
+    assert!(section_shortcut('r') == Some(Place::Destination(Tab::Recovery)));
+    assert!(
+        local_catalog(1)
+            .iter()
+            .all(|(_, place)| !matches!(place, Place::Action(Action::Scripts(_))))
+    );
+}

@@ -44,11 +44,6 @@ fn session_actions(app: &App) -> Vec<ui::ActionButton> {
         key: "",
         target: Target::Action(Action::About),
     }];
-    actions.push(ui::ActionButton {
-        label: "Scripts",
-        key: "",
-        target: Target::Action(Action::Scripts),
-    });
     use super::configuration::Kind;
     let configurations: &[Kind] = match app.tab {
         Tab::Overview => &[Kind::Startup, Kind::Forget, Kind::Reconnect],

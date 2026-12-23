@@ -275,6 +275,7 @@ impl Topic {
             Tab::Git if app.git_view.browsing_details() => Self::GitMetadata,
             Tab::Git => Self::Git,
             Tab::Tools => Self::tools(app),
+            Tab::Scripts => Self::Scripts,
         }
     }
 }
