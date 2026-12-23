@@ -53,7 +53,7 @@ pub(super) fn overlay_text(app: &App, overlay: &Overlay, _height: u16, _width: u
             app.git_view.root, app.shell.incoming_fields[0], app.shell.incoming_fields[1]
         ),
         Overlay::Form(Form::Clone) => format!(
-            "Git source: {:?}\nNew folder: {:?}\n\nUse an HTTPS URL or a local path.\nThe clone is registered only if dort.toml passes. Home files and tools stay in place.",
+            "Git source: {:?}\nNew folder: {:?}\n\nUse an HTTPS Git URL, an SSH source or an absolute local Git path.\nThe clone is registered only if dort.toml passes. Home files and tools stay in place.",
             app.shell.clone_fields[0], app.shell.clone_fields[1]
         ),
         Overlay::Form(form) => {

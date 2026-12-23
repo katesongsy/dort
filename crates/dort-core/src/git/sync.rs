@@ -11,6 +11,49 @@ use std::collections::BTreeMap;
 mod ssh;
 
 #[derive(Clone, PartialEq, Eq)]
+pub(crate) enum RemoteSource {
+    Https,
+    Local(Entry),
+    Ssh(Box<ssh::Trust>),
+}
+
+impl RemoteSource {
+    pub(crate) fn parse(host: &HostContext, source: &str) -> Result<Self> {
+        if let Some(url) = source.strip_prefix("https://") {
+            let authority = url.split('/').next().unwrap_or_default();
+            if authority.is_empty()
+                || authority.contains(['@', '%'])
+                || source.contains(['?', '#', '\\'])
+                || source.bytes().any(|b| !b.is_ascii_graphic())
+            {
+                return Err(failure(
+                    "Use an HTTPS Git URL without credentials, query or fragment",
+                ));
+            }
+            return Ok(Self::Https);
+        }
+        let path = Path::new(source);
+        if path.is_absolute() {
+            observation::validate_output_path(path).map_err(|_| {
+                failure("Use an HTTPS URL, an SSH source or an absolute local Git path")
+            })?;
+            let entry = observation::inspect(path, false)?.stable_parents();
+            if entry.kind != Kind::Directory {
+                return Err(failure("Choose an accessible local Git directory"));
+            }
+            return Ok(Self::Local(entry));
+        }
+        if ssh::is_source(source) {
+            ssh::validate_source(source)?;
+            return Ok(Self::Ssh(Box::new(ssh::Trust::capture(host)?)));
+        }
+        Err(failure(
+            "Use an HTTPS URL, an SSH source or an absolute local Git path",
+        ))
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 enum Transport {
     Https,
     Local(Box<(Entry, Entry)>),
@@ -230,9 +273,12 @@ impl Git {
         {
             return Err(failure("Choose a valid Git branch name"));
         }
-        let local_or_https =
-            |source: &str| Path::new(source).is_absolute() || source.starts_with("https://");
-        let source = if local_or_https(remote) || ssh::is_source(remote) {
+        let direct_source = |source: &str| {
+            Path::new(source).is_absolute()
+                || source.starts_with("https://")
+                || ssh::is_source(source)
+        };
+        let source = if direct_source(remote) {
             remote
         } else {
             if !safe_name(remote) || remote == "." {
@@ -243,14 +289,13 @@ impl Git {
             one(&format!("remote.{remote}.url"))?
                 .ok_or_else(|| failure("Git remote not configured. Choose a name from git remote or enter a Git source."))?
         };
-        let transport = if !local_or_https(source) && ssh::is_source(source) {
-            ssh::validate_source(source)?;
-            Transport::Ssh(Box::new(ssh::Trust::capture(host)?))
-        } else if let Some(entry) = validate_endpoint(source)? {
-            let config = self.guard_file_remote(&entry.path)?;
-            Transport::Local(Box::new((entry, config)))
-        } else {
-            Transport::Https
+        let transport = match RemoteSource::parse(host, source)? {
+            RemoteSource::Https => Transport::Https,
+            RemoteSource::Local(entry) => {
+                let config = self.guard_file_remote(&entry.path)?;
+                Transport::Local(Box::new((entry, config)))
+            }
+            RemoteSource::Ssh(trust) => Transport::Ssh(trust),
         };
         Ok(Endpoint {
             remote: remote.into(),
@@ -303,9 +348,9 @@ impl Git {
                         "The local Git source configuration changed. Review again.",
                     ));
                 }
-                (self.transport(stage, &endpoint.source), None)
+                (self.transport(stage, false), None)
             }
-            Transport::Https => (self.transport(stage, &endpoint.source), None),
+            Transport::Https => (self.transport(stage, true), None),
         };
         let alternate = seed.map(|oid| format!("../{oid}/objects"));
         if let Some(objects) = &alternate {
@@ -528,29 +573,4 @@ fn safe_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || b"/._-".contains(&c))
-}
-
-pub(crate) fn validate_endpoint(source: &str) -> Result<Option<Entry>> {
-    if let Some(url) = source.strip_prefix("https://") {
-        let authority = url.split('/').next().unwrap_or_default();
-        if authority.is_empty()
-            || authority.contains(['@', '%'])
-            || source.contains(['?', '#', '\\'])
-            || source.bytes().any(|b| !b.is_ascii_graphic())
-        {
-            return Err(failure(
-                "Use an HTTPS Git URL without credentials, query or fragment",
-            ));
-        }
-        Ok(None)
-    } else {
-        let path = Path::new(source);
-        observation::validate_output_path(path)
-            .map_err(|_| failure("Use an HTTPS URL or an absolute local Git path"))?;
-        let entry = observation::inspect(path, false)?.stable_parents();
-        if entry.kind != Kind::Directory {
-            return Err(failure("Choose an accessible local Git directory"));
-        }
-        Ok(Some(entry))
-    }
 }

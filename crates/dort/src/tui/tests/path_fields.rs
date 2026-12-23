@@ -87,6 +87,7 @@ fn clone_preserves_git_sources_and_expands_local_paths() {
     use crate::tui::shell::{Form, Overlay};
     for source in [
         "https://example.org/project",
+        "ssh://git@example.org/user/repo",
         "git@example.org:user/repo",
         "~/repo",
     ] {

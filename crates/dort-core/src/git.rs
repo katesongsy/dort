@@ -1,5 +1,5 @@
 //! Read-only Git adapter with a trusted absolute executable.
-use crate::{Error, Result};
+use crate::{Error, Result, context::HostContext};
 use serde::Serialize;
 use std::{
     collections::{BTreeSet, HashSet},
@@ -13,7 +13,7 @@ use std::{
 };
 
 mod sync;
-pub(crate) use sync::{Endpoint, TreeEntry, validate_endpoint};
+pub(crate) use sync::{Endpoint, RemoteSource, TreeEntry};
 
 const LIMIT: usize = 4 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -494,24 +494,61 @@ impl Git {
         Ok(output.stdout)
     }
 
-    pub(crate) fn clone_private(&self, stage: &Path, source: &str) -> Result<()> {
-        if !source.starts_with("https://") {
-            self.guard_local_clone_source(Path::new(source))?;
+    pub(crate) fn clone_private(
+        &self,
+        host: &HostContext,
+        stage: &Path,
+        source: &str,
+        origin: &RemoteSource,
+    ) -> Result<()> {
+        if let RemoteSource::Local(entry) = origin {
+            self.guard_local_clone_source(&entry.path)?;
         }
-        let mut command = self.transport(stage, source);
-        command.args([
-            "clone",
-            "--quiet",
-            "--no-local",
-            "--no-recurse-submodules",
-            "--no-checkout",
-            "--template=",
-            "--",
-            source,
-            ".",
-        ]);
-        if run_bounded(command, LIMIT, Duration::from_secs(120))?.code != Some(0) {
-            return Err(failure("Git clone failed. Check the source and access."));
+        let (mut command, ssh) = match origin {
+            RemoteSource::Ssh(trust) => {
+                let keys = tempfile::Builder::new()
+                    .prefix("dort-ssh-clone-")
+                    .tempdir()
+                    .map_err(|_| failure("Could not stage trusted SSH host keys."))?;
+                let mut command = self.command(stage);
+                command.env_remove("GIT_EXEC_PATH");
+                command.args([
+                    "-c",
+                    "protocol.allow=never",
+                    "-c",
+                    "protocol.ssh.allow=always",
+                ]);
+                let file = trust.configure(host, keys.path(), &mut command)?;
+                command.current_dir(keys.path());
+                (command, Some((file, keys)))
+            }
+            RemoteSource::Https => (self.transport(stage, true), None),
+            RemoteSource::Local(_) => (self.transport(stage, false), None),
+        };
+        command
+            .arg("clone")
+            .args([
+                "--quiet",
+                "--no-local",
+                "--no-recurse-submodules",
+                "--no-checkout",
+                "--template=",
+                "--",
+                source,
+            ])
+            .arg(stage);
+        let output = run_bounded(command, LIMIT, Duration::from_secs(120))?;
+        if let Some((file, _keys)) = ssh {
+            file.close()
+                .map_err(|_| failure("Could not remove staged SSH host keys."))?;
+        }
+        if output.code != Some(0) {
+            return Err(failure(match origin {
+                RemoteSource::Ssh(_) => {
+                    "SSH Git clone failed. Verify the server key in ~/.ssh/known_hosts, load your key with ssh-add, and check the source."
+                }
+                _ => "Git clone failed. Check the source and access.",
+            }));
         }
         let root = self.preflight(stage)?;
         let Some(object_id) = self.head(&root)? else {
@@ -526,14 +563,14 @@ impl Git {
         Ok(())
     }
 
-    fn transport(&self, stage: &Path, source: &str) -> Command {
+    fn transport(&self, stage: &Path, https: bool) -> Command {
         let mut command = self.command(stage);
         command.env_remove("GIT_EXEC_PATH");
         command.args([
             "-c",
             "protocol.allow=never",
             "-c",
-            if source.starts_with("https://") {
+            if https {
                 "protocol.https.allow=always"
             } else {
                 "protocol.file.allow=always"

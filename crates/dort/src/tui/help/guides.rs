@@ -441,7 +441,7 @@ impl Topic {
                 )
             }
             Self::Clone => {
-                guide!("Clone repository", "In Git source, enter an HTTPS Git URL or absolute local Git path. In New folder, enter the destination for the clone. Choose an unused folder name.";
+                guide!("Clone repository", "In Git source, enter an HTTPS Git URL, an SSH source or an absolute local Git path. SSH uses system OpenSSH, your SSH agent and ~/.ssh/known_hosts. In New folder, enter the destination for the clone. Choose an unused folder name.";
                     "Review clone and registration" => "New folder can be absolute or relative to where you launched Dort. Check both paths. Approval clones and registers a valid Dort repository. If its manifest is invalid, repair may be offered before registration.",
                 )
             }
