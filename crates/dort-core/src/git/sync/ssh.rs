@@ -5,9 +5,8 @@ use std::{io::Write, path::Path, process::Command};
 
 const SSH: &str = "/usr/bin/ssh";
 const HOST_KEYS: &str = "dort-known-hosts";
-const AGENT_REQUIRED: &str =
-    "SSH fetch needs your SSH agent. Start it and load your key with ssh-add.";
-const HOST_KEYS_REQUIRED: &str = "SSH fetch needs a trusted ~/.ssh/known_hosts file. Verify the server's host key and add it there. Use a regular file that only you or root can write.";
+const AGENT_REQUIRED: &str = "SSH needs your SSH agent. Start it and load your key with ssh-add.";
+const HOST_KEYS_REQUIRED: &str = "SSH needs a trusted ~/.ssh/known_hosts file. Verify the server's host key and add it there. Use a regular file that only you or root can write.";
 
 pub(super) fn is_source(source: &str) -> bool {
     source.starts_with("ssh://") || (source.contains('@') && source.contains(':'))
@@ -82,7 +81,7 @@ fn name_byte(c: u8) -> bool {
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Trust {
+pub(crate) struct Trust {
     agent: Entry,
     ssh: Entry,
     host_keys: Entry,
@@ -105,7 +104,7 @@ impl Trust {
             .and_then(|socket| observe_socket(Path::new(&socket)).ok())
             .ok_or_else(|| failure(AGENT_REQUIRED))?;
         let ssh = trusted_file(Path::new(SSH), true)
-            .map_err(|_| failure("SSH fetch needs system OpenSSH at /usr/bin/ssh."))?;
+            .map_err(|_| failure("SSH needs system OpenSSH at /usr/bin/ssh."))?;
         let path = host.home.join(".ssh/known_hosts");
         let (host_keys, host_keys_bytes) = (|| {
             let entry = trusted_file(&path, false)?;
@@ -129,18 +128,16 @@ impl Trust {
         })
     }
 
-    pub(super) fn configure(
+    pub(crate) fn configure(
         &self,
         host: &HostContext,
         stage: &Path,
         command: &mut Command,
     ) -> Result<tempfile::NamedTempFile> {
         if Self::capture(host)? != *self {
-            return Err(failure(
-                "SSH agent or host trust changed. Review the fetch again.",
-            ));
+            return Err(failure("SSH agent or host trust changed. Review again."));
         }
-        let stage_error = |_| failure("Could not stage trusted SSH host keys for Git fetch.");
+        let stage_error = |_| failure("Could not stage trusted SSH host keys.");
         let mut keys = tempfile::Builder::new()
             .prefix(HOST_KEYS)
             .rand_bytes(0)

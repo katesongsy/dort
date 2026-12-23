@@ -4,7 +4,7 @@ use crate::{
     adoption::{self, Boundary, Event, parent_identity, same},
     context::HostContext,
     error::io_error,
-    git::Git,
+    git::{Git, RemoteSource},
     journal::{self, Diagnosis, Phase},
     local,
     observation::{self, Entry, Kind},
@@ -137,7 +137,7 @@ pub struct ClonePreview {
     #[serde(skip)]
     git: Entry,
     #[serde(skip)]
-    local_source: Option<Entry>,
+    origin: RemoteSource,
 }
 
 impl ClonePreview {
@@ -147,10 +147,9 @@ impl ClonePreview {
         destination: &Path,
         git: &Path,
     ) -> Result<Self> {
-        let local_source = crate::git::validate_endpoint(source)?;
-        if local_source
-            .as_ref()
-            .is_some_and(|entry| destination.starts_with(&entry.path))
+        let origin = RemoteSource::parse(host, source)?;
+        if let RemoteSource::Local(entry) = &origin
+            && destination.starts_with(&entry.path)
         {
             return Err(invalid(
                 "Choose a destination outside the local Git directory",
@@ -191,7 +190,7 @@ impl ClonePreview {
             root,
             config: config_entry(host)?.0,
             git,
-            local_source,
+            origin,
             effects: [
                 "Clone Git source into the new folder",
                 "Validate dort.toml, then register and select the folder",
@@ -241,10 +240,7 @@ impl CloneApproval {
         if !matches(&p.root, &fresh.root)
             || !matches(&p.config, &fresh.config)
             || !matches(&p.git, &fresh.git)
-            || p.local_source
-                .as_ref()
-                .zip(fresh.local_source.as_ref())
-                .is_some_and(|(a, b)| !matches(a, b))
+            || p.origin != fresh.origin
         {
             return Err(invalid("Clone inputs changed. Review again."));
         }
@@ -255,7 +251,7 @@ impl CloneApproval {
             .map_err(|e| io_error("create private clone folder", &stage, e))?;
         let staged = observation::inspect(&stage, false)?;
         let backend = Git::new(p.git.path.clone())?;
-        if let Err(error) = backend.clone_private(&stage, &p.source) {
+        if let Err(error) = backend.clone_private(host, &stage, &p.source, &p.origin) {
             if fs::unlinkat(
                 &parent.directory,
                 stage_name.as_str(),
