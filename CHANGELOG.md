@@ -3,6 +3,67 @@
 Generated with git-cliff from committed Git history. Do not edit entries by hand.
 Uncommitted changes are not included. Untagged history appears under Unreleased.
 
+## v0.9.0 — 2026-12-23
+
+### Documentation
+
+- reorganize user guide and document scripts and provider settings ([1d07f97](https://github.com/katesongsy/dort/commit/1d07f970706ee723e63d6a1a7e68caaf081e04b1))
+
+- remove links to deleted roadmap ([dd023e5](https://github.com/katesongsy/dort/commit/dd023e5bd6e7c75ad1bdd960e35ae46f495a64b3))
+
+- docs and terminal tests: cover npm runtime and prefix selection ([9e2b506](https://github.com/katesongsy/dort/commit/9e2b5061cb6795b3978737edee1a685604c927ea))
+
+- delete obselete roadmap doc ([448d877](https://github.com/katesongsy/dort/commit/448d8776c3b5dd0340e28c291de9cc0223358dd2))
+
+### Features
+
+- **clone:** describe SSH clone sources in UI and docs ([8a7f2e0](https://github.com/katesongsy/dort/commit/8a7f2e0758895ef4dba0b608e7fe628b0bd5c9cd))
+
+- **clone:** describe SSH clone sources in UI and docs ([d5f2ddf](https://github.com/katesongsy/dort/commit/d5f2ddfdc1dc53baf2cc90c3d57c17d2c81de18e))
+
+- **clone:** support SSH clone sources with agent trust ([b57cd22](https://github.com/katesongsy/dort/commit/b57cd22dd25c2271117050d926551145a9f50a09))
+
+- **tools:** consolidate repository provider settings in Tools ([2d79f03](https://github.com/katesongsy/dort/commit/2d79f03e830bd46b51a073c471d3b3be50c5afdf))
+
+- **npm:** bind packages to a repository-local Node runtime ([1d7d6ed](https://github.com/katesongsy/dort/commit/1d7d6ed91681c582b2c74f2e7713feef09996eaa))
+
+- **scripts:** update shortcut keys ([04e3b6f](https://github.com/katesongsy/dort/commit/04e3b6fed7e00cc9701d70aee3bae6bc5169619f))
+
+- **scripts:** scripts history index ([59ea9a1](https://github.com/katesongsy/dort/commit/59ea9a1da5c83f83e09bbb05e663f3cb41bda58f))
+
+- **scripts:** improve ux ([baf3eea](https://github.com/katesongsy/dort/commit/baf3eead621d54b48028ab59e7134cf3674f814b))
+
+- **scripts:** script navigation ([927aa4d](https://github.com/katesongsy/dort/commit/927aa4dad454d54dea51a426905ccb3dad4f836b))
+
+- **scripts:** add tui screens ([295b8c7](https://github.com/katesongsy/dort/commit/295b8c79f8c3cdabbe75ee41f22f6529a35b79f0))
+
+- **scripts:** support on-change policy ([b005763](https://github.com/katesongsy/dort/commit/b005763429a97a84606bac9ea7ab01022b4852b5))
+
+- **scripts:** implement scripts support ([7e0ee21](https://github.com/katesongsy/dort/commit/7e0ee211ffecf5c2b8eb42469e33a37dfecd4ed7))
+
+### Fixes
+
+- **examples:** remove retired npm runtime_tool from root example ([ec0cb02](https://github.com/katesongsy/dort/commit/ec0cb02a18cd56f78b9b0bdc161020956e153d20))
+
+- **npm:** verify absent locations when npm reports ENOENT ([a8ab1af](https://github.com/katesongsy/dort/commit/a8ab1afb971e8c7579a20b4b9b68d6acb2f94122))
+
+- **npm:** keep runtime-specific protections separate from Homebrew ([77290a6](https://github.com/katesongsy/dort/commit/77290a63e546ccdb653515943dfca1e349c9e115))
+
+- **templates:** accept group-writable owned template files ([de89b6a](https://github.com/katesongsy/dort/commit/de89b6ae0017054c47488816ce336201f2983b94))
+
+- **files:** watch only live link mappings during apply ([baafc6f](https://github.com/katesongsy/dort/commit/baafc6fa15ce98a56aea552ab312c7fd2217715b))
+
+### Maintenance
+
+- add Dort comparison article ([e617d64](https://github.com/katesongsy/dort/commit/e617d64c11731676c23f6fc2a3eee5ff7dc84171))
+
+- Merge pull request #94 from katesongsy/feat/ssh-clone ([6c501ab](https://github.com/katesongsy/dort/commit/6c501ab3fe2b49d4d5d690b4761a15b8c6742e85))
+
+### Tests
+
+- **templates:** cover group-writable template files ([6340bdc](https://github.com/katesongsy/dort/commit/6340bdc9d86b77590267b674835fb87b5c745dd9))
+
+- **files:** cover template mappings during files apply ([20d35af](https://github.com/katesongsy/dort/commit/20d35afb9823ee02db2952ed0752ac023f99ca2f))
 ## v0.8.0 — 2026-12-22
 
 ### Documentation

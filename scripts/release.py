@@ -277,15 +277,14 @@ Dort manages local dotfiles and tools from the terminal or command line.
 
 ## What's new
 
-- Replace an existing generated file without a deployment record through **Review replacement**. Dort shows the detected status, permissions and contents, keeps the old file in a private folder, and records the deployment.
-- Resume or abandon a blocked environment plan directly from the plan, and see blockers and problems before the rows.
-- Recover environment runs that stop mid-way, settling completed file changes and keeping the remaining steps reviewable.
-- Accept group-writable folders owned by you and group-writable source folders inside a repository.
-- Install Node.js through Homebrew in `install.sh`, and use the verified native launcher for Linuxbrew split layouts.
+- Run reviewed setup scripts from the **Scripts** screen, with manual or on-change policy, tracked inputs, prerequisites and attempt history.
+- Bind npm packages to a local Node runtime and install location in **Tools → 4 Settings**, and configure repository provider settings from Tools.
+- Clone repositories from SSH sources with the SSH agent and known_hosts checks.
+- Accept group-writable owned template files, and watch only live link mappings during apply.
 
 ## Upgrade notes
 
-0.8.0 keeps the 0.7.0 local `state.db` format. Existing files, links and saved copies continue to work. Upgrade from 0.7.0 or later.
+0.9.0 keeps the 0.8.0 local `state.db` format and `schema = 1` manifests. Existing files, links and saved copies continue to work. Set the shared Node runtime and npm install location in **Tools → 4 Settings**; older `runtime_tool` fields are ignored and removed when edited. Run `dort scripts rebuild-history` if an older binary wrote script records without updating the history index.
 
 ## Installation
 Choose the archive matching your CPU and OS. Linux binaries require Ubuntu 24.04+ (glibc 2.39+); macOS binaries require macOS 15+. Verify its SHA-256 against `SHA256SUMS`, extract into an empty directory and run `./dort --version`. Checksums detect corruption, not an independent publisher signature. Each archive includes the MIT license, third-party dependency and Rust standard-library notices, and build provenance.
