@@ -229,17 +229,27 @@ pub(crate) fn arguments_for(binding: &inspection::NpmBinding, package: String) -
 }
 pub(super) fn program(path: &Path, executable: bool) -> Result<Entry> {
     let e = observation::inspect(path, false)?;
-    observation::trusted_parents(&e.parents)?;
     if e.kind != Kind::Regular
-        || e.fingerprint.as_ref().is_none_or(|f| {
-            f.links != 1
-                || f.mode & 0o7000 != 0
-                || !observation::trusted_folder(f, false, false)
-                || (executable && f.mode & 0o111 == 0)
-        })
+        || e.fingerprint
+            .as_ref()
+            .is_none_or(|f| f.links != 1 || (executable && f.mode & 0o111 == 0))
     {
         return Err(invalid(
             "installation requires a physical regular trusted program",
+        ));
+    }
+    Ok(e)
+}
+
+fn runtime_program(path: &Path, executable: bool) -> Result<Entry> {
+    let e = program(path, executable)?;
+    observation::trusted_parents(&e.parents)?;
+    if e.fingerprint
+        .as_ref()
+        .is_none_or(|f| f.mode & 0o7000 != 0 || !observation::trusted_folder(f, false, false))
+    {
+        return Err(invalid(
+            "Choose trusted Node and npm programs without special mode bits.",
         ));
     }
     Ok(e)
@@ -331,6 +341,17 @@ pub(super) fn sources(scope: &super::Scope) -> Result<Sources> {
             "The selected package would replace the Node or npm runtime.",
         ));
     }
+    let package_target = observation::inspect(&target, false)?;
+    if !matches!(package_target.kind, Kind::Missing | Kind::Directory)
+        || package_target
+            .fingerprint
+            .as_ref()
+            .is_some_and(|f| !observation::trusted_folder(f, true, false))
+    {
+        return Err(invalid(
+            "The npm package destination is not a trusted directory. Inspect it before installing.",
+        ));
+    }
     let bin = b.prefix.join("bin");
     let npm_dir = b.prefix.join("lib/node_modules/npm");
     let write_roots = [
@@ -349,7 +370,10 @@ pub(super) fn sources(scope: &super::Scope) -> Result<Sources> {
     // npm's normal no-force collision checks protect existing bin links.
     // Pin the runtime and existing entry points as well, and verify them after
     // installation, including ordinary co-located Node distributions.
-    let mut programs = vec![program(&b.node, true)?, program(&b.npm_cli, false)?];
+    let mut programs = vec![
+        runtime_program(&b.node, true)?,
+        runtime_program(&b.npm_cli, false)?,
+    ];
     for name in ["node", "npm", "npx"] {
         let entry = observation::inspect(&b.prefix.join("bin").join(name), false)?;
         if entry.kind != Kind::Missing {
@@ -366,7 +390,7 @@ pub(super) fn sources(scope: &super::Scope) -> Result<Sources> {
                     .path
                     .canonicalize()
                     .map_err(|_| invalid("Existing Node or npm command target is unavailable."))?;
-                programs.push(program(&physical, false)?);
+                programs.push(runtime_program(&physical, false)?);
             }
             programs.push(entry);
         }
