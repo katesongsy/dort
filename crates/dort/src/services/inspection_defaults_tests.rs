@@ -327,9 +327,13 @@ fn migrate_legacy_locations_only_after_reviewer_selects_one_shared_scope() {
         search_dirs: vec![selected_node.parent().unwrap().to_owned()],
         overrides: vec![],
     };
-    let mut edit =
-        super::inspection_defaults::edit(&f.host, manifest.clone(), "a".into(), input.clone())
-            .unwrap();
+    let mut edit = super::inspection_defaults::edit_provider(
+        &f.host,
+        manifest.clone(),
+        Query::NpmGlobals,
+        input.clone(),
+    )
+    .unwrap();
     assert_eq!(edit.candidates.len(), 2);
     assert!(edit.request.executable.as_os_str().is_empty());
     assert_eq!(
@@ -348,13 +352,18 @@ fn migrate_legacy_locations_only_after_reviewer_selects_one_shared_scope() {
         .clone();
     assert!(matches!(
         edit.save(&f.host, Some(&repo), false).unwrap(),
-        super::inspection_defaults::SettingsSave::Saved
+        super::inspection_defaults::SettingsSave::Saved(_)
     ));
     let local = LocalConfig::load(&f.host).unwrap();
     assert_eq!(local.tool_settings(&manifest).len(), 1);
     assert_eq!(local.tool_settings(&manifest)[0].scope.id, NPM_SETTINGS_ID);
-    let next =
-        super::inspection_defaults::edit(&f.host, manifest.clone(), "b".into(), input).unwrap();
+    let next = super::inspection_defaults::edit_provider(
+        &f.host,
+        manifest.clone(),
+        Query::NpmGlobals,
+        input,
+    )
+    .unwrap();
     assert_eq!(next.request.executable, selected_node);
     fs::write(&selected_node, "#!/bin/sh\nexit 42\n").unwrap();
     assert!(
@@ -365,5 +374,17 @@ fn migrate_legacy_locations_only_after_reviewer_selects_one_shared_scope() {
         )
         .is_err()
     );
+    assert!(!f.host.home.join("calls").exists());
+}
+
+#[test]
+fn manual_program_has_an_automatic_search_directory_without_a_valid_path() {
+    let f = Fixture::new();
+    let program = f.program("custom/brew");
+    let dirs = super::inspection_defaults::settings_execution_path(
+        &program,
+        &[f.root.join("missing"), PathBuf::from("relative")],
+    );
+    assert_eq!(dirs, [program.parent().unwrap().to_owned()]);
     assert!(!f.host.home.join("calls").exists());
 }

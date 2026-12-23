@@ -163,7 +163,7 @@ package = "prettier"
 version = "3.3.3"
 ```
 
-`requires` must name declared tools, and cycles are refused. Choose Node and the npm install location in **Tool settings** on each host. Node need not be declared. Older `runtime_tool` fields are ignored and removed when edited. Add an explicit `requires` entry to preserve installation ordering if needed.
+`requires` must name declared tools, and cycles are refused. Choose Node and the npm install location in **Tools / Settings** on each host. Node need not be declared. Older `runtime_tool` fields are ignored and removed when edited. Add an explicit `requires` entry to preserve installation ordering if needed.
 
 ## Validate
 

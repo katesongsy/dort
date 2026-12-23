@@ -43,6 +43,7 @@ pub(super) enum Topic {
     ToolAdd,
     ToolEdit,
     ToolRemove,
+    ProviderSettings,
     BrewSettings,
     NpmSettings,
     ToolCheck,
@@ -158,6 +159,7 @@ impl Topic {
                     Mode::CloseReview => Self::CloseRecordReview,
                 };
             }
+            Page::SettingsHub => return Self::ProviderSettings,
             Page::Settings => {
                 return match tools
                     .settings

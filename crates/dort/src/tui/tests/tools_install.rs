@@ -28,7 +28,7 @@ fn configure_npm(f: &Fixture, app: &mut App) {
     }
     app.tools_view.declared_selected = index;
     super::tools_tests::settings(f, app);
-    app.tools_view.settings.fields[3] = f.host.home.join("globals").display().to_string().into();
+    app.tools_view.settings.fields[2] = f.host.home.join("globals").display().to_string().into();
     let task = key(app, KeyCode::Enter).unwrap();
     run(f, app, task);
     let screen = render(app, 100, 30);

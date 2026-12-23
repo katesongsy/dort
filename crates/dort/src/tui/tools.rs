@@ -14,7 +14,8 @@ use dort_core::{
 use ratatui::{
     Frame,
     crossterm::event::{KeyCode, KeyEvent},
-    layout::Rect,
+    layout::{Constraint, Rect},
+    widgets::{Cell, Row},
 };
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -24,13 +25,13 @@ pub(super) enum Page {
     Details,
     Declaration,
     Settings,
+    SettingsHub,
     History,
     Installed,
 }
 #[derive(Default)]
 pub struct Settings {
-    pub tool: String,
-    pub fields: [LineEdit; 4],
+    pub fields: [LineEdit; 3],
     pub focus: usize,
     pub editor: Option<SettingsEditor>,
     pub error: Option<String>,
@@ -42,13 +43,13 @@ impl Settings {
             .as_ref()
             .is_some_and(|editor| editor.request.query == Query::NpmGlobals)
         {
-            4
+            3
         } else {
-            2
+            1
         }
     }
     pub fn choose_npm_runtime(&mut self, index: usize) {
-        let Some(editor) = self.editor.as_ref() else {
+        let Some(editor) = self.editor.as_mut() else {
             return;
         };
         let Some(candidate) = editor.candidates.get(index) else {
@@ -56,20 +57,14 @@ impl Settings {
         };
         let request = &candidate.request;
         self.fields[0] = request.executable.display().to_string().into();
+        editor.request.search_dirs = request.search_dirs.clone();
         self.fields[1] = request
-            .search_dirs
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect::<Vec<_>>()
-            .join(":")
-            .into();
-        self.fields[2] = request
             .npm_cli
             .as_ref()
             .map(|p| p.display().to_string())
             .unwrap_or_default()
             .into();
-        self.fields[3] = request
+        self.fields[2] = request
             .prefix
             .as_ref()
             .map(|p| p.display().to_string())
@@ -78,25 +73,25 @@ impl Settings {
         self.error = None;
     }
     pub fn choose_npm_location(&mut self, location: &std::path::Path) {
-        self.fields[3] = location.display().to_string().into();
+        self.fields[2] = location.display().to_string().into();
         self.error = None;
     }
     pub fn discover_prefix(&mut self, paths: LocalPaths<'_>) -> Option<Task> {
         let mut request = self.editor.as_ref()?.request.clone();
         request.executable = paths.expand_home(&self.fields[0]);
-        request.npm_cli = Some(paths.expand_home(&self.fields[2]));
-        request.search_dirs = paths.search_dirs(&self.fields[1]);
+        request.npm_cli = Some(paths.expand_home(&self.fields[1]));
         request.prefix = None;
+        request.search_dirs =
+            inspection_defaults::settings_execution_path(&request.executable, &request.search_dirs);
         Some(Task::ToolsNpmPrefixDiscover(request))
     }
     pub fn prepare(&self, preview_only: bool, paths: LocalPaths<'_>) -> Option<Task> {
         let mut editor = self.editor.clone()?;
         let request = &mut editor.request;
         request.executable = paths.expand_home(&self.fields[0]);
-        request.search_dirs = paths.search_dirs(&self.fields[1]);
         if request.query == Query::NpmGlobals {
-            request.npm_cli = Some(paths.expand_home(&self.fields[2]));
-            request.prefix = Some(paths.expand_home(&self.fields[3]));
+            request.npm_cli = Some(paths.expand_home(&self.fields[1]));
+            request.prefix = Some(paths.expand_home(&self.fields[2]));
         }
         Some(Task::ToolsSettingsSave {
             editor,
@@ -115,6 +110,10 @@ pub struct State {
     declaration_key: Option<String>,
     saved_declarations: BTreeMap<String, super::tool_declaration::State>,
     pub settings_open: bool,
+    pub settings_hub: bool,
+    pub settings_selected: usize,
+    settings_overview: Vec<SettingsEditor>,
+    settings_viewport: super::navigation::ListViewport,
     pub settings: Settings,
     settings_key: Option<(PathBuf, String)>,
     settings_drafts: BTreeMap<(PathBuf, String), Settings>,
@@ -129,6 +128,8 @@ impl State {
             Page::Declaration
         } else if self.settings_open {
             Page::Settings
+        } else if self.settings_hub {
+            Page::SettingsHub
         } else if self.installed_open {
             Page::Installed
         } else if self.install_open {
@@ -146,7 +147,11 @@ impl State {
         self.parents.push(self.page());
     }
     pub fn landing(&self) -> bool {
-        !self.declaration_open && !self.settings_open && !self.install_open && !self.installed_open
+        !self.declaration_open
+            && !self.settings_open
+            && !self.settings_hub
+            && !self.install_open
+            && !self.installed_open
     }
     pub fn at_root(&self) -> bool {
         self.landing()
@@ -158,6 +163,7 @@ impl State {
         self.landing()
             && self.declared.check_preview.is_none()
             && self.declared.install_preview.is_none()
+            || self.settings_hub
             || self.installed_open
                 && !self.installed.waiting
                 && self.installed.preview.is_none()
@@ -180,6 +186,7 @@ impl State {
         self.declared_details = false;
         self.declaration_open = false;
         self.settings_open = false;
+        self.settings_hub = false;
         self.install_open = false;
         self.installation.clear_approvals();
         self.installed.clear_review();
@@ -196,6 +203,7 @@ impl State {
             Page::Details => self.declared_details = true,
             Page::Declaration => self.declaration_open = true,
             Page::Settings => self.settings_open = true,
+            Page::SettingsHub => self.settings_hub = true,
             Page::History => self.install_open = true,
             Page::Installed => self.installed_open = true,
             Page::List => (),
@@ -251,16 +259,26 @@ impl State {
         self.declaration = Default::default();
         self.declaration_key = None;
     }
-    pub fn configure(&mut self, manifest: PathBuf, tool: Tool) -> Option<Task> {
+    pub fn open_settings(&mut self) -> Task {
+        // This is a numbered destination, not a nested screen.
+        self.leave_section();
+        self.settings_hub = true;
+        self.settings_selected = 0;
+        self.settings_overview.clear();
+        self.settings_viewport = Default::default();
+        Task::ToolsSettingsOverview(self.inspection_inputs())
+    }
+    pub fn settings_overview_ready(&mut self, editors: Vec<SettingsEditor>) {
+        if self.settings_hub {
+            self.settings_overview = editors;
+        }
+    }
+    fn select_settings_form(&mut self, manifest: PathBuf, query: Query) {
         self.remember();
         self.leave();
         let key = (
             manifest,
-            if tool.install.provider == dort_core::model::Provider::Npm {
-                dort_core::local::NPM_SETTINGS_ID.into()
-            } else {
-                tool.id.clone()
-            },
+            inspection_defaults::provider_settings_id(query).into(),
         );
         if self.settings_key.as_ref() != Some(&key) {
             if self.settings_drafts.len() >= 128 {
@@ -272,12 +290,24 @@ impl State {
                 self.settings_drafts.insert(previous_key, previous);
             }
         }
-        self.settings.tool = tool.id.clone();
         self.settings_open = true;
+    }
+    pub fn configure(&mut self, manifest: PathBuf, tool: Tool) -> Option<Task> {
+        let query = match tool.install.provider {
+            dort_core::model::Provider::Brew => Query::BrewFormulae,
+            dort_core::model::Provider::Npm => Query::NpmGlobals,
+        };
+        self.select_settings_form(manifest, query);
         Some(Task::ToolsSettingsDetect {
-            tool,
+            query,
             inputs: self.inspection_inputs(),
         })
+    }
+    fn edit_selected_settings(&mut self) {
+        if let Some(editor) = self.settings_overview.get(self.settings_selected).cloned() {
+            self.select_settings_form(editor.manifest.clone(), editor.request.query);
+            self.settings_ready(editor);
+        }
     }
     pub fn settings_ready(&mut self, editor: SettingsEditor) {
         if !self.settings_open
@@ -299,12 +329,6 @@ impl State {
             self.settings.fields = [
                 request.executable.display().to_string(),
                 request
-                    .search_dirs
-                    .iter()
-                    .map(|p| p.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(":"),
-                request
                     .npm_cli
                     .as_ref()
                     .map(|p| p.display().to_string())
@@ -320,9 +344,17 @@ impl State {
         self.settings.editor = Some(editor);
         self.settings.error = None;
     }
-    pub fn settings_saved(&mut self) {
-        if self.settings.count() == 4 {
-            self.installed.invalidate_bound_npm(None, true);
+    pub fn settings_saved(&mut self, request: crate::services::tools::Request) {
+        // Both provider inventories and declared results may have changed scope.
+        self.installed = Default::default();
+        if let Some(editor) = self
+            .settings_overview
+            .iter_mut()
+            .find(|e| e.request.query == request.query)
+        {
+            editor.request = request;
+            editor.saved = true;
+            editor.legacy_warning = false;
         }
         self.settings = Settings::default();
         if let Some(key) = self.settings_key.take() {
@@ -412,6 +444,25 @@ impl State {
             }
             return Some(self.declaration.key(key));
         }
+        if self.settings_hub {
+            return Some(match key.code {
+                KeyCode::Esc => self.back(),
+                KeyCode::Up | KeyCode::Home => {
+                    self.settings_selected = 0;
+                    None
+                }
+                KeyCode::Down | KeyCode::End => {
+                    self.settings_selected = 1;
+                    None
+                }
+                KeyCode::Enter => {
+                    self.edit_selected_settings();
+                    None
+                }
+                KeyCode::F(5) => Some(Task::ToolsSettingsOverview(self.inspection_inputs())),
+                _ => None,
+            });
+        }
         if self.settings_open {
             let n = self.settings.count();
             return Some(match key.code {
@@ -424,14 +475,15 @@ impl State {
                     self.settings.focus = (self.settings.focus + n - 1) % n;
                     None
                 }
-                KeyCode::F(5) if self.settings.count() == 4 => declarations
-                    .iter()
-                    .find(|tool| tool.id == self.settings.tool)
-                    .cloned()
-                    .map(|tool| Task::ToolsSettingsDetect {
-                        tool,
-                        inputs: self.inspection_inputs(),
-                    }),
+                KeyCode::F(5) => {
+                    self.settings
+                        .editor
+                        .as_ref()
+                        .map(|editor| Task::ToolsSettingsDetect {
+                            query: editor.request.query,
+                            inputs: self.inspection_inputs(),
+                        })
+                }
                 KeyCode::Enter => self.settings.prepare(dry_run, paths),
                 _ => {
                     self.settings.error = None;
@@ -460,6 +512,10 @@ impl State {
             self.installation.draw(frame, area, dry_run, hits);
             return;
         }
+        if self.settings_hub {
+            self.draw_settings_hub(frame, area, app);
+            return;
+        }
         if self.settings_open {
             let labels = [
                 if self
@@ -470,9 +526,8 @@ impl State {
                 {
                     "Node program"
                 } else {
-                    "Package manager program"
+                    "Homebrew program"
                 },
-                "Command search folders (colon separated)",
                 "npm CLI script",
                 "Install location",
             ];
@@ -482,18 +537,20 @@ impl State {
                 .take(self.settings.count())
                 .map(|(a, b)| (*a, b.as_str()))
                 .collect::<Vec<_>>();
-            let scope = if self.settings.count() == 4 {
-                "all npm tools"
-            } else {
-                "this tool"
-            };
+            let npm = self.settings.count() == 3;
             let note = if dry_run {
-                "Dry run validates paths without saving.".to_string()
+                "Dry run validates paths without saving."
+            } else if self
+                .settings
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.legacy_warning)
+            {
+                "Save one selection for all packages from this provider, replacing older per-tool settings."
+            } else if npm {
+                "Applies to all npm tools in this repository. Changing location leaves old packages in place."
             } else {
-                format!(
-                    "Save settings for {} on this host. They apply to {scope} in this repository. Changing location leaves old packages in place.",
-                    ui::inline(&self.settings.tool)
-                )
+                "Applies to all Homebrew tools in this repository."
             };
             let mut buttons = vec![ui::ActionButton {
                 label: if dry_run {
@@ -502,18 +559,22 @@ impl State {
                     "Save on this host"
                 },
                 key: "Enter",
-                target: Target::ToolsControl(4, true),
+                target: Target::ToolsControl(3, true),
             }];
-            if self.settings.count() == 4 {
+            buttons.push(ui::ActionButton {
+                label: if npm {
+                    "Refresh candidates"
+                } else {
+                    "Refresh paths"
+                },
+                key: "F5",
+                target: Target::Key(KeyEvent::new(
+                    KeyCode::F(5),
+                    ratatui::crossterm::event::KeyModifiers::NONE,
+                )),
+            });
+            if npm {
                 buttons.extend([
-                    ui::ActionButton {
-                        label: "Refresh candidates",
-                        key: "F5",
-                        target: Target::Key(KeyEvent::new(
-                            KeyCode::F(5),
-                            ratatui::crossterm::event::KeyModifiers::NONE,
-                        )),
-                    },
                     ui::ActionButton {
                         label: "Choose runtime",
                         key: "F4",
@@ -553,7 +614,7 @@ impl State {
                     toggles: &[],
                     buttons: &buttons,
                     feedback: Some(ui::Feedback {
-                        text: self.settings.error.as_deref().unwrap_or(&note),
+                        text: self.settings.error.as_deref().unwrap_or(note),
                         tone: if self.settings.error.is_some() {
                             ui::design::Tone::Error
                         } else {
@@ -563,5 +624,90 @@ impl State {
                 },
             );
         }
+    }
+    fn draw_settings_hub(&self, frame: &mut Frame, area: Rect, app: &super::app::App) {
+        use ui::collection::{Collection, Header, RowTargets};
+        if !self.settings_overview.is_empty() {
+            app.presented(
+                "Edit settings",
+                "Enter",
+                Target::Key(KeyEvent::new(
+                    KeyCode::Enter,
+                    ratatui::crossterm::event::KeyModifiers::NONE,
+                )),
+            );
+        }
+        app.presented(
+            "Refresh settings",
+            "F5",
+            Target::Key(KeyEvent::new(
+                KeyCode::F(5),
+                ratatui::crossterm::event::KeyModifiers::NONE,
+            )),
+        );
+        let collection = Collection::new(
+            [
+                Constraint::Length(12),
+                Constraint::Length(10),
+                Constraint::Min(16),
+            ],
+            Header::Heading(["PROVIDER", "STATUS", "LOCAL SETTINGS"]),
+        )
+        .titled("Package managers", true);
+        let window = collection.window(
+            area,
+            &self.settings_viewport,
+            2,
+            Some(self.settings_selected),
+        );
+        collection.draw(
+            frame,
+            area,
+            window.range.clone().map(|index| {
+                let label = ["Homebrew", "npm"][index];
+                let editor = self.settings_overview.get(index);
+                let value = match editor {
+                    None => "Finding settings…".to_owned(),
+                    Some(editor) if editor.request.executable.as_os_str().is_empty() => {
+                        "Choose program".to_owned()
+                    }
+                    Some(editor) if editor.request.query == Query::NpmGlobals => format!(
+                        "{} · {}",
+                        editor.request.executable.display(),
+                        editor
+                            .request
+                            .prefix
+                            .as_deref()
+                            .map_or("Choose install location".to_owned(), |p| p
+                                .display()
+                                .to_string())
+                    ),
+                    Some(editor) => editor.request.executable.display().to_string(),
+                };
+                let (status, style) = match editor {
+                    None => ("Finding", ui::note()),
+                    Some(e) if e.legacy_warning => ("Review", ui::warning()),
+                    Some(e) if e.saved => ("Saved", ui::success()),
+                    Some(e) if e.request.executable.as_os_str().is_empty() => {
+                        ("Choose", ui::warning())
+                    }
+                    Some(_) => ("Detected", ui::note()),
+                };
+                (
+                    index,
+                    Row::new([
+                        Cell::from(label),
+                        Cell::from(status).style(style),
+                        Cell::from(ui::inline(&value)),
+                    ]),
+                )
+            }),
+            window.selection,
+            RowTargets {
+                hits: &app.hits,
+                wheel: None,
+                target: Target::ToolsRow,
+            },
+        );
     }
 }

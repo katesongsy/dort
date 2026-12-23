@@ -41,7 +41,7 @@ Review in private. In a wide Files view, selection can display readable file con
 Read the package manager, command, and paths before approving. Queries can run package-manager code, read configuration, and change caches. Installs can change shared files outside the repository. Dort does not sandbox tools, change PATH or runtime configuration, or guarantee that installed tools work.
 
 - **Homebrew** uses the current core formula, not an exact pin. Build and dependency code may run. Dependencies and links on PATH may change. Prefix folders must exist and be writable by you. Dort refuses world-writable folders or folders writable by a group you are not in. It accepts the usual Homebrew admin group if you belong to it.
-- **npm** installs an exact package into the selected install location with lifecycle scripts disabled. Dependencies and links can still change. The install location must be trusted and writable. Dort supports an existing user-owned native prefix and checks the selected runtime before and after install. Choose another location in **Tool settings** if needed.
+- **npm** installs an exact package into the selected install location with lifecycle scripts disabled. Dependencies and links can still change. The install location must be trusted and writable. Dort supports an existing user-owned native prefix and checks the selected runtime before and after install. Choose another location in **Tools / Settings** if needed.
 
 ## Terminal and interruption
 
@@ -76,9 +76,9 @@ Keep these folders and any backups private. Secret backups are encrypted and use
 | Repository source missing | The source copy is unavailable | Keep an existing local copy, or restore the source before using it |
 | Unreferenced files | Files in dotfile source folders have no manifest reference | Review each path and delete unwanted files outside Dort |
 | Unsafe parent or permissions | A parent is a symlink, is not writable, or belongs to another account | Fix ownership or permissions, or choose another path |
-| Package manager not found | Dort found no usable program | Open **Tool settings** and set the exact program path |
+| Package manager not found | Dort found no usable program | Open **Tools / Settings** and set the exact program path |
 | Homebrew folder refused | A required folder is missing or has unsafe permissions | Fix the folder or choose another Homebrew prefix |
-| npm install location refused | The location cannot be safely written or would replace the runtime | Choose a writable install location in Tool settings |
+| npm install location refused | The location cannot be safely written or would replace the runtime | Choose a writable install location in Tools / Settings |
 | Installation needs attention | No tool is ready to install | Read the reason, fix it, then check again |
 | Changes blocked | An earlier operation is unfinished or Dort cannot verify its record | Open **Recovery** to review how to finish, undo, or keep the current files |
 | Another Dort process is making changes | Another process holds the write lock | Wait for it to finish, then try again. Dort shows the reported process ID when available. |

@@ -303,7 +303,9 @@ impl Activity {
             Task::ToolClose(_) => "Check package manager and close an unchanged record",
             Task::ToolDeclaration(_) => "Preview declaration change (manifest only)",
             Task::ToolsNpmPrefixDiscover(_) => "Discover native npm install location",
-            Task::ToolsSettingsDetect { .. } => "Find tool settings (no execution)",
+            Task::ToolsSettingsOverview(_) | Task::ToolsSettingsDetect { .. } => {
+                "Find tool settings (no execution)"
+            }
             Task::ToolsSettingsSave {
                 preview_only: true, ..
             } => "Validate tool settings (no execution)",

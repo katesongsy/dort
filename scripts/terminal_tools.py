@@ -137,7 +137,7 @@ def normal_installs(Session, binary, base, env):
             if provider == 'npm':
                 session.send(b's')
                 session.wait(b'Install location')
-                session.send(b'\t\t\t\t\x15' + str(home / 'globals').encode() + b'\r')
+                session.send(b'\t\t\t\x15' + str(home / 'globals').encode() + b'\r')
                 session.done()
                 session.wait(b'Tool details')
                 assert calls(home) == '', 'Saving settings executed Node/npm'
@@ -459,8 +459,22 @@ def interaction_surface_workflows(Session, binary, base, env):
         with Session([binary, 'tui'], scoped, size) as session:
             session.wait(b'loaded.')
             session.send(b't')
-            for label in (b'1 Declared', b'2 Installed', b'3 History'):
+            for label in (b'1 Declared', b'2 Installed', b'3 History', b'4 Settings'):
                 session.wait(label)
+            session.send(b'4')
+            session.wait(b'Package managers')
+            session.wait(b'Homebrew')
+            session.wait(b'npm')
+            session.send(b'\r')
+            session.wait(b'Homebrew program')
+            assert b'Command search folders' not in session.screen.text()
+            session.send(b'\r')
+            session.done()
+            session.wait(b'Package managers')
+            session.wait(b'Saved')
+            assert calls(home) == ''
+            session.send(b'1')
+            session.wait(b'Declared tools')
             session.send(b'3')
             session.wait(b'Installation history')
             session.wait(b'3 History')

@@ -632,7 +632,7 @@ impl App {
         }
         let tools = &self.tools_view;
         let choice = if tools.settings_open
-            && tools.settings.count() == 4
+            && tools.settings.count() == 3
             && matches!(
                 control,
                 ControlChoice::InstallProvider | ControlChoice::NpmLocation
@@ -669,14 +669,14 @@ impl App {
             if control == ControlChoice::NpmLocation
                 && !self.dry_run
                 && !tools.settings.fields[0].is_empty()
-                && !tools.settings.fields[2].is_empty()
+                && !tools.settings.fields[1].is_empty()
             {
                 items.push(Item {
                     label: "Run npm prefix discovery".into(),
                     scope: format!(
                         "{} {} prefix --global (reads native default)",
                         tools.settings.fields[0].as_str(),
-                        tools.settings.fields[2].as_str()
+                        tools.settings.fields[1].as_str()
                     ),
                     value: Value::NpmDiscoverPrefix,
                 });

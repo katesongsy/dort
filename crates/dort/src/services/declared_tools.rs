@@ -193,12 +193,12 @@ fn directories(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
     }
     if dirs.is_empty() {
         return Err(invalid(
-            "No physical search directories found; choose tool directories in Tool settings.",
+            "No existing folders in PATH. Set PATH before opening Dort.",
         ));
     }
     if dirs.len() > dort_core::tools::MAX_TOOL_SEARCH_DIRS {
         return Err(invalid(
-            "Too many search directories; choose a bounded scope in Tool settings.",
+            "PATH has too many distinct folders. Use at most 32 and reopen Dort.",
         ));
     }
     Ok(dirs)
@@ -283,7 +283,11 @@ impl Input {
             for tool in selected {
                 let id = if base.query == Query::NpmGlobals {
                     Some(dort_core::local::NPM_SETTINGS_ID.to_owned())
+                } else if inspection_defaults::brew_setting(saved_settings).is_some() {
+                    Some(dort_core::local::BREW_SETTINGS_ID.to_owned())
                 } else {
+                    // Legacy per-tool choices remain in effect until the user saves
+                    // a repository-wide Homebrew setting.
                     setting_for(base.query, &tool.id).map(|_| tool.id.clone())
                 };
                 groups.entry(id).or_default().push(tool);
@@ -376,13 +380,13 @@ impl Input {
                         issues.push(Issue {
                             tool: tool.id.clone(),
                             reason: if ambiguous {
-                                "Existing npm settings use different runtimes. Choose one in Tool settings.".into()
+                                "Existing npm settings use different runtimes. Choose one in Tools / Settings.".into()
                             } else if saved.is_some() || override_request.is_some() {
                                 "Saved package-manager paths are unavailable or invalid.".into()
                             } else {
                                 choice.reason.into()
                             },
-                            next_step: "Open this tool's settings, then check installed again."
+                            next_step: "Open Tools / Settings, then check installed again."
                                 .into(),
                         });
                     }
@@ -655,7 +659,7 @@ impl Checked {
                 Err(error) => deferred.push(Issue {
                     tool: row.id.clone(),
                     reason: error.to_string(),
-                    next_step: "Fix the path shown above, or choose another in Tool settings, then check installed again.".into(),
+                    next_step: "Fix the path shown above, or choose another in Tools / Settings, then check installed again.".into(),
                 }),
             }
         }

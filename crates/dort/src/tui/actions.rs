@@ -1537,8 +1537,9 @@ pub enum Task {
         action: sync::FileAction,
     },
     GitPreview(super::git::PreviewRead),
+    ToolsSettingsOverview(crate::services::inspection_defaults::Inputs),
     ToolsSettingsDetect {
-        tool: dort_core::model::Tool,
+        query: dort_core::tools::inspection::Query,
         inputs: crate::services::inspection_defaults::Inputs,
     },
     ToolsNpmPrefixDiscover(crate::services::tools::Request),
@@ -1670,6 +1671,7 @@ pub enum Output {
     Cleanup(dort_core::sync::CleanupOutcome),
     Incoming(dort_core::sync::Incoming),
     GitPreview(super::git::PreviewReport),
+    ToolsSettingsOverview(Vec<crate::services::inspection_defaults::SettingsEditor>),
     ToolsSettingsDetected(crate::services::inspection_defaults::SettingsEditor),
     ToolsNpmPrefixDiscovered {
         manifest: PathBuf,
@@ -1679,6 +1681,7 @@ pub enum Output {
     },
     ToolsSettingsSaved {
         preview_only: bool,
+        request: crate::services::tools::Request,
     },
     ToolSettingsRejected(String),
     Data(Data),
@@ -1954,13 +1957,30 @@ pub fn perform_scoped_with_install_progress(
                 .prepare(host, &repository, requested)
                 .map(|p| Output::Preview(Pending::ToolDeclaration(Box::new(p))))
         }
-        Task::ToolsSettingsDetect { tool, inputs } => {
+        Task::ToolsSettingsOverview(inputs) => {
+            use dort_core::tools::inspection::Query;
             work_observer("Finding tool settings", None);
             let root = LocalConfig::load(host)?.select_repository(repository.as_deref())?;
-            crate::services::inspection_defaults::edit(
+            let editors = [Query::BrewFormulae, Query::NpmGlobals]
+                .into_iter()
+                .map(|query| {
+                    crate::services::inspection_defaults::edit_provider(
+                        host,
+                        root.join("dort.toml"),
+                        query,
+                        inputs.clone(),
+                    )
+                })
+                .collect::<dort_core::Result<Vec<_>>>()?;
+            Ok(Output::ToolsSettingsOverview(editors))
+        }
+        Task::ToolsSettingsDetect { query, inputs } => {
+            work_observer("Finding tool settings", None);
+            let root = LocalConfig::load(host)?.select_repository(repository.as_deref())?;
+            crate::services::inspection_defaults::edit_provider(
                 host,
                 root.join("dort.toml"),
-                tool.id,
+                query,
                 inputs,
             )
             .map(Output::ToolsSettingsDetected)
@@ -1998,7 +2018,10 @@ pub fn perform_scoped_with_install_progress(
             let save = || {
                 Ok(
                     match editor.save(host, repository.as_deref(), preview_only)? {
-                        SettingsSave::Saved => Output::ToolsSettingsSaved { preview_only },
+                        SettingsSave::Saved(request) => Output::ToolsSettingsSaved {
+                            preview_only,
+                            request,
+                        },
                         SettingsSave::InvalidInput(error) => {
                             dort_core::history::unchanged();
                             Output::ToolSettingsRejected(diagnostic(&error))

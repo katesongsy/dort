@@ -15,7 +15,7 @@ const MAPPING_TOOLS: &str = "Press Space or click to open Required tools. Leave 
 const MAPPING_OVERRIDES: &str = "macOS source and Linux source can each name a different path inside the repository. Leave either blank to use Repository source on that platform.";
 const ADOPT_EFFECTS: &str = "Dort copies the file into the repository, adds a mapping to the manifest and replaces the original with a link to the copy. Review those paths and the backup before confirming. A link makes the repository file available at the old path.";
 const CHECK_EFFECTS: &str = "Package managers can run their configuration and plugins and change caches. The check does not install packages.";
-const TOOL_DEPENDENCIES: &str = "Press F4 for Dependencies. Press Space or click to open Required tools. Node is optional in the manifest; choose Node locally in Tool settings.";
+const TOOL_DEPENDENCIES: &str = "Press F4 for Dependencies. Press Space or click to open Required tools. Node is optional in the manifest; choose Node locally in Tools / Settings.";
 const TOOL_PACKAGE: &str = "Press Space or click to open Package manager. Choose Homebrew or npm. Package is the formula name, such as ripgrep, or npm package name, such as @scope/name. Leave Version blank for the package manager's default. Both accept latest. Only npm accepts an exact version such as 1.2.3.";
 const SEARCH_FOLDERS: &str = "Enter absolute folder paths separated by colons, such as /opt/homebrew/bin:/usr/bin. Dort searches them for commands.";
 const REVIEW_TAIL: &str = "Scroll to the end to see the approval action. If the review is blocked or Preview only, read the reason and go back to change the inputs.";
@@ -224,7 +224,7 @@ impl Topic {
             }
             Self::DeclaredDetails => {
                 guide!("Tool details", "Review the selected tool's package, version and profiles. Status comes from the package manager.";
-                    "Act on the result" => "Missing means no package was reported. Version differs means Dort found a different version. If it couldn't check, use Tool settings to inspect the program and search folders, then check again.",
+                    "Act on the result" => "Missing means no package was reported. Version differs means Dort found a different version. If it couldn't check, use Tools / Settings to inspect the provider paths, then check again.",
                     "Change the declaration" => "Edit declaration and Remove declaration change the manifest after review. Neither changes existing installed packages.",
                 )
             }
@@ -249,15 +249,20 @@ impl Topic {
                     "Before removing" => "Check whether files or other tools still require this tool. If they do, update those declarations first.",
                 )
             }
+            Self::ProviderSettings => {
+                guide!("Tool provider settings", "Select Homebrew or npm and press Enter to edit its local settings.";
+                    "Scope" => "Settings apply to all tools from that provider in this repository on this host. You can configure a provider before declaring tools.",
+                    "Command search path" => "Dort derives it from PATH and existing settings. Review it before running provider commands.",
+                    "Refresh" => "F5 finds provider paths without running a package manager.",
+                )
+            }
             Self::BrewSettings => {
-                guide!("Homebrew tool settings", "Set which Homebrew program Dort checks for this tool. In Package manager program, enter the absolute path to brew, such as /opt/homebrew/bin/brew.";
-                    "Command search folders" => SEARCH_FOLDERS,
-                    "Save on this host" => "The form starts with the current paths. Saving affects this tool in this repository on this machine. Validate paths in dry run checks the inputs without saving.",
+                guide!("Homebrew settings", "Choose the Homebrew program for this repository. Enter its absolute path, such as /opt/homebrew/bin/brew.";
+                    "Save on this host" => "Saving affects all Homebrew tools in this repository on this machine. Validate paths in dry run checks the inputs without saving.",
                 )
             }
             Self::NpmSettings => {
                 guide!("npm tool settings", "Select the Node installation and npm install location for this repository. Node can be installed separately.";
-                    "Command search folders" => SEARCH_FOLDERS,
                     "Choose runtime and install location" => "F4 selects a detected runtime. F6 chooses an install location or runs the native location query. Enter exact paths for unusual layouts. Check a read-only location or choose a writable folder to install.",
                     "Save on this host" => "Saving affects all npm tools in this repository on this machine. Changing the install location leaves existing packages in place. Validate paths in dry run checks the inputs without saving.",
                 )
@@ -265,7 +270,7 @@ impl Topic {
             Self::ToolCheck => {
                 guide!("Review installed checks", "Read the tool list and the package manager programs and paths. Choose Run checks when the review shows the scope you want to check.";
                     "What runs" => CHECK_EFFECTS,
-                    "After the check" => "Read the package results. Open Tool settings and check again if a required program or path is unavailable.",
+                    "After the check" => "Read the package results. Open Tools / Settings and check again if a required program or path is unavailable.",
                 )
             }
             Self::StandaloneToolCheck => {
@@ -366,7 +371,7 @@ impl Topic {
             }
             Self::DeclarationProvider => {
                 guide!("Choose a package manager", "Choose Homebrew for a formula or npm for a global package. Press Enter to return to the declaration and fill in Package and Version.";
-                    "What changes" => "The selection changes the draft only. For npm, select Node locally in Tool settings.",
+                    "What changes" => "The selection changes the draft only. For npm, select Node locally in Tools / Settings.",
                 )
             }
             Self::CloseRecordProvider => {

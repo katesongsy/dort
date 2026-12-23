@@ -58,11 +58,11 @@ pub(super) fn settings(f: &Fixture, app: &mut App) {
     if !app.tools_view.declared_details {
         key(app, KeyCode::Enter);
     }
-    let Some(Task::ToolsSettingsDetect { tool, mut inputs }) = key(app, KeyCode::Char('s')) else {
+    let Some(Task::ToolsSettingsDetect { query, mut inputs }) = key(app, KeyCode::Char('s')) else {
         panic!("Selected tool settings")
     };
     inputs.search_dirs = vec![f.bin.clone()];
-    run(f, app, Task::ToolsSettingsDetect { tool, inputs });
+    run(f, app, Task::ToolsSettingsDetect { query, inputs });
     assert!(app.tools_view.settings_open && app.tools_view.settings.editor.is_some());
 }
 #[test]
@@ -111,7 +111,7 @@ fn bad_package_manager_path_stays_in_settings_without_write_warning() {
 }
 
 #[test]
-fn saved_paths_survive_restart_and_are_scoped_to_one_manifest_and_tool() {
+fn saved_paths_survive_restart_and_are_scoped_to_one_manifest_and_provider() {
     let f = Fixture::new();
     f.program(
         "custom-brew",
@@ -153,8 +153,8 @@ fn saved_paths_survive_restart_and_are_scoped_to_one_manifest_and_tool() {
     check(&f, &mut reopened);
     assert_eq!(
         f.calls(),
-        "QZ",
-        "only the configured tool uses the custom manager"
+        "Z",
+        "all Homebrew declarations use the configured manager"
     );
 
     let other = f.repo.parent().unwrap().join("other");
@@ -166,31 +166,25 @@ fn saved_paths_survive_restart_and_are_scoped_to_one_manifest_and_tool() {
     check(&f, &mut reopened);
     assert_eq!(
         f.calls(),
-        "QZQ",
+        "ZQ",
         "the other repository uses only the default manager"
     );
 }
 
 #[test]
-fn tab_completes_only_the_search_folder_at_the_cursor() {
+fn search_folders_are_automatic_and_not_form_fields() {
     let f = Fixture::new();
     let mut app = app(&f, true);
-    app.home = f.host.home.clone();
-    fs::create_dir(app.home.join("my tools")).unwrap();
     settings(&f, &mut app);
-    key(&mut app, KeyCode::Tab);
-    key(&mut app, KeyCode::Down);
-    app.tools_view.settings.fields[1] = "/first:~/my:/last".into();
-    for _ in 0..6 {
-        key(&mut app, KeyCode::Left);
-    }
-    key(&mut app, KeyCode::Tab);
+    let screen = render(&app, 100, 30);
+    assert!(!screen.contains("Command search folders"), "{screen}");
+    assert_eq!(app.tools_view.settings.count(), 1);
     let Some(Task::ToolsSettingsSave { editor, .. }) = key(&mut app, KeyCode::Enter) else {
         panic!("expected tool settings review");
     };
     assert_eq!(
-        editor.request.search_dirs,
-        ["/first".into(), app.home.join("my tools"), "/last".into()]
+        editor.request.search_dirs.as_slice(),
+        std::slice::from_ref(&f.bin)
     );
 }
 
@@ -235,8 +229,16 @@ fn saved_paths_are_rebound_before_execution_and_never_fall_back_when_invalid() {
     assert!(f.calls().is_empty());
     input.detection.search_dirs = vec![f.bin.clone()];
     let preview = input.prepare_for_tools(&f.host, false).unwrap();
-    assert_eq!(preview.review().needs_setup[0].tool, "a");
-    assert_eq!(preview.review().inspections[0].tools, ["b"]);
+    assert_eq!(
+        preview
+            .review()
+            .needs_setup
+            .iter()
+            .map(|i| i.tool.as_str())
+            .collect::<Vec<_>>(),
+        ["a", "b"]
+    );
+    assert!(preview.review().inspections.is_empty());
     assert!(f.calls().is_empty());
 }
 
@@ -276,13 +278,13 @@ fn accepted_settings_invalidate_old_results_and_late_detection_never_reopens_pag
     done(&mut app);
     assert!(app.tools_view.declared.checked.is_none());
     assert_eq!(f.calls(), "Q");
-    let Some(Task::ToolsSettingsDetect { tool, mut inputs }) = key(&mut app, KeyCode::Char('s'))
+    let Some(Task::ToolsSettingsDetect { query, mut inputs }) = key(&mut app, KeyCode::Char('s'))
     else {
         panic!("Settings")
     };
     inputs.search_dirs = vec![f.bin.clone()];
     app.activate(Action::Destination(Tab::Git));
-    run(&f, &mut app, Task::ToolsSettingsDetect { tool, inputs });
+    run(&f, &mut app, Task::ToolsSettingsDetect { query, inputs });
     assert!(app.tab == Tab::Git);
     assert!(!app.tools_view.settings_open && f.calls() == "Q");
 }
@@ -305,7 +307,7 @@ fn needed_settings_are_selected_tool_configuration_not_internal_binding_forms() 
         .position(|t| t.id == "cli")
         .unwrap();
     settings(&f, &mut app);
-    assert_eq!(app.tools_view.settings.count(), 4);
+    assert_eq!(app.tools_view.settings.count(), 3);
     let request = &app.tools_view.settings.editor.as_ref().unwrap().request;
     assert!(request.runtime_tool.is_none());
     assert_eq!(request.manifest.as_ref(), Some(&path));
@@ -330,12 +332,7 @@ fn needed_settings_are_selected_tool_configuration_not_internal_binding_forms() 
 fn tool_keys_have_no_snapshot_pages_numbered_tasks_or_f3_mode_switches() {
     let f = Fixture::new();
     let mut app = app(&f, true);
-    for code in [
-        KeyCode::Char('4'),
-        KeyCode::Char('5'),
-        KeyCode::F(3),
-        KeyCode::F(4),
-    ] {
+    for code in [KeyCode::Char('5'), KeyCode::F(3), KeyCode::F(4)] {
         assert!(key(&mut app, code).is_none());
         assert!(app.tools_view.landing() && !app.tools_view.declared_details);
     }
@@ -393,4 +390,124 @@ fn declared_tool_status_cells_use_semantic_tones() {
     app.tools_view.declared_selected = 1;
     let b = buffer(&app, 100, 40);
     assert_style(&b, "Missing", WARNING, Modifier::BOLD);
+}
+
+#[test]
+fn settings_tab_opens_both_providers_before_any_declarations_and_returns_to_collection() {
+    let f = Fixture::new();
+    let manifest = f.repo.join("dort.toml");
+    fs::write(&manifest, "schema=1\n").unwrap();
+    let mut app = app(&f, false);
+    let Some(Task::ToolsSettingsOverview(mut inputs)) = key(&mut app, KeyCode::Char('4')) else {
+        panic!("4 opens settings without a declared tool")
+    };
+    inputs.search_dirs = vec![f.bin.clone(), f.bin.join("missing")];
+    run(&f, &mut app, Task::ToolsSettingsOverview(inputs));
+    assert!(app.tools_view.settings_hub);
+    assert!(super::navigation::local_available(&app));
+    for (w, h) in [(48, 14), (80, 24), (140, 40)] {
+        let screen = render(&app, w, h);
+        for label in ["4 Settings", "Homebrew", "npm"] {
+            assert!(screen.contains(label), "{screen}");
+        }
+        assert!(!screen.contains("Command search folders"));
+    }
+    key(&mut app, KeyCode::Enter);
+    assert!(app.tools_view.settings_open && !app.tools_view.settings_hub);
+    assert_eq!(app.tools_view.settings.count(), 1);
+    assert_eq!(
+        app.tools_view
+            .settings
+            .editor
+            .as_ref()
+            .unwrap()
+            .request
+            .search_dirs
+            .as_slice(),
+        std::slice::from_ref(&f.bin)
+    );
+    let save = key(&mut app, KeyCode::Enter).unwrap();
+    run(&f, &mut app, save);
+    done(&mut app);
+    assert!(app.tools_view.settings_hub);
+    assert!(render(&app, 100, 30).contains("Saved"));
+    let config = dort_core::local::LocalConfig::load(&f.host).unwrap();
+    let rows = config.tool_settings(&manifest);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].scope.id, dort_core::local::BREW_SETTINGS_ID);
+    assert_eq!(rows[0].program, f.bin.join("brew").canonicalize().unwrap());
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), "schema=1\n");
+    assert!(f.calls().is_empty());
+
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.tools_view.settings.count(), 3);
+    let screen = render(&app, 100, 30);
+    assert!(screen.contains("Node program") && screen.contains("npm CLI script"));
+    assert!(!screen.contains("Command search folders"));
+    key(&mut app, KeyCode::Esc);
+    if app.tools_view.settings_open {
+        key(&mut app, KeyCode::Esc);
+    }
+    assert!(app.tools_view.settings_hub);
+    key(&mut app, KeyCode::Char('1'));
+    assert!(app.tools_view.at_root());
+}
+
+#[test]
+fn settings_overview_click_selects_npm_and_numbered_nav_remains_available() {
+    let f = Fixture::new();
+    let mut app = app(&f, false);
+    render(&app, 100, 30);
+    let (x, y) = (0..30)
+        .flat_map(|y| (0..100).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            matches!(
+                app.hits.target(x, y),
+                Some(super::input::Target::LocalDestination(6, 3))
+            )
+        })
+        .expect("clickable fourth Tools destination");
+    let task = app
+        .mouse(
+            ratatui::crossterm::event::MouseEvent {
+                kind: ratatui::crossterm::event::MouseEventKind::Down(
+                    ratatui::crossterm::event::MouseButton::Left,
+                ),
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            },
+            100,
+            30,
+        )
+        .unwrap();
+    run(&f, &mut app, task);
+    let screen = render(&app, 100, 30);
+    assert!(screen.contains("Homebrew") && screen.contains("npm"));
+    let (x, y) = (0..30)
+        .flat_map(|y| (0..100).map(move |x| (x, y)))
+        .find(|&(x, y)| {
+            matches!(
+                app.hits.target(x, y),
+                Some(super::input::Target::ToolsRow(1))
+            )
+        })
+        .expect("clickable npm settings row");
+    app.mouse(
+        ratatui::crossterm::event::MouseEvent {
+            kind: ratatui::crossterm::event::MouseEventKind::Down(
+                ratatui::crossterm::event::MouseButton::Left,
+            ),
+            column: x,
+            row: y,
+            modifiers: KeyModifiers::NONE,
+        },
+        100,
+        30,
+    );
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.tools_view.settings.count(), 3);
+    assert!(!super::navigation::local_available(&app));
+    assert!(f.calls().is_empty());
 }

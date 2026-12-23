@@ -2,7 +2,7 @@
 
 [User guide](README.md) · [Command reference](commands.md)
 
-Tools has three tabs: **1 Declared**, **2 Installed**, **3 History**.
+Tools has four tabs: **1 Declared**, **2 Installed**, **3 History**, **4 Settings**.
 
 ## Declared tools
 
@@ -11,7 +11,7 @@ Tools has three tabs: **1 Declared**, **2 Installed**, **3 History**.
 - `c` Check installed: review detected package-manager queries, then run once.
 - `i` Install missing: review one eligible set, then install serially.
 - `a` Add declaration, `e` Edit declaration, `d` Remove declaration.
-- `s` Tool settings in details or when detection needs paths.
+- `s` opens the selected tool’s provider settings from details.
 
 Status is Installed, Missing, Version differs, Couldn't check or Needs attention. Installed means the package manager reports the package.
 
@@ -21,15 +21,19 @@ Status is Installed, Missing, Version differs, Couldn't check or Needs attention
 
 `2` opens the current package inventory. `F5` Check installed prepares a fresh query. `/` filters the display. `Enter` opens package details. `a` starts a declaration with the package name as the Tool ID. Edit it if needed. Saving returns to Installed.
 
-The result needs no repository or tool declaration. With a selected npm runtime, the catalog uses its install location. PATH-only npm inventory is informational. Query approval is separate from declaration approval.
+The result needs no repository or tool declaration. With a selected repository, the catalog uses its saved Homebrew program and npm install location. PATH-only npm inventory is informational. Query approval is separate from declaration approval.
 
 ## Installation history
 
 `3` lists install records. `Enter` opens details. `x` prepares closure of an unresolved record. `F5` refreshes the records. **Close record** runs a fresh query and acknowledges the record without retrying the install. An unresolved record does not block a later install. Records older than 90 days are removed. Retry and repair stay manual.
 
-## Tool settings
+## Provider settings
 
-Homebrew settings apply to the selected tool. For npm, **all npm tools in this repository share one local Node runtime and install location**. Node does not need its own declaration.
+`4` opens Settings. Select Homebrew or npm and press Enter to edit its settings, even before declaring tools.
+
+All Homebrew tools in this repository share one local Homebrew program. All npm tools share one local Node runtime and install location. Node does not need its own declaration. Saving a provider replaces any older per-tool settings for that provider.
+
+Dort derives the command search path automatically from PATH and existing local settings. Review the exact command and search path before running a package-manager check or install.
 
 Use **Choose runtime** to select a detected Node installation, or enter the exact Node and npm CLI paths. Use **Choose install location** to select a folder. For an unusual layout, choose **Run npm prefix discovery** to suggest the native location before saving. Dort lists the packages under that location and installs commands into its `bin` folder. A read-only location can be checked. To install, choose a writable location. A user-owned native prefix, including Homebrew or an existing nvm installation, is supported. Dort does not switch selected runtimes or change PATH automatically.
 

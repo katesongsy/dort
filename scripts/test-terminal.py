@@ -310,7 +310,7 @@ class Session:
             'Files': {'Managed': b'1', 'Discover': b'2', 'Ignored paths': b'3'},
             'Manifest': {'Manifest checks': b'1', 'Diagnostics': b'2'},
             'Tools': {'Declared tools': b'1', 'Installed packages': b'2',
-                      'Installation history': b'3'},
+                      'Installation history': b'3', 'Settings': b'4'},
         }
         self.send(sections[group])  # Section keys open the section's first page.
         self.settle()

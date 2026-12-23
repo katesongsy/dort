@@ -57,6 +57,9 @@ impl App {
             {
                 Some("Choose a repository first.")
             }
+            Action::ToolsSettings if !self.registered_repository() => {
+                Some("Choose a registered repository.")
+            }
             Action::ToolsInstallMissing if self.tools_view.declared.stale => {
                 Some("Check installed again before preparing another install review.")
             }

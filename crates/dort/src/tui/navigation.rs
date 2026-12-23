@@ -127,6 +127,7 @@ pub fn local_catalog(group: usize) -> &'static [(&'static str, Place)] {
             ("1 Declared", Place::Destination(Tab::Tools)),
             ("2 Installed", Place::Action(Action::ToolsInstalled)),
             ("3 History", Place::Action(Action::ToolAttempts)),
+            ("4 Settings", Place::Action(Action::ToolsSettings)),
         ],
         _ => &[],
     }
@@ -164,6 +165,9 @@ pub fn location(app: &App) -> &'static str {
     match app.tab {
         Tab::Overview if app.profiles.open => "Overview / Profiles",
         Tab::Overview => "Overview",
+        Tab::Tools if app.tools_view.settings_hub || app.tools_view.settings_open => {
+            "Tools / Settings"
+        }
         Tab::Tools if app.tools_view.installed_open => "Tools / Installed packages",
         Tab::Tools if app.tools_view.install_open => match app.tools_view.installation.mode {
             super::tools_install::Mode::Attempts => "Tools / Installation history",
@@ -281,6 +285,9 @@ fn current(app: &App, group: usize) -> Place {
             Some(super::shell::Overlay::Scripts(page)) => page.kind(),
             _ => super::scripts::Kind::Declared,
         })),
+        Tab::Tools if app.tools_view.settings_hub || app.tools_view.settings_open => {
+            Place::Action(Action::ToolsSettings)
+        }
         Tab::Tools if app.tools_view.installed_open => Place::Action(Action::ToolsInstalled),
         Tab::Tools if app.tools_view.install_open => Place::Action(Action::ToolAttempts),
         tab => Place::Destination(tab),
@@ -346,9 +353,13 @@ pub fn local(frame: &mut Frame, area: Rect, app: &App) -> Rect {
     if items.len() < 2 {
         return area;
     }
-    let wrap = app.tab == Tab::Files
-        && items.iter().map(|item| item.label.len() + 3).sum::<usize>() > usize::from(area.width);
-    let per_line = if wrap { 3 } else { items.len() };
+    let wrap =
+        items.iter().map(|item| item.label.len() + 3).sum::<usize>() > usize::from(area.width);
+    let per_line = match (wrap, app.tab) {
+        (true, Tab::Files) => 3,
+        (true, Tab::Tools) => 2,
+        _ => items.len(),
+    };
     let mut height = 0;
     for row in items.chunks(per_line).take(usize::from(area.height)) {
         ui::navigation::local(

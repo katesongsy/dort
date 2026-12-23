@@ -647,6 +647,10 @@ impl App {
                 self.go_tab(Tab::Tools);
                 return self.tools_view.configure(manifest, tool);
             }
+            Action::ToolsSettings => {
+                self.go_tab(Tab::Tools);
+                return Some(self.tools_view.open_settings());
+            }
             Action::ToolsInstalled => {
                 self.go_tab(Tab::Tools);
                 return self.tools_view.open_installed();

@@ -323,6 +323,23 @@ impl App {
             Ok(Output::ToolAttempts(result, append)) => self.accept_tool_attempts(result, append),
             Ok(Output::ToolClosePreview(preview)) => self.accept_tool_close_preview(preview),
             Ok(Output::ToolClosed(result)) => self.accept_tool_closed(result, activity),
+            Ok(Output::ToolsSettingsOverview(editors)) => {
+                if self.tab == Tab::Tools
+                    && !self.should_quit()
+                    && self
+                        .data
+                        .as_ref()
+                        .and_then(|d| d.repository.as_ref())
+                        .is_some_and(|root| {
+                            editors
+                                .iter()
+                                .all(|editor| editor.manifest == root.join("dort.toml"))
+                        })
+                {
+                    self.tools_view.settings_overview_ready(editors);
+                }
+                None
+            }
             Ok(Output::ToolsSettingsDetected(editor)) => {
                 self.accept_tools_settings_detected(editor)
             }
@@ -344,7 +361,7 @@ impl App {
                         &self.home,
                     ) == node
                     && crate::services::expand_home(
-                        std::path::Path::new(settings.fields[2].as_str()),
+                        std::path::Path::new(settings.fields[1].as_str()),
                         &self.home,
                     ) == cli
                 {
@@ -354,9 +371,10 @@ impl App {
                 }
                 None
             }
-            Ok(Output::ToolsSettingsSaved { preview_only }) => {
-                self.accept_tools_settings_saved(preview_only, activity)
-            }
+            Ok(Output::ToolsSettingsSaved {
+                preview_only,
+                request,
+            }) => self.accept_tools_settings_saved(preview_only, request, activity),
             Ok(Output::ToolSettingsRejected(text)) => {
                 self.tools_view.settings.error = Some(text);
                 self.status = "".into();
@@ -739,13 +757,14 @@ impl App {
     pub(super) fn accept_tools_settings_saved(
         &mut self,
         preview_only: bool,
+        request: crate::services::tools::Request,
         activity: Option<Activity>,
     ) -> Option<Task> {
         if self.tab == Tab::Tools && self.tools_view.settings_open && !self.should_quit() {
             let summary = if preview_only {
                 "Paths validated. Dry run did not save settings."
             } else {
-                self.tools_view.settings_saved();
+                self.tools_view.settings_saved(request);
                 "Host settings saved. Run Check installed."
             };
             self.status = summary.into();

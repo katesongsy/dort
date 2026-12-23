@@ -150,7 +150,13 @@ impl App {
                     }
                 }
             } else if t.settings_open {
-                "Tools / Tool settings"
+                if t.settings.count() == 3 {
+                    "Tools / Settings / npm"
+                } else {
+                    "Tools / Settings / Homebrew"
+                }
+            } else if t.settings_hub {
+                "Tools / Settings"
             } else if t.install_open {
                 match t.installation.mode {
                     super::tools_install::Mode::Attempts => {

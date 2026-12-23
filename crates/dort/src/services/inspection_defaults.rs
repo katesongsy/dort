@@ -3,7 +3,7 @@ use super::tools::Request;
 use dort_core::{
     Error, Result,
     context::HostContext,
-    local::{LocalConfig, NPM_SETTINGS_ID, ToolSettings, ToolSettingsScope},
+    local::{BREW_SETTINGS_ID, LocalConfig, NPM_SETTINGS_ID, ToolSettings, ToolSettingsScope},
     model::Provider,
     observation,
     state::WriterLock,
@@ -149,6 +149,32 @@ fn binding(request: &Request) -> Option<dort_core::tools::inspection::NpmBinding
     })
 }
 
+pub fn brew_setting(saved: &[ToolSettings]) -> Option<&ToolSettings> {
+    saved
+        .iter()
+        .find(|s| s.scope.query == Query::BrewFormulae && s.scope.id == BREW_SETTINGS_ID)
+}
+fn legacy_brew_settings(saved: &[ToolSettings]) -> Vec<&ToolSettings> {
+    let mut choices: Vec<&ToolSettings> = vec![];
+    for row in saved
+        .iter()
+        .filter(|s| s.scope.query == Query::BrewFormulae && s.scope.id != BREW_SETTINGS_ID)
+    {
+        if !choices
+            .iter()
+            .any(|old| old.program == row.program && old.search_dirs == row.search_dirs)
+        {
+            choices.push(row);
+        }
+    }
+    choices
+}
+pub fn provider_settings_id(query: Query) -> &'static str {
+    match query {
+        Query::BrewFormulae => BREW_SETTINGS_ID,
+        Query::NpmGlobals => NPM_SETTINGS_ID,
+    }
+}
 pub fn npm_setting(saved: &[ToolSettings]) -> Option<&ToolSettings> {
     saved
         .iter()
@@ -459,10 +485,9 @@ impl Inputs {
         Ok(self)
     }
 
-    pub fn detect(self, host: &HostContext, manifest: Option<PathBuf>) -> Defaults {
+    fn brew_default(&self) -> Request {
         let dirs = self.search_path();
-        let brew = self
-            .overrides
+        self.overrides
             .iter()
             .find(|r| r.query == Query::BrewFormulae)
             .cloned()
@@ -477,7 +502,11 @@ impl Inputs {
                 runtime_tool: None,
                 npm_cli: None,
                 prefix: None,
-            });
+            })
+    }
+
+    pub fn detect(self, host: &HostContext, manifest: Option<PathBuf>) -> Defaults {
+        let brew = self.brew_default();
         let (npm, reason) =
             if let Some(request) = self.overrides.iter().find(|r| r.query == Query::NpmGlobals) {
                 (
@@ -489,15 +518,15 @@ impl Inputs {
                 if candidates.len() == 1 {
                     (
                         candidates[0].request.clone(),
-                        "Choose Node and npm install location in Tool settings.",
+                        "Choose Node and npm install location in Tools / Settings.",
                     )
                 } else {
                     (
                         self.empty_npm(manifest),
                         if candidates.is_empty() {
-                            "Choose an existing Node and npm CLI in Tool settings."
+                            "Choose an existing Node and npm CLI in Tools / Settings."
                         } else {
-                            "Choose one detected Node installation in Tool settings."
+                            "Choose one detected Node installation in Tools / Settings."
                         },
                     )
                 }
@@ -506,7 +535,7 @@ impl Inputs {
             choices: vec![
                 Choice {
                     request: Some(brew),
-                    reason: "Choose Homebrew in Tool settings.",
+                    reason: "Choose Homebrew in Tools / Settings.",
                 },
                 Choice {
                     request: Some(npm),
@@ -519,32 +548,58 @@ impl Inputs {
 #[derive(Clone)]
 pub struct SettingsEditor {
     pub manifest: PathBuf,
-    pub tool: String,
     scope: ToolSettingsScope,
+    pub saved: bool,
+    pub legacy_warning: bool,
     pub request: Request,
     pub candidates: Vec<NpmCandidate>,
     pub locations: Vec<(PathBuf, String)>,
 }
 
-fn tool_scope(manifest: &Path, id: &str) -> Result<ToolSettingsScope> {
-    let (parsed, _) = observation::read_manifest(manifest)?;
-    let tool = parsed.tools.iter().find(|t| t.id == id).ok_or_else(|| {
-        Error::Invalid("Tool declaration changed; open its settings again.".into())
-    })?;
-    let (query, id) = match tool.install.provider {
-        dort_core::model::Provider::Brew => (Query::BrewFormulae, tool.id.clone()),
-        dort_core::model::Provider::Npm => (Query::NpmGlobals, NPM_SETTINGS_ID.into()),
-    };
-    Ok(ToolSettingsScope { query, id })
+fn settings_search_path(saved: &[PathBuf], current: &[PathBuf]) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for path in saved.iter().chain(current).take(256) {
+        if !path.is_absolute() {
+            continue;
+        }
+        let Ok(path) = path.canonicalize() else {
+            continue;
+        };
+        if path.is_dir()
+            && path.to_str().is_some()
+            && std::env::join_paths([&path]).is_ok()
+            && !dirs.contains(&path)
+        {
+            dirs.push(path);
+            if dirs.len() == 128 {
+                break;
+            }
+        }
+    }
+    dirs
 }
 
-pub fn edit(
+/// A manually selected program may live outside PATH. Include its directory
+/// in the reviewed process scope without making it a separate form field.
+pub fn settings_execution_path(program: &Path, captured: &[PathBuf]) -> Vec<PathBuf> {
+    let parent = program
+        .parent()
+        .filter(|p| p.is_absolute())
+        .map(Path::to_owned);
+    settings_search_path(captured, parent.as_slice())
+}
+
+pub fn edit_provider(
     host: &HostContext,
     manifest: PathBuf,
-    tool: String,
+    query: Query,
     inputs: Inputs,
 ) -> Result<SettingsEditor> {
-    let scope = tool_scope(&manifest, &tool)?;
+    observation::read_manifest(&manifest)?;
+    let scope = ToolSettingsScope {
+        query,
+        id: provider_settings_id(query).into(),
+    };
     let local = LocalConfig::load(host)?;
     let rows = local.tool_settings(&manifest);
     let mut candidates = if scope.query == Query::NpmGlobals {
@@ -566,10 +621,14 @@ pub fn edit(
             }
         }
     }
-    let request = if let Some(saved) = rows.iter().find(|s| s.scope == scope) {
+    let saved = rows.iter().find(|s| s.scope == scope);
+    let legacy = match query {
+        Query::NpmGlobals => legacy_npm_settings(rows),
+        Query::BrewFormulae => legacy_brew_settings(rows),
+    };
+    let mut request = if let Some(saved) = saved {
         saved_request(&manifest, saved)
     } else if scope.query == Query::NpmGlobals {
-        let legacy = legacy_npm_settings(rows);
         if legacy.len() == 1 {
             saved_request(&manifest, legacy[0])
         } else if candidates.len() == 1 {
@@ -577,9 +636,23 @@ pub fn edit(
         } else {
             inputs.empty_npm(Some(manifest.clone()))
         }
+    } else if legacy.len() == 1 {
+        saved_request(&manifest, legacy[0])
     } else {
-        for_tool(host, &manifest, &tool, inputs)?
+        let mut request = inputs.brew_default();
+        if legacy.len() > 1 {
+            request.executable = PathBuf::new();
+        }
+        request
     };
+    // Retain existing helper folders while adding the current PATH on explicit
+    // settings review. Stale folders can be removed without manual editing.
+    let launch_dirs = inputs.search_path();
+    request.search_dirs = settings_search_path(&request.search_dirs, &launch_dirs);
+    for candidate in &mut candidates {
+        candidate.request.search_dirs =
+            settings_search_path(&candidate.request.search_dirs, &launch_dirs);
+    }
     let mut locations = vec![];
     if scope.query == Query::NpmGlobals {
         let mut choices = vec![];
@@ -615,8 +688,9 @@ pub fn edit(
     }
     Ok(SettingsEditor {
         manifest,
-        tool,
         scope,
+        saved: saved.is_some(),
+        legacy_warning: saved.is_none() && !legacy.is_empty(),
         request,
         candidates,
         locations,
@@ -624,7 +698,7 @@ pub fn edit(
 }
 
 pub enum SettingsSave {
-    Saved,
+    Saved(Request),
     InvalidInput(Error),
 }
 
@@ -647,16 +721,19 @@ impl SettingsEditor {
             .transpose()?;
         let root = LocalConfig::load(host)?.select_repository(repository)?;
         if self.manifest != root.join("dort.toml")
-            || self.scope != tool_scope(&self.manifest, &self.tool)?
+            || self.scope.id != provider_settings_id(self.request.query)
+            || self.scope.query != self.request.query
         {
             return Err(Error::Invalid(
                 "Tool settings scope changed; reopen settings.".into(),
             ));
         }
+        observation::read_manifest(&self.manifest)?;
+        let dirs = settings_execution_path(&self.request.executable, &self.request.search_dirs);
         let mut paths = ToolSettings {
             scope: self.scope,
             program: self.request.executable,
-            search_dirs: self.request.search_dirs,
+            search_dirs: dirs,
             npm_cli: self.request.npm_cli,
             prefix: self.request.prefix,
             npm_identity: None,
@@ -674,10 +751,11 @@ impl SettingsEditor {
                 .map(|b| dort_core::tools::npm_runtime::Identity::observe(&b))
                 .transpose()?;
         }
+        let saved = saved_request(&self.manifest, &paths);
         if let Some(lock) = lock {
             LocalConfig::save_tool_settings(host, &lock, self.manifest, paths)?;
         }
-        Ok(SettingsSave::Saved)
+        Ok(SettingsSave::Saved(saved))
     }
 }
 
@@ -747,7 +825,7 @@ pub fn bind_saved(host: &HostContext, manifest: &Path, saved: &ToolSettings) -> 
                 || request.prefix != saved.prefix)
         {
             return Err(invalid(
-                "Saved Node or npm install location changed. Revalidate in Tool settings.",
+                "Saved Node or npm install location changed. Revalidate in Tools / Settings.",
             ));
         }
         if let Some(dir) = request.executable.parent() {
@@ -765,7 +843,7 @@ pub fn bind_saved(host: &HostContext, manifest: &Path, saved: &ToolSettings) -> 
             .is_some_and(|old| !old.matches_saved(&observed))
         {
             return Err(invalid(
-                "Saved Node or install location changed. Revalidate in Tool settings.",
+                "Saved Node or install location changed. Revalidate in Tools / Settings.",
             ));
         }
     }

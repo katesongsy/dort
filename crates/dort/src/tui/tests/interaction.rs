@@ -166,7 +166,7 @@ fn unicode_typography_renders_and_unsafe_provider_metadata_stays_escaped() {
     app.tools_view.settings.fields[0] = path.display().to_string().into();
     app.status = "Provider metadata: · \u{202e}\u{1b}".to_owned().into();
     let s = render(&app, 320, 40);
-    assert!(s.contains("Tool settings"));
+    assert!(s.contains("Tools / Settings"));
     assert!(s.contains("provider·"));
     assert!(
         f.calls().is_empty(),

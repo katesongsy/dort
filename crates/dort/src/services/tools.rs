@@ -76,7 +76,7 @@ impl Request {
                     node: self.executable,
                     npm_cli: self
                         .npm_cli
-                        .ok_or_else(|| invalid("Choose npm CLI in Tool settings."))?,
+                        .ok_or_else(|| invalid("Choose npm CLI in Tools / Settings."))?,
                     prefix: self
                         .prefix
                         .ok_or_else(|| invalid("Choose an npm install location."))?,

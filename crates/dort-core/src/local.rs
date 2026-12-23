@@ -18,6 +18,8 @@ pub mod repair;
 
 /// One host-local npm selection per registered repository.
 pub const NPM_SETTINGS_ID: &str = "@npm";
+/// One host-local Homebrew selection per registered repository.
+pub const BREW_SETTINGS_ID: &str = "@brew";
 
 fn schema_one() -> u32 {
     1
@@ -193,9 +195,12 @@ impl LocalConfig {
         let rows = local.tool_settings.entry(manifest).or_default();
         rows.retain(|row| {
             row.scope != settings.scope
-                && !(settings.scope.query == Query::NpmGlobals
-                    && settings.scope.id == NPM_SETTINGS_ID
-                    && row.scope.query == Query::NpmGlobals)
+                && !(row.scope.query == settings.scope.query
+                    && settings.scope.id
+                        == match settings.scope.query {
+                            Query::NpmGlobals => NPM_SETTINGS_ID,
+                            Query::BrewFormulae => BREW_SETTINGS_ID,
+                        })
         });
         rows.push(settings);
         local.save(host, lock)

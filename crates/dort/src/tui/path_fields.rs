@@ -31,7 +31,7 @@ impl Field {
             Self::Choose | Self::Init | Self::Clone(_) | Self::Git => (Local, Folder),
             Self::Incoming => (Git, Folder),
             Self::Check => (Local, File),
-            Self::ToolsSettings(0 | 2) | Self::CloseRecord(0) => (Absolute, File),
+            Self::ToolsSettings(0 | 1) | Self::CloseRecord(0) => (Absolute, File),
             Self::ToolsSettings(_) | Self::CloseRecord(_) => (Absolute, Folder),
             Self::Adopt(0) | Self::Batch(0) | Self::Secret => (Home, File),
             Self::Adopt(_) | Self::Batch(_) => (Repository, File),
@@ -126,7 +126,7 @@ impl Field {
             cursor,
             base,
             kind,
-            list: matches!(self, Self::ToolsSettings(1) | Self::CloseRecord(1)),
+            list: matches!(self, Self::CloseRecord(1)),
             remote: matches!(self, Self::Clone(0) | Self::Incoming),
         })
     }

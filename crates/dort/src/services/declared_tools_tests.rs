@@ -519,3 +519,98 @@ fn stale_declarations_require_fresh_check_and_an_installed_claim_is_not_missing(
     assert!(checked.prepare_missing(&f.host).is_err());
     assert_eq!(f.calls(), "Q");
 }
+
+#[test]
+fn repository_homebrew_settings_replace_legacy_rows_only_after_explicit_save() {
+    use super::inspection_defaults::{SettingsSave, edit_provider};
+    use dort_core::{
+        local::{BREW_SETTINGS_ID, LocalConfig, ToolSettings, ToolSettingsScope},
+        tools::inspection::Query,
+    };
+    let f = Fixture::new();
+    let manifest = f.repo.join("dort.toml");
+    for name in ["brew-a", "brew-b"] {
+        f.program(name, r#"printf '{"formulae":[]}'"#);
+    }
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    for id in ["a", "b"] {
+        LocalConfig::save_tool_settings(
+            &f.host,
+            &lock,
+            manifest.clone(),
+            ToolSettings {
+                scope: ToolSettingsScope {
+                    query: Query::BrewFormulae,
+                    id: id.into(),
+                },
+                program: f.bin.join(format!("brew-{id}")),
+                search_dirs: vec![f.bin.clone(), f.bin.join("old-missing-folder")],
+                npm_cli: None,
+                prefix: None,
+                npm_identity: None,
+            },
+        )
+        .unwrap();
+    }
+    drop(lock);
+    let inputs = f.input().detection;
+    let mut editor = edit_provider(
+        &f.host,
+        manifest.clone(),
+        Query::BrewFormulae,
+        inputs.clone(),
+    )
+    .unwrap();
+    assert!(editor.legacy_warning && !editor.saved);
+    assert!(editor.request.executable.as_os_str().is_empty());
+    assert_eq!(
+        LocalConfig::load(&f.host)
+            .unwrap()
+            .tool_settings(&manifest)
+            .len(),
+        2
+    );
+    editor.request.executable = f.bin.join("brew-a");
+    assert!(matches!(
+        editor.clone().save(&f.host, Some(&f.repo), true).unwrap(),
+        SettingsSave::Saved(_)
+    ));
+    assert_eq!(
+        LocalConfig::load(&f.host)
+            .unwrap()
+            .tool_settings(&manifest)
+            .len(),
+        2
+    );
+    assert!(matches!(
+        editor.save(&f.host, Some(&f.repo), false).unwrap(),
+        SettingsSave::Saved(_)
+    ));
+    let local = LocalConfig::load(&f.host).unwrap();
+    let rows = local.tool_settings(&manifest);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].scope.id, BREW_SETTINGS_ID);
+    assert_eq!(rows[0].program, f.bin.join("brew-a"));
+    assert_eq!(rows[0].search_dirs.as_slice(), std::slice::from_ref(&f.bin));
+    let check = f.input().prepare_for_tools(&f.host, false).unwrap();
+    let review = check.review();
+    assert_eq!(review.inspections.len(), 1);
+    assert_eq!(review.inspections[0].tools, ["a", "b"]);
+    assert_eq!(
+        review.inspections[0].query.provider.executable,
+        f.bin.join("brew-a")
+    );
+    let installed =
+        super::installed_tools::prepare_for_repository(&f.host, inputs, Some(&manifest)).unwrap();
+    let review = installed.review();
+    let homebrew = review
+        .inspections
+        .iter()
+        .find(|p| p.provider.query == Query::BrewFormulae)
+        .unwrap();
+    assert_eq!(homebrew.provider.executable, f.bin.join("brew-a"));
+    assert!(
+        f.calls().is_empty(),
+        "settings and review do not execute providers"
+    );
+}

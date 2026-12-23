@@ -397,7 +397,7 @@ fn inspection_lines(body: &mut Vec<Line<'static>>, d: &dort_core::tools::inspect
             if writable {
                 "Writable"
             } else {
-                "Check only. Choose writable location in Tool settings."
+                "Check only. Choose writable location in Tools / Settings."
             },
         ));
     }
@@ -672,7 +672,7 @@ fn draw_tool(
                     Blocker::VersionUnverifiable => {
                         "Reported version does not match this declaration.".into()
                     }
-                    _ => "Package manager data is unavailable. Check Tool settings.".into(),
+                    _ => "Package manager data is unavailable. Check Tools / Settings.".into(),
                 };
                 lines.push(ui::metadata("Needs attention", &reason));
             }

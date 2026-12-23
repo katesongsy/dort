@@ -63,7 +63,7 @@ pub fn prepare_for_repository(
     input: Inputs,
     manifest: Option<&std::path::Path>,
 ) -> Result<Preview> {
-    use super::inspection_defaults::{bind_saved, legacy_npm_settings, npm_setting};
+    use super::inspection_defaults::{bind_saved, brew_setting, legacy_npm_settings, npm_setting};
     input.validate_npm_overrides()?;
     let defaults = input
         .clone()
@@ -99,6 +99,12 @@ pub fn prepare_for_repository(
                     Err(_) => input.npm_inventory(host),
                 }
             }
+        } else if provider == Query::BrewFormulae
+            && override_request.is_none()
+            && let Some(saved) = brew_setting(rows)
+        {
+            bind_saved(host, manifest.expect("saved Homebrew scope"), saved)
+                .and_then(|bound| bound.request.prepare(host))
         } else {
             override_request.cloned().unwrap_or(request).prepare(host)
         };

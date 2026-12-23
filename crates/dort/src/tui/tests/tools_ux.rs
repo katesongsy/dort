@@ -143,7 +143,7 @@ fn tools_collections_share_numbered_tabs_clicks_and_guarded_keyboard_navigation(
         let f = Fixture::new();
         let mut app = app(&f, false);
         let text = render(&app, width, height);
-        for label in ["1 Declared", "2 Installed", "3 History"] {
+        for label in ["1 Declared", "2 Installed", "3 History", "4 Settings"] {
             assert!(text.contains(label));
         }
         assert!(super::workbench::actions(&app).iter().all(|action| {
@@ -226,7 +226,10 @@ fn task_actions_are_not_local_destinations_and_shell_keys_remain_global() {
         .iter()
         .map(|(label, _)| *label)
         .collect();
-    assert_eq!(labels, ["1 Declared", "2 Installed", "3 History"]);
+    assert_eq!(
+        labels,
+        ["1 Declared", "2 Installed", "3 History", "4 Settings"]
+    );
     key(&mut app, KeyCode::Char('z'));
     assert!(app.tab == Tab::Checks);
     key(&mut app, KeyCode::Char('t'));

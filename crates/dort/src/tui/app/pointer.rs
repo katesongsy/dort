@@ -573,6 +573,8 @@ impl App {
             Target::ToolsRow(index) => {
                 if self.tools_view.installed_open {
                     self.tools_view.installed.selected = index;
+                } else if self.tools_view.settings_hub {
+                    self.tools_view.settings_selected = index.min(1);
                 } else if self.tools_view.landing() {
                     self.tools_view.declared_selected = index;
                 }
