@@ -8,6 +8,10 @@ Uncommitted changes are not included. Untagged history appears under Unreleased.
 ### Fixes
 
 - **ci:** install OpenSSH client for s390x tests ([02486b1](https://github.com/katesongsy/dort/commit/02486b1bd7f1bfea86f1a13b5e6b6e83939ae12d))
+
+### Tests
+
+- **terminal:** avoid random history ID collision in search check ([e8643dd](https://github.com/katesongsy/dort/commit/e8643dde4033446bfc48cc743a98f61103ebbd1d))
 ## v0.9.0 — 2026-12-23
 
 ### Documentation
