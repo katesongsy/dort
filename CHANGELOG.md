@@ -3,6 +3,11 @@
 Generated with git-cliff from committed Git history. Do not edit entries by hand.
 Uncommitted changes are not included. Untagged history appears under Unreleased.
 
+## v0.9.1 — 2026-12-23
+
+### Fixes
+
+- **ci:** install OpenSSH client for s390x tests ([02486b1](https://github.com/katesongsy/dort/commit/02486b1bd7f1bfea86f1a13b5e6b6e83939ae12d))
 ## v0.9.0 — 2026-12-23
 
 ### Documentation

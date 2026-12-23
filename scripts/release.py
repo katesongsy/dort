@@ -284,7 +284,7 @@ Dort manages local dotfiles and tools from the terminal or command line.
 
 ## Upgrade notes
 
-0.9.0 keeps the 0.8.0 local `state.db` format and `schema = 1` manifests. Existing files, links and saved copies continue to work. Set the shared Node runtime and npm install location in **Tools → 4 Settings**; older `runtime_tool` fields are ignored and removed when edited. Run `dort scripts rebuild-history` if an older binary wrote script records without updating the history index.
+0.9.1 keeps the 0.8.0 local `state.db` format and `schema = 1` manifests. Existing files, links and saved copies continue to work. Set the shared Node runtime and npm install location in **Tools → 4 Settings**; older `runtime_tool` fields are ignored and removed when edited. Run `dort scripts rebuild-history` if an older binary wrote script records without updating the history index.
 
 ## Installation
 Choose the archive matching your CPU and OS. Linux binaries require Ubuntu 24.04+ (glibc 2.39+); macOS binaries require macOS 15+. Verify its SHA-256 against `SHA256SUMS`, extract into an empty directory and run `./dort --version`. Checksums detect corruption, not an independent publisher signature. Each archive includes the MIT license, third-party dependency and Rust standard-library notices, and build provenance.
