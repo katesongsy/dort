@@ -223,6 +223,223 @@ fn missing_required_link_and_inactive_profiles_block_review() {
     assert!(f.preview().is_err());
 }
 
+const PIN_FILE: &str =
+    "[[files]]\nid='config'\nsource='files/config'\ntarget='~/config'\nmode='link'\n";
+
+fn install_pin_fixture(f: &Fixture) {
+    fs::create_dir(f.root.join("files")).unwrap();
+    fs::write(f.root.join("files/config"), "first\n").unwrap();
+    f.git(&["add", "files/config"]);
+    f.git(&["commit", "-m", "config"]);
+    std::os::unix::fs::symlink(f.root.join("files/config"), f.home.host.home.join("config"))
+        .unwrap();
+}
+
+fn pin_config(f: &Fixture) {
+    dort_core::sync::Preview::pin(&f.home.host, &f.root, &f.executable, "config")
+        .unwrap()
+        .approve()
+        .execute()
+        .unwrap();
+}
+
+fn release_pin(f: &Fixture) {
+    dort_core::sync::Preview::switch_to_live(&f.home.host, &f.root, "config")
+        .unwrap()
+        .approve()
+        .execute()
+        .unwrap();
+}
+
+#[test]
+fn unrelated_pinned_file_does_not_block_a_script() {
+    let Some(f) = Fixture::new("printf ready\n", PIN_FILE) else {
+        return;
+    };
+    install_pin_fixture(&f);
+    pin_config(&f);
+
+    let preview = f.preview().unwrap();
+    assert!(preview.review().pinned_required_files.is_empty());
+    assert_eq!(f.run(preview, false).unwrap().stdout, "ready");
+
+    // Repair of an unrelated link belongs to Files, not script prerequisites.
+    fs::remove_file(f.home.host.home.join("config")).unwrap();
+    assert_eq!(f.run(f.preview().unwrap(), false).unwrap().stdout, "ready");
+}
+
+#[test]
+fn unrelated_pin_does_not_block_an_independent_required_live_file() {
+    let Some(f) = Fixture::new(
+        "cat \"$HOME/other\"\n",
+        &format!(
+            "requires_files=['other']\n{PIN_FILE}[[files]]\nid='other'\nsource='files/other'\ntarget='~/other'\nmode='link'\n"
+        ),
+    ) else {
+        return;
+    };
+    install_pin_fixture(&f);
+    fs::write(f.root.join("files/other"), "other file\n").unwrap();
+    std::os::unix::fs::symlink(f.root.join("files/other"), f.home.host.home.join("other")).unwrap();
+    pin_config(&f);
+    fs::remove_file(f.home.host.home.join("config")).unwrap();
+    let preview = f.preview().unwrap();
+    assert!(preview.review().pinned_required_files.is_empty());
+    assert_eq!(
+        preview.review().required_files[0].path,
+        f.root.join("files/other")
+    );
+    assert_eq!(f.run(preview, false).unwrap().stdout, "other file\n");
+}
+
+#[test]
+fn required_pin_uses_verified_retained_content_and_rechecks_the_link() {
+    let Some(f) = Fixture::new(
+        "cat \"$HOME/config\"\n",
+        &format!("requires_files=['config']\n{PIN_FILE}"),
+    ) else {
+        return;
+    };
+    install_pin_fixture(&f);
+    pin_config(&f);
+    let target = f.home.host.home.join("config");
+    let retained = fs::read_link(&target).unwrap();
+    fs::write(f.root.join("files/config"), "live edit\n").unwrap();
+
+    let preview = f.preview().unwrap();
+    assert_eq!(preview.review().required_files[0].path, retained);
+    assert!(
+        preview
+            .review()
+            .pinned_required_files
+            .contains_key("config")
+    );
+    assert_eq!(f.run(preview, false).unwrap().stdout, "first\n");
+
+    // A deleted checkout copy also leaves a verified pin usable.
+    fs::remove_file(f.root.join("files/config")).unwrap();
+    let preview = f.preview().unwrap();
+    fs::remove_file(&target).unwrap();
+    assert!(f.preview().is_err());
+    assert!(f.run(preview, false).is_err());
+    // A live link is not the approved retained link, even if it is owned.
+    std::os::unix::fs::symlink(f.root.join("files/config"), &target).unwrap();
+    assert!(f.preview().is_err());
+    assert_eq!(scripts::history(&f.home.host, &f.root).unwrap().len(), 1);
+}
+
+#[test]
+fn required_pin_rejects_tampered_retained_file_and_stale_review() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(f) = Fixture::new(
+        "cat \"$HOME/config\"\n",
+        &format!("requires_files=['config']\n{PIN_FILE}"),
+    ) else {
+        return;
+    };
+    install_pin_fixture(&f);
+    pin_config(&f);
+    let preview = f.preview().unwrap();
+    let retained = fs::read_link(f.home.host.home.join("config")).unwrap();
+    fs::set_permissions(&retained, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&retained, "changed retained bytes\n").unwrap();
+    fs::set_permissions(&retained, fs::Permissions::from_mode(0o400)).unwrap();
+
+    assert!(f.preview().is_err());
+    assert!(f.run(preview, false).is_err());
+    assert!(scripts::history(&f.home.host, &f.root).unwrap().is_empty());
+}
+
+#[test]
+fn on_change_tracks_deployed_pin_bytes_not_checkout_edits_or_retained_paths() {
+    let Some(f) = Fixture::new(
+        "cat \"$HOME/config\" >> \"$HOME/sentinel\"\n",
+        &format!("policy='on-change'\nrequires_files=['config']\n{PIN_FILE}"),
+    ) else {
+        return;
+    };
+    install_pin_fixture(&f);
+    assert!(apply(&f, false, true).complete());
+    let fingerprint = || {
+        f.preview()
+            .unwrap()
+            .change_fingerprint(&Default::default(), &Default::default())
+            .unwrap()
+    };
+    let live = fingerprint();
+    pin_config(&f);
+    assert_eq!(fingerprint(), live);
+    assert!(apply(&f, false, false).complete());
+    fs::write(f.root.join("files/config"), "second\n").unwrap();
+    assert_eq!(fingerprint(), live);
+    assert!(apply(&f, false, false).complete());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "first\n"
+    );
+    release_pin(&f);
+    assert_ne!(fingerprint(), live);
+    assert!(environment(&f, false).has_script_review());
+    assert!(apply(&f, false, true).complete());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "first\nsecond\n"
+    );
+}
+
+#[test]
+fn on_change_distinguishes_shared_source_links_with_different_effective_bytes() {
+    let Some(f) = Fixture::new(
+        "true\n",
+        &format!(
+            "policy='on-change'\nrequires_files=['config','other']\n{PIN_FILE}[[files]]\nid='other'\nsource='files/config'\ntarget='~/other'\nmode='link'\n"
+        ),
+    ) else {
+        return;
+    };
+    install_pin_fixture(&f);
+    std::os::unix::fs::symlink(f.root.join("files/config"), f.home.host.home.join("other"))
+        .unwrap();
+    let fingerprint = || {
+        f.preview()
+            .unwrap()
+            .change_fingerprint(&Default::default(), &Default::default())
+            .unwrap()
+    };
+    let live = fingerprint();
+    pin_config(&f);
+    // Both bindings still contain identical bytes.
+    assert_eq!(fingerprint(), live);
+    fs::write(f.root.join("files/config"), "second\n").unwrap();
+    let mixed = fingerprint();
+    assert_ne!(mixed, live);
+    let manifest = f.root.join("dort.toml");
+    let declarations = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        &manifest,
+        declarations.replace(
+            "requires_files=['config','other']",
+            "requires_files=['other','config']",
+        ),
+    )
+    .unwrap();
+    assert_eq!(fingerprint(), mixed);
+    fs::write(&manifest, declarations).unwrap();
+    // Changing the retained and live bindings to the opposite versions is
+    // still a material change: each Home target's effective content matters.
+    release_pin(&f);
+    assert_ne!(fingerprint(), mixed);
+    f.git(&["add", "files/config"]);
+    f.git(&["commit", "-m", "second config"]);
+    pin_config(&f);
+    fs::write(f.root.join("files/config"), "first\n").unwrap();
+    assert_ne!(fingerprint(), mixed);
+    // Only the unpinned Home target changes here; the retained hash is stable.
+    let swapped = fingerprint();
+    fs::write(f.root.join("files/config"), "third\n").unwrap();
+    assert_ne!(fingerprint(), swapped);
+}
+
 fn environment(f: &Fixture, resume: bool) -> dort_core::environment::Preview {
     let context = dort_core::environment::ScriptContext::new(
         Some(f.executable.clone()),

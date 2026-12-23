@@ -609,6 +609,7 @@ impl App {
                     if let Some(page) = self.scripts_page() {
                         page.focus(index);
                     }
+                    self.open_script_picker();
                     return None;
                 }
                 if self.entering_secret_input() {

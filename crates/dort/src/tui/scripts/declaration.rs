@@ -1,0 +1,620 @@
+//! Script declaration draft and the catalog of valid picker values.
+use super::super::line_edit::LineEdit;
+use dort_core::{
+    Error, Manifest, Result,
+    model::FileMode,
+    scripts::{Declaration, Interpreter, Policy},
+    template_files,
+};
+use ratatui::crossterm::event::KeyEvent;
+use std::{collections::BTreeSet, path::PathBuf};
+
+pub(super) const LABELS: [&str; 12] = [
+    "Script ID",
+    "Source",
+    "Description",
+    "Shell",
+    "Policy",
+    "Profiles",
+    "Required tools",
+    "Required files",
+    "Arguments (JSON strings)",
+    "Input files",
+    "After",
+    "Timeout seconds",
+];
+pub(super) const PICKER_ROWS: &[usize] = &[1, 3, 4, 5, 6, 7, 9, 10];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    Source,
+    Shell,
+    Policy,
+    Profiles,
+    Tools,
+    Files,
+    Inputs,
+    After,
+}
+impl Field {
+    fn at(index: usize) -> Option<Self> {
+        Some(match index {
+            1 => Self::Source,
+            3 => Self::Shell,
+            4 => Self::Policy,
+            5 => Self::Profiles,
+            6 => Self::Tools,
+            7 => Self::Files,
+            9 => Self::Inputs,
+            10 => Self::After,
+            _ => return None,
+        })
+    }
+    fn title(self) -> &'static str {
+        match self {
+            Self::Source => "Choose script source",
+            Self::Shell => "Choose shell",
+            Self::Policy => "Choose policy",
+            Self::Profiles => "Choose profiles",
+            Self::Tools => "Choose required tools",
+            Self::Files => "Choose required files",
+            Self::Inputs => "Choose input files",
+            Self::After => "Choose preceding scripts",
+        }
+    }
+    fn multiple(self) -> bool {
+        !matches!(self, Self::Source | Self::Shell | Self::Policy)
+    }
+    fn current(self, d: &Declaration) -> Vec<String> {
+        let paths = |p: &[PathBuf]| p.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        match self {
+            Self::Source => (!d.source.as_os_str().is_empty())
+                .then(|| d.source.to_string_lossy().into_owned())
+                .into_iter()
+                .collect(),
+            Self::Shell => vec![
+                match d.interpreter {
+                    Interpreter::Sh => "sh",
+                    Interpreter::Bash => "bash",
+                }
+                .into(),
+            ],
+            Self::Policy => vec![
+                match d.policy {
+                    Policy::Manual => "manual",
+                    Policy::OnChange => "on-change",
+                }
+                .into(),
+            ],
+            Self::Profiles => d.profiles.clone(),
+            Self::Tools => d.requires.clone(),
+            Self::Files => d.requires_files.clone(),
+            Self::Inputs => paths(&d.inputs),
+            Self::After => d.after.clone(),
+        }
+    }
+    fn apply(self, d: &mut Declaration, values: Vec<String>) {
+        match self {
+            Self::Source => d.source = values.first().map(PathBuf::from).unwrap_or_default(),
+            Self::Shell => {
+                d.interpreter = if values.first().is_some_and(|v| v == "bash") {
+                    Interpreter::Bash
+                } else {
+                    Interpreter::Sh
+                }
+            }
+            Self::Policy => {
+                d.policy = if values.first().is_some_and(|v| v == "on-change") {
+                    Policy::OnChange
+                } else {
+                    Policy::Manual
+                }
+            }
+            Self::Profiles => d.profiles = values,
+            Self::Tools => d.requires = values,
+            Self::Files => d.requires_files = values,
+            Self::Inputs => d.inputs = values.into_iter().map(PathBuf::from).collect(),
+            Self::After => d.after = values,
+        }
+    }
+}
+
+pub(super) struct Catalog {
+    profiles: Vec<String>,
+    tools: Vec<String>,
+    files: Vec<String>,
+    scripts: Vec<Declaration>,
+}
+impl Catalog {
+    pub(super) fn new(manifest: Manifest) -> Self {
+        let mut tools = manifest.tools.into_iter().map(|t| t.id).collect::<Vec<_>>();
+        tools.sort();
+        let mut files = manifest
+            .files
+            .into_iter()
+            .filter(|f| f.mode != FileMode::Secret)
+            .map(|f| f.id)
+            .collect::<Vec<_>>();
+        files.sort();
+        Self {
+            profiles: manifest.profiles.known().into_iter().collect(),
+            tools,
+            files,
+            scripts: manifest.scripts,
+        }
+    }
+
+    fn choices(&self, field: Field, draft: &Draft, sources: &[template_files::Row]) -> Vec<String> {
+        let d = &draft.values;
+        let source_paths = || {
+            sources
+                .iter()
+                .filter(|row| match field {
+                    Field::Source => !d.inputs.contains(&row.path),
+                    Field::Inputs => row.path != d.source,
+                    _ => false,
+                })
+                .filter_map(|row| row.path.to_str().map(str::to_owned))
+                .collect()
+        };
+        match field {
+            Field::Source | Field::Inputs => source_paths(),
+            Field::Shell => vec!["sh".into(), "bash".into()],
+            Field::Policy if d.after.is_empty() => vec!["manual".into(), "on-change".into()],
+            Field::Policy => vec!["on-change".into()],
+            Field::Profiles => self.profiles.clone(),
+            Field::Tools => self.tools.clone(),
+            Field::Files => self.files.clone(),
+            Field::After if d.policy == Policy::OnChange => {
+                let id = draft.id.as_str();
+                let mut options = self
+                    .scripts
+                    .iter()
+                    .filter(|s| {
+                        s.policy == Policy::OnChange && s.id != id && !self.depends_on(&s.id, id)
+                    })
+                    .map(|s| s.id.clone())
+                    .collect::<Vec<_>>();
+                options.sort();
+                options
+            }
+            Field::After => vec![],
+        }
+    }
+
+    /// Exclude a predecessor which already depends on this script.
+    fn depends_on(&self, start: &str, target: &str) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![start];
+        while let Some(id) = pending.pop() {
+            if id == target {
+                return true;
+            }
+            if !seen.insert(id) {
+                continue;
+            }
+            if let Some(script) = self.scripts.iter().find(|s| s.id == id) {
+                pending.extend(script.after.iter().map(String::as_str));
+            }
+        }
+        false
+    }
+}
+
+/// Choice dialog payload. Exact paths and IDs are retained, not parsed from display text.
+pub(in crate::tui) struct Picker {
+    field: Field,
+    options: Vec<String>,
+    unavailable_start: usize,
+    pending: Vec<String>,
+    note: &'static str,
+}
+impl Picker {
+    pub(in crate::tui) fn title(&self) -> &'static str {
+        self.field.title()
+    }
+    pub(in crate::tui) fn count(&self) -> usize {
+        self.options.len()
+    }
+    pub(in crate::tui) fn multiple(&self) -> bool {
+        self.field.multiple()
+    }
+    pub(in crate::tui) fn selected(&self) -> usize {
+        self.pending
+            .first()
+            .and_then(|v| self.options.iter().position(|o| o == v))
+            .unwrap_or(0)
+    }
+    pub(in crate::tui) fn note(&self) -> &'static str {
+        self.note
+    }
+    pub(in crate::tui) fn rows(&self) -> Vec<(&str, &str)> {
+        self.options
+            .iter()
+            .enumerate()
+            .map(|(i, option)| {
+                let selected = self.pending.contains(option);
+                let status = match (selected, i >= self.unavailable_start) {
+                    (true, true) => "Selected · unavailable",
+                    (false, true) => "Unavailable",
+                    (true, false) if self.multiple() => "Selected",
+                    (true, false) => "Current",
+                    (false, false) => "",
+                };
+                (option.as_str(), status)
+            })
+            .collect()
+    }
+    pub(in crate::tui) fn toggle(&mut self, index: usize) {
+        if !self.multiple() {
+            return;
+        }
+        if let Some(value) = self.options.get(index) {
+            if self.pending.contains(value) {
+                self.pending.retain(|v| v != value);
+            } else if index < self.unavailable_start {
+                self.pending.push(value.clone());
+            }
+        }
+    }
+    pub(in crate::tui) fn validation_error(&self, index: usize) -> Option<&'static str> {
+        if self.field == Field::Inputs && self.pending.len() > 16 {
+            Some("Choose up to 16 input files.")
+        } else if !self.multiple() && index >= self.unavailable_start {
+            Some("Choose an available value or press Esc.")
+        } else {
+            None
+        }
+    }
+
+    pub(in crate::tui) fn can_apply(&self, index: usize) -> bool {
+        self.validation_error(index).is_none()
+    }
+    pub(super) fn apply(&self, draft: &mut Draft, index: usize) {
+        if !self.can_apply(index) {
+            return;
+        }
+        let values = if self.multiple() {
+            self.pending.clone()
+        } else {
+            vec![self.options[index].clone()]
+        };
+        self.field.apply(&mut draft.values, values);
+    }
+}
+
+pub(super) struct Draft {
+    pub(super) before: Option<Declaration>,
+    values: Declaration,
+    id: LineEdit,
+    description: LineEdit,
+    args: LineEdit,
+    timeout: LineEdit,
+    pub(super) focus: usize,
+}
+impl Draft {
+    pub(super) fn new(before: Option<Declaration>) -> Self {
+        let values = before.clone().unwrap_or(Declaration {
+            id: String::new(),
+            source: PathBuf::new(),
+            description: None,
+            interpreter: Interpreter::Sh,
+            policy: Policy::Manual,
+            profiles: vec!["base".into()],
+            requires: vec![],
+            requires_files: vec![],
+            args: vec![],
+            inputs: vec![],
+            after: vec![],
+            timeout_seconds: 300,
+        });
+        Self {
+            id: values.id.clone().into(),
+            description: values.description.clone().unwrap_or_default().into(),
+            args: serde_json::to_string(&values.args)
+                .unwrap_or_else(|_| "[]".into())
+                .into(),
+            timeout: values.timeout_seconds.to_string().into(),
+            focus: usize::from(before.is_some()),
+            before,
+            values,
+        }
+    }
+    pub(super) fn picker(
+        &self,
+        catalog: &Catalog,
+        sources: &[template_files::Row],
+    ) -> Option<Picker> {
+        let field = Field::at(self.focus)?;
+        let pending = field.current(&self.values);
+        let mut options = catalog.choices(field, self, sources);
+        let note = match field {
+            Field::Source if options.is_empty() => "Create a source in Scripts / Sources first.",
+            Field::Policy if !self.values.after.is_empty() => {
+                "Clear preceding scripts before choosing manual."
+            }
+            Field::Profiles => "Blank uses base. Space toggles a profile; Enter applies.",
+            Field::Inputs if !options.is_empty() => {
+                "Choose up to 16 input files. Space toggles; Enter applies."
+            }
+            Field::After if self.values.policy != Policy::OnChange => {
+                "Choose the on-change policy to add predecessors. Space removes existing choices."
+            }
+            Field::Inputs if options.is_empty() => "No other source files are available.",
+            Field::Files if options.is_empty() => "No eligible files are declared.",
+            Field::Tools if options.is_empty() => "No tools are declared.",
+            Field::After if options.is_empty() => "No eligible preceding scripts.",
+            _ if field.multiple() => {
+                "Space toggles a choice. Enter applies the selection to the draft."
+            }
+            _ => "Enter applies the choice to the draft.",
+        };
+        let unavailable_start = options.len();
+        for value in &pending {
+            if !options.contains(value) {
+                options.push(value.clone());
+            }
+        }
+        Some(Picker {
+            field,
+            options,
+            unavailable_start,
+            pending,
+            note,
+        })
+    }
+    pub(super) fn picker_title(&self) -> Option<&'static str> {
+        Field::at(self.focus).map(Field::title)
+    }
+
+    pub(super) fn focus_at(&mut self, index: usize) {
+        self.focus = index.clamp(usize::from(self.before.is_some()), LABELS.len() - 1);
+    }
+
+    pub(super) fn move_focus(&mut self, forward: bool) {
+        let first = usize::from(self.before.is_some());
+        let count = LABELS.len() - first;
+        let step = if forward { 1 } else { count - 1 };
+        self.focus = first + (self.focus - first + step) % count;
+    }
+    fn text_field(&self) -> Option<&LineEdit> {
+        match self.focus {
+            0 => Some(&self.id),
+            2 => Some(&self.description),
+            8 => Some(&self.args),
+            11 => Some(&self.timeout),
+            _ => None,
+        }
+    }
+    fn text_field_mut(&mut self) -> Option<&mut LineEdit> {
+        match self.focus {
+            0 if self.before.is_none() => Some(&mut self.id),
+            2 => Some(&mut self.description),
+            8 => Some(&mut self.args),
+            11 => Some(&mut self.timeout),
+            _ => None,
+        }
+    }
+    pub(super) fn cursor(&self) -> Option<usize> {
+        self.text_field().map(LineEdit::cursor)
+    }
+    pub(super) fn edit(&mut self, key: KeyEvent) {
+        if let Some(field) = self.text_field_mut() {
+            field.key_limited(key, 4096);
+        }
+    }
+    pub(super) fn paste(&mut self, text: &str) -> Result<()> {
+        let Some(field) = self.text_field_mut() else {
+            return Err(Error::Invalid(
+                "Choose a value rather than typing here.".into(),
+            ));
+        };
+        super::paste_field(field, text)
+    }
+    pub(super) fn display(&self) -> Vec<String> {
+        (0..LABELS.len())
+            .map(|index| {
+                if let Some(field) = Field::at(index) {
+                    let values = field.current(&self.values);
+                    if values.is_empty() {
+                        match field {
+                            Field::Source => "Choose a source".into(),
+                            Field::Profiles => "base (default)".into(),
+                            _ => "None".into(),
+                        }
+                    } else {
+                        values.join(", ")
+                    }
+                } else {
+                    match index {
+                        0 => self.id.as_str(),
+                        2 => self.description.as_str(),
+                        8 => self.args.as_str(),
+                        _ => self.timeout.as_str(),
+                    }
+                    .to_owned()
+                }
+            })
+            .collect()
+    }
+    pub(super) fn parse(&self) -> Result<Declaration> {
+        let mut d = self.values.clone();
+        d.id = self.id.as_str().trim().into();
+        if d.source.as_os_str().is_empty() {
+            return Err(Error::Invalid("Choose a source file.".into()));
+        }
+        let description = self.description.as_str().trim();
+        d.description = (!description.is_empty()).then(|| description.to_owned());
+        d.args = serde_json::from_str(self.args.as_str())
+            .map_err(|_| Error::Invalid("Arguments need a JSON array of strings.".into()))?;
+        d.timeout_seconds = self
+            .timeout
+            .as_str()
+            .parse()
+            .map_err(|_| Error::Invalid("Enter timeout seconds.".into()))?;
+        Ok(d)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (Catalog, Vec<template_files::Row>) {
+        let manifest = Manifest::parse(
+            r#"
+schema = 1
+[profiles]
+available = ["dev"]
+[[tools]]
+id = "editor"
+[tools.install]
+provider = "brew"
+package = "neovim"
+[[files]]
+id = "config"
+mode = "link"
+source = "files/config"
+target = "~/.config/example"
+[[scripts]]
+id = "first"
+source = "scripts/first.sh"
+policy = "on-change"
+[[scripts]]
+id = "dependent"
+source = "scripts/dependent.sh"
+policy = "on-change"
+after = ["first"]
+[[scripts]]
+id = "manual"
+source = "scripts/manual.sh"
+"#,
+        )
+        .unwrap();
+        let sources = [
+            "scripts/input with spaces.txt",
+            "scripts/new.sh",
+            "scripts/first.sh",
+        ]
+        .into_iter()
+        .map(|path| template_files::Row {
+            path: path.into(),
+            mappings: 0,
+            editable: true,
+        })
+        .collect();
+        (Catalog::new(manifest), sources)
+    }
+
+    fn choose(
+        draft: &mut Draft,
+        catalog: &Catalog,
+        sources: &[template_files::Row],
+        index: usize,
+        value: &str,
+    ) {
+        draft.focus = index;
+        let mut picker = draft.picker(catalog, sources).unwrap();
+        let row = picker.options.iter().position(|v| v == value).unwrap();
+        if picker.multiple() {
+            picker.toggle(row);
+        }
+        picker.apply(draft, row);
+    }
+
+    #[test]
+    fn pickers_preserve_exact_paths_and_multiple_references() {
+        let (catalog, sources) = fixture();
+        let mut draft = Draft::new(None);
+        draft.id = "new".into();
+        draft.focus = 1;
+        assert!(draft.parse().is_err());
+        assert!(draft.paste("scripts/invalid.sh").is_err());
+        choose(&mut draft, &catalog, &sources, 1, "scripts/new.sh");
+        choose(&mut draft, &catalog, &sources, 3, "bash");
+        choose(&mut draft, &catalog, &sources, 4, "on-change");
+        choose(&mut draft, &catalog, &sources, 5, "dev");
+        choose(&mut draft, &catalog, &sources, 6, "editor");
+        choose(&mut draft, &catalog, &sources, 7, "config");
+        choose(
+            &mut draft,
+            &catalog,
+            &sources,
+            9,
+            "scripts/input with spaces.txt",
+        );
+        choose(&mut draft, &catalog, &sources, 10, "first");
+        let saved = draft.parse().unwrap();
+        assert_eq!(saved.source, PathBuf::from("scripts/new.sh"));
+        assert_eq!(saved.interpreter, Interpreter::Bash);
+        assert_eq!(saved.policy, Policy::OnChange);
+        assert_eq!(saved.profiles, ["base", "dev"]);
+        assert_eq!(saved.requires, ["editor"]);
+        assert_eq!(saved.requires_files, ["config"]);
+        assert_eq!(
+            saved.inputs,
+            [PathBuf::from("scripts/input with spaces.txt")]
+        );
+        assert_eq!(saved.after, ["first"]);
+        draft.focus = 4;
+        assert_eq!(
+            draft.picker(&catalog, &sources).unwrap().options,
+            ["on-change"]
+        );
+        draft.focus = 9;
+        assert!(
+            !draft
+                .picker(&catalog, &sources)
+                .unwrap()
+                .options
+                .contains(&"scripts/new.sh".into())
+        );
+    }
+
+    #[test]
+    fn predecessors_exclude_self_manual_and_cycle_and_cancel_is_local() {
+        let (catalog, sources) = fixture();
+        let first = catalog
+            .scripts
+            .iter()
+            .find(|s| s.id == "first")
+            .unwrap()
+            .clone();
+        let mut draft = Draft::new(Some(first));
+        draft.focus = 10;
+        assert_eq!(draft.picker(&catalog, &sources).unwrap().count(), 0);
+        draft.focus = 5;
+        let mut picker = draft.picker(&catalog, &sources).unwrap();
+        let row = picker
+            .options
+            .iter()
+            .position(|option| option == "dev")
+            .unwrap();
+        picker.toggle(row);
+        drop(picker);
+        assert_eq!(draft.parse().unwrap().profiles, ["base"]);
+    }
+
+    #[test]
+    fn missing_source_is_visible_but_not_selectable_as_new_value() {
+        let (catalog, sources) = fixture();
+        let existing = catalog
+            .scripts
+            .iter()
+            .find(|s| s.id == "dependent")
+            .unwrap()
+            .clone();
+        let mut draft = Draft::new(Some(existing));
+        draft.focus = 1;
+        let picker = draft.picker(&catalog, &sources).unwrap();
+        assert_eq!(
+            picker.rows().last().copied(),
+            Some(("scripts/dependent.sh", "Selected · unavailable"))
+        );
+        assert!(!picker.can_apply(picker.count() - 1));
+        assert_eq!(
+            draft.parse().unwrap().source,
+            PathBuf::from("scripts/dependent.sh")
+        );
+    }
+}

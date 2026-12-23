@@ -112,7 +112,7 @@ impl Topic {
             Self::Scripts => {
                 guide!("Scripts", "Manage reviewed repository scripts and private execution history.";
                     "Create source" => "In Sources (2), choose New source (n), enter a path under scripts/, edit the source, then Ctrl-S reviews changes. Track the saved file with Git before running.",
-                    "Declare and edit" => "In Declared (1), choose Add (a) or Edit (e). Tab moves through fields. Enter reviews the declaration. Remove (d) leaves the source file and previous effects in place.",
+                    "Declare and edit" => "In Declared (1), choose Add (a) or Edit (e). Tab moves through fields. Space opens a picker for the source, shell, policy, profiles, required tools and files, input files and predecessors. Space toggles multiple choices; Enter applies. Back in the form, Enter reviews the declaration. Remove (d) leaves the source file and previous effects in place.",
                     "Run and cancel" => "Enter shows details. Review run (R) prepares the selected script. Required package checks have their own review. Read the full source and approve with y. Ctrl-C requests cancellation while the script runs.",
                     "On-change" => "Environment plans show current change status. Apply and Resume select pending scripts after tool and file prerequisites. Every pending script requires review.",
                     "Recovery" => "Choose History (3). Enter opens attempt details. Reconcile (u) acknowledges effects without claiming success; cleanup (x) removes the reviewed private snapshot after effects are reconciled.",

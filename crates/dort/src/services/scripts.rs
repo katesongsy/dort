@@ -267,6 +267,9 @@ pub fn review_text(review: &scripts::Review) -> String {
     }
     escaped(&mut text, &review.source_text);
     let _ = writeln!(text, "--- End source ---");
+    for (id, commit) in &review.pinned_required_files {
+        let _ = writeln!(text, "Required pinned file {id}: {commit}");
+    }
     for entry in &review.required_files {
         let _ = writeln!(
             text,

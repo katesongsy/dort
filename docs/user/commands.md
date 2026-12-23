@@ -246,7 +246,7 @@ Exit 4 still prints the full report on stdout. JSON errors go to stderr.
 
 Create a shell script in the repository's `scripts/` folder and track it with Git. Open **Scripts (S)** then use **1 Declared**, **2 Sources** or **3 History**.
 
-- **1 Declared:** Add (a), Edit (e), Remove (d). Enter opens details; **Review run (R)** prepares the selected script. Removing a declaration leaves its source and previous effects in place.
+- **1 Declared:** Add (a), Edit (e), Remove (d). Enter opens details; **Review run (R)** prepares the selected script. In Add or Edit, Tab moves through fields; Space opens a picker for the source, shell, policy, profiles, required tools and files, inputs and preceding scripts. Space toggles multiple choices; Enter applies them to the draft. Enter in the form opens the save review. Removing a declaration leaves its source and previous effects in place.
 - **2 Sources:** Lists files under `scripts/`, including undeclared sources. New source (n), Enter to view, Edit (e). Ctrl-S opens the save review. Track saved sources and inputs with Git before execution.
 - **3 History:** Enter opens attempt details. Reconcile effects (u) acknowledges an unsuccessful or interrupted attempt; Review cleanup (x) removes a reviewed remaining private snapshot after reconciliation.
 
@@ -268,7 +268,7 @@ dort scripts history --id RECORD_ID
 
 Use `--repo PATH` and `scripts --profile NAME` to select the scope. List, Show and dry run support `--json`. Actual execution requires a terminal and explicit review, even if the script was run before. `--yes` does not approve a script run.
 
-Dort checks required tools and deployed files, reviews the full script, and runs a private copy. Changes detected after review require another review. Resolve active file pins before running. The script starts in a temporary snapshot directory with the reviewed source and a private temporary directory. It receives Home, account name, absolute PATH entries and a fixed C locale; other environment variables are not inherited. Declare any additional tracked text files under `scripts/` with `--input PATH` so they are copied into the reviewed snapshot.
+Dort checks required tools and deployed files, reviews the full script, and runs a private copy. Changes detected after review require another review. Valid pinned files can satisfy script prerequisites; Dort verifies the deployed pinned content. Unrelated pins do not block a script. The script starts in a temporary snapshot directory with the reviewed source and a private temporary directory. It receives Home, account name, absolute PATH entries and a fixed C locale; other environment variables are not inherited. Declare any additional tracked text files under `scripts/` with `--input PATH` so they are copied into the reviewed snapshot.
 
 **Review scripts carefully.** They have your normal filesystem and network access. Dort does not sandbox or roll back scripts. Ctrl-C cancels; a timeout stops the process group. A deliberately detached process may survive. Output is limited to 64 KiB per stream and is not saved in history. An interrupted run may have made changes. Reconcile those effects before you explicitly run it again.
 

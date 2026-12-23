@@ -1,4 +1,5 @@
 //! Native script management, source drafts, history and reviewed actions.
+mod declaration;
 use super::{
     actions::{Output, Pending, Task},
     app::App,
@@ -11,6 +12,8 @@ use super::{
     workspace::{Region, Scope, Workspace},
 };
 use crate::services::{presentation, scripts as service};
+pub(super) use declaration::Picker;
+use declaration::{Catalog, Draft, LABELS, PICKER_ROWS};
 use dort_core::{
     Error, Result,
     context::HostContext,
@@ -267,6 +270,7 @@ pub struct Page {
     attempts: Vec<scripts::Attempt>,
     sources: Vec<template_files::Row>,
     sources_error: Option<String>,
+    catalog: Catalog,
     kind: Kind,
     source_selected: usize,
     viewport: ListViewport,
@@ -288,112 +292,10 @@ struct SourceDraft {
     change: template_files::Change,
     buffer: TemplateBuffer,
 }
-const LABELS: [&str; 12] = [
-    "Script ID",
-    "Source path under scripts/",
-    "Description",
-    "Shell (sh/bash)",
-    "Policy (manual/on-change)",
-    "Profiles (space-separated)",
-    "Required tools (space-separated)",
-    "Required files (space-separated)",
-    "Arguments (JSON strings)",
-    "Input paths (JSON strings)",
-    "After (space-separated)",
-    "Timeout seconds",
-];
-struct Draft {
-    before: Option<Declaration>,
-    fields: [LineEdit; 12],
-    focus: usize,
-}
-impl Draft {
-    fn new(before: Option<Declaration>) -> Self {
-        let values = if let Some(d) = &before {
-            [
-                d.id.clone(),
-                d.source.to_string_lossy().into_owned(),
-                d.description.clone().unwrap_or_default(),
-                match d.interpreter {
-                    Interpreter::Sh => "sh",
-                    Interpreter::Bash => "bash",
-                }
-                .into(),
-                match d.policy {
-                    Policy::Manual => "manual",
-                    Policy::OnChange => "on-change",
-                }
-                .into(),
-                d.profiles.join(" "),
-                d.requires.join(" "),
-                d.requires_files.join(" "),
-                serde_json::to_string(&d.args).unwrap_or("[]".into()),
-                serde_json::to_string(&d.inputs).unwrap_or("[]".into()),
-                d.after.join(" "),
-                d.timeout_seconds.to_string(),
-            ]
-        } else {
-            [
-                "".into(),
-                "scripts/".into(),
-                "".into(),
-                "sh".into(),
-                "manual".into(),
-                "base".into(),
-                "".into(),
-                "".into(),
-                "[]".into(),
-                "[]".into(),
-                "".into(),
-                "300".into(),
-            ]
-        };
-        Self {
-            before,
-            fields: values.map(LineEdit::from),
-            focus: 0,
-        }
-    }
-    fn parse(&self) -> Result<Declaration> {
-        let f = |i: usize| self.fields[i].as_str();
-        let split = |i| f(i).split_whitespace().map(str::to_owned).collect();
-        let id = f(0).trim().to_owned();
-        if self.before.as_ref().is_some_and(|d| d.id != id) {
-            return Err(invalid(
-                "Keep the existing script ID. Remove and add to rename.",
-            ));
-        }
-        let description = f(2).trim();
-        Ok(Declaration {
-            id,
-            source: f(1).into(),
-            description: (!description.is_empty()).then(|| description.to_owned()),
-            interpreter: match f(3) {
-                "sh" => Interpreter::Sh,
-                "bash" => Interpreter::Bash,
-                _ => return Err(invalid("Choose sh or bash.")),
-            },
-            policy: match f(4) {
-                "manual" => Policy::Manual,
-                "on-change" => Policy::OnChange,
-                _ => return Err(invalid("Choose manual or on-change.")),
-            },
-            profiles: split(5),
-            requires: split(6),
-            requires_files: split(7),
-            args: serde_json::from_str(f(8))
-                .map_err(|_| invalid("Arguments need a JSON array of strings."))?,
-            inputs: serde_json::from_str(f(9))
-                .map_err(|_| invalid("Inputs need a JSON array of paths."))?,
-            after: split(10),
-            timeout_seconds: f(11)
-                .parse()
-                .map_err(|_| invalid("Enter timeout seconds."))?,
-        })
-    }
-}
 impl Page {
     pub fn load(host: &HostContext, root: &Path, profiles: &[String]) -> Result<Self> {
+        let (manifest, _) = dort_core::observation::read_manifest(&root.join("dort.toml"))?;
+        let catalog = Catalog::new(manifest);
         let (sources, sources_error) = match template_files::list_scripts(host, root) {
             Ok(rows) => (rows, None),
             Err(error) => (vec![], Some(error.to_string())),
@@ -405,6 +307,7 @@ impl Page {
             attempts: scripts::history(host, root)?,
             sources,
             sources_error,
+            catalog,
             kind: Kind::Declared,
             mode: Mode::List,
             selected: 0,
@@ -526,14 +429,27 @@ impl Page {
     }
     pub fn focus(&mut self, index: usize) {
         if let Mode::Declaration(d) = &mut self.mode {
-            d.focus = index.min(11);
+            d.focus_at(index);
+        }
+    }
+    fn picker(&self) -> Option<Picker> {
+        let Mode::Declaration(draft) = &self.mode else {
+            return None;
+        };
+        draft.picker(&self.catalog, &self.sources)
+    }
+
+    pub(super) fn apply_picker(&mut self, picker: &Picker, index: usize) {
+        if let Mode::Declaration(draft) = &mut self.mode {
+            picker.apply(draft, index);
+            self.feedback = None;
         }
     }
     pub fn paste(&mut self, text: &str) {
         let result = match &mut self.mode {
             Mode::SourceEditor(d) => d.buffer.paste(text),
             Mode::SourceName(field) => paste_field(field, text),
-            Mode::Declaration(d) => paste_field(&mut d.fields[d.focus], text),
+            Mode::Declaration(d) => d.paste(text),
             _ => Ok(()),
         };
         if let Err(e) = result {
@@ -549,8 +465,8 @@ impl Page {
         let mut error = None;
         match &mut self.mode {
             Mode::Declaration(d) => match key.code {
-                KeyCode::Tab | KeyCode::Down => d.focus = (d.focus + 1) % 12,
-                KeyCode::BackTab | KeyCode::Up => d.focus = (d.focus + 11) % 12,
+                KeyCode::Tab | KeyCode::Down => d.move_focus(true),
+                KeyCode::BackTab | KeyCode::Up => d.move_focus(false),
                 KeyCode::Enter => match d.parse() {
                     Ok(after) => {
                         return Some(Task::Scripts(Box::new(Request::Declaration(
@@ -565,7 +481,7 @@ impl Page {
                     Err(e) => error = Some(e.to_string()),
                 },
                 _ => {
-                    d.fields[d.focus].key_limited(key, 4096);
+                    d.edit(key);
                 }
             },
             Mode::SourceName(path) => {
@@ -740,11 +656,25 @@ impl Page {
         match &self.mode {
             Mode::List => self.draw_list(frame, area, app),
             Mode::Declaration(d) => {
+                let values = d.display();
                 let fields = LABELS
                     .iter()
-                    .zip(d.fields.iter())
-                    .map(|(label, field)| (*label, field.as_str()))
+                    .zip(values.iter())
+                    .enumerate()
+                    .map(|(index, (label, value))| {
+                        (
+                            if index == 0 && d.before.is_some() {
+                                "Script ID (fixed)"
+                            } else {
+                                *label
+                            },
+                            value.as_str(),
+                        )
+                    })
                     .collect::<Vec<_>>();
+                if let Some(title) = d.picker_title() {
+                    button(app, title, "Space", KeyCode::Char(' '));
+                }
                 ui::field_page(
                     frame,
                     area,
@@ -753,8 +683,8 @@ impl Page {
                     &app.hits,
                     |index| Target::FormControl(index, false),
                     ui::FormActions {
-                        cursor: Some(d.fields[d.focus].cursor()),
-                        choices: &[],
+                        cursor: d.cursor(),
+                        choices: PICKER_ROWS,
                         toggles: &[],
                         buttons: &[ui::ActionButton {
                             label: "Review declaration",
@@ -1209,7 +1139,22 @@ impl App {
             && self.choice.is_none()
             && matches!(&self.shell.overlay,Some(Overlay::Scripts(page)) if page.editing())
     }
+    pub(super) fn open_script_picker(&mut self) -> bool {
+        if !self.entering_script_input() {
+            return false;
+        }
+        let Some(picker) = self.scripts_page().and_then(|page| page.picker()) else {
+            return false;
+        };
+        self.choice = Some(super::choice::Choice::script_picker(picker));
+        self.hits.clear();
+        true
+    }
+
     pub(super) fn scripts_key(&mut self, key: KeyEvent) -> Option<Task> {
+        if key.code == KeyCode::Char(' ') && key.modifiers.is_empty() && self.open_script_picker() {
+            return None;
+        }
         if key.code == KeyCode::Esc
             && matches!(&self.shell.overlay, Some(Overlay::Scripts(page)) if page.editing())
             && self.defer_draft_exit(super::app::DraftExit::Back)

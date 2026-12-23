@@ -165,6 +165,9 @@ impl ScriptPlan {
                 review.declaration.after,
                 scripts::WARNING
             );
+            for (id, commit) in &review.pinned_required_files {
+                let _ = writeln!(text, "Required pinned file {id}: {commit}");
+            }
             for file in &review.required_files {
                 let _ = writeln!(
                     text,

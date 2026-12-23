@@ -10,6 +10,7 @@ use crate::{
     local::LocalConfig,
     model::{FileMode, base_profiles},
     observation::{self, Entry, Kind},
+    pins::{self, CommitOid},
     profiles,
     state::{PrivateDir, WriterLock},
 };
@@ -197,6 +198,8 @@ pub struct Review {
     pub interpreter: PathBuf,
     pub search_dirs: Vec<PathBuf>,
     pub required_files: Vec<Entry>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub pinned_required_files: BTreeMap<String, CommitOid>,
     pub warning: &'static str,
 }
 pub struct Preview {
@@ -208,6 +211,7 @@ pub struct Preview {
     input_entries: Vec<Entry>,
     temporary: Vec<String>,
     required_targets: Vec<Entry>,
+    pinned_sources: BTreeMap<PathBuf, PathBuf>,
     fingerprint: String,
 }
 impl Preview {
@@ -244,17 +248,11 @@ impl Preview {
                 return Err(invalid(format!("Required tool {id} is inactive.")));
             }
         }
-        // Pins in Dort are retained file snapshots, not a complete repository checkout.
-        // Until scripts have a pinned snapshot, refuse rather than silently run live code.
+        // An unfinished transition still needs recovery before using deployed links.
         crate::pin_journal::guard_pending(host)?;
         let repository_id = local
             .repository_id(root)
             .ok_or_else(|| invalid("Register the repository before reviewing scripts."))?;
-        if crate::pins::scripts_pinned(host, repository_id)? {
-            return Err(invalid(
-                "Scripts need a live repository. Review or release its pinned files first.",
-            ));
-        }
         let path = root.join(&declaration.source);
         git.script_tracked(root, &declaration.source)?;
         let status = git.status(root)?;
@@ -320,6 +318,13 @@ impl Preview {
         interpreter.sha256 = Some(crate::journal::digest(&bytes));
         let mut required_files = Vec::new();
         let mut required_targets = Vec::new();
+        let mut pinned_required_files = BTreeMap::new();
+        let mut pinned_sources = BTreeMap::new();
+        let group = if declaration.requires_files.is_empty() {
+            None
+        } else {
+            pins::active(host, repository_id)?.0
+        };
         for id in &declaration.requires_files {
             let file = manifest
                 .files
@@ -328,6 +333,31 @@ impl Preview {
                 .ok_or_else(|| invalid("Required file not found."))?;
             if !profiles::selected(&file.profiles, &active) {
                 return Err(invalid(format!("Required file {id} is inactive.")));
+            }
+            if let Some((group, pin)) = group
+                .as_ref()
+                .and_then(|group| group.pins.get(id).map(|pin| (group, pin)))
+            {
+                if !pin.matches(host, root, file) {
+                    return Err(invalid(format!(
+                        "Pin {id} no longer matches its required file mapping."
+                    )));
+                }
+                let expected = group.retained(host, repository_id, pin)?;
+                let source = pins::retained_entry(&expected, &pin.blob)
+                    .map_err(|error| invalid(format!("Required pinned file {id}: {error}")))?;
+                observation::checked_parent(&pin.target)?;
+                let deployed = observation::inspect(&pin.target, false)?.stable_parents();
+                if !pins::owned_link(&deployed, &expected) {
+                    return Err(invalid(format!(
+                        "Required pinned file {id} needs repair. Use Files to repair its Home link."
+                    )));
+                }
+                pinned_required_files.insert(id.clone(), group.active.clone());
+                pinned_sources.insert(deployed.path.clone(), root.join(&pin.source));
+                required_files.push(source);
+                required_targets.push(deployed);
+                continue;
             }
             if file.mode == FileMode::Template {
                 let generated = crate::generated::Preview::prepare(host, root, id)?;
@@ -398,6 +428,7 @@ impl Preview {
             interpreter: executable,
             search_dirs: paths,
             required_files,
+            pinned_required_files,
             warning: WARNING,
         };
         let manifest = entry.stable_parents();
@@ -423,6 +454,7 @@ impl Preview {
             interpreter,
             temporary: temporary.to_vec(),
             required_targets,
+            pinned_sources,
             fingerprint,
         })
     }

@@ -32,7 +32,33 @@ def run(binary):
             return result.stdout
         def git_call(*args):
             return call([git, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false", *args])
-        (repo / "dort.toml").write_text('schema=1\n[[scripts]]\nid="setup"\nsource="scripts/setup.sh"\ntimeout_seconds=15\n')
+        (repo / "dort.toml").write_text("""
+schema=1
+[profiles]
+available=["dev"]
+[[tools]]
+id="fixture-tool"
+[tools.install]
+provider="brew"
+package="git"
+[[files]]
+id="fixture-file"
+mode="link"
+source="files/config"
+target="~/.fixture"
+[[scripts]]
+id="setup"
+source="scripts/setup.sh"
+timeout_seconds=15
+[[scripts]]
+id="predecessor"
+source="scripts/predecessor.sh"
+policy="on-change"
+""")
+        (repo / "files").mkdir()
+        (repo / "files/config").write_text("fixture config\n")
+        (repo / "scripts/predecessor.sh").write_text("printf predecessor\n")
+        (repo / "scripts/data input.txt").write_text("fixture input\n")
         (repo / "scripts/setup.sh").write_text('printf started > "$HOME/started"\nsleep 12\nprintf unexpected > "$HOME/unexpected"\n')
         git_call("init", "--initial-branch=main")
         git_call("add", "--all")
@@ -81,14 +107,92 @@ def run(binary):
             session.press(b"1", b"Scripts / Declared")
             session.send(b"a")
             session.wait(b"Script ID")
-            session.send(b"native\tnew.sh")
+            # Constrained fields accept choices, not manually typed paths or IDs.
+            session.send(b"native\t")
+            session.send(b"not-an-option")
+            session.send(b" ")
+            session.wait(b"Choose script source")
+            session.click_label("scripts/new.sh")
+            session.send(b"\r")
+            session.wait(b"Script ID")
+
+            session.send(b"\t\t ")
+            session.wait(b"Choose shell")
+            session.click_label("bash")
+            session.send(b"\r")
+            session.wait(b"Script ID")
+
+            session.send(b"\t ")
+            session.wait(b"Choose policy")
+            session.click_label("on-change")
+            session.send(b"\r")
+            session.wait(b"Script ID")
+
+            session.send(b"\t ")
+            session.wait(b"Choose profiles")
+            session.click_label("dev")
+            session.send(b"\x1b")  # Cancel the picker; the draft retains base.
+            session.wait(b"Script ID")
+            session.send(b" ")
+            session.wait(b"Choose profiles")
+            session.click_label("dev")
+            session.send(b"\r")
+            session.wait(b"Script ID")
+
+            session.send(b"\t ")
+            session.wait(b"Choose required tools")
+            session.click_label("fixture-tool")
+            session.send(b"\r")
+            session.wait(b"Script ID")
+
+            # Mouse click on a choice field opens the same dialog as Space.
+            session.click_label("Required files")
+            session.wait(b"Choose required files")
+            session.click_label("fixture-file")
+            session.send(b"\r")
+            session.wait(b"Script ID")
+
+            session.send(b"\t\t ")
+            session.wait(b"Choose input files")
+            assert b"scripts/new.sh" not in session.screen.text(), "Source must not be selectable as its own input"
+            session.click_label("scripts/data input.txt")
+            session.send(b"\r")
+            session.wait(b"Script ID")
+
+            session.send(b"\t ")
+            session.wait(b"Choose preceding scripts")
+            session.click_label("predecessor")
+            session.send(b"\r")
+            session.wait(b"Script ID")
             session.send(b"\r")
             session.ready_review(b"y Save script declaration")
             session.send(b"y")
             session.wait(b"Script declaration saved")
             session.done()
             session.wait(b"1 Declared")
-            assert any(s["id"] == "native" for s in tomllib.loads((repo / "dort.toml").read_text())["scripts"])
+            saved = next(s for s in tomllib.loads((repo / "dort.toml").read_text())["scripts"] if s["id"] == "native")
+            assert saved["source"] == "scripts/new.sh", saved
+            assert saved["interpreter"] == "bash" and saved["policy"] == "on-change", saved
+            assert set(saved["profiles"]) == {"base", "dev"}, saved
+            assert saved["requires"] == ["fixture-tool"], saved
+            assert saved["requires_files"] == ["fixture-file"], saved
+            assert saved["inputs"] == ["scripts/data input.txt"], saved
+            assert saved["after"] == ["predecessor"], saved
+            # Editing retains the typed and selected values; the ID stays fixed.
+            session.click_label("native")
+            session.send(b"e")
+            session.wait(b"Script ID (fixed)")
+            session.wait(b"scripts/new.sh")
+            session.send(b" ")
+            session.wait(b"Choose script source")
+            session.wait(b"Current")
+            session.send(b"\x1b")
+            session.wait(b"Script ID (fixed)")
+            session.send(b"\x1b")
+            session.wait(b"Discard unsaved changes?")
+            session.send(b"d")
+            session.wait(b"1 Declared")
+            assert next(s for s in tomllib.loads((repo / "dort.toml").read_text())["scripts"] if s["id"] == "native") == saved
             assert not (home / "started").exists()
             git_call("add", "scripts/new.sh")
             # Select setup, review, then explicitly approve and cancel.
@@ -130,7 +234,7 @@ def run(binary):
         history = json.loads(call([binary,"--json","scripts","history"]))
         assert len(history)==1 and history[0]["status"]=="cancelled"
         assert history[0]["snapshot_cleaned"], history
-        print("PASS native script create/declaration/review/run/cancel/history on disposable HOME")
+        print("PASS native script create, choice-based declaration, review, run, cancellation and history")
 
 if __name__ == "__main__":
     run(sys.argv[1] if len(sys.argv)>1 else artifact(["build","-p","dort"],"binary"))

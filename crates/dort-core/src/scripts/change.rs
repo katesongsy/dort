@@ -96,15 +96,47 @@ pub(super) fn fingerprint(
         })
         .collect::<Result<BTreeMap<_, _>>>()?;
     let inputs: BTreeMap<_, _> = review.inputs.iter().map(|f| (&f.path, &f.sha256)).collect();
-    let files: BTreeMap<_, _> = review
+    let bindings: Vec<_> = review
         .required_files
         .iter()
-        .map(|f| (&f.path, &f.sha256))
+        .zip(&preview.required_targets)
+        .map(|(file, target)| {
+            let path = preview
+                .pinned_sources
+                .get(&target.path)
+                .unwrap_or(&file.path);
+            (path, file, target)
+        })
         .collect();
-    let targets: BTreeMap<_, _> = preview
-        .required_targets
+    let mut files = BTreeMap::new();
+    let mut conflicts = BTreeSet::new();
+    for &(path, file, _) in &bindings {
+        if files
+            .insert(path, &file.sha256)
+            .is_some_and(|previous| previous != &file.sha256)
+        {
+            conflicts.insert(path);
+        }
+    }
+    // A shared source can be pinned for one mapping and live for another.
+    // Keep the existing source-key hash for equal content; for differing
+    // content, bind the hashes to each distinct Home target instead.
+    files.retain(|path, _| !conflicts.contains(path));
+    let targets: BTreeMap<_, _> = bindings
         .iter()
-        .map(|f| (&f.path, (&f.link_target, &f.sha256)))
+        .map(|&(path, file, target)| {
+            // A pin changes the retained path, not the declared link's identity.
+            let link = preview
+                .pinned_sources
+                .get(&target.path)
+                .or(target.link_target.as_ref());
+            let content = if conflicts.contains(path) {
+                &file.sha256
+            } else {
+                &target.sha256
+            };
+            (&target.path, (link, content))
+        })
         .collect();
     // Stable across unrelated manifest edits, commits, timestamps and snapshot paths.
     hash(&(

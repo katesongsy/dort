@@ -262,6 +262,7 @@ enum Choices {
     Content(Vec<Item>),
     References(References),
     Sources(Sources),
+    ScriptPicker(super::scripts::Picker),
     Paths(super::path_fields::Field, super::path_picker::Picker),
     SensitiveNames {
         ids: Vec<String>,
@@ -289,6 +290,16 @@ impl Choice {
             choices,
         }
     }
+    pub(super) fn script_picker(picker: super::scripts::Picker) -> Self {
+        let selected = picker.selected();
+        Self::new(
+            picker.title(),
+            Topic::Scripts,
+            Choices::ScriptPicker(picker),
+            selected,
+        )
+    }
+
     pub(super) fn paths(
         field: super::path_fields::Field,
         picker: super::path_picker::Picker,
@@ -338,6 +349,7 @@ impl Choice {
             Choices::Content(items) => items.len(),
             Choices::References(references) => references.options.len(),
             Choices::Sources(sources) => sources.rows.len(),
+            Choices::ScriptPicker(picker) => picker.count(),
             Choices::Paths(_, picker) => picker.count(),
             Choices::SensitiveNames { ids, .. } => ids.len(),
         }
@@ -345,12 +357,16 @@ impl Choice {
     pub(super) fn edits_draft(&self) -> bool {
         matches!(
             &self.choices,
-            Choices::Content(_) | Choices::References(_) | Choices::Sources(_)
+            Choices::Content(_)
+                | Choices::References(_)
+                | Choices::Sources(_)
+                | Choices::ScriptPicker(_)
         )
     }
     pub(super) fn can_toggle(&self) -> bool {
         self.confirms_sensitive_names()
             || matches!(&self.choices, Choices::References(r) if r.field.multiple() && !r.options.is_empty())
+            || matches!(&self.choices, Choices::ScriptPicker(picker) if picker.multiple() && picker.count() > 0)
     }
     pub(super) fn confirms_sensitive_names(&self) -> bool {
         matches!(self.choices, Choices::SensitiveNames { .. })
@@ -360,6 +376,7 @@ impl Choice {
             Choices::References(references) if references.field.multiple() => {
                 references.toggle(self.selected);
             }
+            Choices::ScriptPicker(picker) => picker.toggle(self.selected),
             Choices::SensitiveNames { ids, confirmed } => {
                 if let Some(id) = ids.get(self.selected) {
                     if confirmed.contains(id) {
@@ -431,6 +448,7 @@ impl Choice {
                     None,
                 ),
                 Choices::References(references) => (references.rows(), "STATUS", references.note),
+                Choices::ScriptPicker(picker) => (picker.rows(), "STATUS", Some(picker.note())),
                 Choices::SensitiveNames { ids, confirmed } => (
                     ids.iter()
                         .map(|id| {
@@ -746,10 +764,14 @@ impl App {
                         Some("Confirm every listed mapping, or press Esc to go back.");
                     return None;
                 }
-                if let Some(choice) = &mut self.choice
-                    && matches!(&choice.choices, Choices::Sources(sources) if sources.rows.is_empty())
-                {
+                if matches!(&choice.choices, Choices::Sources(sources) if sources.rows.is_empty()) {
                     choice.feedback = Some("Press Esc, then choose New template file.");
+                    return None;
+                }
+                if let Choices::ScriptPicker(picker) = &choice.choices
+                    && let Some(error) = picker.validation_error(choice.selected)
+                {
+                    choice.feedback = Some(error);
                     return None;
                 }
                 let choice = self.choice.take()?;
@@ -787,6 +809,10 @@ impl App {
                                 return Some(super::actions::Task::ListDraftSources(root));
                             }
                         }
+                        return None;
+                    }
+                    Choices::ScriptPicker(picker) => {
+                        self.scripts_page()?.apply_picker(&picker, choice.selected);
                         return None;
                     }
                     Choices::References(references) => {
