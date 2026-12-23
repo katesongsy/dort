@@ -94,7 +94,7 @@ container() {
     "$(awk '/^MemTotal:/ { printf "%.1f GiB", $2 / 1048576 }' /proc/meminfo)" "$(nproc)" "$jobs"
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -qq -y --no-install-recommends ca-certificates curl gcc git libc6-dev python3 >/dev/null
+  apt-get install -qq -y --no-install-recommends ca-certificates curl gcc git libc6-dev openssh-client python3 >/dev/null
   check_stat_nsec
   existing="$(getent passwd "$HOST_UID" | cut -d: -f1 || true)"
   [ -z "$existing" ] || userdel "$existing"
