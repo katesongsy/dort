@@ -36,7 +36,7 @@ exit 94''')
         spec = {'npm': "provider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='runtime'",
                 'brew': "provider='brew'\npackage='demo'"}[provider]
         (repo / 'dort.toml').write_text('schema=1\n' + runtime +
-            "[[tools]]\nid='demo'\n[tools.install]\n" + spec + '\n')
+            "[[tools]]\nid='demo'\n" + ("requires=['runtime']\n" if provider == 'npm' else '') + "[tools.install]\n" + spec + '\n')
     prefix = home / 'prefix'
     for part in ('Homebrew/bin', 'Homebrew/Library', 'Cellar', 'bin', 'etc', 'include', 'lib', 'opt', 'sbin', 'share', 'var/homebrew'):
         (prefix / part).mkdir(parents=True, exist_ok=True)
@@ -136,7 +136,7 @@ def normal_installs(Session, binary, base, env):
             assert calls(home) == ''
             if provider == 'npm':
                 session.send(b's')
-                session.wait(b'Global package prefix')
+                session.wait(b'Install location')
                 session.send(b'\t\t\t\t\x15' + str(home / 'globals').encode() + b'\r')
                 session.done()
                 session.wait(b'Tool details')
@@ -379,6 +379,7 @@ def npm_without_repository(Session, binary, base, env):
     (home / '.config/dort/local.toml').unlink()
     (repo / 'dort.toml').write_text('PRIVATE_INVALID_MANIFEST')
     (home / 'rt/bin/brew').unlink()
+    (home / 'rt/lib/node_modules/npm/bin/npm-cli.js').unlink()
     (home / 'installed').write_text('installed')
     with Session([binary, 'tui'], scoped, (24, 80)) as session:
         session.wait(b'loaded.')
@@ -392,7 +393,7 @@ def npm_without_repository(Session, binary, base, env):
         session.wait(b'demo')
         session.settle()
         session.send(b'\r')
-        session.wait(b'Global prefix')
+        session.wait(b'Install location')
         session.wait(b'npm-path/h/globals')
         assert str(home / 'globals').encode() in b''.join(line.strip() for line in session.screen.text().splitlines())
         session.send(b'q')

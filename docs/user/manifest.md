@@ -141,9 +141,9 @@ This only describes the tool. Checks and installs come from a separate command. 
 Package managers:
 
 - `brew`: Homebrew. Version may be omitted or `latest`.
-- `npm`: npm. Version may be default/latest or exact. Installing needs an exact version and a declared runtime.
+- `npm`: npm. Version may be default/latest or exact. Installing needs an exact version and a local Node installation.
 
-npm runtime example:
+npm example with an optional explicit Node prerequisite:
 
 ```toml
 [[tools]]
@@ -161,10 +161,9 @@ requires = ["node"]
 provider = "npm"
 package = "prettier"
 version = "3.3.3"
-runtime_tool = "node"
 ```
 
-`requires` must name declared tools, and cycles are refused. An npm install names its runtime with `runtime_tool`; that tool becomes a dependency.
+`requires` must name declared tools, and cycles are refused. Choose Node and the npm install location in **Tool settings** on each host. Node need not be declared. Older `runtime_tool` fields are ignored and removed when edited. Add an explicit `requires` entry to preserve installation ordering if needed.
 
 ## Validate
 
@@ -186,7 +185,7 @@ Back up `dort.toml` before upgrading. Keep `schema = 1` and make these changes:
 
 - Rename the `ubuntu` key under `[profiles.platform]` and `[files.overrides]` to `linux`. Profile names and file paths can stay the same.
 - Replace the `macos` and `ubuntu` entries under each `[tools.install]` with one rule for all hosts. For example, replace `macos = { provider = "brew", package = "git" }` with `provider = "brew"` and `package = "git"` on separate lines.
-- Replace APT and mise rules with a Homebrew or npm rule where one fits. Otherwise, manage the tool separately, remove its declaration and update references to its ID in `requires` and `runtime_tool`.
+- Replace APT and mise rules with a Homebrew or npm rule where one fits. Otherwise, manage the tool separately, remove its declaration and update references to its ID in `requires`.
 
 Run `dort manifest check --manifest /absolute/path/to/dort.toml` before applying changes.
 

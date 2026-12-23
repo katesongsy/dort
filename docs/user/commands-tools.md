@@ -11,7 +11,7 @@ Tools has three tabs: **1 Declared**, **2 Installed**, **3 History**.
 - `c` Check installed: review detected package-manager queries, then run once.
 - `i` Install missing: review one eligible set, then install serially.
 - `a` Add declaration, `e` Edit declaration, `d` Remove declaration.
-- `s` Tool settings, only when detection needs paths.
+- `s` Tool settings in details or when detection needs paths.
 
 Status is Installed, Missing, Version differs, Couldn't check or Needs attention. Installed means the package manager reports the package.
 
@@ -21,7 +21,7 @@ Status is Installed, Missing, Version differs, Couldn't check or Needs attention
 
 `2` opens the current package inventory. `F5` Check installed prepares a fresh query. `/` filters the display. `Enter` opens package details. `a` starts a declaration with the package name as the Tool ID. Edit it if needed. Saving returns to Installed.
 
-The result needs no repository or tool declaration. Query approval is separate from declaration approval.
+The result needs no repository or tool declaration. With a selected npm runtime, the catalog uses its install location. PATH-only npm inventory is informational. Query approval is separate from declaration approval.
 
 ## Installation history
 
@@ -29,13 +29,11 @@ The result needs no repository or tool declaration. Query approval is separate f
 
 ## Tool settings
 
-Use settings only when detection cannot find the right program or folder. Enter exact paths for:
+Homebrew settings apply to the selected tool. For npm, **all npm tools in this repository share one local Node runtime and install location**. Node does not need its own declaration.
 
-- The package-manager program.
-- Extra program search directories.
-- npm: Node's npm CLI and global prefix.
+Use **Choose runtime** to select a detected Node installation, or enter the exact Node and npm CLI paths. Use **Choose install location** to select a folder. For an unusual layout, choose **Run npm prefix discovery** to suggest the native location before saving. Dort lists the packages under that location and installs commands into its `bin` folder. A read-only location can be checked. To install, choose a writable location. A user-owned native prefix, including Homebrew or an existing nvm installation, is supported. Dort does not switch selected runtimes or change PATH automatically.
 
-Saved settings stay on this host and apply to the selected repository and tool. npm settings apply to tools that share the selected Node runtime. Saving paths does not run a package manager.
+Saving paths stays on this host and does not run a package manager. Changing location leaves old packages in place. Revalidate settings if Node changes or disappears. If a command directory is missing from PATH, Dort shows the path to add before install.
 
 ## CLI
 
@@ -66,11 +64,11 @@ dort tools close-attempt RECORD_ID --provider brew \
 
 `provider` names the package manager: `brew` for Homebrew or `npm` for npm.
 
-Check and install accept `--manifest PATH`, `--repo PATH`, repeated `--profile NAME`, and optional per-tool paths:
+Check and install accept `--manifest PATH`, `--repo PATH`, repeated `--profile NAME`, and optional Homebrew paths or repository-wide npm paths:
 
 ```sh
-dort tools check --program node=/path/to/node
-dort tools check --npm-cli node=/path/to/npm-cli.js --npm-prefix node=/path/to/global
+dort tools check --program ripgrep=/opt/homebrew/bin/brew
+dort tools check --npm-node /path/to/node --npm-cli /path/to/npm-cli.js --npm-prefix /path/to/global
 ```
 
 Declaration JSON is one complete Tool. It is not approval.
