@@ -47,6 +47,48 @@ impl Settings {
             2
         }
     }
+    pub fn choose_npm_runtime(&mut self, index: usize) {
+        let Some(editor) = self.editor.as_ref() else {
+            return;
+        };
+        let Some(candidate) = editor.candidates.get(index) else {
+            return;
+        };
+        let request = &candidate.request;
+        self.fields[0] = request.executable.display().to_string().into();
+        self.fields[1] = request
+            .search_dirs
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(":")
+            .into();
+        self.fields[2] = request
+            .npm_cli
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+            .into();
+        self.fields[3] = request
+            .prefix
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default()
+            .into();
+        self.error = None;
+    }
+    pub fn choose_npm_location(&mut self, location: &std::path::Path) {
+        self.fields[3] = location.display().to_string().into();
+        self.error = None;
+    }
+    pub fn discover_prefix(&mut self, paths: LocalPaths<'_>) -> Option<Task> {
+        let mut request = self.editor.as_ref()?.request.clone();
+        request.executable = paths.expand_home(&self.fields[0]);
+        request.npm_cli = Some(paths.expand_home(&self.fields[2]));
+        request.search_dirs = paths.search_dirs(&self.fields[1]);
+        request.prefix = None;
+        Some(Task::ToolsNpmPrefixDiscover(request))
+    }
     pub fn prepare(&self, preview_only: bool, paths: LocalPaths<'_>) -> Option<Task> {
         let mut editor = self.editor.clone()?;
         let request = &mut editor.request;
@@ -212,7 +254,14 @@ impl State {
     pub fn configure(&mut self, manifest: PathBuf, tool: Tool) -> Option<Task> {
         self.remember();
         self.leave();
-        let key = (manifest, tool.id.clone());
+        let key = (
+            manifest,
+            if tool.install.provider == dort_core::model::Provider::Npm {
+                dort_core::local::NPM_SETTINGS_ID.into()
+            } else {
+                tool.id.clone()
+            },
+        );
         if self.settings_key.as_ref() != Some(&key) {
             if self.settings_drafts.len() >= 128 {
                 self.settings_drafts.pop_first();
@@ -235,7 +284,7 @@ impl State {
             || self
                 .settings_key
                 .as_ref()
-                .is_none_or(|(path, id)| path != &editor.manifest || id != &editor.tool)
+                .is_none_or(|(path, id)| path != &editor.manifest || id != editor.settings_id())
         {
             return;
         }
@@ -272,8 +321,13 @@ impl State {
         self.settings.error = None;
     }
     pub fn settings_saved(&mut self) {
+        if self.settings.count() == 4 {
+            self.installed.invalidate_bound_npm(None, true);
+        }
         self.settings = Settings::default();
-        self.settings_key = None;
+        if let Some(key) = self.settings_key.take() {
+            self.settings_drafts.remove(&key);
+        }
         self.declared.invalidate();
         self.back();
     }
@@ -370,6 +424,14 @@ impl State {
                     self.settings.focus = (self.settings.focus + n - 1) % n;
                     None
                 }
+                KeyCode::F(5) if self.settings.count() == 4 => declarations
+                    .iter()
+                    .find(|tool| tool.id == self.settings.tool)
+                    .cloned()
+                    .map(|tool| Task::ToolsSettingsDetect {
+                        tool,
+                        inputs: self.inspection_inputs(),
+                    }),
                 KeyCode::Enter => self.settings.prepare(dry_run, paths),
                 _ => {
                     self.settings.error = None;
@@ -412,7 +474,7 @@ impl State {
                 },
                 "Command search folders (colon separated)",
                 "npm CLI script",
-                "Global package prefix",
+                "Install location",
             ];
             let fields = labels
                 .iter()
@@ -421,7 +483,7 @@ impl State {
                 .map(|(a, b)| (*a, b.as_str()))
                 .collect::<Vec<_>>();
             let scope = if self.settings.count() == 4 {
-                "tools sharing this Node runtime"
+                "all npm tools"
             } else {
                 "this tool"
             };
@@ -429,10 +491,52 @@ impl State {
                 "Dry run validates paths without saving.".to_string()
             } else {
                 format!(
-                    "Save settings for {} on this host. They apply to {scope} in this repository.",
+                    "Save settings for {} on this host. They apply to {scope} in this repository. Changing location leaves old packages in place.",
                     ui::inline(&self.settings.tool)
                 )
             };
+            let mut buttons = vec![ui::ActionButton {
+                label: if dry_run {
+                    "Validate paths"
+                } else {
+                    "Save on this host"
+                },
+                key: "Enter",
+                target: Target::ToolsControl(4, true),
+            }];
+            if self.settings.count() == 4 {
+                buttons.extend([
+                    ui::ActionButton {
+                        label: "Refresh candidates",
+                        key: "F5",
+                        target: Target::Key(KeyEvent::new(
+                            KeyCode::F(5),
+                            ratatui::crossterm::event::KeyModifiers::NONE,
+                        )),
+                    },
+                    ui::ActionButton {
+                        label: "Choose runtime",
+                        key: "F4",
+                        target: Target::Key(KeyEvent::new(
+                            KeyCode::F(4),
+                            ratatui::crossterm::event::KeyModifiers::NONE,
+                        )),
+                    },
+                    ui::ActionButton {
+                        label: "Choose install location",
+                        key: "F6",
+                        target: Target::Key(KeyEvent::new(
+                            KeyCode::F(6),
+                            ratatui::crossterm::event::KeyModifiers::NONE,
+                        )),
+                    },
+                ]);
+            }
+            buttons.push(ui::ActionButton {
+                label: "Back",
+                key: "Esc",
+                target: Target::Back,
+            });
             ui::field_page(
                 frame,
                 area,
@@ -447,22 +551,7 @@ impl State {
                     ),
                     choices: &[],
                     toggles: &[],
-                    buttons: &[
-                        ui::ActionButton {
-                            label: if dry_run {
-                                "Validate paths"
-                            } else {
-                                "Save on this host"
-                            },
-                            key: "Enter",
-                            target: Target::ToolsControl(4, true),
-                        },
-                        ui::ActionButton {
-                            label: "Back",
-                            key: "Esc",
-                            target: Target::Back,
-                        },
-                    ],
+                    buttons: &buttons,
                     feedback: Some(ui::Feedback {
                         text: self.settings.error.as_deref().unwrap_or(&note),
                         tone: if self.settings.error.is_some() {

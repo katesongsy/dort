@@ -94,7 +94,7 @@ fi"#,
         Some(f.host.home.join("custom npm globals"))
     );
     key(&mut app, KeyCode::Enter);
-    assert!(render(&app, 140, 40).contains("Global prefix"));
+    assert!(render(&app, 140, 40).contains("Install location"));
     f.program(
         "node",
         "printf P >> \"$HOME/calls\"; printf PRIVATE_PREFIX; exit 9",
@@ -284,7 +284,7 @@ esac"#,
     key(&mut app, KeyCode::End);
     key(&mut app, KeyCode::Char('a'));
     assert_eq!(app.tools_view.declaration.fields[0], "formatter");
-    assert!(app.tools_view.declaration.fields[6].is_empty());
+    assert_eq!(app.tools_view.declaration.fields.len(), 6);
     key(&mut app, KeyCode::Esc);
 
     key(&mut app, KeyCode::Char('/'));
@@ -309,7 +309,16 @@ esac"#,
 
     key(&mut app, KeyCode::End);
     key(&mut app, KeyCode::Char('a'));
-    assert_eq!(app.tools_view.declaration.fields[6], "node");
+    assert!(
+        app.tools_view
+            .declaration
+            .request()
+            .unwrap()
+            .tool
+            .install
+            .runtime_tool
+            .is_none()
+    );
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Esc);
     run(&f, &mut app, Task::Select(Some(other)));
@@ -325,7 +334,16 @@ esac"#,
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::End);
     key(&mut app, KeyCode::Char('a'));
-    assert_eq!(app.tools_view.declaration.fields[6], "other-node");
+    assert!(
+        app.tools_view
+            .declaration
+            .request()
+            .unwrap()
+            .tool
+            .install
+            .runtime_tool
+            .is_none()
+    );
     assert_eq!(f.calls(), calls);
 }
 #[test]
@@ -499,14 +517,7 @@ fn all_supported_providers_seed_package_name_as_tool_id() {
         assert_eq!(fields[i], name);
         assert_eq!(fields[i + 1], "demo");
         assert_eq!(!fields[i + 2].is_empty(), exact);
-        assert_eq!(
-            fields[i + 3],
-            if provider == Provider::Npm {
-                "runtime"
-            } else {
-                ""
-            }
-        );
+        assert_eq!(fields.len(), 6);
         assert_eq!(&fields[..2], &["demo", ""]);
         assert!(!f.calls().contains('I') && !f.calls().contains('S'));
     }

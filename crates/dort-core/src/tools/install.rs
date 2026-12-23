@@ -78,6 +78,8 @@ pub struct Review<'a> {
     pub timeout_seconds: u64,
     pub warning: &'static str,
     pub fresh_probes: Vec<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command_path_hint: Option<String>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -176,6 +178,12 @@ impl Preview {
                 .as_ref()
                 .map(|_| brew::probe_arguments(&self.scope.package))
                 .unwrap_or_default(),
+            command_path_hint: self.scope.npm.as_ref().and_then(|n| {
+                super::npm_runtime::command_path_hint(
+                    &n.binding.prefix,
+                    &self.scope.tool_search_dirs,
+                )
+            }),
             timeout_seconds: TIMEOUT_SECONDS,
             warning: if self.scope.brew.is_some() {
                 brew::WARNING
@@ -337,9 +345,25 @@ fn sources(
         ));
     }
     if let Some(npm) = npm {
-        if spec.runtime_tool.as_ref() != Some(&npm.binding.runtime_tool)
-            || request.executable != npm.binding.node
+        let prefix = &npm.binding.prefix;
+        for protected in local
+            .repositories
+            .values()
+            .map(|r| &r.root)
+            .chain([&host.config_dir, &host.state_dir])
         {
+            if prefix.starts_with(protected)
+                || ["bin", "lib/node_modules", "share/man"].iter().any(|part| {
+                    let root = prefix.join(part);
+                    root.starts_with(protected) || protected.starts_with(root)
+                })
+            {
+                return Err(invalid(
+                    "Choose an npm install location outside Dort's repository and private state.",
+                ));
+            }
+        }
+        if request.executable != npm.binding.node {
             return Err(invalid(
                 "npm installation runtime binding differs from declaration",
             ));

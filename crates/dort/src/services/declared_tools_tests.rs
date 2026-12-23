@@ -105,19 +105,18 @@ esac
     }
 }
 #[test]
-fn multiple_npm_runtimes_keep_independent_settings_and_automatic_associations() {
+fn npm_declarations_share_one_scope_and_conflicting_overrides_are_refused() {
     use super::tools::Request;
     use dort_core::tools::inspection::Query;
     let f = Fixture::new();
     let path = f.repo.join("dort.toml");
-    let mut manifest = String::from("# PRIVATE_MANIFEST\nschema=1\n");
-    let mut overrides = Vec::new();
+    fs::write(&path, "schema=1\n[[tools]]\nid='cli1'\n[tools.install]\nprovider='npm'\npackage='cli1'\nversion='1.2.3'\n[[tools]]\nid='cli2'\n[tools.install]\nprovider='npm'\npackage='cli2'\nversion='1.2.3'\nruntime_tool='missing-legacy'\n").unwrap();
+    let mut overrides = vec![];
     for n in 1..=2 {
-        manifest.push_str(&format!("[[tools]]\nid='runtime{n}'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='cli{n}'\n[tools.install]\nprovider='npm'\npackage='cli{n}'\nversion='1.2.3'\nruntime_tool='runtime{n}'\n"));
         let prefix = f.host.home.join(format!("runtime{n}"));
         fs::create_dir_all(prefix.join("bin")).unwrap();
         let node = prefix.join("bin/node");
-        fs::write(&node, format!("#!/bin/sh\nprintf {n} >> \"$HOME/calls\"\nprintf '{{\"dependencies\":{{\"cli{n}\":{{\"version\":\"1.2.3\"}}}}}}'\n")).unwrap();
+        fs::write(&node, format!("#!/bin/sh\nprintf {n} >> \"$HOME/calls\"\nprintf '{{\"dependencies\":{{\"cli1\":{{\"version\":\"1.2.3\"}},\"cli2\":{{\"version\":\"1.2.3\"}}}}}}'\n")).unwrap();
         fs::set_permissions(&node, fs::Permissions::from_mode(0o700)).unwrap();
         let cli = prefix.join("npm-cli.js");
         fs::write(&cli, "PRIVATE_CLI_CONTENT").unwrap();
@@ -126,67 +125,36 @@ fn multiple_npm_runtimes_keep_independent_settings_and_automatic_associations() 
             executable: node,
             search_dirs: vec![f.bin.clone()],
             manifest: Some(path.clone()),
-            runtime_tool: Some(format!("runtime{n}")),
+            runtime_tool: None,
             npm_cli: Some(cli),
             prefix: Some(prefix),
         });
     }
-    fs::write(&path, manifest).unwrap();
-    f.program("brew", r#"printf M >> "$HOME/calls"; printf '{"formulae":[{"full_name":"node","installed":[{"version":"10.1.0"},{"version":"20.1.0"}]}]}'"#);
-    let missing = f.input().prepare(&f.host).unwrap();
-    assert_eq!(missing.review().needs_setup.len(), 2);
-    assert_eq!(missing.review().inspections.len(), 1);
     let mut input = f.input();
+    input.detection.overrides = overrides.clone();
+    assert!(input.prepare(&f.host).is_err());
     input.detection.overrides = vec![overrides[0].clone()];
-    let partial = input.prepare(&f.host).unwrap();
-    assert_eq!(partial.review().needs_setup.len(), 1);
-    assert_eq!(partial.review().needs_setup[0].tool, "cli2");
-    let mut input = f.input();
-    input.detection.overrides = overrides;
-    let discovery_input = input.detection.clone();
     let preview = input.prepare(&f.host).unwrap();
     let review = preview.review();
+    assert_eq!(review.inspections.len(), 1);
+    assert_eq!(review.inspections[0].tools, ["cli1", "cli2"]);
     assert!(review.needs_setup.is_empty());
-    assert_eq!(review.inspections.len(), 3);
-    for n in 1..=2 {
-        let scope = review
-            .inspections
-            .iter()
-            .find(|s| s.tools == [format!("cli{n}")])
-            .unwrap();
-        assert_eq!(
-            scope
-                .query
-                .provider
-                .npm_binding
-                .as_ref()
-                .unwrap()
-                .runtime_tool,
-            format!("runtime{n}")
-        );
-    }
     assert!(f.calls().is_empty());
-    let checked = preview.approve().check(&f.host).unwrap();
-    assert_eq!(checked.snapshots.len(), 3);
-    assert_eq!(f.calls().matches('1').count(), 1);
-    assert_eq!(f.calls().matches('2').count(), 1);
-    let report = serde_json::to_string(&checked).unwrap();
-    assert!(!report.contains("PRIVATE_MANIFEST") && !report.contains("PRIVATE_CLI_CONTENT"));
-    let preview = super::installed_tools::prepare(&f.host, discovery_input).unwrap();
-    assert_eq!(preview.review().inspections.len(), 3);
-    let current = preview.approve().inspect().unwrap();
-    let mut runtimes = Vec::new();
-    for row in current.rows() {
-        if current.package(row).unwrap().0.query == Query::NpmGlobals {
-            let seed = current.seed(row, &[]).unwrap();
-            runtimes.push(seed.runtime.unwrap());
-        }
-    }
-    assert_eq!(runtimes, ["runtime1", "runtime2"]);
-    assert_eq!(f.calls().matches('1').count(), 2);
-    assert_eq!(f.calls().matches('2').count(), 2);
-    let report = serde_json::to_string(&current).unwrap();
-    assert!(!report.contains("PRIVATE_MANIFEST") && !report.contains("PRIVATE_CLI_CONTENT"));
+    let result = preview.approve().check(&f.host).unwrap();
+    assert_eq!(result.snapshots.len(), 1);
+    assert_eq!(f.calls(), "1");
+    assert!(
+        !serde_json::to_string(&result)
+            .unwrap()
+            .contains("PRIVATE_CLI_CONTENT")
+    );
+    // A session override has no persistent side effects.
+    assert!(
+        dort_core::local::LocalConfig::load(&f.host)
+            .unwrap()
+            .tool_settings(&path)
+            .is_empty()
+    );
 }
 #[test]
 fn existing_commands_do_not_block_package_absence_install_review() {

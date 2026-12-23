@@ -23,7 +23,6 @@ requires = ["node"]
 [tools.install]
 provider = "npm"
 package = "@mariozechner/pi-coding-agent"
-runtime_tool = "node"
 [[files]]
 id = "zshrc"
 source = "files/common/zshrc"

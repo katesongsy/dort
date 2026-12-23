@@ -141,7 +141,7 @@ fn human_npm_inspection_is_readable_and_an_invalid_prefix_stays_unavailable() {
     let text = String::from_utf8(out).unwrap();
     assert!(
         text.contains("formatter")
-            && text.contains("Global prefix:")
+            && text.contains("Install location:")
             && !text.trim_start().starts_with('{')
     );
     f.program(

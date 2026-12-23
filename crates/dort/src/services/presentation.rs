@@ -211,17 +211,26 @@ pub fn inspection(scope: &inspection::Description) -> String {
     );
     if let Some(prefix) = &scope.npm_global_prefix {
         text.push_str(&format!(
-            "  Global prefix: {}\n",
+            "  Install location: {}\n",
             inline(&prefix.display().to_string())
         ));
     }
     if let Some(npm) = &scope.npm_binding {
         text.push_str(&format!(
-            "  Node: {}\n  npm CLI: {}\n  Global prefix: {}\n",
+            "  Node: {}\n  npm CLI: {}\n  Install location: {}\n  Command folder: {}\n  Package folder: {}\n",
             inline(&npm.node.display().to_string()),
             inline(&npm.npm_cli.display().to_string()),
-            inline(&npm.prefix.display().to_string())
+            inline(&npm.prefix.display().to_string()),
+            inline(&npm.prefix.join("bin").display().to_string()),
+            inline(&npm.prefix.join("lib/node_modules").display().to_string())
         ));
+    }
+    if let Some(writable) = scope.npm_install_writable {
+        text.push_str(if writable {
+            "  Install location: writable\n"
+        } else {
+            "  Check only: choose a writable install location in Tool settings to install.\n"
+        });
     }
     text
 }
@@ -234,7 +243,7 @@ pub fn installed_review(review: &super::installed_tools::Review<'_>) -> String {
         if let Some(probe) = query.prefix_probe {
             text.push_str("Global location query:\n");
             text.push_str(&inspection(probe));
-            text.push_str("Package listing uses the reported prefix. Node is selected from the displayed PATH.\n");
+            text.push_str("PATH-only npm inventory. This is not a selected install location for declared packages.\n");
             text.push_str(query.provider.warning);
             text.push('\n');
         }
@@ -258,7 +267,7 @@ pub fn installed(current: &super::installed_tools::Current) -> String {
         ));
         if let Some(prefix) = &report.provider.description.npm_global_prefix {
             text.push_str(&format!(
-                "  Global prefix: {}\n",
+                "  Install location: {}\n",
                 inline(&prefix.display().to_string())
             ));
         }
@@ -320,6 +329,17 @@ pub fn check_scope(review: &super::declared_tools::CheckReview<'_>) -> String {
                 .join(", ")
         ));
         text.push_str(&inspection(scope.query.provider));
+        if let Some(binding) = &scope.query.provider.npm_binding
+            && let Some(hint) = dort_core::tools::npm_runtime::command_path_hint(
+                &binding.prefix,
+                &review.scope.tool_search_dirs,
+            )
+        {
+            text.push_str(&format!("  {}\n", inline(&hint)));
+        }
+    }
+    for note in review.notes {
+        text.push_str(&format!("{}\n", inline(note)));
     }
     for issue in review.needs_setup {
         text.push_str(&format!(
@@ -347,6 +367,9 @@ pub fn install_review(review: &super::declared_tools::InstallReview<'_>) -> Stri
                 inline(&brew.repository.display().to_string()),
                 inline(&brew.cellar.display().to_string())
             ));
+        }
+        if let Some(hint) = &install.command_path_hint {
+            text.push_str(&format!("  {}\n", inline(hint)));
         }
         for query in &install.fresh_inspections {
             text.push_str(&inspection(query));

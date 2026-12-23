@@ -105,13 +105,13 @@ fn npm_uses_selected_node_cli_and_prefix_and_retains_runtime_binding() {
         &home,
         Query::BrewFormulae,
         r#"
-[ "$#" = 13 ] && [ "$1" = "$HOME/npm-cli.js" ]
+[ "$#" = 16 ] && [ "$1" = "$HOME/npm-cli.js" ]
 shift
 [ "$1" = ls ] && [ "$2" = --global ] && [ "$3" = --json ] && [ "$4" = --depth=0 ]
 [ "$5" = --offline ] && [ "$6" = --ignore-scripts ] && [ "$7" = --logs-max=0 ]
 [ "$8" = --update-notifier=false ] && [ "$9" = --audit=false ]
 shift 9
-[ "$1" = --fund=false ] && [ "$2" = --prefix ] && [ "$3" = "$HOME/global-prefix" ]
+[ "$1" = --fund=false ] && [ "$2" = --userconfig=/dev/null ] && [ "$3" = --globalconfig=/dev/fd/0 ] && [ "$4" = --force=false ] && [ "$5" = --prefix ] && [ "$6" = "$HOME/global-prefix" ]
 [ "${NODE_OPTIONS-unset}" = unset ] && [ "${NODE_PATH-unset}" = unset ]
 printf '{"dependencies":{"@scope/pkg":{"version":"1.0.0","resolved":"PRIVATE"}}}'
 "#,
@@ -147,7 +147,7 @@ printf '{"dependencies":{"@scope/pkg":{"version":"1.0.0","resolved":"PRIVATE"}}}
 }
 
 #[test]
-fn npm_rejects_unbound_queries_and_undeclared_or_relative_runtime_bindings() {
+fn npm_rejects_unbound_queries_and_relative_paths_but_not_legacy_tool_labels() {
     let home = TestHome::new();
     assert!(matches!(
         Preview::new(
@@ -165,15 +165,15 @@ fn npm_rejects_unbound_queries_and_undeclared_or_relative_runtime_bindings() {
         npm_cli: "/npm-cli.js".into(),
         prefix: "/prefix".into(),
     };
-    assert!(matches!(
+    assert!(
         Preview::npm(
             &manifest,
             binding.clone(),
             home.host.home.clone(),
             vec!["/bin".into()]
-        ),
-        Err(Failure::InvalidNpmBinding)
-    ));
+        )
+        .is_ok()
+    );
     let mut binding = binding;
     binding.runtime_tool = "node".into();
     for field in ["node", "cli", "prefix"] {
@@ -231,4 +231,47 @@ fn relative_non_utf8_and_implicit_path_search_are_rejected_without_execution() {
             Err(Failure::InvalidSearchPath)
         ));
     }
+}
+
+#[test]
+fn concrete_npm_prefix_probe_is_process_free_until_selected_and_rejects_drift() {
+    let home = TestHome::new();
+    let fake = preview(
+        &home,
+        Query::BrewFormulae,
+        r#"
+[ "$1" = "$HOME/npm-cli.js" ] && [ "$2" = prefix ] && [ "$3" = --global ] || exit 2
+printf 'p' >> "$HOME/probe-called"
+printf '%s\n' "$HOME/custom-global"
+"#,
+    );
+    let node = fake.description().executable.clone();
+    let cli = home.host.home.join("npm-cli.js");
+    fs::write(&cli, "metadata").unwrap();
+    let make = || {
+        dort_core::tools::inspection::PrefixPreview::new(
+            node.clone(),
+            cli.clone(),
+            home.host.home.clone(),
+            vec![home.host.home.join("trusted-bin")],
+        )
+        .unwrap()
+    };
+    let p = make();
+    assert!(!home.host.home.join("probe-called").exists());
+    assert_eq!(
+        p.approve().discover().unwrap(),
+        home.host.home.join("custom-global")
+    );
+    assert_eq!(
+        fs::read_to_string(home.host.home.join("probe-called")).unwrap(),
+        "p"
+    );
+    let p = make();
+    fs::write(&cli, "changed").unwrap();
+    assert!(p.approve().discover().is_err());
+    assert_eq!(
+        fs::read_to_string(home.host.home.join("probe-called")).unwrap(),
+        "p"
+    );
 }

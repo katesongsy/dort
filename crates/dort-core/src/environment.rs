@@ -128,6 +128,17 @@ fn programs(scope: &install::npm::Catalog) -> Result<Vec<Entry>> {
 impl Catalog {
     fn current(&self) -> bool {
         self.report.description.brew_current()
+            && self
+                .report
+                .description
+                .npm_identity
+                .as_ref()
+                .is_none_or(|expected| {
+                    self.scope.npm_binding.as_ref().is_some_and(|binding| {
+                        crate::tools::npm_runtime::Identity::observe(binding)
+                            .is_ok_and(|now| expected.matches_saved(&now))
+                    })
+                })
             && programs(&self.scope).is_ok_and(|now| {
                 now.len() == self.programs.len()
                     && now.iter().zip(&self.programs).all(|(a, b)| same(a, b))
@@ -200,6 +211,8 @@ enum Detail {
         destination: Option<PathBuf>,
         version: Option<String>,
         command: Option<Vec<String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        command_path_hint: Option<String>,
     },
     File {
         source: Option<PathBuf>,
@@ -279,6 +292,7 @@ impl Plan {
                     destination,
                     version: None,
                     command: None,
+                    command_path_hint: None,
                 },
                 status: "Blocked",
                 blockers: vec![],
@@ -293,7 +307,11 @@ impl Plan {
                 match &tool.package {
                     planning::PackageFinding::NotObserved | planning::PackageFinding::Unavailable { .. } => {
                         row.status = "Unknown";
-                        row.blockers.push("Run Environment check again.".into());
+                        if declaration.provider == Provider::Npm && scope.is_none() {
+                            row.blockers.push("Choose Node and an npm install location in Tool settings, then run Environment check. If Node needs installation, install its declared prerequisite first from Tools.".into());
+                        } else {
+                            row.blockers.push("Run Environment check again.".into());
+                        }
                     }
                     planning::PackageFinding::Present { versions } => {
                         let matching: Vec<_> = versions.iter().filter(|v| v.policy_match == VersionMatch::Satisfied).map(|v| v.version.as_str()).collect();
@@ -310,8 +328,9 @@ impl Plan {
                     planning::PackageFinding::Absent => match prepare_install(host, &input, check, &tool_plan.rows, tool, &reports, &catalogs) {
                         Ok(p) => {
                             row.status = "Install";
-                            if let Detail::Tool { command, version, .. } = &mut row.detail {
+                            if let Detail::Tool { command, version, command_path_hint, .. } = &mut row.detail {
                                 let review = p.review();
+                                *command_path_hint = review.command_path_hint;
                                 *command = Some(std::iter::once(review.installer.display().to_string()).chain(review.arguments).collect());
                                 *version = Some(review.scope.version.clone());
                             }
@@ -658,6 +677,7 @@ impl Preview {
                     destination,
                     version,
                     command,
+                    command_path_hint,
                 } => {
                     let _ = writeln!(
                         text,
@@ -671,6 +691,9 @@ impl Preview {
                     }
                     if let Some(args) = command {
                         let _ = writeln!(text, "   Run: {args:?}");
+                    }
+                    if let Some(hint) = command_path_hint {
+                        let _ = writeln!(text, "   {hint}");
                     }
                 }
                 Detail::File {

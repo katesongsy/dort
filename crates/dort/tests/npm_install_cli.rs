@@ -29,7 +29,7 @@ impl Fixture {
             fs::create_dir_all(p).unwrap();
         }
         fs::create_dir(repo.join(".git")).unwrap();
-        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n").unwrap();
+        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='demo'\nrequires=['node']\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n").unwrap();
         let host = HostContext::new(
             home,
             None,
@@ -134,7 +134,7 @@ fn npm_dry_run_is_process_free_and_exact_install_uses_independent_runtime_catalo
     let decoded: serde_json::Value = serde_json::from_str(&text).unwrap();
     let r = &decoded["installation"]["results"][0]["report"];
     assert_eq!(r["outcome"]["package"], "exact_present");
-    assert_eq!(r["scope"]["npm"]["binding"]["runtime_tool"], "node");
+    assert!(r["scope"]["npm"]["binding"].get("runtime_tool").is_none());
     assert!(
         !text.contains("PRIVATE_NPM")
             && !String::from_utf8(output.stderr)
@@ -148,7 +148,7 @@ fn npm_dry_run_is_process_free_and_exact_install_uses_independent_runtime_catalo
         "--ignore-scripts",
         "--registry=https://registry.npmjs.org/",
         "--userconfig=/dev/null",
-        "--globalconfig=/dev/null",
+        "--globalconfig=/dev/fd/0",
         "demo@1.2.3",
     ] {
         assert!(argv.lines().any(|a| a == arg));
@@ -212,4 +212,125 @@ fn npm_attempts_have_known_and_damaged_scope_closure_without_current_manifest() 
         .assert()
         .success();
     assert_eq!(f.attempts()[0]["unresolved"], false);
+}
+
+#[test]
+fn npm_only_manifest_detects_and_persists_the_native_runtime_without_a_node_tool() {
+    use dort_core::local::{LocalConfig, NPM_SETTINGS_ID};
+    let f = Fixture::new();
+    let manifest = f.repo.join("dort.toml");
+    fs::write(&manifest, "schema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\n").unwrap();
+    let original_node = fs::read(&f.node).unwrap();
+    let root = f.bin.parent().unwrap();
+    f.cmd()
+        .args(["--json", "--dry-run", "tools", "check"])
+        .assert()
+        .success();
+    assert!(
+        LocalConfig::load(&f.host)
+            .unwrap()
+            .tool_settings(&manifest)
+            .is_empty()
+    );
+    assert!(f.calls().is_empty());
+    f.cmd()
+        .args(["--yes", "--json", "tools", "check"])
+        .assert()
+        .code(4);
+    let local = LocalConfig::load(&f.host).unwrap();
+    let settings = local.tool_settings(&manifest);
+    assert_eq!(settings.len(), 1);
+    assert_eq!(settings[0].scope.id, NPM_SETTINGS_ID);
+    assert_eq!(settings[0].prefix.as_deref(), Some(root));
+    assert!(settings[0].npm_identity.is_some());
+    let output = f
+        .cmd()
+        .args(["--yes", "--json", "tools", "install-missing"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let report = &value["installation"]["results"][0]["report"];
+    assert_eq!(report["outcome"]["package"], "exact_present");
+    assert_eq!(report["scope"]["bound_tools"], serde_json::json!(["demo"]));
+    assert_eq!(
+        report["scope"]["npm"]["binding"]["prefix"],
+        root.to_str().unwrap()
+    );
+    assert!(
+        report["scope"]["npm"]["binding"]
+            .get("runtime_tool")
+            .is_none()
+    );
+    assert_eq!(fs::read(&f.node).unwrap(), original_node);
+    assert_eq!(
+        fs::read_to_string(&manifest)
+            .unwrap()
+            .matches("[[tools]]")
+            .count(),
+        1
+    );
+    let calls = f.calls();
+    fs::write(&f.node, "#!/bin/sh\nprintf REPLACED >> \"$HOME/calls\"\n").unwrap();
+    let output = f
+        .cmd()
+        .args(["--dry-run", "--json", "tools", "check"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        result["check_review"]["inspections"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        result["check_review"]["needs_setup"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(f.calls(), calls);
+}
+
+#[test]
+fn explicit_external_prefix_is_session_only_and_read_only_prefix_can_be_checked() {
+    let f = Fixture::new();
+    let manifest = f.repo.join("dort.toml");
+    fs::write(&manifest, "schema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\n").unwrap();
+    let external = f.repo.parent().unwrap().join("external-globals");
+    fs::create_dir(&external).unwrap();
+    let run = |subcommand: &str| {
+        let mut command = f.cmd();
+        command
+            .args(["--yes", "--json", "tools", subcommand, "--npm-node"])
+            .arg(&f.node)
+            .arg("--npm-cli")
+            .arg(&f.cli)
+            .arg("--npm-prefix")
+            .arg(&external);
+        command
+    };
+    fs::set_permissions(&external, fs::Permissions::from_mode(0o555)).unwrap();
+    run("check").assert().code(4);
+    let before = f.calls();
+    let result = run("install-missing").output().unwrap();
+    assert!(!f.calls()[before.len()..].contains('I'));
+    assert!(
+        String::from_utf8_lossy(&result.stdout).contains("writable")
+            || String::from_utf8_lossy(&result.stderr).contains("writable")
+    );
+    fs::set_permissions(&external, fs::Permissions::from_mode(0o755)).unwrap();
+    run("install-missing").assert().success();
+    assert!(
+        dort_core::local::LocalConfig::load(&f.host)
+            .unwrap()
+            .tool_settings(&manifest)
+            .is_empty()
+    );
 }

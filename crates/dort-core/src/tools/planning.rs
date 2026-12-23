@@ -87,7 +87,6 @@ pub struct Declaration {
     pub provider: Provider,
     pub package: String,
     pub policy: VersionPolicy,
-    pub runtime_tool: Option<String>,
 }
 #[derive(Debug, Serialize)]
 pub struct CatalogScope {
@@ -170,7 +169,6 @@ pub fn plan(
             package: spec.package.clone(),
             policy: VersionPolicy::parse(spec.provider, spec.version.as_deref())
                 .map_err(|_| invalid("unsupported tool version policy"))?,
-            runtime_tool: spec.runtime_tool.clone(),
         });
         let package = classify(
             spec,
@@ -287,9 +285,9 @@ fn classify(
         };
     }
     if (spec.provider == Provider::Npm
-        && d.npm_binding.as_ref().is_none_or(|b| {
-            Some(b.runtime_tool.as_str()) != spec.runtime_tool.as_deref() || b.node != d.executable
-        }))
+        && d.npm_binding
+            .as_ref()
+            .is_none_or(|b| b.node != d.executable))
         || (spec.provider != Provider::Npm && d.npm_binding.is_some())
     {
         return PackageFinding::ScopeMismatch {

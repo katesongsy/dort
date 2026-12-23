@@ -529,7 +529,10 @@ struct DeclaredToolsArgs {
     /// Package-manager program for a declared tool in a nonstandard layout: TOOL=PATH.
     #[arg(long = "program", value_name = "TOOL=PATH")]
     programs: Vec<String>,
-    /// npm CLI script for a declared npm tool: TOOL=PATH.
+    /// Node executable for the repository's npm packages.
+    #[arg(long = "npm-node", value_name = "PATH")]
+    npm_node: Option<std::path::PathBuf>,
+    /// npm CLI script: absolute PATH or legacy TOOL=PATH.
     #[arg(long = "npm-cli", value_name = "TOOL=PATH")]
     npm_clis: Vec<String>,
     /// Global package destination for a declared npm tool: TOOL=PATH.
@@ -539,12 +542,14 @@ struct DeclaredToolsArgs {
 
 #[derive(clap::Args)]
 struct InstalledToolsArgs {
-    /// Optional manifest for declared Node/npm runtime settings.
+    /// Optional manifest for repository-wide Node/npm settings.
     #[arg(long)]
     manifest: Option<PathBuf>,
     #[arg(long = "program", value_name = "TOOL=PATH")]
     programs: Vec<String>,
-    #[arg(long = "npm-cli", value_name = "TOOL=PATH")]
+    #[arg(long = "npm-node", value_name = "PATH")]
+    npm_node: Option<std::path::PathBuf>,
+    #[arg(long = "npm-cli", value_name = "PATH")]
     npm_clis: Vec<String>,
     #[arg(long = "npm-prefix", value_name = "TOOL=PATH")]
     npm_prefixes: Vec<String>,
@@ -559,7 +564,7 @@ enum ToolsCommand {
     InstallMissing(DeclaredToolsArgs),
     /// Add a tool declaration to a registered repository. Does not install packages.
     Declare {
-        /// Tool JSON fields: id, profiles, requires, install (provider/package/version/runtime_tool).
+        /// Tool JSON fields: id, profiles, requires, install (provider/package/version).
         #[arg(long)]
         declaration: String,
         #[arg(long = "profile")]

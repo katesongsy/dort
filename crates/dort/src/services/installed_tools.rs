@@ -25,14 +25,11 @@ pub fn declared_as<'a>(
     declarations.iter().filter_map(move |tool| {
         (tool.install.provider == provider
             && tool.install.package == package.package
-            && scope.npm_binding.as_ref().is_none_or(|binding| {
-                tool.install.runtime_tool.as_deref() == Some(binding.runtime_tool.as_str())
-            }))
+            && (provider != Provider::Npm || scope.npm_binding.is_some()))
         .then_some(tool.id.as_str())
     })
 }
 
-const MAX_SCOPES: usize = 16;
 const MAX_RECORDS: usize = 65_536;
 #[derive(Serialize)]
 pub struct Unavailable {
@@ -61,15 +58,23 @@ pub struct Seed {
     pub version: String,
     pub runtime: Option<String>,
 }
-pub fn prepare(host: &HostContext, input: Inputs) -> Result<Preview> {
-    let npm_settings: Vec<_> = input
-        .overrides
-        .iter()
-        .filter(|r| r.query == Query::NpmGlobals)
-        .cloned()
-        .collect();
-    let mut npm_inventory = npm_settings.is_empty().then(|| input.npm_inventory(host));
-    let defaults = input.detect(host, None);
+pub fn prepare_for_repository(
+    host: &HostContext,
+    input: Inputs,
+    manifest: Option<&std::path::Path>,
+) -> Result<Preview> {
+    use super::inspection_defaults::{bind_saved, legacy_npm_settings, npm_setting};
+    input.validate_npm_overrides()?;
+    let defaults = input
+        .clone()
+        .detect(host, manifest.map(std::path::Path::to_owned));
+    let local = manifest
+        .map(|_| dort_core::local::LocalConfig::load(host))
+        .transpose()?;
+    let rows = local
+        .as_ref()
+        .zip(manifest)
+        .map_or(&[][..], |(local, p)| local.tool_settings(p));
     let mut queries = vec![];
     let mut unavailable = vec![];
     for choice in defaults.choices {
@@ -77,36 +82,32 @@ pub fn prepare(host: &HostContext, input: Inputs) -> Result<Preview> {
             continue;
         };
         let provider = request.query;
-        if provider == Query::NpmGlobals
-            && let Some(preview) = npm_inventory.take()
-        {
-            match preview {
-                Ok(preview) => queries.push(preview),
-                Err(error) => unavailable.push(Unavailable {
-                    provider,
-                    reason: error.to_string(),
-                }),
+        let override_request = input.overrides.iter().find(|r| r.query == provider);
+        let result = if provider == Query::NpmGlobals && override_request.is_none() {
+            if let Some(saved) = npm_setting(rows) {
+                bind_saved(host, manifest.expect("saved npm scope"), saved)
+                    .and_then(|bound| bound.request.prepare(host))
+            } else if !legacy_npm_settings(rows).is_empty() {
+                Err(Error::Invalid(
+                    "Choose or migrate the repository's Node and npm settings.".into(),
+                ))
+            } else {
+                // With no repository scope, an approved PATH inventory remains
+                // a read-only diagnostic. It is never declared package evidence.
+                match request.prepare(host) {
+                    Ok(preview) => Ok(preview),
+                    Err(_) => input.npm_inventory(host),
+                }
             }
-            continue;
-        }
-        let requests = if provider == Query::NpmGlobals && !npm_settings.is_empty() {
-            npm_settings.clone()
         } else {
-            vec![request]
+            override_request.cloned().unwrap_or(request).prepare(host)
         };
-        for request in requests {
-            if queries.len() == MAX_SCOPES {
-                return Err(Error::Invalid(
-                    "Too many package-manager settings. Check a smaller environment.".into(),
-                ));
-            }
-            match request.prepare(host) {
-                Ok(preview) => queries.push(preview),
-                Err(_) => unavailable.push(Unavailable {
-                    provider,
-                    reason: choice.reason.into(),
-                }),
-            }
+        match result {
+            Ok(preview) => queries.push(preview),
+            Err(error) => unavailable.push(Unavailable {
+                provider,
+                reason: error.to_string(),
+            }),
         }
     }
     Ok(Preview {
@@ -114,6 +115,11 @@ pub fn prepare(host: &HostContext, input: Inputs) -> Result<Preview> {
         unavailable,
     })
 }
+#[cfg(test)]
+pub fn prepare(host: &HostContext, input: Inputs) -> Result<Preview> {
+    prepare_for_repository(host, input, None)
+}
+
 impl Preview {
     pub fn review(&self) -> Review<'_> {
         Review {
@@ -191,7 +197,7 @@ impl Current {
         };
         Some((&report.provider.description, installations.get(row.1)?))
     }
-    pub fn seed(&self, row: (usize, usize), declarations: &[Tool]) -> Result<Seed> {
+    pub fn seed(&self, row: (usize, usize), _declarations: &[Tool]) -> Result<Seed> {
         let (scope, package) = self
             .package(row)
             .ok_or_else(|| Error::Invalid("Select an installed package first.".into()))?;
@@ -199,21 +205,7 @@ impl Current {
             query: scope.query,
             package: package.package.clone(),
             version: package.version.clone(),
-            runtime: scope
-                .npm_binding
-                .as_ref()
-                .map(|b| b.runtime_tool.clone())
-                .or_else(|| {
-                    if scope.query != Query::NpmGlobals {
-                        return None;
-                    }
-                    let mut nodes = declarations.iter().filter(|tool| {
-                        tool.install.provider == Provider::Brew
-                            && tool.install.package.rsplit('/').next() == Some("node")
-                    });
-                    let node = nodes.next()?;
-                    nodes.next().is_none().then(|| node.id.clone())
-                }),
+            runtime: None,
         })
     }
 }

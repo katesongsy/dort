@@ -16,6 +16,9 @@ use std::{
 pub mod registry_edit;
 pub mod repair;
 
+/// One host-local npm selection per registered repository.
+pub const NPM_SETTINGS_ID: &str = "@npm";
+
 fn schema_one() -> u32 {
     1
 }
@@ -54,6 +57,8 @@ pub struct ToolSettings {
     pub search_dirs: Vec<PathBuf>,
     pub npm_cli: Option<PathBuf>,
     pub prefix: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub npm_identity: Option<crate::tools::npm_runtime::Identity>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -186,7 +191,12 @@ impl LocalConfig {
         }
         let mut local = Self::load(host)?;
         let rows = local.tool_settings.entry(manifest).or_default();
-        rows.retain(|row| row.scope != settings.scope);
+        rows.retain(|row| {
+            row.scope != settings.scope
+                && !(settings.scope.query == Query::NpmGlobals
+                    && settings.scope.id == NPM_SETTINGS_ID
+                    && row.scope.query == Query::NpmGlobals)
+        });
         rows.push(settings);
         local.save(host, lock)
     }

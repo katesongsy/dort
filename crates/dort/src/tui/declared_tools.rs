@@ -388,12 +388,30 @@ fn inspection_lines(body: &mut Vec<Line<'static>>, d: &dort_core::tools::inspect
             .collect::<Vec<_>>()
             .join(":"),
     ));
+    if let Some(writable) = d.npm_install_writable {
+        body.push(ui::metadata(
+            "Install access",
+            if writable {
+                "Writable"
+            } else {
+                "Check only. Choose writable location in Tool settings."
+            },
+        ));
+    }
     if let Some(b) = &d.npm_binding {
         body.push(ui::metadata("Node", &b.node.display().to_string()));
         body.push(ui::metadata("npm CLI", &b.npm_cli.display().to_string()));
         body.push(ui::metadata(
-            "Global prefix",
+            "Install location",
             &b.prefix.display().to_string(),
+        ));
+        body.push(ui::metadata(
+            "Command folder",
+            &b.prefix.join("bin").display().to_string(),
+        ));
+        body.push(ui::metadata(
+            "Package folder",
+            &b.prefix.join("lib/node_modules").display().to_string(),
         ));
     }
 }
@@ -412,6 +430,17 @@ fn review(frame: &mut Frame, area: Rect, app: &App) -> bool {
                 crate::services::installed_tools::label(scope.query.provider.query),
             ));
             inspection_lines(&mut body, scope.query.provider);
+            if let Some(binding) = &scope.query.provider.npm_binding
+                && let Some(hint) = dort_core::tools::npm_runtime::command_path_hint(
+                    &binding.prefix,
+                    &review.scope.tool_search_dirs,
+                )
+            {
+                body.push(ui::metadata("PATH", &hint));
+            }
+        }
+        for note in review.notes {
+            body.push(Line::raw(ui::inline(note)));
         }
         for issue in review.needs_setup {
             body.push(ui::metadata(&issue.tool, &issue.reason));
@@ -467,6 +496,9 @@ fn review(frame: &mut Frame, area: Rect, app: &App) -> bool {
                     .join(":"),
             ));
             body.push(ui::metadata("Effects", install.warning));
+            if let Some(hint) = &install.command_path_hint {
+                body.push(ui::metadata("PATH", hint));
+            }
             if let Some(b) = &install.scope.brew {
                 body.push(ui::metadata(
                     "Homebrew prefix",
@@ -655,7 +687,8 @@ fn draw_tool(
             install.version.as_deref().unwrap_or("Default"),
         ));
         if let Some(runtime) = &install.runtime_tool {
-            lines.push(ui::metadata("npm runtime", runtime));
+            lines.push(ui::metadata("Legacy runtime tool (ignored)", runtime));
+            lines.push(Line::raw("Use Required tools to keep dependency ordering."));
         }
     }
     ui::reader::Reader::new(&app.hits)

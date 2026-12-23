@@ -169,7 +169,6 @@ pub(super) fn describe(
         Provider::Npm => {
             let Some(binding) = scope.npm_binding.as_ref().filter(|b| {
                 b.node == scope.executable
-                    && Some(b.runtime_tool.as_str()) == declaration.runtime_tool.as_deref()
                     && inspection::absolute(&b.npm_cli)
                     && inspection::absolute(&b.prefix)
             }) else {
@@ -184,27 +183,7 @@ pub(super) fn describe(
             };
             effects.push(Effect::NpmLifecycleScriptsDisabled);
             effects.push(Effect::SkippedScriptsMayLeavePackageUnusable);
-            vec![
-                binding
-                    .npm_cli
-                    .to_str()
-                    .expect("validated UTF-8 npm CLI")
-                    .into(),
-                "install".into(),
-                "--global".into(),
-                "--prefix".into(),
-                binding
-                    .prefix
-                    .to_str()
-                    .expect("validated UTF-8 npm prefix")
-                    .into(),
-                "--ignore-scripts".into(),
-                "--no-audit".into(),
-                "--no-fund".into(),
-                "--logs-max=0".into(),
-                "--update-notifier=false".into(),
-                package,
-            ]
+            super::install::npm::arguments_for(binding, package)
         }
     };
     let preview = Preview::PreviewOnly {

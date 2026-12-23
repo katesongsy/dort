@@ -45,6 +45,32 @@ impl State {
         self.error = None;
         self.scroll = 0;
     }
+    pub fn invalidate_bound_npm(&mut self, repository: Option<&std::path::Path>, force: bool) {
+        let Some(current) = &mut self.current else {
+            return;
+        };
+        let manifest = repository.map(|root| root.join("dort.toml"));
+        let old_len = current.reports.len();
+        current.reports.retain(|report| {
+            report.provider.description.query != dort_core::tools::inspection::Query::NpmGlobals
+                || (!force
+                    && (report.provider.description.npm_binding.is_none()
+                        || report.manifest == manifest))
+        });
+        if current.reports.len() != old_len {
+            current
+                .unavailable
+                .retain(|r| r.provider != dort_core::tools::inspection::Query::NpmGlobals);
+            current.unavailable.push(discovery::Unavailable {
+                provider: dort_core::tools::inspection::Query::NpmGlobals,
+                reason: "Runtime scope changed. Check installed packages again.".into(),
+            });
+            self.clear_review();
+            self.details = false;
+            self.selected = 0;
+            self.viewport = Default::default();
+        }
+    }
     pub fn rows(&self) -> Vec<(usize, usize)> {
         let Some(current) = &self.current else {
             return vec![];
@@ -184,12 +210,15 @@ impl State {
             lines.insert(1, ui::metadata("Declared as", &declared.join(", ")));
         }
         if let Some(prefix) = &scope.npm_global_prefix {
-            lines.push(ui::metadata("Global prefix", &prefix.display().to_string()));
+            lines.push(ui::metadata(
+                "Install location",
+                &prefix.display().to_string(),
+            ));
         }
         if let Some(npm) = &scope.npm_binding {
             lines.push(ui::metadata("Node", &npm.node.display().to_string()));
             lines.push(ui::metadata(
-                "Global prefix",
+                "Install location",
                 &npm.prefix.display().to_string(),
             ));
         }
@@ -236,7 +265,7 @@ impl State {
                         "Global location query",
                         &probe.arguments.join(" "),
                     ));
-                    lines.push(Line::raw("The list uses the prefix reported by this check. Node comes from the displayed PATH."));
+                    lines.push(Line::raw("PATH-only npm inventory. This is not a selected install location for declared packages."));
                 }
                 lines.push(ui::metadata(
                     "Arguments",
@@ -259,7 +288,7 @@ impl State {
                 if let Some(npm) = &query.provider.npm_binding {
                     lines.push(ui::metadata("npm CLI", &npm.npm_cli.display().to_string()));
                     lines.push(ui::metadata(
-                        "Global prefix",
+                        "Install location",
                         &npm.prefix.display().to_string(),
                     ));
                 }
@@ -436,7 +465,7 @@ impl State {
                                 scope
                                     .npm_binding
                                     .as_ref()
-                                    .map(|b| format!("npm: {}", b.runtime_tool))
+                                    .map(|b| format!("npm: {}", b.prefix.display()))
                                     .unwrap_or_else(|| discovery::label(scope.query).into())
                             ),
                             if declared {

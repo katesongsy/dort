@@ -87,14 +87,6 @@ impl Manifest {
             if let Err(message) = validate_install(&tool.install) {
                 issues.push(format!("{}: {message}", tool.id));
             }
-            if let Some(runtime) = &tool.install.runtime_tool {
-                check_references(
-                    &tool.id,
-                    std::slice::from_ref(runtime),
-                    &tool_ids,
-                    &mut issues,
-                );
-            }
         }
         let mut targets = DestinationIndex::new();
         for file in &self.files {
@@ -366,11 +358,7 @@ impl Manifest {
         tool: &'a Tool,
         _platform: Platform,
     ) -> BTreeSet<&'a str> {
-        tool.requires
-            .iter()
-            .map(String::as_str)
-            .chain(tool.install.runtime_tool.as_deref())
-            .collect()
+        tool.requires.iter().map(String::as_str).collect()
     }
 
     pub(crate) fn order(
@@ -583,9 +571,6 @@ fn validate_install(spec: &InstallSpec) -> std::result::Result<(), String> {
     };
     if !valid_package {
         return Err("invalid provider package identifier".into());
-    }
-    if spec.provider == Provider::Npm && spec.runtime_tool.is_none() {
-        return Err("npm requires an explicit runtime_tool".into());
     }
     if spec.provider != Provider::Npm && spec.runtime_tool.is_some() {
         return Err("runtime_tool is only valid for npm".into());

@@ -307,7 +307,7 @@ fn needed_settings_are_selected_tool_configuration_not_internal_binding_forms() 
     settings(&f, &mut app);
     assert_eq!(app.tools_view.settings.count(), 4);
     let request = &app.tools_view.settings.editor.as_ref().unwrap().request;
-    assert_eq!(request.runtime_tool.as_deref(), Some("runtime"));
+    assert!(request.runtime_tool.is_none());
     assert_eq!(request.manifest.as_ref(), Some(&path));
     let text = render(&app, 140, 40);
     for internal in [
@@ -319,7 +319,11 @@ fn needed_settings_are_selected_tool_configuration_not_internal_binding_forms() 
     ] {
         assert!(!text.contains(internal), "{text}");
     }
-    assert!(text.contains("Node program") && text.contains("npm CLI") && text.contains("prefix"));
+    assert!(
+        text.contains("Node program")
+            && text.contains("npm CLI")
+            && text.contains("Install location")
+    );
     assert!(f.calls().is_empty());
 }
 #[test]

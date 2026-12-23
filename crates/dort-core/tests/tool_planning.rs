@@ -301,7 +301,7 @@ fn dependency_order_reuses_manifest_graph_and_requires_fresh_observation_after_r
 }
 
 #[test]
-fn npm_scope_must_bind_declared_runtime_without_inference() {
+fn npm_scope_must_bind_physical_runtime_without_inference() {
     let m = manifest(vec![
         tool("cli", Provider::Npm, "@scope/cli", Some("1.0.0")),
         tool("node", Provider::Brew, "node", None),
@@ -346,7 +346,7 @@ fn npm_scope_must_bind_declared_runtime_without_inference() {
         }
     ));
     let mut wrong = report(Query::NpmGlobals, &[("@scope/cli", "1.0.0")]);
-    wrong.description.npm_binding.as_mut().unwrap().runtime_tool = "some-other-runtime".into();
+    wrong.description.npm_binding.as_mut().unwrap().node = "/different/node".into();
     let p = planning::plan(&m, Platform::Linux, &active(), &input("cli", &wrong)).unwrap();
     assert_eq!(
         p.rows.iter().find(|r| r.id == "cli").unwrap().package,

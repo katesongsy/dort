@@ -2,11 +2,12 @@ mod support;
 use dort_core::{Manifest, platform::Platform};
 
 #[test]
-fn runtime_dependency_order_is_platform_independent() {
+fn explicit_dependency_order_is_platform_independent() {
     let manifest = Manifest::parse(
         r#"schema=1
 [[tools]]
 id="node-a"
+requires=["node-b"]
 [tools.install]
 provider="npm"
 package="a"
@@ -45,6 +46,7 @@ provider="brew"
 package="node"
 [[tools]]
 id="pi"
+requires=["node"]
 [tools.install]
 provider="npm"
 package="pi"

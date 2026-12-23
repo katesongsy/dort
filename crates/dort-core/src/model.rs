@@ -33,6 +33,8 @@ pub struct InstallSpec {
     pub provider: Provider,
     pub package: String,
     pub version: Option<String>,
+    /// Legacy manifest field. Retained for migration reviews, never a dependency.
+    #[serde(default)]
     pub runtime_tool: Option<String>,
 }
 

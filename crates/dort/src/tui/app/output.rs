@@ -326,6 +326,34 @@ impl App {
             Ok(Output::ToolsSettingsDetected(editor)) => {
                 self.accept_tools_settings_detected(editor)
             }
+            Ok(Output::ToolsNpmPrefixDiscovered {
+                manifest,
+                node,
+                cli,
+                prefix,
+            }) => {
+                let settings = &mut self.tools_view.settings;
+                if self.tab == Tab::Tools
+                    && self.tools_view.settings_open
+                    && settings
+                        .editor
+                        .as_ref()
+                        .is_some_and(|e| e.manifest == manifest)
+                    && crate::services::expand_home(
+                        std::path::Path::new(settings.fields[0].as_str()),
+                        &self.home,
+                    ) == node
+                    && crate::services::expand_home(
+                        std::path::Path::new(settings.fields[2].as_str()),
+                        &self.home,
+                    ) == cli
+                {
+                    settings.choose_npm_location(&prefix);
+                    self.status =
+                        "Native install location found. Review settings before saving.".into();
+                }
+                None
+            }
             Ok(Output::ToolsSettingsSaved { preview_only }) => {
                 self.accept_tools_settings_saved(preview_only, activity)
             }
@@ -795,6 +823,9 @@ impl App {
     }
 
     pub(super) fn accept_data(&mut self, data: Data) -> Option<Task> {
+        self.tools_view
+            .installed
+            .invalidate_bound_npm(data.repository.as_deref(), false);
         self.install_data(data);
         // Adoption must refresh managed/history observations as well as
         // Discover, so immediately opening Recovery sees the new receipt.

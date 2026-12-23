@@ -18,7 +18,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-const MANIFEST: &str = "# PRIVATE_MANIFEST_BODY\nschema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n";
+const MANIFEST: &str = "# PRIVATE_MANIFEST_BODY\nschema=1\n[[tools]]\nid='demo'\nrequires=['node']\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n";
 const PROGRAM: &str = r##"#!/bin/sh
 [ "$1" = "$HOME/npm-cli.js" ] || exit 90
 shift
@@ -30,7 +30,7 @@ if [ "$1" = ls ]; then
   else printf '{}'; fi
   exit 0
 fi
-[ "$#" = 14 ] && [ "$1" = install ] && [ "$2" = --global ] && [ "$3" = --prefix ] && [ "$4" = "$HOME/prefix" ] || exit 91
+[ "$#" = 15 ] && [ "$1" = install ] && [ "$2" = --global ] && [ "$3" = --prefix ] && [ "$4" = "$HOME/prefix" ] || exit 91
 [ "$PWD" = / ] && [ "$XDG_DATA_HOME" = "$HOME/.local/share" ] && [ -z "$DORT_TEST_PRIVATE_PARENT_SENTINEL" ] && [ -z "$NODE_OPTIONS" ] || exit 92
 printf i >> "$HOME/calls"
 printf PRIVATE_PROVIDER_OUTPUT

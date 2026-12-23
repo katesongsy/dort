@@ -137,7 +137,7 @@ fn only_absolute_executable_metadata_and_path_precedence_are_used() {
     assert!(!f.host.home.join("calls").exists());
 }
 #[test]
-fn npm_needs_a_unique_declared_runtime_and_complete_colocated_layout() {
+fn npm_needs_a_complete_colocated_layout_not_a_declared_runtime() {
     let f = Fixture::new();
     let node = f.program("runtime/bin/node");
     f.program("other/bin/npm"); // A launcher is never enough and is never run.
@@ -167,7 +167,7 @@ fn npm_needs_a_unique_declared_runtime_and_complete_colocated_layout() {
             .unwrap()
             .runtime_tool
             .as_deref(),
-        Some("node-runtime")
+        None
     );
     let cli = f.root.join("runtime/lib/node_modules/npm/bin/npm-cli.js");
     fs::create_dir_all(cli.parent().unwrap()).unwrap();
@@ -184,17 +184,32 @@ fn npm_needs_a_unique_declared_runtime_and_complete_colocated_layout() {
             .prepare(&f.host)
             .is_ok()
     );
-    let ambiguous = f.manifest(
-        "[[tools]]\nid='one'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='two'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='cli-one'\n[tools.install]\nprovider='npm'\npackage='cli-one'\nversion='1.2.3'\nruntime_tool='one'\n[[tools]]\nid='cli-two'\n[tools.install]\nprovider='npm'\npackage='cli-two'\nversion='1.2.3'\nruntime_tool='two'\n",
+    let independent = f.manifest(
+        "[[tools]]\nid='cli'\n[tools.install]\nprovider='npm'\npackage='cli'\nversion='1.2.3'\n",
     );
     assert!(
-        inputs.clone().detect(&f.host, Some(ambiguous)).choices[1]
+        inputs.clone().detect(&f.host, Some(independent)).choices[1]
             .request
             .clone()
             .unwrap()
             .prepare(&f.host)
-            .is_err()
+            .is_ok()
     );
+    assert!(
+        inputs.clone().detect(&f.host, None).choices[1]
+            .request
+            .clone()
+            .unwrap()
+            .prepare(&f.host)
+            .is_ok()
+    );
+    let second = f.program("other/bin/node");
+    let other_cli = f.root.join("other/lib/node_modules/npm/bin/npm-cli.js");
+    fs::create_dir_all(other_cli.parent().unwrap()).unwrap();
+    fs::write(&other_cli, "DO NOT EXECUTE").unwrap();
+    assert!(second.exists());
+    let candidates = inputs.npm_candidates(&f.host, None);
+    assert_eq!(candidates.len(), 2);
     assert!(
         inputs.detect(&f.host, None).choices[1]
             .request
@@ -265,6 +280,90 @@ fn retained_overrides_are_prepared_without_running_or_silently_replaced() {
             .provider
             .executable,
         selected
+    );
+    assert!(!f.host.home.join("calls").exists());
+}
+
+#[test]
+fn migrate_legacy_locations_only_after_reviewer_selects_one_shared_scope() {
+    use dort_core::local::{
+        LocalConfig, NPM_SETTINGS_ID, RepositoryRegistry, ToolSettings, ToolSettingsScope,
+    };
+    use dort_core::state::WriterLock;
+    use dort_core::tools::inspection::Query;
+    let f = Fixture::new();
+    let repo = f.root.join("repo");
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    let manifest = repo.join("dort.toml");
+    fs::write(&manifest, "schema=1\n[[tools]]\nid='a'\n[tools.install]\nprovider='npm'\npackage='a'\nversion='1.0.0'\nruntime_tool='legacy-one'\n[[tools]]\nid='b'\n[tools.install]\nprovider='npm'\npackage='b'\nversion='1.0.0'\nruntime_tool='legacy-two'\n").unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    RepositoryRegistry::register(&f.host, &lock, &repo).unwrap();
+    let mut selected_node = PathBuf::new();
+    for n in ["one", "two"] {
+        let node = f.program(&format!("{n}/bin/node"));
+        let cli = f
+            .root
+            .join(format!("{n}/lib/node_modules/npm/bin/npm-cli.js"));
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        fs::write(&cli, "fixture").unwrap();
+        let settings = ToolSettings {
+            scope: ToolSettingsScope {
+                query: Query::NpmGlobals,
+                id: format!("legacy-{n}"),
+            },
+            program: node.clone(),
+            search_dirs: vec![node.parent().unwrap().to_owned()],
+            npm_cli: Some(cli),
+            prefix: Some(f.root.join(n)),
+            npm_identity: None,
+        };
+        LocalConfig::save_tool_settings(&f.host, &lock, manifest.clone(), settings).unwrap();
+        if n == "two" {
+            selected_node = node;
+        }
+    }
+    drop(lock);
+    let input = Inputs {
+        search_dirs: vec![selected_node.parent().unwrap().to_owned()],
+        overrides: vec![],
+    };
+    let mut edit =
+        super::inspection_defaults::edit(&f.host, manifest.clone(), "a".into(), input.clone())
+            .unwrap();
+    assert_eq!(edit.candidates.len(), 2);
+    assert!(edit.request.executable.as_os_str().is_empty());
+    assert_eq!(
+        LocalConfig::load(&f.host)
+            .unwrap()
+            .tool_settings(&manifest)
+            .len(),
+        2
+    );
+    edit.request = edit
+        .candidates
+        .iter()
+        .find(|c| c.request.executable == selected_node)
+        .unwrap()
+        .request
+        .clone();
+    assert!(matches!(
+        edit.save(&f.host, Some(&repo), false).unwrap(),
+        super::inspection_defaults::SettingsSave::Saved
+    ));
+    let local = LocalConfig::load(&f.host).unwrap();
+    assert_eq!(local.tool_settings(&manifest).len(), 1);
+    assert_eq!(local.tool_settings(&manifest)[0].scope.id, NPM_SETTINGS_ID);
+    let next =
+        super::inspection_defaults::edit(&f.host, manifest.clone(), "b".into(), input).unwrap();
+    assert_eq!(next.request.executable, selected_node);
+    fs::write(&selected_node, "#!/bin/sh\nexit 42\n").unwrap();
+    assert!(
+        super::inspection_defaults::bind_saved(
+            &f.host,
+            &manifest,
+            &local.tool_settings(&manifest)[0]
+        )
+        .is_err()
     );
     assert!(!f.host.home.join("calls").exists());
 }

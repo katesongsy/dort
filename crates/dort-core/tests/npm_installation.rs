@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
 };
 
-const MANIFEST: &str = "schema=1\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='demo'\n[tools.install]\nprovider='npm'\npackage='@demo/pkg'\nversion='1.2.3'\nruntime_tool='node'\n";
+const MANIFEST: &str = "schema=1\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n[[tools]]\nid='demo'\nrequires=['node']\n[tools.install]\nprovider='npm'\npackage='@demo/pkg'\nversion='1.2.3'\nruntime_tool='node'\n";
 const NODE: &str = r##"#!/bin/sh
 [ "$1" = "$HOME/runtime/npm-cli.js" ] || exit 90
 shift
@@ -26,10 +26,12 @@ if [ "$1" = ls ]; then
   else printf '{"dependencies":{}}'; fi
   exit 0
 fi
-[ "$#" = 14 ] && [ "$1" = install ] && [ "$2" = --global ] && [ "$3" = --prefix ] && [ "$4" = "$HOME/prefix/deep" ] || exit 91
+[ "$#" = 15 ] && [ "$1" = install ] && [ "$2" = --global ] && [ "$3" = --prefix ] && [ "$4" = "$HOME/prefix/deep" ] || exit 91
 shift 4
-[ "$1" = --ignore-scripts ] && [ "$2" = --audit=false ] && [ "$3" = --fund=false ] && [ "$4" = --update-notifier=false ] && [ "$5" = --logs-max=0 ] && [ "$6" = --loglevel=silent ] && [ "$7" = --registry=https://registry.npmjs.org/ ] && [ "$8" = --userconfig=/dev/null ] && [ "$9" = --globalconfig=/dev/null ] || exit 92
-shift 9
+[ "$1" = --ignore-scripts ] && [ "$2" = --force=false ] || exit 92
+shift 2
+[ "$1" = --audit=false ] && [ "$2" = --fund=false ] && [ "$3" = --update-notifier=false ] && [ "$4" = --logs-max=0 ] && [ "$5" = --loglevel=silent ] && [ "$6" = --registry=https://registry.npmjs.org/ ] && [ "$7" = --userconfig=/dev/null ] && [ "$8" = --globalconfig=/dev/fd/0 ] || exit 92
+shift 8
 [ "$1" = @demo/pkg@1.2.3 ] && [ "$PWD" = / ] && [ "$XDG_STATE_HOME" = "$HOME/.local/state" ] && [ -z "$NODE_OPTIONS" ] && [ -z "$NPM_CONFIG_USERCONFIG" ] && [ -z "$SSH_AUTH_SOCK" ] && [ -z "$BREW_YES" ] || exit 93
 printf i >> "$HOME/calls"
 printf PRIVATE_NPM_OUTPUT
@@ -248,7 +250,7 @@ fn exact_npm_is_process_free_until_approval_and_has_native_effects_and_schema_tw
     let review = serde_json::to_string(&p.review()).unwrap();
     assert!(
         review.contains("--ignore-scripts")
-            && review.contains("--globalconfig=/dev/null")
+            && review.contains("--globalconfig=/dev/fd/0")
             && review.contains("bin/man")
     );
     let report = install::execute(&f.home.host, &f.lock, p.approve(), |_| {}).unwrap();
@@ -376,10 +378,10 @@ fn unsafe_prefixes_and_runtime_inside_native_write_roots_refuse_without_query() 
     assert_eq!(calls, f.calls());
 }
 #[test]
-fn native_write_roots_cannot_contain_node_or_cli_and_mutation_parents_cannot_be_links() {
+fn native_write_roots_allow_conventional_runtime_but_not_unusual_layouts_or_links() {
     for relative in [
         "bin/node",
-        "lib/node_modules/npm/npm-cli.js",
+        "lib/node_modules/npm/bin/npm-cli.js",
         "share/man/npm-cli.js",
     ] {
         let f = Fixture::new();
@@ -401,15 +403,13 @@ fn native_write_roots_cannot_contain_node_or_cli_and_mutation_parents_cannot_be_
         scope.catalogs[1].npm_binding = Some(scope.binding.clone());
         reports[1].description.executable = scope.binding.node.clone();
         reports[1].description.npm_binding = Some(scope.binding.clone());
-        assert!(
-            npm::prepare(
-                &f.home.host,
-                request,
-                scope,
-                &reports.iter().collect::<Vec<_>>()
-            )
-            .is_err()
+        let result = npm::prepare(
+            &f.home.host,
+            request,
+            scope,
+            &reports.iter().collect::<Vec<_>>(),
         );
+        assert_eq!(result.is_ok(), relative != "share/man/npm-cli.js");
         assert_eq!(calls, f.calls());
     }
     for relative in [

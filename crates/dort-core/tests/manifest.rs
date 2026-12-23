@@ -169,31 +169,37 @@ fn dependencies_must_exist_and_be_acyclic() {
 }
 
 #[test]
-fn npm_runtime_is_an_implicit_ordered_dependency_and_cannot_create_cycles() {
+fn npm_runtime_is_local_and_legacy_reference_does_not_add_dependencies() {
     let npm = r#"
 [[tools]]
 id="pi"
 [tools.install]
 provider="npm"
- package="@scope/cli"
- runtime_tool="node"
+package="@scope/cli"
+version="1.2.3"
+runtime_tool="missing"
 "#;
-    let m = Manifest::parse(&format!("schema=1\n{TOOL}{npm}")).unwrap();
     let fixture = support::TestHome::new();
-    let active = m.active_profiles(&fixture.host, &[]).unwrap();
+    let without_declared_node = Manifest::parse(&format!("schema=1\n{npm}")).unwrap();
+    let active = without_declared_node
+        .active_profiles(&fixture.host, &[])
+        .unwrap();
+    assert_eq!(
+        without_declared_node
+            .dependency_order(Platform::Linux, &active)
+            .unwrap(),
+        ["pi"]
+    );
+    let both = format!("schema=1\n{TOOL}{npm}")
+        .replace("id = \"node\"", "id = \"node\"\nrequires=[\"pi\"]");
+    let m = Manifest::parse(&both).unwrap();
     assert_eq!(
         m.dependency_order(Platform::Linux, &active).unwrap(),
-        ["node", "pi"]
+        ["pi", "node"]
     );
     invalid(
-        &format!("schema=1\n{TOOL}{npm}")
-            .replace("id = \"node\"", "id = \"node\"\nrequires=[\"pi\"]"),
+        &both.replace("id=\"pi\"", "id=\"pi\"\nrequires=[\"node\"]"),
         "dependency cycle",
-    );
-    invalid(
-        &format!("schema=1\n{TOOL}{npm}")
-            .replace("runtime_tool=\"node\"", "runtime_tool=\"missing\""),
-        "unknown required tool missing",
     );
 }
 
@@ -239,10 +245,7 @@ fn provider_policy_rejects_unenforceable_versions_and_injection() {
             "invalid provider package",
         );
     }
-    invalid(
-        &base.replace("provider = \"brew\"", "provider = \"npm\""),
-        "npm requires an explicit runtime_tool",
-    );
+    assert!(Manifest::parse(&base.replace("provider = \"brew\"", "provider = \"npm\"")).is_ok());
 }
 
 #[test]

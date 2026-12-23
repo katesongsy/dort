@@ -48,7 +48,7 @@ fn tool_report(out: &mut String, title: &str, tool: &Tool) {
         )
         .unwrap();
         if let Some(runtime) = &spec.runtime_tool {
-            writeln!(out, "Node runtime: {runtime}").unwrap();
+            writeln!(out, "Legacy runtime tool: {runtime}. It no longer orders installs. Use Required tools to keep that dependency.").unwrap();
         }
     }
 }

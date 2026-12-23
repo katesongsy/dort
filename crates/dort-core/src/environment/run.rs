@@ -491,6 +491,12 @@ fn refresh(
             return Err(invalid("Package manager changed during the check."));
         }
         catalog.report.observation = report.observation;
+        if catalog.report.description.npm_identity.is_some()
+            && let Some(binding) = &catalog.scope.npm_binding
+        {
+            catalog.report.description.npm_identity =
+                Some(crate::tools::npm_runtime::Identity::observe(binding)?);
+        }
     }
     let current = Inputs::read(
         host,

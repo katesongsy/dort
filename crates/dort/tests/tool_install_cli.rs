@@ -28,7 +28,7 @@ impl Fixture {
             fs::create_dir(p).unwrap();
         }
         fs::create_dir(repo.join(".git")).unwrap();
-        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n").unwrap();
+        fs::write(repo.join("dort.toml"), "schema=1\n[[tools]]\nid='demo'\nrequires=['node']\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\nruntime_tool='node'\n[[tools]]\nid='node'\n[tools.install]\nprovider='brew'\npackage='node'\n").unwrap();
         let host = HostContext::new(
             home,
             None,
@@ -162,7 +162,7 @@ fn dry_run_and_nonterminal_refusal_never_query_and_exact_install_has_private_att
     assert_eq!(
         fs::read_to_string(f.host.home.join("argv")).unwrap(),
         format!(
-            "install\n--global\n--prefix\n{}\n--ignore-scripts\n--audit=false\n--fund=false\n--update-notifier=false\n--logs-max=0\n--loglevel=silent\n--registry=https://registry.npmjs.org/\n--userconfig=/dev/null\n--globalconfig=/dev/null\ndemo@1.2.3\n",
+            "install\n--global\n--prefix\n{}\n--ignore-scripts\n--force=false\n--audit=false\n--fund=false\n--update-notifier=false\n--logs-max=0\n--loglevel=silent\n--registry=https://registry.npmjs.org/\n--userconfig=/dev/null\n--globalconfig=/dev/fd/0\ndemo@1.2.3\n",
             f.host.home.join("globals").display()
         )
     );

@@ -1541,6 +1541,7 @@ pub enum Task {
         tool: dort_core::model::Tool,
         inputs: crate::services::inspection_defaults::Inputs,
     },
+    ToolsNpmPrefixDiscover(crate::services::tools::Request),
     ToolsSettingsSave {
         editor: crate::services::inspection_defaults::SettingsEditor,
         preview_only: bool,
@@ -1670,6 +1671,12 @@ pub enum Output {
     Incoming(dort_core::sync::Incoming),
     GitPreview(super::git::PreviewReport),
     ToolsSettingsDetected(crate::services::inspection_defaults::SettingsEditor),
+    ToolsNpmPrefixDiscovered {
+        manifest: PathBuf,
+        node: PathBuf,
+        cli: PathBuf,
+        prefix: PathBuf,
+    },
     ToolsSettingsSaved {
         preview_only: bool,
     },
@@ -1794,8 +1801,16 @@ pub fn perform_scoped_with_install_progress(
         }
         Task::ToolsInstalledPrepare(input) => {
             work_observer("Finding package managers", None);
-            crate::services::installed_tools::prepare(host, input)
-                .map(Output::ToolsInstalledPreview)
+            let manifest = LocalConfig::load(host)
+                .ok()
+                .and_then(|local| local.select_repository(repository.as_deref()).ok())
+                .map(|root| root.join("dort.toml"));
+            crate::services::installed_tools::prepare_for_repository(
+                host,
+                input,
+                manifest.as_deref(),
+            )
+            .map(Output::ToolsInstalledPreview)
         }
         Task::ToolsInstalledInspect(approval) => {
             work_observer("Checking package manager queries", None);
@@ -1949,6 +1964,30 @@ pub fn perform_scoped_with_install_progress(
                 inputs,
             )
             .map(Output::ToolsSettingsDetected)
+        }
+        Task::ToolsNpmPrefixDiscover(request) => {
+            work_observer("Discovering npm install location", None);
+            let manifest = request.manifest.ok_or_else(|| {
+                dort_core::Error::Invalid("Choose a registered repository.".into())
+            })?;
+            let cli = request
+                .npm_cli
+                .ok_or_else(|| dort_core::Error::Invalid("Choose npm CLI.".into()))?;
+            let node = request.executable;
+            let prefix = dort_core::tools::inspection::PrefixPreview::new(
+                node.clone(),
+                cli.clone(),
+                host.home.clone(),
+                request.search_dirs,
+            )
+            .and_then(|p| p.approve().discover())
+            .map_err(|e| dort_core::Error::Invalid(e.to_string()))?;
+            Ok(Output::ToolsNpmPrefixDiscovered {
+                manifest,
+                node,
+                cli,
+                prefix,
+            })
         }
         Task::ToolsSettingsSave {
             editor,

@@ -52,12 +52,13 @@ pub(super) fn prepare_check(
             "Environment check needs a registered repository.".into(),
         ));
     }
-    let detection = crate::environment::inspection_inputs().with_settings(
+    let detection = crate::environment::inspection_inputs().with_settings_and_node(
         host,
-        &manifest,
+        Some(&manifest),
         &args.programs,
         &args.npm_clis,
         &args.npm_prefixes,
+        args.npm_node.as_deref(),
     )?;
     let preview = Input {
         manifest,
@@ -271,19 +272,21 @@ fn installed_tools(
                 .map(|r| r.join("dort.toml"))
         });
     let mut input = crate::environment::inspection_inputs();
-    if !args.programs.is_empty() || !args.npm_clis.is_empty() || !args.npm_prefixes.is_empty() {
-        let manifest = manifest.as_ref().ok_or_else(|| {
-            Error::Invalid("Select a repository before supplying tool settings.".into())
-        })?;
-        input = input.with_settings(
+    if !args.programs.is_empty()
+        || !args.npm_clis.is_empty()
+        || !args.npm_prefixes.is_empty()
+        || args.npm_node.is_some()
+    {
+        input = input.with_settings_and_node(
             host,
-            manifest,
+            manifest.as_deref(),
             &args.programs,
             &args.npm_clis,
             &args.npm_prefixes,
+            args.npm_node.as_deref(),
         )?;
     }
-    let preview = installed_tools::prepare(host, input)?;
+    let preview = installed_tools::prepare_for_repository(host, input, manifest.as_deref())?;
     if cli.dry_run {
         if cli.json {
             print_git_json(
@@ -466,7 +469,7 @@ pub(super) fn tools_command(
     {
         let npm_binding = if matches!(provider, Some(InstallationProvider::Npm)) {
             Some(dort_core::tools::inspection::NpmBinding {
-                runtime_tool: "historical-runtime".into(),
+                runtime_tool: String::new(),
                 node: executable.clone().ok_or_else(|| {
                     Error::Invalid("npm fallback requires --executable Node".into())
                 })?,

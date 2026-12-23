@@ -13,6 +13,7 @@ use ratatui::{Frame, crossterm::event::KeyCode};
 pub(super) enum ControlChoice {
     Field,
     InstallProvider,
+    NpmLocation,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,7 +23,6 @@ pub(super) enum ReferenceField {
     MappingTools,
     DeclarationProfiles,
     DeclarationTools,
-    DeclarationRuntime,
 }
 impl ReferenceField {
     fn profiles(self) -> bool {
@@ -32,7 +32,7 @@ impl ReferenceField {
         )
     }
     fn multiple(self) -> bool {
-        self != Self::DeclarationRuntime
+        true
     }
     pub(super) fn action(self) -> &'static str {
         if self.profiles() {
@@ -79,7 +79,7 @@ impl ReferenceField {
                     draft.set_reference(self, value);
                 }
             }
-            Self::DeclarationProfiles | Self::DeclarationTools | Self::DeclarationRuntime
+            Self::DeclarationProfiles | Self::DeclarationTools
                 if app.tab == Tab::Tools && app.tools_view.declaration_open =>
             {
                 app.tools_view.declaration.set_reference(self, value);
@@ -111,8 +111,7 @@ impl ReferenceField {
         Some(ids)
     }
     fn is_self(self, app: &App, id: &str) -> bool {
-        matches!(self, Self::DeclarationTools | Self::DeclarationRuntime)
-            && id == app.tools_view.declaration.fields[0].as_str()
+        self == Self::DeclarationTools && id == app.tools_view.declaration.fields[0].as_str()
     }
 }
 struct References {
@@ -192,6 +191,10 @@ impl References {
 #[derive(Clone)]
 enum Value {
     ClosureProvider(usize),
+    NpmCandidate(usize),
+    NpmLocation(std::path::PathBuf),
+    NpmManual,
+    NpmDiscoverPrefix,
     SaveProfile(String, dort_core::profiles::Choice),
     DeclarationProvider {
         field: usize,
@@ -628,7 +631,68 @@ impl App {
             return false;
         }
         let tools = &self.tools_view;
-        let choice = if tools.install_open
+        let choice = if tools.settings_open
+            && tools.settings.count() == 4
+            && matches!(
+                control,
+                ControlChoice::InstallProvider | ControlChoice::NpmLocation
+            ) {
+            let editor = tools.settings.editor.as_ref().expect("npm settings");
+            let (title, mut items) = if control == ControlChoice::NpmLocation {
+                (
+                    "Choose install location",
+                    editor
+                        .locations
+                        .iter()
+                        .map(|(path, status)| Item {
+                            label: path.display().to_string(),
+                            scope: status.clone(),
+                            value: Value::NpmLocation(path.clone()),
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            } else {
+                (
+                    "Choose Node runtime",
+                    editor
+                        .candidates
+                        .iter()
+                        .enumerate()
+                        .map(|(index, candidate)| Item {
+                            label: candidate.request.executable.display().to_string(),
+                            scope: candidate.label.clone(),
+                            value: Value::NpmCandidate(index),
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            };
+            if control == ControlChoice::NpmLocation
+                && !self.dry_run
+                && !tools.settings.fields[0].is_empty()
+                && !tools.settings.fields[2].is_empty()
+            {
+                items.push(Item {
+                    label: "Run npm prefix discovery".into(),
+                    scope: format!(
+                        "{} {} prefix --global (reads native default)",
+                        tools.settings.fields[0].as_str(),
+                        tools.settings.fields[2].as_str()
+                    ),
+                    value: Value::NpmDiscoverPrefix,
+                });
+            }
+            items.push(Item {
+                label: "Enter exact paths".into(),
+                scope: "Edit settings fields".into(),
+                value: Value::NpmManual,
+            });
+            Some(Choice::new(
+                title,
+                Topic::NpmSettings,
+                Choices::Commands(items),
+                0,
+            ))
+        } else if tools.install_open
             && tools.installation.mode == tools_install::Mode::CloseInputs
             && control == ControlChoice::InstallProvider
         {
@@ -834,6 +898,21 @@ impl App {
                         let root = self.data.as_ref()?.repository.clone()?;
                         return Some(super::actions::Task::Profile(root, name, value));
                     }
+                    Value::NpmCandidate(index) if self.tools_view.settings_open => {
+                        self.tools_view.settings.choose_npm_runtime(index);
+                    }
+                    Value::NpmLocation(path) if self.tools_view.settings_open => {
+                        self.tools_view.settings.choose_npm_location(&path);
+                    }
+                    Value::NpmDiscoverPrefix if self.tools_view.settings_open && !self.dry_run => {
+                        return self.tools_view.settings.discover_prefix(
+                            super::local_paths::LocalPaths {
+                                home: &self.home,
+                                launch: &self.launch_directory,
+                            },
+                        );
+                    }
+                    Value::NpmManual => (),
                     Value::ClosureProvider(index) => {
                         self.tools_view.installation.choose_closure_provider(index)
                     }

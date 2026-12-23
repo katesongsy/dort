@@ -139,7 +139,7 @@ fn focused_edit_remove_and_noop_preserve_unrelated_metadata_and_recover_schema6(
 }
 #[test]
 fn references_unknown_ids_stale_and_modified_previews_refuse_without_mutation() {
-    for reference in ["requires=['demo']", "runtime_tool='demo'", "file"] {
+    for reference in ["requires=['demo']", "file"] {
         let f = Fixture::new();
         let text = if reference == "file" {
             format!(

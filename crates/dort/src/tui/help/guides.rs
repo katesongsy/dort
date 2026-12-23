@@ -15,7 +15,7 @@ const MAPPING_TOOLS: &str = "Press Space or click to open Required tools. Leave 
 const MAPPING_OVERRIDES: &str = "macOS source and Linux source can each name a different path inside the repository. Leave either blank to use Repository source on that platform.";
 const ADOPT_EFFECTS: &str = "Dort copies the file into the repository, adds a mapping to the manifest and replaces the original with a link to the copy. Review those paths and the backup before confirming. A link makes the repository file available at the old path.";
 const CHECK_EFFECTS: &str = "Package managers can run their configuration and plugins and change caches. The check does not install packages.";
-const TOOL_DEPENDENCIES: &str = "Press F4 for Dependencies. Press Space or click to open Required tools. For npm, open npm runtime tool the same way and choose the declared Node tool.";
+const TOOL_DEPENDENCIES: &str = "Press F4 for Dependencies. Press Space or click to open Required tools. Node is optional in the manifest; choose Node locally in Tool settings.";
 const TOOL_PACKAGE: &str = "Press Space or click to open Package manager. Choose Homebrew or npm. Package is the formula name, such as ripgrep, or npm package name, such as @scope/name. Leave Version blank for the package manager's default. Both accept latest. Only npm accepts an exact version such as 1.2.3.";
 const SEARCH_FOLDERS: &str = "Enter absolute folder paths separated by colons, such as /opt/homebrew/bin:/usr/bin. Dort searches them for commands.";
 const REVIEW_TAIL: &str = "Scroll to the end to see the approval action. If the review is blocked or Preview only, read the reason and go back to change the inputs.";
@@ -232,7 +232,7 @@ impl Topic {
                 guide!("Add tool declaration", "Record a tool in the manifest, the repository's dort.toml. Enter a unique Tool ID such as search, then choose the Package manager.";
                     "Profiles" => MAPPING_PROFILES,
                     "Package manager, Package and Version" => TOOL_PACKAGE,
-                    "Required tools and npm runtime tool" => TOOL_DEPENDENCIES,
+                    "Required tools" => TOOL_DEPENDENCIES,
                     "Save the declaration" => "Choose Review declaration to see the manifest change. This does not install a package. Use Check installed later to see what you have.",
                 )
             }
@@ -240,7 +240,7 @@ impl Topic {
                 guide!("Edit tool declaration", "Change the selected tool's declaration. The Tool ID stays fixed. Start with the existing fields and choose Review declaration to review what will be saved.";
                     "Profiles" => MAPPING_PROFILES,
                     "Package manager, Package and Version" => TOOL_PACKAGE,
-                    "Required tools and npm runtime tool" => TOOL_DEPENDENCIES,
+                    "Required tools" => TOOL_DEPENDENCIES,
                     "What changes" => "Saving edits the manifest. It does not remove or change an installed package. Check again to get status for the new declaration.",
                 )
             }
@@ -256,10 +256,10 @@ impl Topic {
                 )
             }
             Self::NpmSettings => {
-                guide!("npm tool settings", "Set which Node and npm Dort use for global packages. In Node program, enter the absolute path to the node executable.";
+                guide!("npm tool settings", "Select the Node installation and npm install location for this repository. Node can be installed separately.";
                     "Command search folders" => SEARCH_FOLDERS,
-                    "npm CLI script and Global package prefix" => "Enter the full path to npm-cli.js and the full folder path used by npm for global packages. The prefix is the folder that contains global bin and package directories, not the npm program.",
-                    "Save on this host" => "Saving affects tools that share this Node runtime in this repository on this machine. Validate paths in dry run checks the inputs without saving.",
+                    "Choose runtime and install location" => "F4 selects a detected runtime. F6 chooses an install location or runs the native location query. Enter exact paths for unusual layouts. Check a read-only location or choose a writable folder to install.",
+                    "Save on this host" => "Saving affects all npm tools in this repository on this machine. Changing the install location leaves existing packages in place. Validate paths in dry run checks the inputs without saving.",
                 )
             }
             Self::ToolCheck => {
@@ -321,7 +321,7 @@ impl Topic {
             Self::CloseNpmRecord => {
                 guide!("Close an npm record", "Give Dort the paths for a fresh check. Node program is the absolute path to node. Change package manager (F4) if this was a Homebrew install.";
                     "Command search directories" => SEARCH_FOLDERS,
-                    "npm CLI script and Global prefix" => "Enter the full path to npm-cli.js and the full folder path for npm's global packages. Choose Review close to inspect the check. Closing the record never retries the install.",
+                    "npm CLI script and install location" => "Enter the full path to npm-cli.js and the full folder path for npm's global packages. Choose Review close to inspect the check. Closing the record never retries the install.",
                 )
             }
             Self::CloseRecordReview => {
@@ -366,7 +366,7 @@ impl Topic {
             }
             Self::DeclarationProvider => {
                 guide!("Choose a package manager", "Choose Homebrew for a formula or npm for a global package. Press Enter to return to the declaration and fill in Package and Version.";
-                    "What changes" => "The selection changes the draft only. For npm, also choose the declared Node tool in npm runtime tool.",
+                    "What changes" => "The selection changes the draft only. For npm, select Node locally in Tool settings.",
                 )
             }
             Self::CloseRecordProvider => {

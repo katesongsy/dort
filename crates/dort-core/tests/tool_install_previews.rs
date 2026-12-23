@@ -167,10 +167,15 @@ fn npm_uses_exact_bound_node_cli_prefix_and_disables_lifecycle_scripts_in_the_de
                 "--prefix",
                 "/chosen/prefix",
                 "--ignore-scripts",
-                "--no-audit",
-                "--no-fund",
-                "--logs-max=0",
+                "--force=false",
+                "--audit=false",
+                "--fund=false",
                 "--update-notifier=false",
+                "--logs-max=0",
+                "--loglevel=silent",
+                "--registry=https://registry.npmjs.org/",
+                "--userconfig=/dev/null",
+                "--globalconfig=/dev/fd/0",
                 package
             ])
         );

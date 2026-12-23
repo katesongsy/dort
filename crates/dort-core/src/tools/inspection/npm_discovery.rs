@@ -23,7 +23,7 @@ pub(super) fn prefix_arguments() -> Vec<String> {
     .map(str::to_owned)
     .collect()
 }
-fn prefix(bytes: &[u8]) -> Result<PathBuf, Failure> {
+pub(super) fn prefix(bytes: &[u8]) -> Result<PathBuf, Failure> {
     let text = std::str::from_utf8(bytes).map_err(|_| Failure::Malformed)?;
     let text = text.strip_suffix('\n').unwrap_or(text);
     if text.is_empty() || text.len() > 4096 || text.chars().any(char::is_control) {

@@ -20,7 +20,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 pub const WARNING: &str = "Runs a local package-manager program. It can run configuration and plugin code, and change caches or logs. No packages are installed. Results are what the package manager reports; Dort does not verify ownership or command identity.";
 
 /// Fixed provider inventory protocols.
-/// Managed npm checks require an explicit runtime/Node/CLI/prefix binding.
+/// Managed npm checks require an explicit Node/CLI/prefix binding.
 /// Standalone npm inventory has a separate read-only PATH-based capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -62,9 +62,7 @@ pub enum Failure {
     InvalidPath,
     #[error("inspection requires an explicit nonempty trusted executable search path")]
     InvalidSearchPath,
-    #[error(
-        "npm inspection requires an explicit declared runtime, Node, npm CLI and prefix binding"
-    )]
+    #[error("npm inspection requires Node, npm CLI and install location")]
     InvalidNpmBinding,
     #[error("provider executable unavailable or could not start")]
     Unavailable,
@@ -109,6 +107,8 @@ pub struct Report {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NpmBinding {
+    /// Legacy label in durable attempt records. New live bindings leave it empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub runtime_tool: String,
     pub node: PathBuf,
     pub npm_cli: PathBuf,
@@ -133,6 +133,10 @@ pub struct Description {
     pub timeout_seconds: u64,
     #[serde(skip)]
     brew_launcher: Option<Launcher>,
+    #[serde(skip)]
+    pub npm_identity: Option<super::npm_runtime::Identity>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub npm_install_writable: Option<bool>,
 }
 impl Description {
     pub fn physical_executable(&self) -> &Path {
@@ -230,18 +234,30 @@ impl Preview {
         preview.prefix_probe = Some(probe);
         Ok(preview)
     }
-    /// The binding must name a runtime declared in this manifest. No version,
-    /// executable identity or installed-runtime association is inferred from it.
+    /// The manifest does not choose the local Node installation.
     pub fn npm(
-        manifest: &crate::Manifest,
+        _manifest: &crate::Manifest,
         binding: NpmBinding,
         home: PathBuf,
         trusted_search_path: Vec<PathBuf>,
     ) -> Result<Self, Failure> {
-        if !manifest.tools.iter().any(|t| t.id == binding.runtime_tool) {
+        Self::npm_probe(binding, home, trusted_search_path)
+    }
+    pub fn bound_npm(
+        binding: NpmBinding,
+        home: PathBuf,
+        trusted_search_path: Vec<PathBuf>,
+    ) -> Result<Self, Failure> {
+        if binding.prefix == home {
             return Err(Failure::InvalidNpmBinding);
         }
-        Self::npm_probe(binding, home, trusted_search_path)
+        let identity =
+            super::npm_runtime::Identity::observe(&binding).map_err(|_| Failure::Unavailable)?;
+        let writable = super::install::npm::install_location(&home, &binding.prefix).is_ok();
+        let mut result = Self::npm_probe(binding, home, trusted_search_path)?;
+        result.description.npm_identity = Some(identity);
+        result.description.npm_install_writable = Some(writable);
+        Ok(result)
     }
     /// Historical metadata inspection only. Does not assert a current declaration,
     /// runtime satisfaction or installation eligibility. Never an install capability.
@@ -250,8 +266,7 @@ impl Preview {
         home: PathBuf,
         trusted_search_path: Vec<PathBuf>,
     ) -> Result<Self, Failure> {
-        if binding.runtime_tool.is_empty()
-            || binding.runtime_tool.len() > 256
+        if binding.runtime_tool.len() > 256
             || !binding
                 .runtime_tool
                 .bytes()
@@ -296,6 +311,11 @@ impl Preview {
                     .ok_or(Failure::InvalidPath)?
                     .to_owned(),
             );
+            arguments.extend([
+                super::npm_runtime::USER_CONFIG.into(),
+                super::npm_runtime::GLOBAL_CONFIG.into(),
+                "--force=false".into(),
+            ]);
             arguments.push("--prefix".into());
             arguments.push(
                 binding
@@ -320,6 +340,8 @@ impl Preview {
                 output_limit_bytes: LIMIT,
                 timeout_seconds: TIMEOUT.as_secs(),
                 brew_launcher: None,
+                npm_identity: None,
+                npm_install_writable: None,
             },
         })
     }
@@ -343,13 +365,29 @@ impl Approval {
 impl Preview {
     pub(super) fn inspect_approved(&self) -> Report {
         let mut description = self.description.clone();
-        let result = if let Some(probe) = &self.prefix_probe {
+        let npm_current = || {
+            self.description
+                .npm_identity
+                .as_ref()
+                .is_none_or(|expected| {
+                    self.description
+                        .npm_binding
+                        .as_ref()
+                        .is_some_and(|binding| {
+                            super::npm_runtime::Identity::observe(binding)
+                                .is_ok_and(|current| current == *expected)
+                        })
+                })
+        };
+        let result = if !npm_current() {
+            Err(Failure::Unavailable)
+        } else if let Some(probe) = &self.prefix_probe {
             npm_discovery::inspect(probe, &mut description)
         } else if !description.brew_current() {
             Err(Failure::Unavailable)
         } else {
             let result = run_bounded(command(&description), LIMIT, TIMEOUT);
-            if description.brew_current() {
+            if description.brew_current() && npm_current() {
                 result.and_then(|bytes| catalog::parse(description.query, &bytes))
             } else {
                 Err(Failure::Unavailable)
@@ -393,6 +431,71 @@ fn command(d: &Description) -> Command {
         Query::NpmGlobals => {}
     }
     command
+}
+
+/// Explicitly approved discovery of the native default for a concrete Node/npm
+/// pair. The reported path is a suggestion only; no packages are inspected or installed.
+pub struct PrefixPreview {
+    description: Description,
+    programs: NpmBinding,
+    identity: super::npm_runtime::Identity,
+}
+pub struct PrefixApproval(PrefixPreview);
+impl PrefixPreview {
+    pub fn new(
+        node: PathBuf,
+        cli: PathBuf,
+        home: PathBuf,
+        dirs: Vec<PathBuf>,
+    ) -> Result<Self, Failure> {
+        let programs = NpmBinding {
+            runtime_tool: String::new(),
+            node: node.clone(),
+            npm_cli: cli.clone(),
+            prefix: home.clone(),
+        };
+        let identity =
+            super::npm_runtime::Identity::observe(&programs).map_err(|_| Failure::Unavailable)?;
+        let mut description =
+            Preview::with_binding(Query::NpmGlobals, node, home, dirs, None)?.description;
+        let mut args = npm_discovery::prefix_arguments();
+        args.insert(0, cli.to_str().ok_or(Failure::InvalidPath)?.to_owned());
+        args.extend([
+            super::npm_runtime::USER_CONFIG.into(),
+            super::npm_runtime::GLOBAL_CONFIG.into(),
+            "--force=false".into(),
+        ]);
+        description.arguments = args;
+        description.output_limit_bytes = npm_discovery::PREFIX_LIMIT;
+        Ok(Self {
+            description,
+            programs,
+            identity,
+        })
+    }
+    pub fn approve(self) -> PrefixApproval {
+        PrefixApproval(self)
+    }
+}
+impl PrefixApproval {
+    pub fn discover(self) -> Result<PathBuf, Failure> {
+        let p = self.0;
+        let current = || {
+            super::npm_runtime::Identity::observe(&p.programs).is_ok_and(|now| now == p.identity)
+        };
+        if !current() {
+            return Err(Failure::Unavailable);
+        }
+        let bytes = run_bounded(
+            command(&p.description),
+            npm_discovery::PREFIX_LIMIT,
+            TIMEOUT,
+        )?;
+        if !current() {
+            return Err(Failure::Unavailable);
+        }
+        npm_discovery::prefix(&bytes)
+    }
 }
 
 // Private raw payloads never implement Debug/Serialize or escape on errors. Concurrent,

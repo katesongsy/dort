@@ -514,6 +514,7 @@ impl App {
         let control = match key.code {
             KeyCode::Char(' ') => Some(ControlChoice::Field),
             KeyCode::F(4) => Some(ControlChoice::InstallProvider),
+            KeyCode::F(6) => Some(ControlChoice::NpmLocation),
             _ => None,
         };
         if !key

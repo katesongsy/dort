@@ -37,8 +37,7 @@ pub(super) fn valid(scope: &super::Scope) -> bool {
         || npm.binding.node != scope.executable
         || npm.binding.prefix == scope.home
         || npm.binding.prefix.ancestors().count() > 32
-        || !npm.binding.prefix.starts_with(&scope.home)
-        || !scope.bound_tools.contains(&npm.binding.runtime_tool)
+        || npm.binding.prefix == Path::new("/")
     {
         return false;
     }
@@ -97,6 +96,12 @@ impl Catalog {
             && d.home == home
             && d.trusted_search_path == self.search_dirs
             && d.npm_binding == self.npm_binding
+            && d.npm_identity.as_ref().is_none_or(|expected| {
+                self.npm_binding.as_ref().is_some_and(|binding| {
+                    super::super::npm_runtime::Identity::observe(binding)
+                        .is_ok_and(|now| now == *expected)
+                })
+            })
     }
 }
 /// Process-free reconstruction from explicit catalog bindings. Serialized command
@@ -137,13 +142,13 @@ fn prepare_inner(
     let row = super::evaluate_catalogs(host, &manifest, &scope, reports)?;
     if !super::reviewable(&row, environment) {
         return Err(invalid(
-            "only an observed missing exact npm package with satisfied explicit runtime and prerequisites can be reviewed",
+            "only an observed missing exact npm package with a selected runtime and satisfied prerequisites can be reviewed",
         ));
     }
     Preview::new(request, scope, sources, reports)
 }
 fn validate_catalogs(
-    manifest: &Manifest,
+    _manifest: &Manifest,
     scope: &super::Scope,
     npm: &Scope,
     reports: &[&inspection::Report],
@@ -169,14 +174,9 @@ fn validate_catalogs(
         || !bound.get(&scope.tool).is_some_and(|c| {
             c.query == inspection::Query::NpmGlobals && c.npm_binding.as_ref() == Some(&npm.binding)
         })
-        || !bound.contains_key(&npm.binding.runtime_tool)
-        || !manifest
-            .tools
-            .iter()
-            .any(|t| t.id == npm.binding.runtime_tool)
     {
         return Err(invalid(
-            "explicit target and runtime catalog bindings required",
+            "explicit target and prerequisite catalog bindings required",
         ));
     }
     Ok(())
@@ -204,6 +204,9 @@ pub(super) fn catalogs<'a>(
 }
 pub(super) fn arguments(scope: &super::Scope) -> Vec<String> {
     let binding = &scope.npm.as_ref().expect("npm scope").binding;
+    arguments_for(binding, format!("{}@{}", scope.package, scope.version))
+}
+pub(crate) fn arguments_for(binding: &inspection::NpmBinding, package: String) -> Vec<String> {
     [
         binding.npm_cli.to_str().expect("validated path").to_owned(),
         "install".into(),
@@ -211,24 +214,29 @@ pub(super) fn arguments(scope: &super::Scope) -> Vec<String> {
         "--prefix".into(),
         binding.prefix.to_str().expect("validated path").into(),
         "--ignore-scripts".into(),
+        "--force=false".into(),
         "--audit=false".into(),
         "--fund=false".into(),
         "--update-notifier=false".into(),
         "--logs-max=0".into(),
         "--loglevel=silent".into(),
         "--registry=https://registry.npmjs.org/".into(),
-        "--userconfig=/dev/null".into(),
-        "--globalconfig=/dev/null".into(),
-        format!("{}@{}", scope.package, scope.version),
+        super::super::npm_runtime::USER_CONFIG.into(),
+        super::super::npm_runtime::GLOBAL_CONFIG.into(),
+        package,
     ]
     .into()
 }
 pub(super) fn program(path: &Path, executable: bool) -> Result<Entry> {
     let e = observation::inspect(path, false)?;
+    observation::trusted_parents(&e.parents)?;
     if e.kind != Kind::Regular
-        || e.fingerprint
-            .as_ref()
-            .is_none_or(|f| f.links != 1 || (executable && f.mode & 0o111 == 0))
+        || e.fingerprint.as_ref().is_none_or(|f| {
+            f.links != 1
+                || f.mode & 0o7000 != 0
+                || !observation::trusted_folder(f, false, false)
+                || (executable && f.mode & 0o111 == 0)
+        })
     {
         return Err(invalid(
             "installation requires a physical regular trusted program",
@@ -236,26 +244,133 @@ pub(super) fn program(path: &Path, executable: bool) -> Result<Entry> {
     }
     Ok(e)
 }
+/// Inspect the write locations by direct path, without creating probe files.
+pub fn install_location(home: &Path, prefix: &Path) -> Result<()> {
+    write_directories(home, prefix, None).map(|_| ())
+}
+
+fn write_directories(home: &Path, prefix: &Path, package: Option<&str>) -> Result<Vec<Entry>> {
+    if !inspection::absolute(prefix) || prefix == home || prefix == Path::new("/") {
+        return Err(invalid(
+            "Choose a valid npm install location in Tool settings.",
+        ));
+    }
+    let root = observation::inspect(prefix, false)?;
+    if root.kind == Kind::Missing && !prefix.starts_with(home) {
+        return Err(invalid("Choose an existing install location outside Home."));
+    }
+    let mut paths = BTreeSet::new();
+    let mut roots = vec![
+        prefix.to_owned(),
+        prefix.join("lib/node_modules"),
+        prefix.join("bin"),
+        prefix.join("share/man"),
+    ];
+    if let Some((scope, _)) = package
+        .and_then(|p| p.strip_prefix('@'))
+        .and_then(|p| p.split_once('/'))
+    {
+        roots.push(prefix.join("lib/node_modules").join(format!("@{scope}")));
+    }
+    let boundary = if prefix.starts_with(home) {
+        home
+    } else {
+        prefix
+    };
+    for path in roots {
+        for p in path.ancestors().take_while(|p| p.starts_with(boundary)) {
+            paths.insert(p.to_owned());
+        }
+    }
+    let mut directories = Vec::new();
+    for path in paths {
+        let e = observation::inspect(&path, false)?;
+        observation::trusted_parents(&e.parents)?;
+        if !matches!(e.kind, Kind::Missing | Kind::Directory)
+            || e.fingerprint
+                .as_ref()
+                .is_some_and(|f| !observation::trusted_folder(f, true, false))
+        {
+            return Err(invalid(
+                "Choose a trusted writable install location in Tool settings.",
+            ));
+        }
+        // An absent folder may be created only if its nearest existing
+        // parent is writable. Existing ancestors need search access, not writes.
+        let access = if e.kind == Kind::Directory {
+            &e.path
+        } else {
+            &e.parents
+                .last()
+                .ok_or_else(|| invalid("Install location parent unavailable."))?
+                .path
+        };
+        if rustix::fs::accessat(
+            rustix::fs::CWD,
+            access,
+            rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK,
+            rustix::fs::AtFlags::EACCESS,
+        )
+        .is_err()
+        {
+            return Err(invalid(
+                "Choose a writable install location in Tool settings.",
+            ));
+        }
+        directories.push(e);
+    }
+    Ok(directories)
+}
+
 pub(super) fn sources(scope: &super::Scope) -> Result<Sources> {
     let npm = scope.npm.as_ref().expect("npm scope");
     let b = &npm.binding;
-    if !inspection::absolute(&b.prefix)
-        || b.prefix == scope.home
-        || !b.prefix.starts_with(&scope.home)
-    {
+    let target = b.prefix.join("lib/node_modules").join(&scope.package);
+    if b.node.starts_with(&target) || b.npm_cli.starts_with(&target) {
         return Err(invalid(
-            "npm installation prefix must be strictly inside HOME",
+            "The selected package would replace the Node or npm runtime.",
         ));
     }
-    for root in ["lib/node_modules", "bin", "share/man"] {
-        let root = b.prefix.join(root);
-        if b.node.starts_with(&root) || b.npm_cli.starts_with(&root) {
-            return Err(invalid(
-                "npm write roots must not contain selected Node or npm CLI",
-            ));
+    let bin = b.prefix.join("bin");
+    let npm_dir = b.prefix.join("lib/node_modules/npm");
+    let write_roots = [
+        bin.clone(),
+        b.prefix.join("lib/node_modules"),
+        b.prefix.join("share/man"),
+    ];
+    if (write_roots.iter().any(|r| b.node.starts_with(r)) && b.node != bin.join("node"))
+        || (write_roots.iter().any(|r| b.npm_cli.starts_with(r))
+            && b.npm_cli != npm_dir.join("bin/npm-cli.js"))
+    {
+        return Err(invalid(
+            "This Node layout needs a separate npm install location.",
+        ));
+    }
+    // npm's normal no-force collision checks protect existing bin links.
+    // Pin the runtime and existing entry points as well, and verify them after
+    // installation, including ordinary co-located Node distributions.
+    let mut programs = vec![program(&b.node, true)?, program(&b.npm_cli, false)?];
+    for name in ["node", "npm", "npx"] {
+        let entry = observation::inspect(&b.prefix.join("bin").join(name), false)?;
+        if entry.kind != Kind::Missing {
+            if scope.package == name {
+                return Err(invalid(
+                    "The selected package would replace a Node or npm command.",
+                ));
+            }
+            if !matches!(entry.kind, Kind::Regular | Kind::Symlink) {
+                return Err(invalid("The existing Node or npm command is invalid."));
+            }
+            if entry.kind == Kind::Symlink {
+                let physical = entry
+                    .path
+                    .canonicalize()
+                    .map_err(|_| invalid("Existing Node or npm command target is unavailable."))?;
+                programs.push(program(&physical, false)?);
+            }
+            programs.push(entry);
         }
     }
-    let mut programs = vec![program(&b.node, true)?, program(&b.npm_cli, false)?];
     for c in &npm.catalogs {
         c.unbound_preview(&scope.home)?;
         programs.push(program(&c.executable, true)?);
@@ -263,40 +378,7 @@ pub(super) fn sources(scope: &super::Scope) -> Result<Sources> {
             programs.push(program(&b.npm_cli, false)?);
         }
     }
-    let mut paths = BTreeSet::new();
-    let mut roots = vec![
-        b.prefix.clone(),
-        b.prefix.join("lib/node_modules"),
-        b.prefix.join("bin"),
-        b.prefix.join("share/man"),
-    ];
-    if let Some((scope, _)) = scope
-        .package
-        .strip_prefix('@')
-        .and_then(|p| p.split_once('/'))
-    {
-        roots.push(b.prefix.join("lib/node_modules").join(format!("@{scope}")));
-    }
-    for path in roots {
-        for p in path.ancestors().take_while(|p| p.starts_with(&scope.home)) {
-            paths.insert(p.to_owned());
-        }
-    }
-    let mut directories = Vec::new();
-    for path in paths {
-        let e = observation::inspect(&path, false)?;
-        if !matches!(e.kind, Kind::Missing | Kind::Directory)
-            || e.fingerprint
-                .as_ref()
-                .is_some_and(|f| !observation::trusted_folder(f, true, false))
-            || (path == scope.home && e.kind != Kind::Directory)
-        {
-            return Err(invalid(
-                "npm prefix parents must be physical owned directories not writable by others",
-            ));
-        }
-        directories.push(e);
-    }
+    let directories = write_directories(&scope.home, &b.prefix, Some(&scope.package))?;
     let tool_directories = scope
         .tool_search_dirs
         .iter()

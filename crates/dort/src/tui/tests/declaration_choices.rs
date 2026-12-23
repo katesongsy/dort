@@ -134,18 +134,17 @@ fn provider_choices_retain_independent_even_empty_drafts_without_execution() {
     app.tools_view.declaration.fields[4].clear();
     provider(&mut app, 3, 1);
     assert_eq!(app.tools_view.declaration.fields[3], "npm");
-    assert!(app.tools_view.declaration.controls().contains(&6));
+    assert!(!app.tools_view.declaration.controls().contains(&6));
     app.tools_view.declaration.fields[4] = "example-cli".into();
     app.tools_view.declaration.fields[5] = "1.2.3".into();
-    app.tools_view.declaration.fields[6] = "node-runtime".into();
     provider(&mut app, 3, 0);
     assert_eq!(app.tools_view.declaration.fields[3], "brew");
     assert_eq!(app.tools_view.declaration.fields[4], "");
     app.tools_view.declaration.fields[4] = "node".into();
     provider(&mut app, 3, 1);
     assert_eq!(
-        &app.tools_view.declaration.fields[4..7],
-        &["example-cli", "1.2.3", "node-runtime"]
+        &app.tools_view.declaration.fields[4..6],
+        &["example-cli", "1.2.3"]
     );
     provider(&mut app, 3, 0);
     assert_eq!(app.tools_view.declaration.fields[4], "node");

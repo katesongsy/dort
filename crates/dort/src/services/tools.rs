@@ -57,35 +57,29 @@ fn invalid(message: &str) -> Error {
     Error::Invalid(message.into())
 }
 impl Request {
-    /// Only npm needs a manifest. This standalone workflow never reads registration
-    /// or observes unrelated live files. All query paths must be supplied explicitly.
+    /// The optional manifest binds a declared check to its source. All npm paths are explicit.
     pub fn prepare(self, host: &HostContext) -> Result<Preview> {
         let mut source = None;
         let core = if self.query == inspection::Query::NpmGlobals {
-            let path = self
-                .manifest
-                .as_ref()
-                .ok_or_else(|| invalid("npm inspection requires --manifest"))?;
-            if !path.is_absolute() || path.to_str().is_none() {
-                return Err(invalid(
-                    "inspection manifest must be an absolute UTF-8 path",
-                ));
+            if let Some(path) = &self.manifest {
+                if !path.is_absolute() || path.to_str().is_none() {
+                    return Err(invalid(
+                        "inspection manifest must be an absolute UTF-8 path",
+                    ));
+                }
+                let (_, entry) = observation::read_manifest(path)?;
+                source = Some(Source::from_entry(&entry));
             }
-            let (manifest, entry) = observation::read_manifest(path)?;
-            source = Some(Source::from_entry(&entry));
-            inspection::Preview::npm(
-                &manifest,
+            inspection::Preview::bound_npm(
                 inspection::NpmBinding {
-                    runtime_tool: self
-                        .runtime_tool
-                        .ok_or_else(|| invalid("npm inspection requires --runtime-tool"))?,
+                    runtime_tool: String::new(),
                     node: self.executable,
                     npm_cli: self
                         .npm_cli
-                        .ok_or_else(|| invalid("npm inspection requires --npm-cli"))?,
+                        .ok_or_else(|| invalid("Choose npm CLI in Tool settings."))?,
                     prefix: self
                         .prefix
-                        .ok_or_else(|| invalid("npm inspection requires --prefix"))?,
+                        .ok_or_else(|| invalid("Choose an npm install location."))?,
                 },
                 host.home.clone(),
                 self.search_dirs,

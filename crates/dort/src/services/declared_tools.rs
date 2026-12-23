@@ -68,6 +68,7 @@ struct CheckScope {
         dort_core::local::ToolSettings,
         inspection_defaults::SavedPaths,
     )>,
+    select_on_success: Option<dort_core::local::ToolSettings>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CheckMode {
@@ -82,6 +83,7 @@ pub struct CheckPreview {
     scopes: Vec<CheckScope>,
     bindings: BTreeMap<String, String>,
     issues: Vec<Issue>,
+    notes: Vec<String>,
 }
 pub struct CheckApproval(CheckPreview);
 #[derive(Serialize)]
@@ -96,6 +98,7 @@ pub struct CheckReview<'a> {
     pub bindings: &'a BTreeMap<String, String>,
     pub inspections: Vec<ScopeReview<'a>>,
     pub needs_setup: &'a [Issue],
+    pub notes: &'a [String],
     pub warning: &'static str,
 }
 #[derive(Serialize)]
@@ -103,6 +106,7 @@ pub struct Checked {
     pub reconciliation: reconciliation::Report,
     pub snapshots: Vec<reconciliation::Snapshot>,
     pub needs_setup: Vec<Issue>,
+    pub notes: Vec<String>,
     #[serde(skip)]
     pub source: Source,
     #[serde(skip)]
@@ -202,7 +206,7 @@ fn directories(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
 impl Input {
     /// Process-free preparation; approvals expose every automatically selected scope.
     pub fn prepare(&self, host: &HostContext) -> Result<CheckPreview> {
-        self.prepare_check(host, CheckMode::Declared, false)
+        self.prepare_check(host, CheckMode::Declared, true)
     }
 
     pub fn prepare_for_tools(&self, host: &HostContext, standalone: bool) -> Result<CheckPreview> {
@@ -220,7 +224,11 @@ impl Input {
         mode: CheckMode,
         use_local_settings: bool,
     ) -> Result<CheckPreview> {
+        self.detection.validate_npm_overrides()?;
         let (manifest, entry) = observation::read_manifest(&self.manifest)?;
+        let mut notes = manifest.tools.iter().filter_map(|t| t.install.runtime_tool.as_ref().map(|id|
+            format!("{}: legacy runtime tool {} is ignored. Add an explicit required tool to preserve ordering.", t.id, id)
+        )).collect::<Vec<_>>();
         let source = Source::capture(host, &entry)?;
         let local = use_local_settings
             .then(|| dort_core::local::LocalConfig::load(host))
@@ -243,6 +251,18 @@ impl Input {
         let mut inputs = self.detection.clone();
         inputs.search_dirs = dirs;
         inputs.overrides.clear();
+        if let Some(saved) = inspection_defaults::npm_setting(saved_settings) {
+            inputs
+                .overrides
+                .push(inspection_defaults::saved_request(&self.manifest, saved));
+        } else if let Some(explicit) = self
+            .detection
+            .overrides
+            .iter()
+            .find(|r| r.query == Query::NpmGlobals)
+        {
+            inputs.overrides.push(explicit.clone());
+        }
         let defaults = inputs.detect(host, Some(self.manifest.clone()));
         let mut scopes = Vec::new();
         let mut bindings = BTreeMap::new();
@@ -262,11 +282,7 @@ impl Input {
             let mut groups: BTreeMap<Option<String>, Vec<_>> = BTreeMap::new();
             for tool in selected {
                 let id = if base.query == Query::NpmGlobals {
-                    manifest
-                        .tools
-                        .iter()
-                        .find(|t| t.id == tool.id)
-                        .and_then(|t| t.install.runtime_tool.clone())
+                    Some(dort_core::local::NPM_SETTINGS_ID.to_owned())
                 } else {
                     setting_for(base.query, &tool.id).map(|_| tool.id.clone())
                 };
@@ -274,26 +290,59 @@ impl Input {
             }
             let multiple = groups.len() > 1;
             for (index, (key, tools)) in groups.into_iter().enumerate() {
+                let override_request = self
+                    .detection
+                    .overrides
+                    .iter()
+                    .find(|r| r.query == base.query);
                 let saved = key.as_deref().and_then(|id| setting_for(base.query, id));
-                let override_request = self.detection.overrides.iter().find(|r| {
-                    r.query == base.query
-                        && (base.query != Query::NpmGlobals || r.runtime_tool == key)
-                });
+                // Explicit command-scoped settings are reviewed but not persisted.
+                let saved = if override_request.is_some() {
+                    None
+                } else {
+                    saved
+                };
+                let legacy = if base.query == Query::NpmGlobals
+                    && saved.is_none()
+                    && override_request.is_none()
+                {
+                    inspection_defaults::legacy_npm_settings(saved_settings)
+                } else {
+                    vec![]
+                };
+                let ambiguous = legacy.len() > 1;
+                let legacy_choice = (legacy.len() == 1).then(|| legacy[0]);
+                let bound = saved
+                    .or(legacy_choice)
+                    .and_then(|s| inspection_defaults::bind_saved(host, &self.manifest, s).ok());
                 let mut request = override_request.cloned().unwrap_or_else(|| base.clone());
                 if request.query == Query::NpmGlobals {
-                    request.runtime_tool = key;
+                    request.runtime_tool = None;
                     request.manifest = Some(self.manifest.clone());
                 }
-                let ambiguous = request.query == Query::NpmGlobals
-                    && multiple
+                if let Some(bound) = &bound {
+                    request = bound.request.clone();
+                }
+                let preview = if ambiguous
+                    || (saved.is_some() || legacy_choice.is_some()) && bound.is_none()
+                {
+                    None
+                } else {
+                    request.clone().prepare(host).ok()
+                };
+                let select_on_success = if preview.is_some()
+                    && request.query == Query::NpmGlobals
                     && saved.is_none()
-                    && override_request.is_none();
-                let bound = saved
-                    .and_then(|s| inspection_defaults::bind_saved(host, &self.manifest, s).ok());
-                let preview = match (&bound, saved, ambiguous) {
-                    (Some(bound), _, _) => bound.request.clone().prepare(host).ok(),
-                    (None, None, false) => request.prepare(host).ok(),
-                    _ => None,
+                    && override_request.is_none()
+                    && mode != CheckMode::Standalone
+                    && local.as_ref().is_some_and(|l| {
+                        l.repositories
+                            .values()
+                            .any(|r| r.root.join("dort.toml") == self.manifest)
+                    }) {
+                    inspection_defaults::selection(&request).ok()
+                } else {
+                    None
                 };
                 let id = if multiple {
                     format!("{}-{}", scope_id(base.query), index + 1)
@@ -301,6 +350,15 @@ impl Input {
                     scope_id(base.query).to_owned()
                 };
                 if let Some(preview) = preview {
+                    if let Some(binding) = &preview.review().provider.npm_binding {
+                        let shell_node =
+                            self.detection.search_dirs.iter().take(128).find_map(|dir| {
+                                dir.join("node").canonicalize().ok().filter(|p| p.is_file())
+                            });
+                        if shell_node.as_ref() != Some(&binding.node) {
+                            notes.push("The selected Node differs from Node on your PATH. Installed commands may use a different Node version.".into());
+                        }
+                    }
                     let mut ids = Vec::new();
                     for tool in tools {
                         bindings.insert(tool.id.clone(), id.clone());
@@ -310,14 +368,15 @@ impl Input {
                         id,
                         tools: ids,
                         preview,
-                        saved: saved.cloned().zip(bound),
+                        saved: saved.or(legacy_choice).cloned().zip(bound),
+                        select_on_success,
                     });
                 } else {
                     for tool in tools {
                         issues.push(Issue {
                             tool: tool.id.clone(),
                             reason: if ambiguous {
-                                "Multiple Node runtimes need separate Node/npm settings.".into()
+                                "Existing npm settings use different runtimes. Choose one in Tool settings.".into()
                             } else if saved.is_some() || override_request.is_some() {
                                 "Saved package-manager paths are unavailable or invalid.".into()
                             } else {
@@ -348,6 +407,7 @@ impl Input {
             scopes,
             bindings,
             issues,
+            notes,
         })
     }
 }
@@ -374,7 +434,10 @@ impl CheckPreview {
                 })
                 .collect(),
             needs_setup: &self.issues,
-            warning: if self.is_environment_check() {
+            notes: &self.notes,
+            warning: if self.scopes.iter().any(|s| s.select_on_success.is_some()) {
+                "Checks run the displayed managers and may change caches. The first successful npm check saves the displayed Node and install location on this host."
+            } else if self.is_environment_check() {
                 "Checks run the displayed managers and may change their caches. Dort keeps results only for this session."
             } else {
                 "Checks can run package-manager configuration and plugins, and change caches. No packages are installed."
@@ -397,7 +460,7 @@ impl CheckApproval {
         host: &HostContext,
         mut progress: impl FnMut(&str, usize, usize),
     ) -> Result<Checked> {
-        let p = self.0;
+        let mut p = self.0;
         let (_, entry) = observation::read_manifest(&p.prepared.scope.manifest)?;
         if p.source != Source::capture(host, &entry)? {
             return Err(invalid(
@@ -414,6 +477,11 @@ impl CheckApproval {
                 ));
             }
         }
+        let selected = p.scopes.iter().find_map(|s| {
+            s.select_on_success
+                .clone()
+                .map(|settings| (s.id.clone(), settings))
+        });
         let total = p.scopes.len();
         let snapshots: Vec<_> = p
             .scopes
@@ -435,6 +503,24 @@ impl CheckApproval {
             return Err(invalid(
                 "Check results are too large. Use a smaller profile.",
             ));
+        }
+        if let Some((id, settings)) = selected
+            && snapshots.iter().any(|s| s.id == id && s.report.available())
+        {
+            let lock = WriterLock::acquire(host)?;
+            let manifest = &p.prepared.scope.manifest;
+            let (_, entry) = observation::read_manifest(manifest)?;
+            if p.source != Source::capture(host, &entry)? {
+                return Err(invalid("Settings changed during check. Review again."));
+            }
+            inspection_defaults::bind_saved(host, manifest, &settings)?;
+            dort_core::local::LocalConfig::save_tool_settings(
+                host,
+                &lock,
+                manifest.clone(),
+                settings,
+            )?;
+            p.source = Source::capture(host, &entry)?;
         }
         let reconciliation = p.prepared.reconcile(&snapshots, p.bindings)?;
         let (_, entry) = observation::read_manifest(&reconciliation.scope.manifest)?;
@@ -484,6 +570,7 @@ impl CheckApproval {
             reconciliation,
             snapshots,
             needs_setup: p.issues,
+            notes: p.notes,
             source: p.source,
             mode: p.mode,
         })

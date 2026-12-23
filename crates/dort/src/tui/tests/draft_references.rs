@@ -230,32 +230,20 @@ fn declaration_choices_omit_self_keep_inactive_runtime_and_do_not_prepare_on_app
     assert!(row_selected(&app, "inactive"));
     press(&mut app, KeyCode::Char(' '));
     press(&mut app, KeyCode::Enter);
-    press(&mut app, KeyCode::F(4));
     click(&mut app, "Required tools");
     assert!(!render(&app, 80, 24).contains("formatter"));
     click(&mut app, "node-lts");
     press(&mut app, KeyCode::Enter);
-    click(&mut app, "npm runtime tool");
-    assert!(row_selected(&app, "node-lts"));
-    assert!(!render(&app, 80, 24).contains("formatter"));
-    click(&mut app, "node-stable");
-    press(&mut app, KeyCode::Esc);
-    click(&mut app, "npm runtime tool");
-    assert!(row_selected(&app, "node-lts"));
-    press(&mut app, KeyCode::Down);
-    press(&mut app, KeyCode::Enter);
+    assert!(!render(&app, 80, 24).contains("npm runtime tool"));
     f.unchanged(&app, MANIFEST);
 
     let Some(Task::ToolDeclaration(request)) = key(&mut app, KeyCode::Enter) else {
-        panic!("Enter on npm runtime tool should review the declaration");
+        panic!("Enter should review the declaration");
     };
     assert_eq!(request.change, Some(declaration::Change::Edit));
     assert_eq!(request.tool.profiles, ["base"]);
     assert_eq!(request.tool.requires, ["node-lts"]);
-    assert_eq!(
-        request.tool.install.runtime_tool.as_deref(),
-        Some("node-stable")
-    );
+    assert!(request.tool.install.runtime_tool.is_none());
 }
 
 #[test]

@@ -181,7 +181,7 @@ impl State {
         request.search_dirs = paths.search_dirs(&self.fields[1]);
         request.brew_prefix = self.close_brew.then(|| paths.expand_home(&self.fields[2]));
         request.npm_binding = self.close_npm.then(|| NpmBinding {
-            runtime_tool: "historical-runtime".into(),
+            runtime_tool: String::new(),
             node: paths.expand_home(&self.fields[0]),
             npm_cli: paths.expand_home(&self.fields[2]),
             prefix: paths.expand_home(&self.fields[3]),
@@ -370,7 +370,7 @@ impl State {
                     "Node program",
                     "Command search directories",
                     "npm CLI script",
-                    "Global prefix",
+                    "Install location",
                 ]
             } else {
                 [

@@ -524,3 +524,62 @@ fn environment_file_steps_keep_environment_progress_and_drop_nested_file_progres
         "{installs:?}"
     );
 }
+
+#[test]
+fn npm_only_environment_installs_missing_prefix_and_applies_dependent_file() {
+    let f = Fixture::new();
+    let home = &f.home.host.home;
+    let runtime = home.join("external-node");
+    fs::create_dir(&runtime).unwrap();
+    let node = runtime.join("node");
+    let cli = runtime.join("npm-cli.js");
+    fs::write(&cli, "fixture CLI").unwrap();
+    fs::write(
+        &node,
+        r#"#!/bin/sh
+shift
+if [ "$1" = ls ]; then
+  if [ -f "$HOME/npm-installed" ]; then printf '{"dependencies":{"formatter":{"version":"3.3.3"}}}'
+  else printf '{"dependencies":{}}'; fi
+  exit 0
+fi
+[ "$1" = install ] || exit 9
+printf installed > "$HOME/npm-installed"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&node, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(f.repo.join("dort.toml"), "schema=1\n[[tools]]\nid='formatter'\n[tools.install]\nprovider='npm'\npackage='formatter'\nversion='3.3.3'\n[[files]]\nid='editor'\nsource='settings'\ntarget='~/.editor'\nmode='link'\nrequires=['formatter']\n").unwrap();
+    let prefix = home.join("npm-globals");
+    let binding = inspection::NpmBinding {
+        runtime_tool: String::new(),
+        node,
+        npm_cli: cli,
+        prefix: prefix.clone(),
+    };
+    let dirs = vec![runtime];
+    let report = inspection::Preview::bound_npm(binding, home.clone(), dirs.clone())
+        .unwrap()
+        .approve()
+        .inspect();
+    assert!(!prefix.exists());
+    let check = observe_check(
+        &f.home.host,
+        &f.repo,
+        &[],
+        dirs,
+        [(BTreeSet::from(["formatter".into()]), report)],
+        || Ok(()),
+    )
+    .unwrap();
+    let preview = f.preview(false, Some(&check));
+    assert!(!preview.blocked());
+    let run = preview
+        .approve()
+        .unwrap()
+        .execute(&f.home.host, |_| Ok(()), |_| Ok(()), |_, _| {})
+        .unwrap();
+    assert!(run.complete(), "{}", run.human());
+    assert!(prefix.join("bin").is_dir());
+    assert!(home.join(".editor").is_symlink());
+}

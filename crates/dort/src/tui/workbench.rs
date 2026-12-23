@@ -655,7 +655,7 @@ fn environment_document(body: &str) -> Text<'static> {
                             | "Template"
                             | "HOME"
                             | "Command paths"
-                            | "Global prefix"
+                            | "Install location"
                             | "Node"
                             | "npm CLI"
                     )

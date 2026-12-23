@@ -12,23 +12,23 @@ use ratatui::{
 use std::collections::BTreeMap;
 
 pub(super) const PROVIDER_FIELD: usize = 3;
-const LABELS: [&str; 7] = [
+const LABELS: [&str; 6] = [
     "Tool ID",
     "Profiles (blank = base)",
     "Required tools",
     "Package manager",
     "Package",
     "Version (blank = default)",
-    "npm runtime tool",
 ];
 #[derive(Default)]
 pub struct State {
-    pub fields: [LineEdit; 7],
+    pub fields: [LineEdit; 6],
     pub focus: usize,
     pub failure: Option<String>,
     pub(super) change: Option<dort_core::tools::declaration::Change>,
     advanced: bool,
-    provider_drafts: BTreeMap<(usize, String), [LineEdit; 4]>,
+    legacy_runtime: Option<String>,
+    provider_drafts: BTreeMap<(usize, String), [LineEdit; 3]>,
 }
 fn list(s: &str) -> Vec<String> {
     s.split(',')
@@ -65,7 +65,6 @@ impl State {
         if seed.query == Query::NpmGlobals {
             self.fields[i + 2] = seed.version.into();
         }
-        self.fields[i + 3] = seed.runtime.unwrap_or_default().into();
     }
     pub(super) fn seed_tool(
         &mut self,
@@ -77,6 +76,10 @@ impl State {
         self.fields[0] = tool.id.clone().into();
         self.fields[1] = tool.profiles.join(", ").into();
         self.fields[2] = tool.requires.join(", ").into();
+        self.legacy_runtime = tool.install.runtime_tool.clone();
+        if self.legacy_runtime.is_some() {
+            self.advanced = true;
+        }
         {
             let install = &tool.install;
             let i = PROVIDER_FIELD;
@@ -87,7 +90,6 @@ impl State {
             .into();
             self.fields[i + 1] = install.package.clone().into();
             self.fields[i + 2] = install.version.clone().unwrap_or_default().into();
-            self.fields[i + 3] = install.runtime_tool.clone().unwrap_or_default().into();
         }
     }
     pub fn controls(&self) -> Vec<usize> {
@@ -102,16 +104,12 @@ impl State {
         controls.push(PROVIDER_FIELD);
         if self.fields[PROVIDER_FIELD..].iter().any(|s| !s.is_empty()) {
             controls.extend([4, 5]);
-            if self.fields[PROVIDER_FIELD] == "npm" || !self.fields[6].is_empty() {
-                controls.push(6);
-            }
         }
         controls
     }
-    const REFERENCES: [(usize, ReferenceField); 3] = [
+    const REFERENCES: [(usize, ReferenceField); 2] = [
         (1, ReferenceField::DeclarationProfiles),
         (2, ReferenceField::DeclarationTools),
-        (6, ReferenceField::DeclarationRuntime),
     ];
     pub(super) fn reference_field(index: usize) -> Option<ReferenceField> {
         Self::REFERENCES
@@ -147,14 +145,7 @@ impl State {
             .provider_drafts
             .get(&(field, value.into()))
             .cloned()
-            .unwrap_or_else(|| {
-                [
-                    value.into(),
-                    LineEdit::default(),
-                    LineEdit::default(),
-                    LineEdit::default(),
-                ]
-            });
+            .unwrap_or_else(|| [value.into(), LineEdit::default(), LineEdit::default()]);
         for (i, value) in next.into_iter().enumerate() {
             self.fields[field + i] = value;
         }
@@ -171,8 +162,7 @@ impl State {
         let install = serde_json::json!({
             "provider": f[PROVIDER_FIELD],
             "package": f[4],
-            "version": (!f[5].is_empty()).then_some(&f[5]),
-            "runtime_tool": (!f[6].is_empty()).then_some(&f[6])
+            "version": (!f[5].is_empty()).then_some(&f[5])
         });
         let profiles = if self.fields[1].is_empty() {
             vec!["base".into()]
@@ -195,7 +185,7 @@ impl State {
                     .find(|&i| {
                         self.fields[i].is_empty() && (i < 2 || !self.fields[i - 1].is_empty())
                     })
-                    .unwrap_or(self.focus.min(6));
+                    .unwrap_or(self.focus.min(5));
                 self.failure = Some(super::actions::diagnostic(&e));
                 None
             }
@@ -290,8 +280,9 @@ impl State {
             .collect();
         let editing = self.change.map(|_| {
             format!(
-                "Tool {}: ID fixed; packages stay installed.",
-                ui::inline(&self.fields[0])
+                "Tool {}: ID fixed; packages stay installed.{}",
+                ui::inline(&self.fields[0]),
+                self.legacy_runtime.as_ref().map(|id| format!(" Legacy runtime {} is ignored. Choose Required tools to retain its ordering.", ui::inline(id))).unwrap_or_default()
             )
         });
         let feedback = self

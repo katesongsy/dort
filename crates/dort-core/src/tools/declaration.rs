@@ -278,9 +278,12 @@ fn prepare(
     host: &HostContext,
     repository: &Path,
     profiles: &[String],
-    tool: Tool,
+    mut tool: Tool,
     change: Option<Change>,
 ) -> Result<Preview> {
+    if change != Some(Change::Remove) && tool.install.provider == crate::model::Provider::Npm {
+        tool.install.runtime_tool = None;
+    }
     crate::context::validate_absolute(repository)?;
     observation::validate_output_path(repository)?;
     let (local, local_config) = LocalConfig::load_bound(host)?;

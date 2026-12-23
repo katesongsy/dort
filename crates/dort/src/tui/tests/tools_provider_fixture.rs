@@ -17,7 +17,14 @@ pub(super) fn fixture(provider: Provider) -> Fixture {
     };
     fs::write(
         f.repo.join("dort.toml"),
-        format!("schema=1\n{runtime}[[tools]]\nid='demo'\n[tools.install]\n{spec}"),
+        format!(
+            "schema=1\n{runtime}[[tools]]\nid='demo'\n{}[tools.install]\n{spec}",
+            if provider == Provider::Npm {
+                "requires=['runtime']\n"
+            } else {
+                ""
+            }
+        ),
     )
     .unwrap();
     match provider {
