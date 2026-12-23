@@ -225,6 +225,9 @@ pub fn inspection(scope: &inspection::Description) -> String {
             inline(&npm.prefix.join("lib/node_modules").display().to_string())
         ));
     }
+    if scope.npm_location_not_created {
+        text.push_str("  Install location is not created yet. No packages can be present there.\n");
+    }
     if let Some(writable) = scope.npm_install_writable {
         text.push_str(if writable {
             "  Install location: writable\n"

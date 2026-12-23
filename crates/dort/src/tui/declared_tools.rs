@@ -388,6 +388,9 @@ fn inspection_lines(body: &mut Vec<Line<'static>>, d: &dort_core::tools::inspect
             .collect::<Vec<_>>()
             .join(":"),
     ));
+    if d.npm_location_not_created {
+        body.push(ui::metadata("Install location status", "Not created yet"));
+    }
     if let Some(writable) = d.npm_install_writable {
         body.push(ui::metadata(
             "Install access",

@@ -137,6 +137,8 @@ pub struct Description {
     pub npm_identity: Option<super::npm_runtime::Identity>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub npm_install_writable: Option<bool>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub npm_location_not_created: bool,
 }
 impl Description {
     pub fn physical_executable(&self) -> &Path {
@@ -255,6 +257,8 @@ impl Preview {
             super::npm_runtime::Identity::observe(&binding).map_err(|_| Failure::Unavailable)?;
         let writable = super::install::npm::install_location(&home, &binding.prefix).is_ok();
         let mut result = Self::npm_probe(binding, home, trusted_search_path)?;
+        result.description.npm_location_not_created =
+            identity.location.kind == crate::observation::Kind::Missing;
         result.description.npm_identity = Some(identity);
         result.description.npm_install_writable = Some(writable);
         Ok(result)
@@ -342,6 +346,7 @@ impl Preview {
                 brew_launcher: None,
                 npm_identity: None,
                 npm_install_writable: None,
+                npm_location_not_created: false,
             },
         })
     }
@@ -386,11 +391,30 @@ impl Preview {
         } else if !description.brew_current() {
             Err(Failure::Unavailable)
         } else {
-            let result = run_bounded(command(&description), LIMIT, TIMEOUT);
-            if description.brew_current() && npm_current() {
-                result.and_then(|bytes| catalog::parse(description.query, &bytes))
-            } else {
+            let missing = description.npm_binding.as_ref().and_then(missing_prefix);
+            let result = run_bounded_status(command(&description), LIMIT, TIMEOUT);
+            if !description.brew_current() || !npm_current() {
                 Err(Failure::Unavailable)
+            } else {
+                match result {
+                    Ok((bytes, true)) => catalog::parse(description.query, &bytes),
+                    // npm 11 returns ENOENT for a not-yet-created global prefix.
+                    // Only this exact provider diagnostic plus independent stable
+                    // absence evidence is an empty scope. Never hide generic errors.
+                    Ok((bytes, false))
+                        if missing.as_ref().is_some_and(|before| {
+                            description.npm_binding.as_ref().is_some_and(|binding| {
+                                missing_prefix(binding).as_ref() == Some(before)
+                                    && catalog::absent_npm_prefix(&bytes, &binding.prefix)
+                            })
+                        }) =>
+                    {
+                        description.npm_location_not_created = true;
+                        Ok(vec![])
+                    }
+                    Ok((_, false)) => Err(Failure::QueryFailed),
+                    Err(reason) => Err(reason),
+                }
             }
         };
         Report {
@@ -402,6 +426,17 @@ impl Preview {
         }
     }
 }
+fn missing_prefix(binding: &NpmBinding) -> Option<crate::observation::Entry> {
+    let entry = crate::observation::inspect(&binding.prefix, false)
+        .ok()?
+        .stable_parents();
+    if entry.kind != crate::observation::Kind::Missing {
+        return None;
+    }
+    crate::observation::trusted_parents(&entry.parents).ok()?;
+    Some(entry)
+}
+
 fn command(d: &Description) -> Command {
     let mut command = crate::platform::command(&d.executable);
     command
@@ -501,10 +536,23 @@ impl PrefixApproval {
 // Private raw payloads never implement Debug/Serialize or escape on errors. Concurrent,
 // nonblocking drains bound combined stdout/stderr even if a descendant holds a pipe.
 pub(crate) fn run_bounded(
-    mut command: Command,
+    command: Command,
     limit: usize,
     timeout: Duration,
 ) -> Result<Vec<u8>, Failure> {
+    let (bytes, success) = run_bounded_status(command, limit, timeout)?;
+    if success {
+        Ok(bytes)
+    } else {
+        Err(Failure::QueryFailed)
+    }
+}
+
+fn run_bounded_status(
+    mut command: Command,
+    limit: usize,
+    timeout: Duration,
+) -> Result<(Vec<u8>, bool), Failure> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -558,11 +606,7 @@ pub(crate) fn run_bounded(
                 && out_done
                 && err_done
             {
-                return if status.success() {
-                    Ok(bytes)
-                } else {
-                    Err(Failure::QueryFailed)
-                };
+                return Ok((bytes, status.success()));
             }
             thread::sleep(Duration::from_millis(1));
         }

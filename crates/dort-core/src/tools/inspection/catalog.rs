@@ -105,3 +105,28 @@ fn push(entries: &mut Vec<Installation>, package: &str, version: &str) -> Result
     entries.push(installation(package, version)?);
     Ok(())
 }
+
+/// npm's ENOENT from lstat/stat of the explicitly scoped, absent prefix.
+pub(super) fn absent_npm_prefix(bytes: &[u8], prefix: &std::path::Path) -> bool {
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return false;
+    };
+    let Some(error) = value.get("error") else {
+        return false;
+    };
+    if error.get("code").and_then(|v| v.as_str()) != Some("ENOENT")
+        || value.get("dependencies").is_some()
+    {
+        return false;
+    }
+    let Some(summary) = error.get("summary").and_then(|v| v.as_str()) else {
+        return false;
+    };
+    ["lstat", "stat"].iter().any(|operation| {
+        summary
+            == format!(
+                "ENOENT: no such file or directory, {operation} '{}'",
+                prefix.display()
+            )
+    })
+}

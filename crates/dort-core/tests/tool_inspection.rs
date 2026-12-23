@@ -275,3 +275,51 @@ printf '%s\n' "$HOME/custom-global"
         "p"
     );
 }
+
+#[test]
+fn npm_absent_location_enoent_is_empty_only_with_matching_direct_evidence() {
+    use dort_core::tools::inspection;
+    let home = TestHome::new();
+    let cli = home.host.home.join("npm-cli.js");
+    fs::write(&cli, "fixture CLI").unwrap();
+    let prefix = home.host.home.join("not-created");
+    let node = preview(&home, Query::BrewFormulae, r#"
+if [ -f "$HOME/wrong" ]; then target="$HOME/other"; else target="$HOME/not-created"; fi
+printf '{"error":{"code":"ENOENT","summary":"ENOENT: no such file or directory, lstat '\''%s'\''"}}' "$target"
+exit 1
+"#).description().executable.clone();
+    let binding = NpmBinding {
+        runtime_tool: String::new(),
+        node,
+        npm_cli: cli,
+        prefix: prefix.clone(),
+    };
+    let make = || {
+        inspection::Preview::bound_npm(
+            binding.clone(),
+            home.host.home.clone(),
+            vec![home.host.home.join("trusted-bin")],
+        )
+        .unwrap()
+    };
+    let report = make().approve().inspect();
+    assert!(
+        matches!(report.observation, Observation::Complete { installations } if installations.is_empty())
+    );
+    assert!(report.description.npm_location_not_created && !prefix.exists());
+    fs::write(home.host.home.join("wrong"), "fixture").unwrap();
+    assert!(matches!(
+        make().approve().inspect().observation,
+        Observation::Unavailable {
+            reason: Failure::QueryFailed
+        }
+    ));
+    fs::remove_file(home.host.home.join("wrong")).unwrap();
+    fs::create_dir(&prefix).unwrap();
+    assert!(matches!(
+        make().approve().inspect().observation,
+        Observation::Unavailable {
+            reason: Failure::QueryFailed
+        }
+    ));
+}
