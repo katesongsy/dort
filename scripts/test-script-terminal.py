@@ -234,7 +234,31 @@ policy="on-change"
         history = json.loads(call([binary,"--json","scripts","history"]))
         assert len(history)==1 and history[0]["status"]=="cancelled"
         assert history[0]["snapshot_cleaned"], history
-        print("PASS native script create, choice-based declaration, review, run, cancellation and history")
+        # Populate legacy records, rebuild once, and exercise indexed pages.
+        matches = list(home.rglob("scripts-attempts"))
+        assert len(matches) == 1, matches
+        saved_records = matches[0]
+        for i in range(1, 106):
+            archived = dict(history[0])
+            archived["id"] = f"{i:064x}"
+            archived["script"] = f"archived-{i:03d}"
+            archived["started_ns"] = archived["started_ns"] - i
+            archived.pop("snapshot", None)
+            path = saved_records / (archived["id"] + ".json")
+            path.write_text(json.dumps(archived))
+            path.chmod(0o600)
+        call([binary, "scripts", "rebuild-history"])
+        with Session([binary, "tui"], env, size=(50, 150)) as session:
+            session.wait(b"loaded.")
+            session.press(b"S", b"Scripts / Declared")
+            session.press(b"3", b"Scripts / History")
+            session.wait(b"Load older attempts")
+            assert b"archived-100" not in session.screen.text()
+            session.send(b"\x1b[17~")  # F6: load the next indexed page.
+            session.wait(b"archived-100")
+            session.send(b"q")
+            session.finish()
+        print("PASS native script create, choice-based declaration, review, run, cancellation and indexed history pagination")
 
 if __name__ == "__main__":
     run(sys.argv[1] if len(sys.argv)>1 else artifact(["build","-p","dort"],"binary"))

@@ -274,8 +274,13 @@ impl RecoveryPreview {
         let original = state
             .read_bounded(&format!("{id}.json"), 64 * 1024)?
             .ok_or_else(|| invalid("Script attempt not found."))?;
-        let attempt: Attempt =
+        let attempt = super::history_attempt(host, root, id)?
+            .ok_or_else(|| invalid("Script attempt not found in the history index."))?;
+        let current: Attempt =
             serde_json::from_str(&original).map_err(|_| invalid("Invalid script attempt."))?;
+        if super::encode(&current)? != super::encode(&attempt)? {
+            return Err(invalid("Script attempt changed. Review recovery again."));
+        }
         if attempt.id != id || attempt.repository_id != repository_id || attempt.schema != 1 {
             return Err(invalid("Attempt does not belong to this repository."));
         }
@@ -350,10 +355,9 @@ impl RecoveryApproval {
         let state = PrivateDir::open(&host.state_dir.join("scripts-attempts"), false)?
             .ok_or_else(|| invalid("Script history unavailable."))?;
         let mut attempt = fresh.attempt;
-        let record = format!("{}.json", attempt.id);
         if fresh.review.reconcile {
             attempt.reconciled_at = Some(now());
-            state.replace(&record, &encode(&attempt)?)?;
+            super::store::Store::persist(host, &attempt, false)?;
         }
         let mut cleanup_error = None;
         if fresh.review.cleanup {
@@ -364,7 +368,7 @@ impl RecoveryApproval {
             match cleanup(&state, reference, &fresh.tree) {
                 Ok(()) => {
                     attempt.snapshot_cleaned = true;
-                    state.replace(&record, &encode(&attempt)?)?;
+                    super::store::Store::persist(host, &attempt, false)?;
                 }
                 Err(error) => cleanup_error = Some(error.to_string()),
             }

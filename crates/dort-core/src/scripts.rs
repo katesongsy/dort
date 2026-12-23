@@ -2,6 +2,7 @@
 mod change;
 mod process;
 mod recovery;
+mod store;
 use crate::{
     Error, Manifest, Result,
     context::HostContext,
@@ -24,6 +25,9 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
+};
+pub use store::{
+    HistoryPage, history, history_attempt, history_page, latest_attempts, rebuild_history,
 };
 
 pub(crate) const MAX_SOURCE: u64 = 1024 * 1024;
@@ -648,8 +652,7 @@ impl Approval {
             stdout_truncated: false,
             stderr_truncated: false,
         };
-        let record = format!("{}.json", attempt.id);
-        state.create(&record, encode(&attempt)?.as_bytes())?;
+        store::Store::persist(host, &attempt, true)?;
         let snapshot = snapshot.keep();
         let outcome = process::run(host, &old.review, &snapshot, &file, cancelled);
         attempt.ended = Some(now());
@@ -658,12 +661,12 @@ impl Approval {
         attempt.signal = outcome.signal;
         attempt.stdout_truncated = outcome.stdout.truncated;
         attempt.stderr_truncated = outcome.stderr.truncated;
-        state.replace(&record, &encode(&attempt)?)?;
+        store::Store::persist(host, &attempt, false)?;
         if attempt.status != Status::Interrupted
             && recovery::cleanup_after_run(&state, &reference).is_ok()
         {
             attempt.snapshot_cleaned = true;
-            state.replace(&record, &encode(&attempt)?)?;
+            store::Store::persist(host, &attempt, false)?;
         }
         Ok(RunResult {
             attempt,
@@ -747,44 +750,4 @@ pub struct RunResult {
     pub attempt: Attempt,
     pub stdout: String,
     pub stderr: String,
-}
-pub fn history(host: &HostContext, root: &Path) -> Result<Vec<Attempt>> {
-    let Some(state) = PrivateDir::open(&host.state_dir.join("scripts-attempts"), false)? else {
-        return Ok(vec![]);
-    };
-    let local = LocalConfig::load(host)?;
-    let id = local
-        .repository_id(root)
-        .ok_or_else(|| invalid("Choose a registered repository."))?;
-    let mut attempts = Vec::new();
-    for entry in std::fs::read_dir(&state.path)
-        .map_err(|e| io_error("list script history", &state.path, e))?
-    {
-        let entry = entry.map_err(|e| io_error("read script history entry", &state.path, e))?;
-        let name = entry.file_name();
-        let Some(name) = name.to_str().filter(|s| s.ends_with(".json")) else {
-            continue;
-        };
-        let Some(text) = state.read_bounded(name, 64 * 1024)? else {
-            continue;
-        };
-        let attempt: Attempt =
-            serde_json::from_str(&text).map_err(|_| invalid("Invalid script history record."))?;
-        if attempt.schema != 1 {
-            return Err(invalid("Unsupported script history version."));
-        }
-        if attempt.repository_id == id {
-            attempts.push(attempt);
-        }
-    }
-    attempts.sort_by(|a, b| {
-        b.started_ns
-            .unwrap_or_else(|| b.started.saturating_mul(1_000_000_000))
-            .cmp(
-                &a.started_ns
-                    .unwrap_or_else(|| a.started.saturating_mul(1_000_000_000)),
-            )
-            .then(b.id.cmp(&a.id))
-    });
-    Ok(attempts)
 }

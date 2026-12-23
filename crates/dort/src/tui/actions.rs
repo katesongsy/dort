@@ -1585,6 +1585,7 @@ pub enum Task {
 }
 pub enum Output {
     Scripts(Box<super::scripts::Page>),
+    ScriptHistoryPage(dort_core::scripts::HistoryPage),
     ScriptSource(Box<dort_core::template_files::Source>, bool),
     ScriptFinished(Box<super::scripts::Page>, String, bool),
     Secrets(Box<super::secrets::Page>),

@@ -29,6 +29,8 @@ pub(super) enum Command {
         #[arg(long)]
         id: Option<String>,
     },
+    /// Rebuild the SQLite index from saved script attempt records.
+    RebuildHistory,
     Reconcile {
         id: String,
         #[arg(long)]
@@ -132,6 +134,22 @@ pub(super) fn execute(
     match command {
         Command::List => list(host, &root, profiles, cli.json)?,
         Command::History { id } => history(host, &root, id.as_deref(), cli.json)?,
+        Command::RebuildHistory => {
+            if cli.dry_run {
+                if cli.json {
+                    print_git_json(&serde_json::json!({"would_rebuild": true}))?;
+                } else {
+                    println!("Would rebuild the script history index from saved records.");
+                }
+            } else {
+                let count = scripts::rebuild_history(host)?;
+                if cli.json {
+                    print_git_json(&serde_json::json!({"indexed": count}))?;
+                } else {
+                    println!("Rebuilt script history index: {count} attempts.");
+                }
+            }
+        }
         Command::Show { id } => {
             let git = Git::new(crate::environment::resolve_git()?)?;
             let preview = prepare(host, &root, profiles, id, &git)?;
@@ -246,13 +264,14 @@ fn list(host: &HostContext, root: &Path, profiles: &[String], json: bool) -> Res
     Ok(())
 }
 fn history(host: &HostContext, root: &Path, id: Option<&str>, json: bool) -> Result<()> {
-    let mut rows = scripts::history(host, root)?;
-    if let Some(id) = id {
-        rows.retain(|r| r.id == id);
-        if rows.is_empty() {
-            return Err(invalid("Attempt not found."));
-        }
-    }
+    let rows = if let Some(id) = id {
+        vec![
+            scripts::history_attempt(host, root, id)?
+                .ok_or_else(|| invalid("Attempt not found."))?,
+        ]
+    } else {
+        scripts::history(host, root)?
+    };
     if json {
         return print_git_json(&rows);
     }

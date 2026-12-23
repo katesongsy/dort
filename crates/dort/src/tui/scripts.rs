@@ -40,6 +40,7 @@ fn invalid(s: impl Into<String>) -> Error {
 pub enum Request {
     Open(Kind),
     Reload(PathBuf, Vec<String>),
+    OlderHistory(PathBuf, String),
     Declaration(PathBuf, Vec<String>, Box<manifest_edit::ScriptChange>),
     Source(PathBuf, PathBuf, bool),
     WriteSource(PathBuf, Vec<String>, Box<template_files::Change>, String),
@@ -218,6 +219,13 @@ pub fn dispatch(
                 host, &root, &profiles,
             )?)));
         }
+        Request::OlderHistory(root, before) => {
+            return Ok(Output::ScriptHistoryPage(scripts::history_page(
+                host,
+                &root,
+                Some(&before),
+            )?));
+        }
         Request::Declaration(root, profiles, change) => {
             let p = manifest_edit::Preview::prepare(
                 host,
@@ -268,6 +276,8 @@ pub struct Page {
     profiles: Vec<String>,
     rows: Vec<scripts::Listing>,
     attempts: Vec<scripts::Attempt>,
+    next_history: Option<String>,
+    latest: std::collections::BTreeMap<String, scripts::Attempt>,
     sources: Vec<template_files::Row>,
     sources_error: Option<String>,
     catalog: Catalog,
@@ -300,11 +310,17 @@ impl Page {
             Ok(rows) => (rows, None),
             Err(error) => (vec![], Some(error.to_string())),
         };
+        let rows = scripts::list(host, root, profiles)?;
+        let history = scripts::history_page(host, root, None)?;
+        let latest =
+            scripts::latest_attempts(host, root, rows.iter().map(|r| r.declaration.id.clone()))?;
         Ok(Self {
             root: root.to_owned(),
             profiles: profiles.to_vec(),
-            rows: scripts::list(host, root, profiles)?,
-            attempts: scripts::history(host, root)?,
+            rows,
+            attempts: history.rows,
+            next_history: history.next,
+            latest,
             sources,
             sources_error,
             catalog,
@@ -347,6 +363,14 @@ impl Page {
                     .position(|r| &r.path == path)
                     .unwrap_or(0);
             }
+        }
+    }
+    pub(super) fn append_history(&mut self, page: scripts::HistoryPage) {
+        let first = self.attempts.len();
+        self.attempts.extend(page.rows);
+        self.next_history = page.next;
+        if first < self.attempts.len() {
+            self.row(first);
         }
     }
     pub fn kind(&self) -> Kind {
@@ -574,6 +598,9 @@ impl Page {
                         self.row(index);
                     }
                     KeyCode::F(5) => return self.task(Request::Reload(root, profiles)),
+                    KeyCode::F(6) if hist => {
+                        return self.task(Request::OlderHistory(root, self.next_history.clone()?));
+                    }
                     KeyCode::Enter if sources => {
                         return self.task(Request::Source(
                             root,
@@ -827,6 +854,9 @@ impl Page {
                 }
             }
             Kind::History => {
+                if self.next_history.is_some() {
+                    button(app, "Load older attempts", "F6", KeyCode::F(6));
+                }
                 if let Some(a) = self.history() {
                     button(app, "Details", "Enter", KeyCode::Enter);
                     if a.status != Status::Succeeded && a.reconciled_at.is_none() {
@@ -916,7 +946,7 @@ impl Page {
                 if let Some(description) = &d.description {
                     lines.push(Line::raw(ui::inline(description)));
                 }
-                let last = self.attempts.iter().find(|a| a.script == d.id);
+                let last = self.latest.get(&d.id);
                 lines.extend([
                     field("Source", &d.source.display().to_string(), Tone::Neutral),
                     field(

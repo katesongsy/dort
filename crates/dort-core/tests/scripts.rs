@@ -631,6 +631,8 @@ fn interrupted_record_blocks_automatic_retry_until_explicit_reviewed_run() {
     record["status"] = "interrupted".into();
     record["ended"] = serde_json::Value::Null;
     fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    assert!(scripts::history_attempt(&f.home.host, &f.root, &attempt.id).is_err());
+    scripts::rebuild_history(&f.home.host).unwrap();
     assert!(!environment(&f, false).has_script_review());
     let run = apply(&f, false, false);
     assert!(!run.complete());
@@ -777,6 +779,7 @@ fn interrupted_snapshot(f: &Fixture) -> (String, PathBuf) {
     record["snapshot"] = serde_json::json!({"name":"script-synthetic-orphan","device":metadata.dev(),"inode":metadata.ino()});
     record["snapshot_cleaned"] = false.into();
     fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+    scripts::rebuild_history(&f.home.host).unwrap();
     let run = dort_core::local::repository_state_path(&f.home.host, &attempt.repository_id)
         .unwrap()
         .join("environment/run.json");
@@ -847,4 +850,46 @@ fn snapshot_cleanup_unlinks_symlink_without_touching_external_target() {
         fs::read_to_string(f.home.host.home.join("precious")).unwrap(),
         "keep"
     );
+}
+
+#[test]
+fn indexed_history_and_on_change_ignore_unindexed_files_until_explicit_rebuild() {
+    let Some(f) = Fixture::new("printf x >> \"$HOME/sentinel\"\n", "policy='on-change'\n") else {
+        return;
+    };
+    assert!(apply(&f, false, true).complete());
+    let attempt = scripts::history(&f.home.host, &f.root).unwrap().remove(0);
+    let poison = f
+        .home
+        .host
+        .state_dir
+        .join("scripts-attempts")
+        .join(format!("{}.json", "f".repeat(64)));
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&poison)
+        .unwrap()
+        .write_all(b"not JSON")
+        .unwrap();
+    assert_eq!(scripts::history(&f.home.host, &f.root).unwrap().len(), 1);
+    assert_eq!(
+        scripts::history_attempt(&f.home.host, &f.root, &attempt.id)
+            .unwrap()
+            .unwrap()
+            .status,
+        Status::Succeeded
+    );
+    assert!(apply(&f, false, false).complete());
+    assert_eq!(
+        fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+        "x"
+    );
+    assert!(scripts::rebuild_history(&f.home.host).is_err());
+    assert_eq!(scripts::history(&f.home.host, &f.root).unwrap().len(), 1);
+    fs::remove_file(poison).unwrap();
+    assert_eq!(scripts::rebuild_history(&f.home.host).unwrap(), 1);
 }

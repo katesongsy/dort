@@ -248,7 +248,7 @@ Create a shell script in the repository's `scripts/` folder and track it with Gi
 
 - **1 Declared:** Add (a), Edit (e), Remove (d). Enter opens details; **Review run (R)** prepares the selected script. In Add or Edit, Tab moves through fields; Space opens a picker for the source, shell, policy, profiles, required tools and files, inputs and preceding scripts. Space toggles multiple choices; Enter applies them to the draft. Enter in the form opens the save review. Removing a declaration leaves its source and previous effects in place.
 - **2 Sources:** Lists files under `scripts/`, including undeclared sources. New source (n), Enter to view, Edit (e). Ctrl-S opens the save review. Track saved sources and inputs with Git before execution.
-- **3 History:** Enter opens attempt details. Reconcile effects (u) acknowledges an unsuccessful or interrupted attempt; Review cleanup (x) removes a reviewed remaining private snapshot after reconciliation.
+- **3 History:** Enter opens attempt details. F6 loads another page of older attempts; F5 refreshes the newest page. Reconcile effects (u) acknowledges an unsuccessful or interrupted attempt; Review cleanup (x) removes a reviewed remaining private snapshot after reconciliation.
 
 Use Tab to switch between the list and details, Esc to go back from details, and F5 to refresh.
 
@@ -263,6 +263,8 @@ dort scripts run setup-nvim
 dort scripts history
 dort scripts history --id RECORD_ID
 ```
+
+Script history and on-change hashes use Dort's shared local `state.db` index. The previous private execution records are imported once; normal history and on-change checks query the index instead of scanning folders. Use `dort scripts rebuild-history` to rebuild it from saved records if necessary. The rebuild never executes scripts. An interrupted metadata write can finish publishing its saved record before the index is rebuilt. Rebuild after using an older Dort binary that writes script records without updating the index. Failed or interrupted attempts remain visible and do not replace successful change evidence.
 
 `scripts edit` takes a complete replacement declaration with the same options as add. `scripts remove ID` removes the declaration only. Git and the local machine keep the script and its effects.
 

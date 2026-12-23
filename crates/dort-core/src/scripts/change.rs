@@ -269,22 +269,35 @@ pub(crate) fn auto_candidates(
     tools: &ToolFacts,
     base_ready: bool,
 ) -> Result<Vec<AutoCandidate>> {
-    let (_, manifest, _, active) = scope(host, root, temporary)?;
+    let (local, manifest, _, active) = scope(host, root, temporary)?;
     let order = validate_graph(&manifest.scripts)?;
     if order.is_empty() {
         return Ok(vec![]);
     }
-    let history = history(host, root)?;
+    let repository_id = local
+        .repository_id(root)
+        .ok_or_else(|| invalid("Choose a registered repository."))?;
+    let store = super::store::Store::open(host, false)?;
     let mut satisfied: BTreeMap<String, String> = BTreeMap::new();
     let mut rows = Vec::new();
     let mut waiting_for: Option<String> = None;
     for script in order {
         let id = script.id.as_str();
+        let latest =
+            if script.policy == Policy::OnChange && profiles::selected(&script.profiles, &active) {
+                store
+                    .as_ref()
+                    .map(|db| db.latest(host, repository_id, id, false, true))
+                    .transpose()?
+                    .flatten()
+            } else {
+                None
+            };
         let row = if !profiles::selected(&script.profiles, &active) {
             AutoCandidate::new(id, ChangeStatus::Inactive, None)
         } else if script.policy == Policy::Manual {
             AutoCandidate::new(id, ChangeStatus::Manual, None)
-        } else if let Some(latest) = history.iter().find(|attempt| attempt.script == id)
+        } else if let Some(latest) = &latest
             && latest.status == Status::Interrupted
             && latest.reconciled_at.is_none()
         {
@@ -340,13 +353,26 @@ pub(crate) fn auto_candidates(
                 },
             ) {
                 Ok((preview, fingerprint)) => {
-                    let latest = history.iter().find(|a| a.script == id);
-                    let last_success = history
-                        .iter()
-                        .find(|a| a.script == id && a.status == Status::Succeeded);
-                    let status = if latest.is_some_and(|a| a.status != Status::Succeeded) {
+                    let last_success = if latest
+                        .as_ref()
+                        .is_some_and(|a| a.status == Status::Succeeded)
+                    {
+                        store
+                            .as_ref()
+                            .map(|db| db.latest(host, repository_id, id, true, true))
+                            .transpose()?
+                            .flatten()
+                    } else {
+                        None
+                    };
+                    let status = if latest
+                        .as_ref()
+                        .is_some_and(|a| a.status != Status::Succeeded)
+                    {
                         ChangeStatus::Failed
-                    } else if last_success.and_then(|a| a.change_fingerprint.as_deref())
+                    } else if last_success
+                        .as_ref()
+                        .and_then(|a| a.change_fingerprint.as_deref())
                         == Some(&fingerprint)
                     {
                         satisfied.insert(id.to_owned(), fingerprint.clone());
@@ -363,9 +389,12 @@ pub(crate) fn auto_candidates(
                         preview: status.eligible().then_some(preview),
                         fingerprint: Some(fingerprint),
                         after,
-                        reconciliation: latest.filter(|a| a.reconciled_at.is_some()).and_then(
-                            |a| Some((a.environment_run.clone()?, a.change_fingerprint.clone()?)),
-                        ),
+                        reconciliation: latest
+                            .as_ref()
+                            .filter(|a| a.reconciled_at.is_some())
+                            .and_then(|a| {
+                                Some((a.environment_run.clone()?, a.change_fingerprint.clone()?))
+                            }),
                     }
                 }
                 Err(error) => {
@@ -399,14 +428,23 @@ pub fn predecessor_evidence(
     root: &Path,
     declaration: &Declaration,
 ) -> Result<BTreeMap<String, String>> {
-    let history = history(host, root)?;
+    if declaration.after.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let local = crate::local::LocalConfig::load(host)?;
+    let repository_id = local
+        .repository_id(root)
+        .ok_or_else(|| invalid("Choose a registered repository."))?;
+    let store = super::store::Store::open(host, false)?;
     declaration
         .after
         .iter()
         .map(|id| {
-            let latest = history
-                .iter()
-                .find(|a| &a.script == id)
+            let latest = store
+                .as_ref()
+                .map(|db| db.latest(host, repository_id, id, false, true))
+                .transpose()?
+                .flatten()
                 .filter(|a| a.status == Status::Succeeded)
                 .and_then(|a| a.change_fingerprint.clone())
                 .ok_or_else(|| invalid(format!("Run required script {id} successfully first.")))?;

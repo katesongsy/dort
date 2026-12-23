@@ -44,7 +44,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const STATE_RECOVERY: &str = "Keep the saved files and finish Recovery first. To start fresh, close Dort and move state.db and any state.db-* files aside. Dort creates a new database and rebuilds history from saved operation records. Tool install records saved only in the old database stay there.";
+const STATE_RECOVERY: &str = "Keep the saved files and finish Recovery first. To start fresh, close Dort and move state.db and any state.db-* files aside. Dort creates a new database and rebuilds history from saved operation and script records. Tool install records saved only in the old database stay there.";
 
 #[derive(Serialize)]
 pub struct DoctorIssue {

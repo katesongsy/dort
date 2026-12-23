@@ -107,6 +107,13 @@ impl App {
                 self.status = "".into();
                 None
             }
+            Ok(Output::ScriptHistoryPage(history)) => {
+                if let Some(page) = self.scripts_page() {
+                    page.append_history(history);
+                }
+                self.status = "".into();
+                None
+            }
             Ok(Output::ScriptSource(source, edit)) => {
                 if let Some(page) = self.scripts_page() {
                     page.source(*source, edit);
