@@ -1,6 +1,6 @@
 # Dort website
 
-Cloudflare Workers Static Assets serves the `dort.sh` homepage and user guide.
+Cloudflare Workers Static Assets serves the `dort.sh` homepage, user guide and comparison article.
 
 ## Work locally
 
@@ -14,6 +14,8 @@ pnpm run dev
 `pnpm run build` writes the static site to `dist/`. Keep optional dependencies enabled so pnpm installs the prebuilt esbuild and workerd binaries without running their install scripts.
 
 Edit the guide in `../docs/user/`. Vite generates the guide HTML before dev and build. `README.md` maps to `/docs/`; other files map to `/docs/<filename>/` without the `.md` extension. Use relative Markdown links between guide pages. A missing page or heading fails the build. Restart the dev server after editing Markdown.
+
+Edit the comparison article in `scripts/compare.tsx`. Vite generates static HTML at `/compare/`. Keep competitor claims grounded in their current official documentation.
 
 The Button, Badge, and Tabs source comes from the shadcn/ui New York registry.
 

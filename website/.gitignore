@@ -1,6 +1,7 @@
 node_modules/
 dist/
 /docs/**/*.html
+/compare/index.html
 test-results/
 playwright-report/
 .wrangler/

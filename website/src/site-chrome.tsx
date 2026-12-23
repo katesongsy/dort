@@ -3,11 +3,12 @@ import { ArrowUpRight } from "lucide-react"
 export const links = {
   github: "https://github.com/katesongsy/dort",
   guide: "/docs/",
+  compare: "/compare/",
   quickStart: "/docs/getting-started/",
   releases: "https://github.com/katesongsy/dort/releases",
 } as const
 
-export function SiteHeader() {
+export function SiteHeader({ currentPage }: { currentPage?: "compare" } = {}) {
   return (
     <header className="site-header">
       <div className="container header-content">
@@ -17,6 +18,7 @@ export function SiteHeader() {
         </a>
         <nav className="nav-links" aria-label="Main navigation">
           <a href={links.guide}>Guide</a>
+          <a href={links.compare} aria-current={currentPage === "compare" ? "page" : undefined}>Compare</a>
           <a href={links.github}>GitHub <ArrowUpRight aria-hidden="true" size={15} /></a>
         </nav>
       </div>
@@ -38,6 +40,7 @@ export function SiteFooter() {
         <nav className="nav-links" aria-label="Footer navigation">
           <a href={links.github}>GitHub</a>
           <a href={links.releases}>Releases</a>
+          <a href={links.compare}>Compare</a>
         </nav>
       </div>
     </footer>

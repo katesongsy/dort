@@ -416,3 +416,34 @@ code, pre { font-family: var(--mono); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0s !important; transition-duration: 0s !important; }
 }
+
+/* The comparison article shares the guide's typography and site chrome. */
+.nav-links a[aria-current="page"] { color: var(--pine); text-decoration: underline; text-underline-offset: 0.22em; }
+.comparison-teaser { margin-top: 1.15rem; color: var(--muted); font-size: 0.95rem; }
+.comparison-teaser a { color: var(--pine); font-weight: 650; text-decoration: underline; text-underline-offset: 0.2em; }
+.comparison-teaser svg { display: inline; vertical-align: middle; }
+.comparison-layout { display: grid; grid-template-columns: minmax(0, 50rem); justify-content: center; padding-block: clamp(2rem, 5.5vw, 5.25rem); }
+.comparison-article .comparison-lead { color: var(--muted); font-size: clamp(1.15rem, 2vw, 1.5rem); line-height: 1.45; }
+.comparison-article .comparison-callout { margin-block: 1.8rem; padding: clamp(1rem, 3vw, 1.65rem); background: var(--tint); border: 1px solid var(--line); border-inline-start: 4px solid var(--pine); }
+.comparison-article .comparison-callout h2 { margin: 0 0 0.65rem; font-size: clamp(1.35rem, 2.6vw, 1.85rem); }
+.comparison-callout p { margin-bottom: 1rem; }
+.comparison-article .comparison-primary { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; min-height: 44px; padding: 0.5rem 0.85rem; color: var(--sheet); background: var(--pine); border-radius: 4px; font-weight: 650; text-decoration: none; }
+.comparison-primary:hover { background: var(--ink); }
+.comparison-article .comparison-table { table-layout: fixed; }
+.comparison-table caption { color: var(--muted); text-align: start; margin-bottom: 0.6rem; }
+.comparison-table th:first-child { width: 20%; }
+.comparison-table tbody th { background: var(--sheet); }
+.comparison-table .comparison-dort > * { background: var(--tint); }
+.comparison-table .comparison-dort th { color: var(--pine); }
+.comparison-article .comparison-capture { width: 100%; margin-block: 1.5rem; margin-inline: 0; }
+.comparison-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem 1.1rem; }
+.comparison-actions a { min-height: 44px; display: inline-flex; align-items: center; }
+.comparison-note { color: var(--muted); font-size: 0.85rem; }
+@media (max-width: 28rem) {
+  .header-content { gap: 0.5rem; }
+  .header-content .nav-links { gap: 0.55rem; }
+  .header-content .nav-links a { font-size: 0.85rem; }
+  .comparison-article .comparison-table { font-size: 0.8rem; }
+  .comparison-article .comparison-table :is(th, td) { padding: 0.4rem 0.3rem; }
+  .comparison-table th:first-child { width: 24%; }
+}

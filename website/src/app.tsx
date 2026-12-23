@@ -63,6 +63,7 @@ function Workflow() {
           <p>In Tools, check whether declared Homebrew and npm packages are installed. Review what is missing before you install it.</p>
         </article>
       </div>
+      <p className="comparison-teaser">Already using another dotfile or environment manager? <a href={links.compare}>Compare Dort with chezmoi, yadm, GNU Stow and mise <ArrowRight size={16} aria-hidden="true" /></a></p>
     </section>
   )
 }
