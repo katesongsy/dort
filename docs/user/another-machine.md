@@ -13,11 +13,11 @@ Before leaving your original machine, commit and push `dort.toml` and the source
 
 | Situation | Action |
 | --- | --- |
-| A trusted HTTPS URL without embedded credentials, or a local Git source | **Clone repository** |
+| A trusted HTTPS URL without embedded credentials, an SSH source, or a local Git source | **Clone repository** |
 | You have already cloned the repository | **Create or attach**, pointing to the existing checkout |
-| A private SSH repository or one requiring ordinary Git authentication | Clone with Git outside Dort, then attach the checkout |
+| A private HTTPS repository that needs a token or password | Clone with Git outside Dort, then attach the checkout |
 
-For Dort's clone workflow, use an unused destination folder with an existing parent. Review its source and destination before confirming. The cloned repository must have a valid `dort.toml` to register.
+For Dort's clone workflow, use an unused destination folder with an existing parent. Review its source and destination before confirming. The cloned repository must have a valid `dort.toml` to register. SSH clone uses system OpenSSH, your SSH agent and `~/.ssh/known_hosts`. Load your key with `ssh-add` before cloning. For example, `dort --dry-run clone git@example.com:owner/dotfiles.git /path/to/new-repository` previews an SSH clone.
 
 Cloning or attaching does not deploy files, install packages, execute scripts or change profile choices. If the clone remains unregistered because its manifest is invalid, [repair the manifest](manifest.md#repair-an-unregistered-clone) before continuing.
 
