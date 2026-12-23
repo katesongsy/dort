@@ -30,8 +30,10 @@ For TUI recovery, create a disposable run with `drive.py new`. Use the `support/
 
 For manifest recovery, clone a local Git source whose `dort.toml` contains `schema = 1` and a legacy `ubuntu` key. Confirm clone publishes the folder but does not register it. Choose **Repair manifest** on the clone result and inspect the `ubuntu`/`linux` diff. Verify the draft opens for the clone without asking for its path. Cancel and compare the original bytes. Approve a new review, then compare the private `before.toml` to the original and verify the repaired manifest parses. Confirm the registry is unchanged until a separate attach.
 
+To prove SSH clone, expose a trusted Unix socket as `SSH_AUTH_SOCK` and create a trusted `~/.ssh/known_hosts`, then run `cargo test -p dort-core --test clone_ssh --locked`. It covers SSH preview acceptance, refusal when `known_hosts` changes before approval, and the missing agent or host trust messages. For a full clone proof, use a disposable SSH server and loaded agent key, then confirm Home files and packages stay untouched.
+
 ## Gotchas
 
 - **Plan** and `--dry-run` must leave the package-manager log unchanged.
-- A local clone source must use an absolute path. Check that an invalid clone stays on disk but has no registration.
+- A local clone source must use an absolute path. An SSH clone needs a trusted `SSH_AUTH_SOCK` socket and a trusted `~/.ssh/known_hosts` file. Check that an invalid clone stays on disk but has no registration.
 - After a failed or interrupted install, Resume must remain blocked until a fresh check confirms the package from the package manager. Use a fixture provider. Never interrupt a real package install to verify this path.

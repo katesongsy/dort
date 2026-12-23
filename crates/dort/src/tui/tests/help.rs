@@ -65,7 +65,7 @@ fn forms_actions_and_search_keep_exact_drafts_scroll_and_focus() {
         (Form::Init, "give an unused path"),
         (Form::Adopt, "repository file available at the old path"),
         (Form::Check, "Base is always active"),
-        (Form::Clone, "HTTPS Git URL or absolute local Git path"),
+        (Form::Clone, "an SSH source or an absolute local Git path"),
     ] {
         let mut app = App::new(false);
         app.shell.overlay = Some(Overlay::Form(form));

@@ -6,8 +6,8 @@ Start with a trusted Git repository configured for Dort. On the original machine
 
 [Install Dort](getting-started.md) and make sure a trusted Git executable is on PATH. Run `dort` in a terminal. In **Overview**, choose one path:
 
-- **Clone repository**. Press `Tab` to edit the fields. Enter a credential-free HTTPS URL or an absolute local Git source in **Git source**. Use an unused path for **New folder** and make sure its parent exists. Choose **Review clone and registration**. Check the source and destination, then approve **Clone and register**. Choose **Done** after a successful clone.
-- **Create or attach**. If you already cloned the repository, press `Tab` to enter its folder in **Path**. The checkout must contain a valid `dort.toml`. Choose **Review read-only preview**, then approve **Confirm changes**. Choose **Done** after a successful attach. For an SSH remote, clone with Git outside Dort and use this path to attach the checkout.
+- **Clone repository**. Press `Tab` to edit the fields. Enter a credential-free HTTPS URL, an SSH source, or an absolute local Git source in **Git source**. SSH uses system OpenSSH, your SSH agent and `~/.ssh/known_hosts`; load your key with `ssh-add` before cloning. Use an unused path for **New folder** and make sure its parent exists. Choose **Review clone and registration**. Check the source and destination, then approve **Clone and register**. Choose **Done** after a successful clone.
+- **Create or attach**. If you already cloned the repository, press `Tab` to enter its folder in **Path**. The checkout must contain a valid `dort.toml`. Choose **Review read-only preview**, then approve **Confirm changes**. Choose **Done** after a successful attach. For a private HTTPS remote that needs a token or password, clone with Git outside Dort and use this path to attach the checkout.
 
 Cloning or attaching chooses a repository without installing packages or changing your home files. If Dort keeps a clone but cannot register it, see [Repair an unregistered clone](manifest.md#repair-an-unregistered-clone).
 

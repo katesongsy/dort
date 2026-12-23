@@ -171,12 +171,13 @@ In **Overview → Profiles**, select a profile and choose **Local choice**. Sele
 
 ```sh
 dort --dry-run clone https://example.org/dotfiles.git /path/to/new-repository
+dort --dry-run clone git@example.com:owner/dotfiles.git /path/to/new-repository
 dort clone /absolute/path/to/local/source /path/to/new-repository
 dort init /path/to/new-repository
 dort init /path/to/existing-repository
 ```
 
-`clone` accepts an HTTPS URL without credentials or an absolute local Git path. The destination must be new and its parent must exist. Dort keeps a clone with an invalid `dort.toml` without registering it. Fix the manifest, then attach the clone with `dort init PATH`. Clone leaves Home targets, profile choices, and packages unchanged.
+`clone` accepts an HTTPS URL without credentials, an SSH source or an absolute local Git path. SSH clone uses system OpenSSH, your SSH agent and `~/.ssh/known_hosts`. The destination must be new and its parent must exist. Dort keeps a clone with an invalid `dort.toml` without registering it. Fix the manifest, then attach the clone with `dort init PATH`. For a private HTTPS repository that needs a token or password, clone with Git outside Dort, then attach it with `dort init PATH`. Clone leaves Home targets, profile choices, and packages unchanged.
 
 `init` creates a local repository or attaches an existing Git tree. In the TUI, use **Clone repository** or **Create or attach** in **Overview**. If a clone needs repair, choose **Repair manifest** on the clone result.
 
