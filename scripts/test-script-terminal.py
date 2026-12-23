@@ -66,7 +66,8 @@ policy="on-change"
         call([binary, "--yes", "init", str(repo)])
         with Session([binary, "tui"], env, size=(50, 150)) as session:
             session.wait(b"loaded.")
-            session.press(b"S", b"Scripts / Declared")
+            session.press(b"f", b"Files / Managed")
+            session.press(b"k", b"Scripts / Declared")
             session.wait(b"1 Declared")
             session.wait(b"2 Sources")
             session.wait(b"3 History")
@@ -75,6 +76,12 @@ policy="on-change"
             scripts = next(i for i, line in enumerate(rail) if "Scripts" in line and i > 0)
             history = next(i for i, line in enumerate(rail) if "History" in line)
             assert tools < scripts < history, rail
+            session.wait(b"r Review run")
+            assert b"Switch pane" not in session.screen.text()
+            session.press(b"\t", b"Script details [Active]")
+            session.send(b"\t")
+            session.settle()
+            assert b"Script details [Active]" not in session.screen.text()
             # Create reviewed source without running it.
             session.click_label("2 Sources")
             session.wait(b"Scripts / Sources")
@@ -197,7 +204,7 @@ policy="on-change"
             git_call("add", "scripts/new.sh")
             # Select setup, review, then explicitly approve and cancel.
             session.send(b"\x1b[H")
-            session.send(b"R")
+            session.send(b"r")
             session.ready_review(b"y Run reviewed script")
             assert not (home / "started").exists()
             session.send(b"y")
@@ -219,7 +226,7 @@ policy="on-change"
             session.finish()
         with Session([binary, "tui"], env, size=(24, 80)) as session:
             session.wait(b"loaded.")
-            session.press(b"S", b"Scripts / Declared")
+            session.press(b"k", b"Scripts / Declared")
             session.wait(b"1 Declared")
             session.send(b"\r")
             session.wait(b"Script details")
@@ -250,7 +257,7 @@ policy="on-change"
         call([binary, "scripts", "rebuild-history"])
         with Session([binary, "tui"], env, size=(50, 150)) as session:
             session.wait(b"loaded.")
-            session.press(b"S", b"Scripts / Declared")
+            session.press(b"k", b"Scripts / Declared")
             session.press(b"3", b"Scripts / History")
             session.wait(b"Load older attempts")
             assert b"archived-100" not in session.screen.text()

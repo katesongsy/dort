@@ -23,13 +23,13 @@ Run `dort` or `dort tui`.
 - `F1`: Help.
 - `Ctrl-P`: Choose a repository. On Overview, `p` also chooses a repository. `Ctrl-T`: Open its profiles. You can also click the scope in the header. Leave a review before switching.
 - `F2`: More actions, including Scripts and About.
-- Sections: Overview `o`, Files `f`, Tools `t`, Scripts `S`, History `h`, Manifest `z`, Git `g`. Press `F5` to refresh the current page.
-- `r`: open Recovery to review interruptions.
+- Sections: Overview `o`, Files `f`, Tools `t`, Scripts `k`, History `h`, Manifest `z`, Git `g`. Press `F5` to refresh the current page.
+- `r`: open Recovery to review interruptions, or review a run in Scripts / Declared.
 - `Enter`: open the selected item or invoke the primary action.
 - `Esc`: back.
 - `q` / `Ctrl-C`: quit. Active work finishes first.
 
-Wide lists show details for the selected row on the right. Press `Enter` to read the details, `Tab` to move focus, and `Esc` to go back. `F3` also opens details in Ignored paths, the repository picker and the standalone profile picker.
+Use Up and Down to move through lists. Wide lists show details for the selected row on the right. Press `Enter` to read the details, `Tab` to move focus, and `Esc` to go back. `F3` also opens details in Ignored paths, the repository picker and the standalone profile picker.
 `Ctrl-F` and `Ctrl-B` work like `PgDn` and `PgUp` to scroll or move the selection in the active view. They do not page while a filter, single-line field, secret field, or operation ID field has focus. Use `/` where a filter is offered.
 Named actions start checks, installs or reviews. Numbers switch collection tabs; in fields and filters they are text.
 
@@ -41,7 +41,7 @@ Press `Tab` on a partial path to complete it. If several names match, choose one
 
 Reviews show exact effects. Confirm once. Help keeps drafts; choosing another destination drops approval. A window below 48×14 clears approval. If `dort.toml` changes during an Apply review, open a fresh review before approving.
 
-After a failure, choose Done to return and press `F5` to refresh. Approval is never replayed. Press `r` to open Recovery. A blocked earlier operation names its repository and action; open Recovery.
+After a failure, choose Done to return and press `F5` to refresh. Approval is never replayed. Open History (`h`), then press `r` to open Recovery. A blocked earlier operation names its repository and action; open Recovery.
 
 ### Overview
 
@@ -244,9 +244,9 @@ Exit 4 still prints the full report on stdout. JSON errors go to stderr.
 
 ## Scripts
 
-Create a shell script in the repository's `scripts/` folder and track it with Git. Open **Scripts (S)** then use **1 Declared**, **2 Sources** or **3 History**.
+Create a shell script in the repository's `scripts/` folder and track it with Git. Open **Scripts (k)** then use **1 Declared**, **2 Sources** or **3 History**.
 
-- **1 Declared:** Add (a), Edit (e), Remove (d). Enter opens details; **Review run (R)** prepares the selected script. In Add or Edit, Tab moves through fields; Space opens a picker for the source, shell, policy, profiles, required tools and files, inputs and preceding scripts. Space toggles multiple choices; Enter applies them to the draft. Enter in the form opens the save review. Removing a declaration leaves its source and previous effects in place.
+- **1 Declared:** Add (a), Edit (e), Remove (d). Enter opens details; **Review run (r)** prepares the selected script. In Add or Edit, Tab moves through fields; Space opens a picker for the source, shell, policy, profiles, required tools and files, inputs and preceding scripts. Space toggles multiple choices; Enter applies them to the draft. Enter in the form opens the save review. Removing a declaration leaves its source and previous effects in place.
 - **2 Sources:** Lists files under `scripts/`, including undeclared sources. New source (n), Enter to view, Edit (e). Ctrl-S opens the save review. Track saved sources and inputs with Git before execution.
 - **3 History:** Enter opens attempt details. F6 loads another page of older attempts; F5 refreshes the newest page. Reconcile effects (u) acknowledges an unsuccessful or interrupted attempt; Review cleanup (x) removes a reviewed remaining private snapshot after reconciliation.
 

@@ -478,3 +478,31 @@ fn write_warning_clears_only_after_recovery_acknowledgement() {
         assert!(!screen.contains("Earlier write failed:"), "{screen}");
     }
 }
+
+#[test]
+fn keep_current_files_uses_l_without_conflicting_with_scripts() {
+    let mut app = App::new(false);
+    app.tab = Tab::Recovery;
+    let mut record = row(Some(2), Some(Phase::Running), None, 'b');
+    record.actions.resolve = dort_core::recovery::Eligibility::Available {
+        effects: vec!["Keep reviewed files".into()],
+    };
+    app.complete(Ok(Output::History {
+        operation_history: None,
+        environments: Default::default(),
+        conversion_recovery: None,
+        rows: vec![record],
+        error: None,
+        generated_recovery: None,
+    }));
+    render(&app, 140, 40);
+    let actions = super::workbench::actions(&app);
+    assert!(
+        actions
+            .iter()
+            .any(|action| action.label == "Keep current files" && action.key == "l")
+    );
+    assert!(
+        matches!(key(&mut app, KeyCode::Char('l')), Some(Task::Resolve(r, t)) if r == "b".repeat(64) && t == "b".repeat(64))
+    );
+}

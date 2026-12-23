@@ -46,7 +46,7 @@ pub fn shortcut(action: Action) -> &'static str {
         Action::Rollback => "b",
         Action::Resume => "s",
         Action::Abandon => "x",
-        Action::ResolveOperation => "k",
+        Action::ResolveOperation => "l",
         Action::DismissWarning => "d",
         Action::CheckCurrent => "c",
         Action::CheckStandalone => "v",

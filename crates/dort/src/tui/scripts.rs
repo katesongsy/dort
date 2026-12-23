@@ -579,7 +579,6 @@ impl Page {
                 }
                 match key.code {
                     KeyCode::Up
-                    | KeyCode::Char('k')
                     | KeyCode::Down
                     | KeyCode::Char('j')
                     | KeyCode::PageUp
@@ -588,7 +587,7 @@ impl Page {
                     | KeyCode::End => {
                         let current = self.selection();
                         let index = match key.code {
-                            KeyCode::Up | KeyCode::Char('k') => current.saturating_sub(1),
+                            KeyCode::Up => current.saturating_sub(1),
                             KeyCode::Down | KeyCode::Char('j') => current.saturating_add(1),
                             KeyCode::PageUp => current.saturating_sub(self.viewport.page()),
                             KeyCode::PageDown => current.saturating_add(self.viewport.page()),
@@ -611,7 +610,7 @@ impl Page {
                     KeyCode::Enter => {
                         self.region = Region::Details;
                     }
-                    KeyCode::Char('R') if declared => {
+                    KeyCode::Char('r') if declared && key.modifiers.is_empty() => {
                         return self.task(Request::Run(root, profiles, self.current()?.id.clone()));
                     }
                     KeyCode::Char('a') if declared => {
@@ -841,7 +840,7 @@ impl Page {
                 button(app, "Add declaration", "a", KeyCode::Char('a'));
                 if self.current().is_some() {
                     button(app, "Details", "Enter", KeyCode::Enter);
-                    button(app, "Review run", "R", KeyCode::Char('R'));
+                    button(app, "Review run", "r", KeyCode::Char('r'));
                     button(app, "Edit declaration", "e", KeyCode::Char('e'));
                     button(app, "Remove declaration", "d", KeyCode::Char('d'));
                 }
@@ -888,9 +887,6 @@ impl Page {
         let active = self.region;
         let workspace = Workspace::new(Scope::Scripts, area, active, true);
         workspace.bind(&app.hits);
-        if workspace.is_split() {
-            button(app, "Switch pane", "Tab", KeyCode::Tab);
-        }
         if let Some(pane) = workspace.details {
             let (title, detail) = self.details();
             ui::reader::Reader::new(&app.hits)

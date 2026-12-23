@@ -41,13 +41,13 @@ fn ctrl(app: &mut App, c: char) {
     );
 }
 #[test]
-fn vim_pages_use_the_rendered_viewport_and_filters_keep_text() {
+fn keyboard_pages_use_the_rendered_viewport_and_filters_keep_text() {
     let mut app = app();
     let page = app.inventory.viewport(FilesPage::Managed).page();
     assert!(page > 1);
     key(&mut app, KeyCode::Char('j'));
     assert_eq!(app.selected, 1);
-    key(&mut app, KeyCode::Char('k'));
+    key(&mut app, KeyCode::Up);
     assert_eq!(app.selected, 0);
     key(&mut app, KeyCode::PageDown);
     assert_eq!(app.selected, page);
@@ -92,12 +92,12 @@ fn vim_pages_use_the_rendered_viewport_and_filters_keep_text() {
     assert!(!app.should_quit());
 }
 #[test]
-fn selected_keep_uses_u_while_jk_and_ctrl_u_keep_their_navigation_meaning() {
+fn selected_keep_uses_u_while_arrows_and_ctrl_u_keep_their_navigation_meaning() {
     for (w, h) in [(48, 14), (80, 24), (140, 40)] {
         let mut app = app();
         app.selected = 20;
         render(&app, w, h);
-        for (code, want) in [(KeyCode::Char('j'), 21), (KeyCode::Char('k'), 20)] {
+        for (code, want) in [(KeyCode::Char('j'), 21), (KeyCode::Up, 20)] {
             assert!(
                 app.key(KeyEvent::new(code, KeyModifiers::NONE), w, h)
                     .is_none()

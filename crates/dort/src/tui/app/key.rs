@@ -164,8 +164,8 @@ impl App {
             }
         }
         if section_shortcuts
-            && (key.modifiers == KeyModifiers::NONE
-                || key.code == KeyCode::Char('S') && key.modifiers == KeyModifiers::SHIFT)
+            && key.modifiers == KeyModifiers::NONE
+            && !self.context_owns_section_key(key.code)
             && !self.key_text_entry()
             && let KeyCode::Char(letter) = key.code
             && let Some(place) = crate::tui::navigation::section_shortcut(letter)
@@ -1109,7 +1109,7 @@ impl App {
             KeyCode::Char('x') if self.tab == Tab::Recovery => {
                 return self.activate(Action::Abandon);
             }
-            KeyCode::Char('k') if self.tab == Tab::Recovery => {
+            KeyCode::Char('l') if self.tab == Tab::Recovery => {
                 return self.activate(Action::ResolveOperation);
             }
             KeyCode::Char('d')
@@ -1128,6 +1128,24 @@ impl App {
     fn scroll_details(&mut self, code: KeyCode) -> bool {
         let page = self.hits.page_rows();
         self.scroll_details_by(code, 1, page)
+    }
+    /// A local action or focused reader keeps its key before section navigation.
+    fn context_owns_section_key(&self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Char('r') => {
+                self.preview.is_none()
+                    && self.navigation_block().is_none()
+                    && matches!(&self.shell.overlay, Some(Overlay::Scripts(page))
+                        if page.is_destination() && page.kind() == crate::tui::scripts::Kind::Declared)
+            }
+            KeyCode::Char('k') => {
+                self.dialog_title().is_some()
+                    || self.preview.is_some()
+                    || self.batch_editor.as_ref().is_some_and(|editor| editor.open)
+                    || (self.tab == Tab::Files && (self.content.focused || self.inventory.details))
+            }
+            _ => false,
+        }
     }
     fn archive_confirmation_active(&self) -> bool {
         self.preview

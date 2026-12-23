@@ -259,11 +259,72 @@ fn scripts_has_a_main_section_with_three_stable_destinations() {
     assert!(items[0].1 == Place::Action(Action::Scripts(Kind::Declared)));
     assert!(items[1].1 == Place::Action(Action::Scripts(Kind::Sources)));
     assert!(items[2].1 == Place::Action(Action::Scripts(Kind::History)));
-    assert!(section_shortcut('S') == Some(Place::Destination(Tab::Scripts)));
+    assert!(section_shortcut('k') == Some(Place::Destination(Tab::Scripts)));
+    assert!(section_shortcut('S').is_none());
     assert!(section_shortcut('r') == Some(Place::Destination(Tab::Recovery)));
     assert!(
         local_catalog(1)
             .iter()
             .all(|(_, place)| !matches!(place, Place::Action(Action::Scripts(_))))
     );
+}
+
+#[test]
+fn scripts_lowercase_shortcuts_are_contextual_and_panes_have_no_switch_hint() {
+    use super::scripts::{Kind, Request};
+    let f = Fixture::new();
+    std::fs::write(
+        f.repo.join("dort.toml"),
+        "schema=1\n[[scripts]]\nid='first'\nsource='scripts/first.sh'\n[[scripts]]\nid='second'\nsource='scripts/second.sh'\n",
+    ).unwrap();
+    let mut app = app(&f, false);
+    for (width, height) in [(140, 40), (80, 24)] {
+        let press = |app: &mut super::app::App, code| {
+            app.key(KeyEvent::new(code, KeyModifiers::NONE), width, height)
+        };
+        let _ = press(&mut app, KeyCode::Char('f'));
+        assert!(app.tab == Tab::Files);
+        assert!(press(&mut app, KeyCode::Char('S')).is_none());
+        assert!(app.tab == Tab::Files);
+        let task = press(&mut app, KeyCode::Char('k')).expect("Open Scripts");
+        assert!(
+            matches!(&task, Task::Scripts(request) if matches!(**request, Request::Open(Kind::Declared)))
+        );
+        run(&f, &mut app, task);
+        let screen = render(&app, width, height);
+        assert!(screen.contains("Scripts / Declared"), "{screen}");
+        let (shown, hidden) = super::workbench::strip_actions(&app, width);
+        let actions: Vec<_> = shown
+            .iter()
+            .map(|a| (a.label, a.key))
+            .chain(hidden.iter().map(|a| (a.label, a.key)))
+            .collect();
+        assert!(actions.contains(&("Review run", "r")));
+        assert!(!actions.iter().any(|(label, _)| *label == "Switch pane"));
+        assert!(press(&mut app, KeyCode::Char('R')).is_none());
+        assert!(app.tab == Tab::Scripts && app.preview.is_none());
+        assert!(press(&mut app, KeyCode::Down).is_none());
+        assert!(press(&mut app, KeyCode::Up).is_none());
+        if width == 140 {
+            assert!(press(&mut app, KeyCode::Tab).is_none());
+            assert_eq!(
+                app.scripts_page().unwrap().region(),
+                super::workspace::Region::Details
+            );
+            assert!(press(&mut app, KeyCode::Tab).is_none());
+            assert_eq!(
+                app.scripts_page().unwrap().region(),
+                super::workspace::Region::Queue
+            );
+        }
+        let task = press(&mut app, KeyCode::Char('r')).expect("Review run");
+        assert!(
+            matches!(task, Task::Scripts(request) if matches!(&*request, Request::Run(_, _, id) if id == "first"))
+        );
+        assert!(app.tab == Tab::Scripts && app.preview.is_none());
+        assert!(press(&mut app, KeyCode::Char('3')).is_none());
+        assert!(app.scripts_page().unwrap().kind() == Kind::History);
+        let _ = press(&mut app, KeyCode::Char('r'));
+        assert!(app.tab == Tab::Recovery);
+    }
 }

@@ -294,7 +294,7 @@ impl Page {
                 if !self.entries.is_empty() {
                     button(app, "Review deletion", KeyCode::Char('d'));
                 }
-                button(app, "Keys", KeyCode::Char('k'));
+                button(app, "Keys", KeyCode::Char('i'));
             }
             Mode::Keys(scroll) => {
                 let allowed = if self.recipients.is_empty() {
@@ -319,7 +319,7 @@ impl Page {
                 app.shell.page_rows.set(page_rows);
                 if !app.dry_run {
                     if self.local.is_none() {
-                        button(app, "Set up key", KeyCode::Char('k'));
+                        button(app, "Set up key", KeyCode::Char('n'));
                     }
                     if self.local.is_some() && !self.ready() {
                         button(app, "Add this key", KeyCode::Char('a'));
@@ -443,7 +443,7 @@ fn safe_path(path: &Path) -> String {
 fn button(app: &App, label: &'static str, code: KeyCode) {
     let key = match code {
         KeyCode::Char('n') => "n",
-        KeyCode::Char('k') => "k",
+        KeyCode::Char('i') => "i",
         KeyCode::Char('a') => "a",
         KeyCode::Char('p') => "p",
         KeyCode::Char('e') => "e",
@@ -607,8 +607,8 @@ impl App {
                     entry.id.clone(),
                 )));
             }
-            KeyCode::Char('k') if page.is_destination() => page.mode = Mode::Keys(0),
-            KeyCode::Char('k')
+            KeyCode::Char('i') if page.is_destination() => page.mode = Mode::Keys(0),
+            KeyCode::Char('n')
                 if !dry_run && matches!(page.mode, Mode::Keys(_)) && page.local.is_none() =>
             {
                 return Some(Task::ReviewSecretSetup(page.root.clone(), Setup::Key));

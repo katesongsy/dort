@@ -14,7 +14,7 @@ An event's **Saved copies** list shows the copies Dort recorded. Press `2` for *
 
 ## Recover or undo an operation
 
-Press `r` to open **Interruptions** or select it from History (`3`). For an interrupted generated change or conversion, choose its review action above the list. For an unfinished environment run, select its repository and choose **Environment run** (`e`). Package installs have detailed records under **Tools > History**.
+Press `r` outside Scripts / Declared to open **Interruptions** or select it from History (`3`). For an interrupted generated change or conversion, choose its review action above the list. For an unfinished environment run, select its repository and choose **Environment run** (`e`). Package installs have detailed records under **Tools > History**.
 
 When an event offers **Undo** (`b`), review the effects before approving. An action can succeed and still be unavailable to undo later. To inspect an older file without changing the live path, copy a backup instead.
 
@@ -22,7 +22,7 @@ When a generated update or conversion record conflicts with current files, choos
 
 If `dort.toml` changed after adding a tool, undo cannot restore the previous manifest. Select the tool under **Tools > Declared tools**, then choose **Remove declaration**. The package stays installed.
 
-For an unfinished or damaged operation, choose **Keep current files** (`k`) in **Interruptions** when offered. Review the warning and saved copy names, enter the exact operation ID, then confirm. This archives the operation record and its saved files without changing Home files, repository files, or settings. Partial changes may remain. The archived operation is no longer available for Undo. Do not delete Dort's state folder to bypass a warning.
+For an unfinished or damaged operation, choose **Keep current files** (`l`) in **Interruptions** when offered. Review the warning and saved copy names, enter the exact operation ID, then confirm. This archives the operation record and its saved files without changing Home files, repository files, or settings. Partial changes may remain. The archived operation is no longer available for Undo. Do not delete Dort's state folder to bypass a warning.
 
 ## Copy a backup
 

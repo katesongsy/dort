@@ -57,7 +57,7 @@ const SECTION_HINTS: [(&str, char); 7] = [
     ("Manifest", 'z'),
     ("Git", 'g'),
     ("Tools", 't'),
-    ("Scripts", 'S'),
+    ("Scripts", 'k'),
 ];
 pub fn section_shortcut(key: char) -> Option<Place> {
     if key == 'r' {

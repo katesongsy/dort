@@ -224,7 +224,7 @@ fn signal_tools_chrome_and_focus_keep_their_geometry_without_color() {
             assert_eq!(cells[(0, 3)].symbol(), "▸");
             assert_eq!(cells[(0, 3)].bg, Color::Rgb(112, 228, 206));
             assert!(cells[(0, 3)].modifier.contains(Modifier::REVERSED));
-            for (y, shortcut) in (1..=6).zip(["o", "f", "t", "h", "z", "g"]) {
+            for (y, shortcut) in (1..=7).zip(["o", "f", "t", "k", "h", "z", "g"]) {
                 assert_eq!(cells[(14, y)].symbol(), shortcut);
                 if y != rail.1 {
                     assert_eq!(cells[(14, y)].fg, Color::Rgb(145, 153, 163));

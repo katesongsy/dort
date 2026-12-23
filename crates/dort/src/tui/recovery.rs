@@ -343,7 +343,7 @@ fn recovery_options(app: &App, row: &Diagnosis, lines: &mut Vec<Line<'static>>, 
         (
             &row.actions.resolve,
             "Keep current files",
-            "k",
+            "l",
             Action::ResolveOperation,
         ),
     ];

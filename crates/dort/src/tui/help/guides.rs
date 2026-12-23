@@ -113,7 +113,7 @@ impl Topic {
                 guide!("Scripts", "Manage reviewed repository scripts and private execution history.";
                     "Create source" => "In Sources (2), choose New source (n), enter a path under scripts/, edit the source, then Ctrl-S reviews changes. Track the saved file with Git before running.",
                     "Declare and edit" => "In Declared (1), choose Add (a) or Edit (e). Tab moves through fields. Space opens a picker for the source, shell, policy, profiles, required tools and files, input files and predecessors. Space toggles multiple choices; Enter applies. Back in the form, Enter reviews the declaration. Remove (d) leaves the source file and previous effects in place.",
-                    "Run and cancel" => "Enter shows details. Review run (R) prepares the selected script. Required package checks have their own review. Read the full source and approve with y. Ctrl-C requests cancellation while the script runs.",
+                    "Run and cancel" => "Enter shows details. Review run (r) prepares the selected script. Required package checks have their own review. Read the full source and approve with y. Ctrl-C requests cancellation while the script runs.",
                     "On-change" => "Environment plans show current change status. Apply and Resume select pending scripts after tool and file prerequisites. Every pending script requires review.",
                     "Recovery" => "Choose History (3). Enter opens attempt details. F6 loads older attempts. Reconcile (u) acknowledges effects without claiming success; cleanup (x) removes the reviewed private snapshot after effects are reconciled.",
                 )
@@ -121,11 +121,11 @@ impl Topic {
             Self::Secrets => {
                 guide!("Secrets", "Keep an encrypted copy in your repository.";
                     "Add a secret" => "Choose Add secret (n). Enter a unique name and a local file path under Home, then review and save.",
-                    "Set up this computer" => "Choose Keys (k), then choose Set up key (k) and confirm. Then choose Add this key (a) so this computer can unlock new saves.",
+                    "Set up this computer" => "Choose Keys (i), then choose Set up key (n) and confirm. Then choose Add this key (a) so this computer can unlock new saves.",
                     "Import or create" => "Select a secret and press Enter. Import existing file keeps the local file unchanged. Create new secret opens your terminal editor. Enter content before closing it.",
                     "Edit or deploy a saved secret" => "Edit encrypted copy (e) opens VISUAL or EDITOR. Turn off swap, backups and history. Review deploy (Enter) lets you check before writing a private local copy.",
                     "Delete a secret" => "Choose Review deletion (d). Confirm to remove the entry and encrypted copy. Dort keeps an encrypted backup and leaves the local file alone.",
-                    "Keys" => "Choose Keys (k) to see the public keys and find your private key file. Keep a private backup.",
+                    "Keys" => "Choose Keys (i) to see the public keys and find your private key file. Keep a private backup.",
                 )
             }
             Self::SecretAdd => {

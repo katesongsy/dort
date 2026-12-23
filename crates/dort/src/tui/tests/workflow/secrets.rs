@@ -145,7 +145,7 @@ fn secrets_public_key_form_masks_input_and_reviews_without_writing() {
     crate::tui::tests::destination(&mut app, Tab::Files, 80, 24);
     let task = app.activate(Action::Secrets).unwrap();
     run_task(&mut app, &fixture, task);
-    key(&mut app, KeyCode::Char('k'));
+    key(&mut app, KeyCode::Char('i'));
     let keys = render(&app, 48, 14);
     assert!(
         app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE), 48, 14)
@@ -251,9 +251,9 @@ fn secrets_onboarding_labels_actions_and_imports_without_touching_local_file() {
     assert!(key(&mut app, KeyCode::Esc).is_none());
     assert!(render(&app, 80, 24).contains("Local file found"));
 
-    assert!(key(&mut app, KeyCode::Char('k')).is_none());
+    assert!(key(&mut app, KeyCode::Char('i')).is_none());
     assert!(render(&app, 80, 24).contains("This computer's public key"));
-    let task = key(&mut app, KeyCode::Char('k')).unwrap();
+    let task = key(&mut app, KeyCode::Char('n')).unwrap();
     run_task(&mut app, &fixture, task);
     assert!(render(&app, 80, 24).contains("Your private key unlocks files"));
     let task = approve(&mut app);
