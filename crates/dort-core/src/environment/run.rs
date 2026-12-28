@@ -860,22 +860,12 @@ fn execute_script_phase(
             cancelled,
         )?;
         // Output stays in memory for the current CLI/TUI result, never in the record.
-        run.script_output = Some(format!(
-            "Script attempt {}: {:?}\nstdout:\n{}\nstderr:\n{}{}",
-            result.attempt.id,
-            result.attempt.status,
-            result.stdout,
-            result.stderr,
-            if result.attempt.stdout_truncated || result.attempt.stderr_truncated {
-                "\nOutput truncated."
-            } else {
-                ""
-            }
-        ));
+        run.script_output = Some(result.human());
         if result.attempt.status != crate::scripts::Status::Succeeded {
             return Err(invalid(format!(
-                "Script {} failed or was interrupted. Review its effects before retrying.",
-                result.attempt.script
+                "Script {}: {}. Some effects may already have occurred. Review Scripts → 3 History before retrying.",
+                result.attempt.script,
+                result.attempt.status.label()
             )));
         }
         run.scripts[index].progress = StepState::Confirmed {

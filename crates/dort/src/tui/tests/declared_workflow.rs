@@ -794,14 +794,14 @@ fn environment_review_and_resume_check_tools_before_touching_editor() {
             "{finished}"
         );
         assert!(
-            !finished.contains("Proposed changes") && !finished.contains("Environment plan"),
+            !finished.contains("Review environment") && !finished.contains("Environment plan"),
             "final result must win over the refreshed preview: {finished}"
         );
         assert!(key(app, KeyCode::Enter).is_none());
         assert!(!app.result.visible && app.preview.is_some());
         let revealed = render(app, 150, 30);
         assert!(
-            revealed.contains("Proposed changes"),
+            revealed.contains("Review environment"),
             "Done reveals the refreshed environment plan: {revealed}"
         );
     };

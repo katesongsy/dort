@@ -86,7 +86,7 @@ pub fn review(change: &UpdateReview<'_>) -> Result<String> {
     }
     let _ = write!(
         text,
-        "\n{effect}\nSave the new deployment record. If interrupted, open Recovery.\n\n"
+        "\n{effect}\nSave the new deployment record. If interrupted, open History → 3 Interruptions.\n\n"
     );
     write_generated_inputs(&mut text, change.resolved_inputs);
     check_size(&text, action)?;

@@ -665,6 +665,9 @@ impl Preview {
         for blocker in &self.blockers {
             let _ = writeln!(text, "\nBlocked: {blocker}");
         }
+        if self.has_script_review() {
+            text.push_str(&self.scripts.human());
+        }
         for (i, row) in self.plan.rows.iter().map(|p| &p.row).enumerate() {
             let _ = writeln!(text, "\n{}. {}: {}", i + 1, row.item.id(), row.status);
             if !row.requires.is_empty() {
@@ -723,7 +726,9 @@ impl Preview {
                 link.id, link.target
             );
         }
-        text.push_str(&self.scripts.human());
+        if !self.has_script_review() {
+            text.push_str(&self.scripts.human());
+        }
         if let Some(run) = &self.previous {
             let _ = writeln!(text, "\n{}", run.human());
         }

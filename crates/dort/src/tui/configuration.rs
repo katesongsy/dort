@@ -168,6 +168,8 @@ pub struct Draft {
     profile: Option<String>,
     profile_field_label: Option<String>,
     mapping: Option<ManagedFile>,
+    original_fields: Vec<String>,
+    original_defaults: [bool; 3],
 }
 
 pub(super) fn list(text: &str) -> Vec<String> {
@@ -205,6 +207,8 @@ impl Draft {
         Self {
             kind,
             focus: 0,
+            original_fields: fields.clone(),
+            original_defaults: [false; 3],
             fields: fields.into_iter().map(LineEdit::from).collect(),
             feedback: None,
             defaults: [false; 3],
@@ -217,11 +221,21 @@ impl Draft {
     pub fn for_profile(kind: Kind, profile: Profile) -> Self {
         let mut draft = Self::new(kind, None, None);
         draft.defaults = [profile.default, profile.macos, profile.linux];
+        draft.original_defaults = draft.defaults;
         if kind == Kind::RenameProfile {
             draft.profile_field_label = Some(format!("New name for {}", profile.name));
         }
         draft.profile = Some(profile.name);
         draft
+    }
+
+    pub(super) fn dirty(&self) -> bool {
+        self.defaults != self.original_defaults
+            || self
+                .fields
+                .iter()
+                .map(LineEdit::as_str)
+                .ne(self.original_fields.iter().map(String::as_str))
     }
 
     pub(super) fn focused_line_mut(&mut self) -> Option<&mut LineEdit> {
@@ -481,6 +495,10 @@ impl RepairEditor {
         &self.lines
     }
 
+    pub(super) fn dirty(&self) -> bool {
+        self.lines.join("\n") != self.draft.suggested()
+    }
+
     pub fn change(&self) -> Request {
         Request::Repair(self.draft.clone(), self.lines.join("\n"))
     }
@@ -515,5 +533,25 @@ impl RepairEditor {
             KeyCode::F(4) => self.insert(),
             _ => self.lines[self.focus].key(key),
         }
+    }
+}
+
+#[cfg(test)]
+mod dirty_tests {
+    use super::*;
+    #[test]
+    fn seeded_profile_starts_clean_and_reverting_toggle_clears_dirty() {
+        let profile = Profile {
+            name: "work".into(),
+            default: false,
+            macos: true,
+            linux: false,
+        };
+        let mut draft = Draft::for_profile(Kind::EditProfileDefaults, profile);
+        assert!(!draft.dirty());
+        draft.defaults[0] = true;
+        assert!(draft.dirty());
+        draft.defaults[0] = false;
+        assert!(!draft.dirty());
     }
 }

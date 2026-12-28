@@ -51,7 +51,44 @@ impl App {
         self.result.visible = true;
     }
 
+    fn update_script_summary(&mut self, page: &crate::tui::scripts::Page) {
+        if let Some((root, summary)) = page.overview_summary()
+            && let Some(data) = &mut self.data
+            && data.repository.as_deref() == Some(root)
+        {
+            data.scripts_summary = Some(summary);
+        }
+    }
+
     pub(super) fn complete_foreground(&mut self, result: Result<Output, String>) -> Option<Task> {
+        if let Ok(Output::ScriptOutputExported(export)) = result {
+            // Export is a separate local write. Preserve the script receipt and
+            // any Resume/Abandon action for the environment run.
+            self.activity = None;
+            self.work = if self.exit_requested() {
+                WorkState::Quit
+            } else {
+                WorkState::Idle
+            };
+            self.hits.invalidate_review();
+            self.result.export_review = None;
+            self.result.visible = true;
+            self.details_scroll = 0;
+            match export {
+                Ok(path) => {
+                    self.result.exported = Some(path);
+                    self.result.export_error = None;
+                    self.status =
+                        "Private script output saved. Remove it when no longer needed.".into();
+                }
+                Err(error) => {
+                    self.result.export_error = Some(error);
+                    self.status =
+                        "Private output export failed. Original script result retained.".into();
+                }
+            }
+            return None;
+        }
         let (result, recovery) = match result {
             Ok(Output::RecoveryRequired(blocker)) => (Err(blocker.to_string()), Some(blocker)),
             other => (other, None),
@@ -59,8 +96,18 @@ impl App {
         let blocked = recovery.is_some();
         self.result.activity = None;
         self.result.activity_failed = false;
+        self.result.export_review = None;
+        self.result.exported = None;
+        self.result.export_error = None;
         self.hits.invalidate_review();
         let writing = self.is_writing();
+        let cancelled = self
+            .script_cancel
+            .take()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
+        if cancelled {
+            self.status = "".into();
+        }
         let activity = self.activity.take();
         self.failed_write = (writing || blocked) && result.is_err();
         self.work = if self.exit_requested() || self.should_quit() {
@@ -75,6 +122,7 @@ impl App {
             self.result.next = None;
         }
         let task = match result {
+            Ok(Output::ScriptOutputExported(_)) => unreachable!(),
             Ok(Output::ToolsInstalledPreview(preview)) => {
                 self.accept_tools_installed_preview(preview)
             }
@@ -101,10 +149,17 @@ impl App {
                 if let Some(Overlay::Scripts(old)) = &self.shell.overlay {
                     page.restore(old);
                 }
+                self.update_script_summary(&page);
                 self.preview = None;
                 self.result = Default::default();
                 self.shell.overlay = Some(Overlay::Scripts(page));
                 self.status = "".into();
+                None
+            }
+            Ok(Output::ScriptDeclarationDraft(sources, error, before)) => {
+                if let Some(page) = self.scripts_page() {
+                    page.open_declaration(sources, error, before);
+                }
                 None
             }
             Ok(Output::ScriptHistoryPage(history)) => {
@@ -120,13 +175,27 @@ impl App {
                 }
                 None
             }
-            Ok(Output::ScriptFinished(mut page, text, failed)) => {
+            Ok(Output::ScriptFinished(mut page, text, failed, status)) => {
                 if let Some(Overlay::Scripts(old)) = &self.shell.overlay {
                     page.restore(old);
+                    page.restore_declaration_after_source(old, failed);
                 }
+                self.update_script_summary(&page);
                 self.shell.overlay = Some(Overlay::Scripts(page));
                 self.result.receipt = None;
-                self.result.set_message(text);
+                self.status = match status {
+                    Some(dort_core::scripts::Status::Succeeded) => "Script succeeded.".into(),
+                    Some(status) => {
+                        format!("{}. Review effects in Scripts / History.", status.label()).into()
+                    }
+                    None if failed => "Finished with a problem. Review the result.".into(),
+                    None => "Finished.".into(),
+                };
+                self.result.message = Some(if status.is_some() {
+                    crate::tui::task_surfaces::ResultMessage::ScriptRun(text)
+                } else {
+                    crate::tui::task_surfaces::ResultMessage::Text(text)
+                });
                 self.result.activity = activity;
                 self.result.activity_failed = failed;
                 self.result.visible = true;
@@ -959,7 +1028,12 @@ impl App {
         self.preview = None;
         self.shell.back();
         self.replace_data(data);
-        self.status = "Repository selected for this session only; configuration unchanged.".into();
+        self.status = if !self.shell.adoption.target.is_empty() {
+            "Repository selected. Transferable adoption draft retained; review the new destination."
+        } else {
+            "Repository selected for this session only; configuration unchanged."
+        }
+        .into();
         if self.tab == Tab::Scripts && self.registered_repository() {
             return Some(Task::Scripts(Box::new(crate::tui::scripts::Request::Open(
                 crate::tui::scripts::Kind::Declared,

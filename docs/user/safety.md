@@ -23,7 +23,7 @@ For an explanation of the review model, start with [Review, apply and recovery](
 | Environment run unfinished | Completed or uncertain effects remain | [Review resume or abandon](environment.md#resume-a-stopped-run) |
 | Generated file shows local drift | The destination differs from the recorded deployment | [Review replacement or keep the local file](commands-generated.md#update-or-remove-a-generated-mapping) |
 | Installation needs attention | No tool is ready to install | Read the reason, fix it, then check again |
-| Changes blocked | An earlier operation is unfinished or Dort cannot verify its record | Open **Recovery** to review how to finish, undo, or keep the current files |
+| Changes blocked | An earlier operation is unfinished or Dort cannot verify its record | Open **History → Interruptions** to review how to finish, undo, or keep the current files |
 | Another Dort process is making changes | Another process holds the write lock | Wait for it to finish, then try again. Dort shows the reported process ID when available. |
 | Version differs | The installed version does not match the declaration | Review the declaration or change the package outside Dort |
 
@@ -31,12 +31,12 @@ For an explanation of the review model, start with [Review, apply and recovery](
 
 | What happened | What to do next |
 | --- | --- |
-| Dort blocked a change | Read the reason before trying again. If Dort names an unfinished operation, open **Recovery** and select its record. For a path or permissions problem, see [Common blockers](#common-blockers). |
-| A file write stopped | Open **Recovery** and inspect what changed. Keep the files and backup paths in place. If a generated update, replacement, or recreation stopped, choose **Review generated recovery**. The new file may already be visible. |
-| An install stopped or its result is uncertain | Check **Tools → History** and inspect the record. An unresolved install record does not block a later install. Use **Close record** when offered to review a fresh package check. If an environment run stopped, open **Environment run** in **Recovery**. Do not repeat the install until you know what changed. |
+| Dort blocked a change | Read the reason before trying again. If Dort names an unfinished operation, open **History → Interruptions** and select its record. For a path or permissions problem, see [Common blockers](#common-blockers). |
+| A file write stopped | Open **History → Interruptions** and inspect what changed. Keep the files and backup paths in place. If a generated update, replacement, or recreation stopped, choose **Review generated recovery**. The new file may already be visible. |
+| An install stopped or its result is uncertain | Check **Tools → History** and inspect the record. An unresolved install record does not block a later install. Use **Close record** when offered to review a fresh package check. If an environment run stopped, open **Environment run** in **History → Interruptions**. Do not repeat the install until you know what changed. |
 | You lost a secret or its key | Follow [Secrets recovery](secrets.md#save-a-recovery-copy). Recover encrypted backups with a matching private key. Treat the recovered readable copy as private. |
 
-A failed or interrupted file write can block later writes. Use **Recovery** or `dort recovery list` to inspect the operation. If you cannot finish or undo it, review the option to keep the current files. This keeps the operation record for later inspection. See [History and recovery](commands-recovery.md#recover-or-undo-an-operation).
+A failed or interrupted file write can block later writes. Use **History → Interruptions** or `dort recovery list` to inspect the operation. If you cannot finish or undo it, review the option to keep the current files. This keeps the operation record for later inspection. See [History and recovery](commands-recovery.md#recover-or-undo-an-operation).
 
 Open **History** to undo an eligible file or tool declaration change. To [copy an earlier file](commands-recovery.md#copy-a-backup), select a version in the event's **Saved copies** or search **Backups** (`2`). Reviewing an interrupted generated update checks what happened without replacing the file.
 
@@ -76,7 +76,7 @@ A reviewed script runs from a private temporary copy of its source and declared 
 
 `q` and `Ctrl-C` wait for active writes to finish. During a script run, Ctrl-C requests cancellation of the script process group. A timeout or forced stop can leave partial effects.
 
-Normal exit restores the terminal. Forced termination may leave it unusable. Run `stty sane`, then reopen the terminal and inspect **Recovery** or `dort recovery list`.
+Normal exit restores the terminal. Forced termination may leave it unusable. Run `stty sane`, then reopen the terminal and inspect **History → Interruptions** or `dort recovery list`.
 
 ## Where state lives
 

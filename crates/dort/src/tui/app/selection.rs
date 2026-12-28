@@ -448,7 +448,7 @@ impl App {
         self.selected = self.visible_history_rows().first().copied().unwrap_or(0);
     }
 
-    pub(super) fn interruption_actions(&self) -> Option<Task> {
+    pub(in crate::tui) fn interruption_actions(&self) -> Option<Task> {
         (!self.loading_history
             && self.data.as_ref().is_some_and(|data| {
                 data.history.iter().any(|row| {

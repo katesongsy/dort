@@ -17,29 +17,54 @@ pub struct Guide {
 }
 
 fn paragraph(text: &str, width: u16, lines: &mut Vec<Line<'static>>) {
-    let mut row = String::new();
-    for word in text.split_whitespace() {
-        if !row.is_empty() && row.len() + 1 + word.len() > usize::from(width) {
-            lines.push(Line::raw(std::mem::take(&mut row)));
-        }
-        if !row.is_empty() {
-            row.push(' ');
-        }
-        row.push_str(word);
-    }
-    lines.push(Line::raw(row));
+    lines.extend(
+        super::feedback_lines(text, usize::from(width).max(1))
+            .map(|line| Line::raw(line.to_owned())),
+    );
 }
-
+#[cfg(test)]
 pub fn draw(
     frame: &mut Frame,
     area: Rect,
     guide: &'static Guide,
     offset: usize,
 ) -> reader::VisibleRows {
+    draw_context(frame, area, guide, offset, None, &[])
+}
+
+pub fn draw_context(
+    frame: &mut Frame,
+    area: Rect,
+    guide: &'static Guide,
+    offset: usize,
+    feedback: Option<&str>,
+    actions: &[super::menu::Item],
+) -> reader::VisibleRows {
     let inset = u16::from(area.width >= 4);
     let mut body = Rect::new(area.x + inset, area.y, area.width - 2 * inset, area.height);
     let mut lines = vec![Line::styled(guide.title, accent())];
     paragraph(guide.intro, body.width, &mut lines);
+    if let Some(feedback) = feedback {
+        lines.push(Line::default());
+        lines.push(Line::styled("Current form feedback", heading()));
+        paragraph(feedback, body.width, &mut lines);
+    }
+    if !actions.is_empty() {
+        lines.push(Line::default());
+        lines.push(Line::styled("Actions on this screen", heading()));
+        for item in actions {
+            let key = if item.action.key.is_empty() {
+                "More"
+            } else {
+                item.action.key
+            };
+            let description = match item.reason {
+                Some(reason) => format!("{key}  {} · Unavailable: {reason}", item.action.label),
+                None => format!("{key}  {}", item.action.label),
+            };
+            paragraph(&description, body.width, &mut lines);
+        }
+    }
     for section in guide.sections {
         lines.push(Line::default());
         lines.push(Line::styled(section.label, heading()));

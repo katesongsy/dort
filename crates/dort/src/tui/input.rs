@@ -91,6 +91,8 @@ pub struct Hits {
     actions: RefCell<Vec<super::components::ActionButton>>,
     review: Cell<Option<RenderedReview>>,
     max_scroll: Cell<Option<usize>>,
+    feedback: RefCell<Option<String>>,
+    help_actions: RefCell<Vec<super::components::menu::Item>>,
     page_rows: Cell<u16>,
 }
 impl Hits {
@@ -98,10 +100,26 @@ impl Hits {
         self.clear();
         self.invalidate_review();
         self.max_scroll.set(None);
+        self.feedback.borrow_mut().take();
+        self.help_actions.borrow_mut().clear();
         self.workspace.set(None);
         self.size.set((area.width, area.height));
         self.input_focus.set(true);
         self.page_rows.set(1);
+    }
+    /// These are snapshots of the last foreground render, separate from
+    /// hit regions invalidated by keyboard or pointer dispatch.
+    pub fn set_feedback(&self, text: String) {
+        *self.feedback.borrow_mut() = Some(text);
+    }
+    pub fn feedback(&self) -> Option<String> {
+        self.feedback.borrow().clone()
+    }
+    pub fn set_help_actions(&self, actions: Vec<super::components::menu::Item>) {
+        *self.help_actions.borrow_mut() = actions;
+    }
+    pub fn help_actions(&self) -> Vec<super::components::menu::Item> {
+        self.help_actions.borrow().clone()
     }
     pub fn page_rows(&self) -> u16 {
         self.page_rows.get().max(1)

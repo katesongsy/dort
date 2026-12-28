@@ -35,8 +35,33 @@ pub struct Settings {
     pub focus: usize,
     pub editor: Option<SettingsEditor>,
     pub error: Option<String>,
+    pub(super) manual_paths: bool,
 }
 impl Settings {
+    pub(super) fn dirty(&self) -> bool {
+        self.editor.as_ref().is_some_and(|editor| {
+            let request = &editor.request;
+            self.fields[0].as_str() != request.executable.to_string_lossy()
+                || (self.count() == 3
+                    && (self.fields[1].as_str()
+                        != request.npm_cli.as_ref().map_or_else(
+                            || std::borrow::Cow::Borrowed(""),
+                            |path| path.to_string_lossy(),
+                        )
+                        || self.fields[2].as_str()
+                            != request.prefix.as_ref().map_or_else(
+                                || std::borrow::Cow::Borrowed(""),
+                                |path| path.to_string_lossy(),
+                            )))
+        })
+    }
+    pub(super) fn picker_label(&self) -> Option<&'static str> {
+        (self.count() == 3 && !self.manual_paths).then_some(if self.focus == 2 {
+            "Choose install location"
+        } else {
+            "Choose Node runtime"
+        })
+    }
     pub fn count(&self) -> usize {
         if self
             .editor
@@ -56,6 +81,7 @@ impl Settings {
             return;
         };
         let request = &candidate.request;
+        self.manual_paths = false;
         self.fields[0] = request.executable.display().to_string().into();
         editor.request.search_dirs = request.search_dirs.clone();
         self.fields[1] = request
@@ -73,6 +99,7 @@ impl Settings {
         self.error = None;
     }
     pub fn choose_npm_location(&mut self, location: &std::path::Path) {
+        self.manual_paths = false;
         self.fields[2] = location.display().to_string().into();
         self.error = None;
     }
@@ -108,7 +135,8 @@ pub struct State {
     pub declaration_open: bool,
     pub declaration: super::tool_declaration::State,
     declaration_key: Option<String>,
-    saved_declarations: BTreeMap<String, super::tool_declaration::State>,
+    saved_declarations: BTreeMap<(Option<PathBuf>, String), super::tool_declaration::State>,
+    declaration_scope: Option<PathBuf>,
     pub settings_open: bool,
     pub settings_hub: bool,
     pub settings_selected: usize,
@@ -173,7 +201,8 @@ impl State {
                 && self.installation.close_preview.is_none()
     }
     pub fn text_entry(&self) -> bool {
-        self.installed_open && self.installed.searching
+        (self.landing() && self.declared.search.editing)
+            || self.installed_open && self.installed.searching
             || self.settings_open
             || self.declaration_open && self.declaration.change != Some(Change::Remove)
             || self.install_open && self.installation.text_entry()
@@ -182,6 +211,7 @@ impl State {
         crate::environment::inspection_inputs()
     }
     pub fn leave(&mut self) {
+        self.declared.search.editing = false;
         self.declared.clear_reviews();
         self.declared_details = false;
         self.declaration_open = false;
@@ -210,24 +240,56 @@ impl State {
         }
         None
     }
+    /// Draft identity includes the actual selected repository, never the session alias.
+    pub fn declaration_scope(&mut self, root: Option<PathBuf>) {
+        if self.declaration_scope == root {
+            return;
+        }
+        self.retain_declaration();
+        self.declaration_scope = root;
+        self.declaration_key = None;
+        self.declaration = self
+            .saved_declarations
+            .remove(&(self.declaration_scope.clone(), String::new()))
+            .unwrap_or_default();
+        self.leave_section();
+    }
+    fn retain_declaration(&mut self) {
+        if self.saved_declarations.len() >= 128 {
+            self.saved_declarations.pop_first();
+        }
+        self.saved_declarations.insert(
+            (
+                self.declaration_scope.clone(),
+                self.declaration_key.take().unwrap_or_default(),
+            ),
+            std::mem::take(&mut self.declaration),
+        );
+    }
     fn switch_declaration(&mut self, key: Option<String>) {
         self.remember();
         if self.declaration_key != key {
-            if self.saved_declarations.len() >= 128 {
-                self.saved_declarations.pop_first();
-            }
-            self.saved_declarations.insert(
-                self.declaration_key.take().unwrap_or_default(),
-                std::mem::take(&mut self.declaration),
-            );
+            self.retain_declaration();
             self.declaration = self
                 .saved_declarations
-                .remove(key.as_deref().unwrap_or_default())
+                .remove(&(
+                    self.declaration_scope.clone(),
+                    key.clone().unwrap_or_default(),
+                ))
                 .unwrap_or_default();
             self.declaration_key = key;
         }
         self.leave();
         self.declaration_open = true;
+    }
+    pub(super) fn has_new_declaration_draft(&self) -> bool {
+        if self.declaration_key.is_none() {
+            self.declaration.dirty()
+        } else {
+            self.saved_declarations
+                .get(&(self.declaration_scope.clone(), String::new()))
+                .is_some_and(super::tool_declaration::State::dirty)
+        }
     }
     pub fn declare(&mut self) {
         self.switch_declaration(None);
@@ -254,8 +316,10 @@ impl State {
         from_installed
     }
     pub fn declaration_saved(&mut self) {
-        self.saved_declarations
-            .remove(self.declaration_key.as_deref().unwrap_or_default());
+        self.saved_declarations.remove(&(
+            self.declaration_scope.clone(),
+            self.declaration_key.clone().unwrap_or_default(),
+        ));
         self.declaration = Default::default();
         self.declaration_key = None;
     }
@@ -486,6 +550,9 @@ impl State {
                 }
                 KeyCode::Enter => self.settings.prepare(dry_run, paths),
                 _ => {
+                    if self.settings.picker_label().is_some() {
+                        return Some(None);
+                    }
                     self.settings.error = None;
                     self.settings.fields[self.settings.focus.min(n - 1)].key(key);
                     None
@@ -528,7 +595,11 @@ impl State {
                 } else {
                     "Homebrew program"
                 },
-                "npm CLI script",
+                if self.settings.manual_paths {
+                    "npm CLI script"
+                } else {
+                    "npm CLI script (paired runtime)"
+                },
                 "Install location",
             ];
             let fields = labels
@@ -547,8 +618,10 @@ impl State {
                 .is_some_and(|e| e.legacy_warning)
             {
                 "Save one selection for all packages from this provider, replacing older per-tool settings."
+            } else if npm && self.settings.manual_paths {
+                "Manual paths. F4/F6 return to runtime/location choices. All npm tools in this repository share these settings."
             } else if npm {
-                "Applies to all npm tools in this repository. Changing location leaves old packages in place."
+                "Choose runtime/location; all npm tools in this repository share these settings. Enter exact paths from either picker if needed."
             } else {
                 "Applies to all Homebrew tools in this repository."
             };
@@ -573,10 +646,20 @@ impl State {
                     ratatui::crossterm::event::KeyModifiers::NONE,
                 )),
             });
+            if let Some(label) = self.settings.picker_label() {
+                buttons.push(ui::ActionButton {
+                    label,
+                    key: "Space",
+                    target: Target::Key(KeyEvent::new(
+                        KeyCode::Char(' '),
+                        ratatui::crossterm::event::KeyModifiers::NONE,
+                    )),
+                });
+            }
             if npm {
                 buttons.extend([
                     ui::ActionButton {
-                        label: "Choose runtime",
+                        label: "Runtime picker",
                         key: "F4",
                         target: Target::Key(KeyEvent::new(
                             KeyCode::F(4),
@@ -584,7 +667,7 @@ impl State {
                         )),
                     },
                     ui::ActionButton {
-                        label: "Choose install location",
+                        label: "Location picker",
                         key: "F6",
                         target: Target::Key(KeyEvent::new(
                             KeyCode::F(6),
@@ -610,7 +693,11 @@ impl State {
                         self.settings.fields[self.settings.focus.min(self.settings.count() - 1)]
                             .cursor(),
                     ),
-                    choices: &[],
+                    choices: if self.settings.picker_label().is_some() {
+                        &[0, 1, 2]
+                    } else {
+                        &[]
+                    },
                     toggles: &[],
                     buttons: &buttons,
                     feedback: Some(ui::Feedback {
@@ -709,5 +796,31 @@ impl State {
                 target: Target::ToolsRow,
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    #[test]
+    fn declaration_drafts_are_isolated_and_reopen_only_in_original_scope() {
+        let mut state = State::default();
+        state.declaration_scope(Some("/repo-a".into()));
+        state.declare();
+        state.declaration.fields[0] = "draft-a".into();
+        state.declaration_scope(Some("/repo-b".into()));
+        state.declare();
+        assert!(state.declaration.fields[0].is_empty());
+        state.declaration.fields[0] = "draft-b".into();
+        state.declaration_scope(Some("/repo-a".into()));
+        state.declare();
+        assert_eq!(state.declaration.fields[0], "draft-a");
+        state.declaration_saved();
+        state.declaration_scope(Some("/repo-b".into()));
+        state.declare();
+        assert_eq!(state.declaration.fields[0], "draft-b");
+        state.declaration_scope(Some("/repo-a".into()));
+        state.declare();
+        assert!(state.declaration.fields[0].is_empty());
     }
 }

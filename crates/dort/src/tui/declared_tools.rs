@@ -72,6 +72,7 @@ pub struct State {
     pub stale: bool,
     pub reader: ReviewScroll,
     viewport: super::navigation::ListViewport,
+    pub search: super::inventory::Search,
 }
 impl State {
     fn stage(&self) -> ReviewStage {
@@ -172,6 +173,41 @@ impl State {
         }
     }
 }
+fn declarations(app: &App) -> &[dort_core::model::Tool] {
+    app.data
+        .as_ref()
+        .and_then(|d| d.tools.as_ref()?.as_ref().ok())
+        .map_or(&[], Vec::as_slice)
+}
+
+fn visible(app: &App) -> Vec<usize> {
+    let search = &app.tools_view.declared.search;
+    declarations(app)
+        .iter()
+        .enumerate()
+        .filter_map(|(index, tool)| {
+            (search.matches(&tool.id)
+                || search.matches(&tool.install.package)
+                || search.matches(app.tools_view.declared.row_status(&tool.id).label())
+                || search.matches(workflow::provider_label(tool.install.provider)))
+            .then_some(index)
+        })
+        .collect()
+}
+
+fn selected_visible(app: &App, rows: &[usize]) -> Option<usize> {
+    rows.iter()
+        .copied()
+        .find(|&index| index == app.tools_view.declared_selected)
+        .or_else(|| rows.first().copied())
+}
+
+fn clamp_filter_selection(app: &mut App) {
+    let rows = visible(app);
+    app.tools_view.declared_selected = selected_visible(app, &rows).unwrap_or(0);
+    app.details_scroll = 0;
+}
+
 fn scroll(app: &mut App, code: KeyCode) {
     let page = app.hits.page_rows();
     if code == KeyCode::End {
@@ -242,6 +278,28 @@ pub fn key(app: &mut App, key: KeyEvent) -> Option<Option<Task>> {
         }
         return Some(None);
     }
+    if app.tools_view.declared.search.editing {
+        app.tools_view.declared.search.key(key);
+        clamp_filter_selection(app);
+        return Some(None);
+    }
+    if !app.tools_view.declared_details {
+        match code {
+            KeyCode::Char('/') => {
+                app.tools_view.declared.search.editing = true;
+                return Some(None);
+            }
+            KeyCode::Delete => {
+                app.tools_view.declared.search.query.clear();
+                clamp_filter_selection(app);
+                return Some(None);
+            }
+            _ => {}
+        }
+    }
+    let rows = visible(app);
+    let selected = selected_visible(app, &rows);
+    app.tools_view.declared_selected = selected.unwrap_or(0);
     let named = match code {
         KeyCode::Char('c') => Some(Action::ToolsCheck),
         KeyCode::Char('i') => Some(Action::ToolsInstallMissing),
@@ -253,6 +311,9 @@ pub fn key(app: &mut App, key: KeyEvent) -> Option<Option<Task>> {
         return Some(app.activate(action));
     }
     if matches!(code, KeyCode::Char('e') | KeyCode::Char('d')) {
+        let Some(selected) = selected else {
+            return Some(None);
+        };
         let tool = app
             .data
             .as_ref()?
@@ -260,7 +321,7 @@ pub fn key(app: &mut App, key: KeyEvent) -> Option<Option<Task>> {
             .as_ref()?
             .as_ref()
             .ok()?
-            .get(app.tools_view.declared_selected)?
+            .get(selected)?
             .clone();
         let change = if code == KeyCode::Char('e') {
             dort_core::tools::declaration::Change::Edit
@@ -283,26 +344,25 @@ pub fn key(app: &mut App, key: KeyEvent) -> Option<Option<Task>> {
         }
         return Some(None);
     }
-    let count = app
-        .data
-        .as_ref()
-        .and_then(|d| d.tools.as_ref()?.as_ref().ok())
-        .map_or(0, Vec::len);
+    let count = rows.len();
+    let position = selected
+        .and_then(|index| rows.iter().position(|row| *row == index))
+        .unwrap_or(0);
     let state = &mut app.tools_view;
-    state.declared_selected = state.declared_selected.min(count.saturating_sub(1));
-    match code {
+    let next = match code {
         KeyCode::Enter if count > 0 => {
             state.declared_details = true;
             app.details_scroll = 0;
+            None
         }
-        KeyCode::Enter | KeyCode::F(3) | KeyCode::F(4) => (),
+        KeyCode::Enter | KeyCode::F(3) | KeyCode::F(4) => None,
         KeyCode::Down | KeyCode::PageDown => {
             let n = if code == KeyCode::Down {
                 1
             } else {
                 state.declared.viewport.page()
             };
-            state.declared_selected = (state.declared_selected + n).min(count.saturating_sub(1));
+            Some((position + n).min(count.saturating_sub(1)))
         }
         KeyCode::Up | KeyCode::PageUp => {
             let n = if code == KeyCode::Up {
@@ -310,11 +370,15 @@ pub fn key(app: &mut App, key: KeyEvent) -> Option<Option<Task>> {
             } else {
                 state.declared.viewport.page()
             };
-            state.declared_selected = state.declared_selected.saturating_sub(n);
+            Some(position.saturating_sub(n))
         }
-        KeyCode::Home => state.declared_selected = 0,
-        KeyCode::End => state.declared_selected = count.saturating_sub(1),
+        KeyCode::Home => Some(0),
+        KeyCode::End => Some(count.saturating_sub(1)),
         _ => return None,
+    };
+    if let Some(next) = next.and_then(|position| rows.get(position)) {
+        state.declared_selected = *next;
+        app.details_scroll = 0;
     }
     Some(None)
 }
@@ -326,12 +390,9 @@ fn action(app: &App, label: &'static str, key: &'static str, code: KeyCode) {
     );
 }
 fn commands(app: &App) {
-    let tools = app
-        .data
-        .as_ref()
-        .and_then(|d| d.tools.as_ref())
-        .and_then(|t| t.as_ref().ok());
-    let tool = tools.and_then(|t| t.get(app.tools_view.declared_selected));
+    let tools = declarations(app);
+    let rows = visible(app);
+    let tool = selected_visible(app, &rows).and_then(|index| tools.get(index));
     let settings = app.tools_view.declared_details;
     let needs_settings = settings
         && (app.tools_view.declared.check_waiting
@@ -346,26 +407,33 @@ fn commands(app: &App) {
     if needs_settings {
         app.presented("Tool settings", "s", Target::Action(Action::ToolsConfigure));
     }
-    if tool.is_some() {
-        if app
+    if tool.is_some()
+        && app
             .tools_view
             .declared
             .checked
             .as_ref()
             .is_some_and(|c| c.missing() > 0)
-            && !app.tools_view.declared.stale
-        {
-            app.presented(
-                "Install missing",
-                "i",
-                Target::Action(Action::ToolsInstallMissing),
-            );
-        }
+        && !app.tools_view.declared.stale
+    {
+        app.presented(
+            "Install missing",
+            "i",
+            Target::Action(Action::ToolsInstallMissing),
+        );
+    }
+    if !tools.is_empty() {
         app.presented("Check installed", "c", Target::Action(Action::ToolsCheck));
+    }
+    if tool.is_some() {
         action(app, "Edit declaration", "e", KeyCode::Char('e'));
     }
     app.presented(
-        "Add declaration",
+        if app.tools_view.has_new_declaration_draft() {
+            "Continue draft"
+        } else {
+            "Add declaration"
+        },
         "a",
         Target::Action(Action::ToolDeclaration),
     );
@@ -374,6 +442,12 @@ fn commands(app: &App) {
     }
     if settings && !needs_settings {
         app.presented("Tool settings", "s", Target::Action(Action::ToolsConfigure));
+    }
+    if !settings {
+        action(app, "Filter", "/", KeyCode::Char('/'));
+        if !app.tools_view.declared.search.query.is_empty() {
+            action(app, "Clear filter", "Delete", KeyCode::Delete);
+        }
     }
 }
 fn inspection_lines(body: &mut Vec<Line<'static>>, d: &dort_core::tools::inspection::Description) {
@@ -710,13 +784,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     if review(frame, area, app) {
         return;
     }
+    let filtered = visible(app);
     if !app.tools_view.declared_details {
-        if app
-            .data
-            .as_ref()
-            .and_then(|d| d.tools.as_ref())
-            .is_some_and(|t| t.as_ref().is_ok_and(|t| !t.is_empty()))
-        {
+        if !filtered.is_empty() {
             action(app, "Tool details", "Enter", KeyCode::Enter);
         }
         commands(app);
@@ -746,10 +816,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             return;
         }
     };
-    let selected = app
-        .tools_view
-        .declared_selected
-        .min(tools.len().saturating_sub(1));
+    let selected = selected_visible(app, &filtered);
     let intro = if app.tools_view.declared.stale {
         "Reviewed installation results are shown.\nCheck installed again to refresh other tools."
             .to_owned()
@@ -782,11 +849,40 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         );
         return;
     }
+    let search = &app.tools_view.declared.search;
+    let filter = Rect::new(rows.x, rows.y, rows.width, rows.height.min(1));
+    ui::design::filter_cursor(
+        frame,
+        filter,
+        "Filter",
+        &search.query,
+        search.editing.then(|| search.query.cursor()),
+    );
+    app.hits.click(filter, Target::Filter);
+    let rows = Rect::new(
+        rows.x,
+        rows.y + filter.height,
+        rows.width,
+        rows.height.saturating_sub(filter.height),
+    );
+    if filtered.is_empty() {
+        ui::design::notice(
+            frame,
+            rows,
+            "No matching declarations",
+            "No tools match this filter. Delete clears it.",
+            Tone::Neutral,
+        );
+        return;
+    }
     use super::workspace::{Region, Scope, Workspace};
     let active = Region::from_details(app.tools_view.declared_details);
     let workspace = Workspace::new(Scope::DeclaredTools, rows, active, true);
     workspace.bind(&app.hits);
-    if let (Some(area), Some(tool)) = (workspace.details, tools.get(selected)) {
+    if let (Some(area), Some(tool)) = (
+        workspace.details,
+        selected.and_then(|index| tools.get(index)),
+    ) {
         draw_tool(frame, area, app, tool, active == Region::Details);
     }
     if active == Region::Details {
@@ -797,17 +893,18 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         return;
     };
     let capacity = ui::design::pair_capacity(list);
-    let first = app
-        .tools_view
-        .declared
-        .viewport
-        .start(tools.len(), capacity, Some(selected));
-    let visible: Vec<_> = tools
+    let first = app.tools_view.declared.viewport.start(
+        filtered.len(),
+        capacity,
+        selected.and_then(|index| filtered.iter().position(|row| *row == index)),
+    );
+    let visible: Vec<_> = filtered
         .iter()
-        .enumerate()
+        .copied()
         .skip(first)
         .take(capacity)
-        .map(|(identity, tool)| {
+        .map(|identity| {
+            let tool = &tools[identity];
             let status = app.tools_view.declared.row_status(&tool.id);
             ui::design::PairRow {
                 identity,
@@ -828,7 +925,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         ui::design::PairTable {
             headers: ["TOOL", "STATUS"],
             rows: &visible,
-            selected,
+            selected: selected.unwrap_or(0),
         },
         &app.hits,
         Target::ToolsRow,

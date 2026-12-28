@@ -314,3 +314,39 @@ fn help_task_error_completion_and_picker_return_without_scope_changes() {
     );
     assert!(app.exit_requested() && !app.should_quit() && app.is_busy());
 }
+
+#[test]
+fn contextual_help_retains_complete_unicode_feedback_and_returns_to_draft() {
+    let mut app = App::new(false);
+    app.tab = Tab::Tools;
+    app.tools_view.declare();
+    super::tests::focus_form(&mut app);
+    app.tools_view.declaration.fields[0] = "draft-name".into();
+    for (width, height) in [(48, 14), (80, 24), (140, 40)] {
+        render(&app, width, height);
+        let long = format!(
+            "Invalid path: {} END-DIAGNOSTIC",
+            "界👩‍💻e\u{301}/".repeat(130)
+        );
+        app.hits.set_feedback(long);
+        let key =
+            |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE), width, height);
+        assert!(key(&mut app, KeyCode::F(1)).is_none());
+        let mut found = false;
+        for _ in 0..80 {
+            let screen = render(&app, width, height);
+            found |= screen.contains("END-DIAGNOSTIC");
+            if found {
+                break;
+            }
+            assert!(key(&mut app, KeyCode::PageDown).is_none());
+        }
+        assert!(
+            found,
+            "full diagnostic must be navigable at {width}x{height}"
+        );
+        assert!(key(&mut app, KeyCode::Esc).is_none());
+        assert_eq!(app.tools_view.declaration.fields[0], "draft-name");
+        assert!(app.tools_view.declaration_open);
+    }
+}

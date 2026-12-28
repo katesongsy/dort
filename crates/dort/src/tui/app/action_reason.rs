@@ -390,7 +390,7 @@ impl App {
                     || self.history.page != crate::tui::recovery::Page::Interruptions
                     || !self.write_warning =>
             {
-                Some("Open Recovery interruptions after a failed write to dismiss this warning.")
+                Some("Open History → 3 Interruptions after a failed write to dismiss this warning.")
             }
             _ => None,
         }

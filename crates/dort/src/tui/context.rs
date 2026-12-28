@@ -192,32 +192,24 @@ pub(super) fn control_action(
     key: KeyCode,
     controls: impl IntoIterator<Item = super::components::ActionButton>,
 ) -> Option<Action> {
-    let KeyCode::Char(c) = key else {
-        return None;
-    };
-    let mut buf = [0; 4];
-    let key = c.encode_utf8(&mut buf);
     controls
         .into_iter()
         .find_map(|control| match control.target {
-            super::input::Target::Action(action) if control.key == key => Some(action),
+            super::input::Target::Action(action) if control.matches_key(key) => Some(action),
             _ => None,
         })
 }
 
-fn matches_key(shortcut: &str, key: KeyCode) -> bool {
-    match key {
-        KeyCode::Char(' ') => shortcut == "Space",
-        KeyCode::Char(c) => shortcut.len() == 1 && shortcut.starts_with(c),
-        KeyCode::Enter => shortcut == "Enter",
-        KeyCode::Delete => shortcut == "Delete",
-        KeyCode::F(5) => shortcut == "F5",
-        _ => false,
-    }
-}
 pub(super) fn file_action(key: KeyCode, app: &App) -> Option<Action> {
     entries(app)
         .into_iter()
         .map(|entry| entry.action)
-        .find(|&action| matches_key(super::workbench::shortcut(action), key))
+        .find(|&action| {
+            super::components::ActionButton {
+                label: action.label(),
+                key: super::workbench::shortcut(action),
+                target: super::input::Target::Action(action),
+            }
+            .matches_key(key)
+        })
 }

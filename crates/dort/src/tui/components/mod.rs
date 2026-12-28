@@ -93,13 +93,6 @@ pub fn selected() -> Style {
 pub fn heading() -> Style {
     Style::default().add_modifier(Modifier::BOLD)
 }
-pub fn tab_label(active: bool) -> Style {
-    if active {
-        heading().add_modifier(Modifier::UNDERLINED)
-    } else {
-        muted()
-    }
-}
 pub fn warning() -> Style {
     TextRole::Warning.style()
 }
@@ -168,6 +161,18 @@ pub fn cell_chunks(value: &str, width: usize) -> impl Iterator<Item = &str> {
 pub fn clip(value: &str, width: u16) -> String {
     chrome_clip(&inline(value), width)
 }
+/// Preserve the distinguishing tail of a path in a constrained collection.
+pub fn clip_path(value: &str, width: u16) -> String {
+    let value = inline(value);
+    let width = usize::from(width);
+    if value.width() <= width {
+        value
+    } else if width >= 4 {
+        format!("...{}", cell_tail(&value, width - 3))
+    } else {
+        cell_tail(&value, width).to_owned()
+    }
+}
 /// Trusted decoration plus already-escaped metadata only. Never pass raw paths,
 /// provider output or user input here. Clip by terminal cells, not UTF-8 bytes.
 pub fn chrome_clip(value: &str, width: u16) -> String {
@@ -197,6 +202,24 @@ pub struct ActionButton {
     pub label: &'static str,
     pub key: &'static str,
     pub target: super::input::Target,
+}
+impl ActionButton {
+    /// Match the same declared shortcut that the footer and More display.
+    pub fn matches_key(self, code: ratatui::crossterm::event::KeyCode) -> bool {
+        use ratatui::crossterm::event::KeyCode;
+        match code {
+            KeyCode::Char(' ') => self.key == "Space",
+            KeyCode::Char(c) => self.key.chars().count() == 1 && self.key.starts_with(c),
+            KeyCode::Enter => self.key == "Enter",
+            KeyCode::Esc => self.key == "Esc",
+            KeyCode::Tab => self.key == "Tab",
+            KeyCode::Delete => self.key == "Delete",
+            KeyCode::F(number) => {
+                self.key.strip_prefix('F').and_then(|n| n.parse().ok()) == Some(number)
+            }
+            _ => false,
+        }
+    }
 }
 pub fn done(hits: &super::input::Hits) {
     hits.present(ActionButton {
@@ -282,20 +305,25 @@ pub fn action_bar(
     let Some(feedback) = controls.feedback else {
         return area;
     };
-    let max_height = usize::from(area.height.saturating_sub(2));
+    let text = super::views::safe(feedback.text);
+    // The full diagnostic remains available in contextual Help even when
+    // the form has only room for a short preview.
+    hits.set_feedback(text.clone());
+    let max_height = usize::from(area.height.saturating_sub(4)).min(8);
     if max_height < 2 {
         return area;
     }
-    let text = super::views::safe(feedback.text);
-    let mut lines = feedback_lines(&text, usize::from(area.width).max(1))
-        .take(max_height)
+    let mut rows = feedback_lines(&text, usize::from(area.width).max(1));
+    let mut lines = rows
+        .by_ref()
+        .take(max_height - 1)
         .map(Line::raw)
         .collect::<Vec<_>>();
-    if lines.len() == max_height {
-        lines.truncate(max_height - 1);
-        if max_height > 2 {
-            lines[max_height - 2] = Line::raw(chrome_clip("More details omitted.", area.width));
+    if rows.next().is_some() {
+        if lines.len() > 1 {
+            lines.pop();
         }
+        lines.push(Line::raw(chrome_clip("F1 Help: full details", area.width)));
     }
     let label = match feedback.tone {
         design::Tone::Neutral => "Note",
@@ -311,26 +339,38 @@ pub fn action_bar(
     );
     Rect::new(area.x, area.y, area.width, area.height - height)
 }
-fn feedback_lines(text: &str, width: usize) -> impl Iterator<Item = &str> {
-    text.lines().flat_map(move |mut line| {
+/// Wrap escaped text by terminal display cells, never by byte offsets.
+/// Long tokens are split only between grapheme clusters. Keep whitespace
+/// so the diagnostic reader can show the complete original explanation.
+pub(super) fn feedback_lines(text: &str, width: usize) -> impl Iterator<Item = &str> {
+    text.split('\n').flat_map(move |mut line| {
+        let mut empty = line.is_empty();
         std::iter::from_fn(move || {
+            if empty {
+                empty = false;
+                return Some("");
+            }
             if line.is_empty() {
                 return None;
             }
-            if line.len() <= width {
-                return Some(std::mem::take(&mut line));
-            }
-            let end = line.as_bytes()[..=width]
-                .iter()
-                .rposition(|&b| b == b' ')
-                .filter(|&i| i > 0)
-                .unwrap_or(width);
+            let part = cell_chunks(line, width.max(1))
+                .next()
+                .expect("nonempty line");
+            let end = if part.len() < line.len() {
+                part.grapheme_indices(true)
+                    .rev()
+                    .find(|(i, g)| *i > 0 && *g == " ")
+                    .map_or(part.len(), |(i, g)| i + g.len())
+            } else {
+                part.len()
+            };
             let (row, rest) = line.split_at(end);
-            line = rest.trim_start_matches(' ');
+            line = rest;
             Some(row)
         })
     })
 }
+
 /// Trusted UI prose composed only with escaped metadata at dynamic boundaries.
 pub fn chrome_prose(frame: &mut Frame, area: Rect, text: &str, style: Style) {
     frame.render_widget(
@@ -345,4 +385,32 @@ pub fn prose(frame: &mut Frame, area: Rect, text: &str, style: Style) {
             .wrap(Wrap { trim: false }),
         area,
     );
+}
+
+#[cfg(test)]
+mod feedback_tests {
+    use super::*;
+
+    #[test]
+    fn feedback_wraps_unicode_without_losing_graphemes_or_text() {
+        for text in [
+            "界".repeat(30),
+            "👩‍💻".repeat(40),
+            "e\u{301}".repeat(90),
+            format!("Invalid path: /{}", "界abc/".repeat(60)),
+            "a\\x1b".repeat(60),
+        ] {
+            for width in [1, 2, 48, 49, 80, 140, 180] {
+                let rows = feedback_lines(&text, width).collect::<Vec<_>>();
+                assert_eq!(rows.concat(), text);
+                for row in rows {
+                    assert!(row.width() <= width || row.graphemes(true).count() == 1);
+                }
+            }
+        }
+        assert_eq!(
+            feedback_lines("one\n\nthree", 80).collect::<Vec<_>>(),
+            ["one", "", "three"]
+        );
+    }
 }

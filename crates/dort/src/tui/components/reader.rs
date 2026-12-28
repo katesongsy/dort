@@ -238,6 +238,7 @@ pub enum ReviewStage {
     InstallMissing,
     InstalledInspect,
     CloseRecord,
+    ScriptOutputExport,
 }
 
 #[derive(Clone, Copy)]

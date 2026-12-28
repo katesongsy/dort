@@ -146,8 +146,19 @@ fn tab_extends_common_prefix_then_offers_the_matching_folders() {
     press(&mut app, KeyCode::Tab);
     let draft = render(&app, 80, 24);
     assert!(draft.contains("~/workspace-"), "{draft}");
-    assert!(draft.contains("F7 Browse paths"), "{draft}");
-    assert!(draft.contains("Tab Complete path"), "{draft}");
+    // Path controls share the single footer/More catalog rather than
+    // duplicating action hints inside the form.
+    let actions = crate::tui::workbench::actions(&app);
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.key == "F7" && a.label == "Browse paths")
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.key == "Tab" && a.label == "Complete path")
+    );
     press(&mut app, KeyCode::Tab);
     let matches = render(&app, 80, 24);
     assert!(

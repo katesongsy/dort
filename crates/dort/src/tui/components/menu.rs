@@ -11,6 +11,18 @@ pub struct Item {
     pub action: ui::ActionButton,
     pub reason: Option<&'static str>,
 }
+impl Item {
+    /// One availability contract for the footer, action menu and contextual
+    /// Help. The action's typed activation guard remains authoritative.
+    pub fn for_action(app: &crate::tui::app::App, action: ui::ActionButton) -> Self {
+        let reason = match action.target {
+            Target::Action(action) => app.action_reason(action),
+            _ => None,
+        };
+        Self { action, reason }
+    }
+}
+
 pub fn draw(
     frame: &mut Frame,
     area: Rect,

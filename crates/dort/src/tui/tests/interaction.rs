@@ -213,8 +213,7 @@ fn workflow_pages_keep_field_text_focus_until_the_form_is_left() {
             assert!(matches!(app.shell.overlay, Some(Overlay::Form(f)) if f == form));
             assert_eq!(app.shell.init_draft, path);
             assert_eq!(app.shell.path_focused, focused);
-            key(&mut app, KeyCode::Esc, size.0, size.1); // Stop editing.
-            key(&mut app, KeyCode::Esc, size.0, size.1); // Leave the form.
+            key(&mut app, KeyCode::Esc, size.0, size.1); // Back retains draft.
             assert!(app.shell.overlay.is_none(), "{index} {size:?}");
             key(&mut app, KeyCode::Char('o'), size.0, size.1);
             assert!(app.tab == Tab::Overview);

@@ -27,8 +27,9 @@ impl Topic {
             Self::Overview => {
                 guide!("Overview", "Start with a repository, the folder Dort uses to store and share your settings. Choose repository (p) to open one, or use Create/attach to set one up.";
                     "Bring a file into Dort" => "Open Files, then Discover. Select a regular file to adopt. Dort shows where it will copy the file and what link will replace the original before you approve.",
-                    "Read the counts" => "Linked files point to the expected source. Needs apply counts links that need work. Blocked mappings have a conflict. Open Files to see why.",
-                    "Find other work" => "Use Tools to check or install packages listed by the repository. Use Git to see repository changes. Use History to see what changed and open saved copies.",
+                    "Read environment readiness" => "Overview reports the active profiles, file changes and blockers, last approved tool checks, declared script policies and interrupted work. Not checked, stale and unavailable are not ready. Last indexed script runs do not establish current on-change status. Review environment (w) or choose Environment (3). Use Apply active files (a) for the narrower file review.",
+                    "Read the counts" => "Linked files point to the expected source. Needs apply counts links that need work. Blocked mappings have a conflict. Open Files to see why. Press F5 to refresh cached repository observations; package checks and script reviews stay explicit.",
+                    "Find other work" => "Press F8 or click Sections on compact terminals to choose a destination. Use Tools to check or install packages listed by the repository. Use Git to see repository changes. Use History to see what changed and open saved copies.",
                     "Move links out of this repository" => "Open F2 More and choose Unmanage repository. Review every installed link, skipped entry and released pin. Dort copies the bytes currently in use on this machine to regular Home files. The repository files, manifest and registration stay in place.",
                     "Use a repository you already have" => "Open Profiles to choose groups of files and tools. Open Manifest to validate the repository's dort.toml file. Open Environment to see tool and file changes for this machine.",
                 )
@@ -83,7 +84,7 @@ impl Topic {
                     "Read beside the list" => "Tab moves focus to the source beside the list. The arrows and page keys scroll it. Esc returns to the list. Narrow terminals show the source after Enter instead.",
                     "Open in editor" => "In the template field of a draft, press F5 to use VISUAL or EDITOR. The editor gets a temporary copy. Save and exit to return to the draft; the repository file stays unchanged until you review and save.",
                     "Source pane" => "A source view offers Edit template file on Enter and Delete template file on d for editable files. Read only files are view only.",
-                    "Review and save" => "Tab moves between fields. Enter in the template adds a line. Press Esc to leave the field, then Enter to review. Scroll to the end and press y to save. Home files and mappings stay unchanged.",
+                    "Review and save" => "Tab moves between fields. Enter in the template adds a line. Press Ctrl-S in the editor or Enter outside it to review. Esc goes back, asking before discarding changes. Scroll to the end and press y to save. Home files and mappings stay unchanged.",
                 )
             }
             Self::GeneratedFiles => {
@@ -99,7 +100,7 @@ impl Topic {
             Self::GeneratedDraft => {
                 guide!("Generated file draft", "Set the Home destination and template. Tab moves between fields. In Template, Enter adds a line. Paste several lines at once.";
                     "Template content" => "Press Space or click to open Template content. Choose In dort.toml, Existing template file, or New template file. Arrows or a click select, Enter applies, and Esc keeps the draft unchanged.",
-                    "Continue" => "Press Enter on Template content to continue. From another field, press Esc first to leave the field. You can also click Continue or Review.",
+                    "Continue" => "Press Enter to continue from fields, or Ctrl-S while editing template content. Enter adds a line in the editor. Click Continue or Review to do the same. Esc goes back and protects unsaved changes.",
                     "Value sources" => "Three kinds of value. {{ name }} is shorthand for inputs.name, set in inputs in dort.toml, shared through Git. {{ host.os }} is a host value read from this computer. {{ local.name }} is a private value on this machine, declared here and set in Local inputs, never stored in Git. Press h in Generated to read every host value.",
                     "Host values" => "host.os is linux or macos. host.arch is x86_64, aarch64 or s390x. host.user is the OS account. host.hostname is the OS hostname. host.home is the home folder. host.config_home is the config base without Dort. They need no setup.",
                     "Enter inputs" => "Use F6 to set an empty string or unset a value. Never enter secrets.",
@@ -112,10 +113,11 @@ impl Topic {
             Self::Scripts => {
                 guide!("Scripts", "Manage reviewed repository scripts and private execution history.";
                     "Create source" => "In Sources (2), choose New source (n), enter a path under scripts/, edit the source, then Ctrl-S reviews changes. Track the saved file with Git before running.",
-                    "Declare and edit" => "In Declared (1), choose Add (a) or Edit (e). Tab moves through fields. Space opens a picker for the source, shell, policy, profiles, required tools and files, input files and predecessors. Space toggles multiple choices; Enter applies. Back in the form, Enter reviews the declaration. Remove (d) leaves the source file and previous effects in place.",
-                    "Run and cancel" => "Enter shows details. Review run (r) prepares the selected script. Required package checks have their own review. Read the full source and approve with y. Ctrl-C requests cancellation while the script runs.",
+                    "Declare and edit" => "In Declared (1), choose Add (a) or Edit (e). Tab moves through fields, and F4 switches Basic and Advanced fields. Space opens a picker for source, shell, policy, profiles, required tools and files, input files and predecessors. Create a source directly from the source picker. F3 adds an argument, F5 removes it and F6 moves to the next argument. Enter applies choices or reviews the declaration. Remove (d) leaves source and effects in place.",
+                    "Run and cancel" => "Enter shows details. Review run (r) prepares the selected script when no known blocker exists. A blocked row offers the relevant next step; unchecked packages still require their own review. Read the full source and approve with y. Ctrl-C or Cancel script requests cancellation; already-made effects stay.",
+                    "Output" => "The current result offers Review output export (e). Review the private plaintext destination and approve to save a bounded copy. Output may contain credentials; no copy is retained automatically.",
                     "On-change" => "Environment plans show current change status. Apply and Resume select pending scripts after tool and file prerequisites. Every pending script requires review.",
-                    "Recovery" => "Choose History (3). Enter opens attempt details. F6 loads older attempts. Reconcile (u) acknowledges effects without claiming success; cleanup (x) removes the reviewed private snapshot after effects are reconciled.",
+                    "Recovery" => "Choose History (3). Press / to filter by exact script ID, status:failed or since:2026-01-01, then Enter; Delete clears. F6 loads older matching attempts. Enter opens attempt details. Reconcile (u) acknowledges effects without claiming success; cleanup (x) removes the reviewed private snapshot after effects are reconciled.",
                 )
             }
             Self::Secrets => {
@@ -168,7 +170,7 @@ impl Topic {
                     "Review an operation" => "Press Enter to focus the details. Review the effects before approving Undo, Resume, or Abandon.",
                     "Find an older copy" => "Select an event to see its saved copies on the right. On a narrow screen, press Enter. Open Backups (2) to search all saved copies by file or path.",
                     "Copy a saved version" => "Choose Copy to new path (y). Enter a new path, then review and approve the copy. Existing files stay in place.",
-                    "Review generated or environment work" => "Choose the recovery action beside the interrupted change. For an environment run, select its repository and choose Environment run (e).",
+                    "Review generated or environment work" => "Choose the recovery action beside the interrupted change. Archive generated update (a) and archive conversion (n) require reviewing the record and confirming its exact operation ID. For an environment run, select its repository and choose Environment run (e).",
                 )
             }
             Self::RecoveryDetails => {
@@ -189,7 +191,7 @@ impl Topic {
             }
             Self::Diagnostics => {
                 guide!("Diagnostics", "Check the detected host, Git, paths and repository state when a command is blocked or uses the wrong folder. Press F5 to refresh diagnostics.";
-                    "What to fix" => "Check the session repository and manifest path first. Read any history or write warning before trying another change. If recovery is required, open Recovery and inspect the record.",
+                    "What to fix" => "Check the session repository and manifest path first. Read any history or write warning before trying another change. If recovery is required, open History → 3 Interruptions and inspect the record.",
                 )
             }
             Self::Git => {
@@ -218,7 +220,7 @@ impl Topic {
             }
             Self::Declared => {
                 guide!("Declared tools", "Review tools your repository lists in dort.toml. Select a tool and press Enter for details, or choose Check installed to review which package managers Dort will query.";
-                    "Read status" => "Not checked or Check needed means you need a current check. Inactive profile means the tool is outside your active groups. Installed means the package manager reports the package. Read Tool details to see the package and version.",
+                    "Read status" => "Not checked or Check needed means you need a current check. Inactive profile means the tool is outside your active groups. Installed means the package manager reports the package. Read Tool details to see the package and version. Press / to filter by tool, package, manager or status, and Delete to clear.",
                     "Install or edit" => "Use Install missing after a current check to review eligible tools. To change what is declared without installing anything, open Tool details or use More to add a declaration. Installed and History are separate Tools pages.",
                 )
             }
@@ -263,7 +265,7 @@ impl Topic {
             }
             Self::NpmSettings => {
                 guide!("npm tool settings", "Select the Node installation and npm install location for this repository. Node can be installed separately.";
-                    "Choose runtime and install location" => "F4 selects a detected runtime. F6 chooses an install location or runs the native location query. Enter exact paths for unusual layouts. Check a read-only location or choose a writable folder to install.",
+                    "Choose runtime and install location" => "Space opens the focused runtime or install-location picker. F4 selects a detected runtime. F6 chooses an install location or runs the native location query. Choose the explicit manual path option for unusual layouts. Check a read-only location or choose a writable folder to install.",
                     "Save on this host" => "Saving affects all npm tools in this repository on this machine. Changing the install location leaves existing packages in place. Validate paths in dry run checks the inputs without saving.",
                 )
             }
@@ -335,7 +337,7 @@ impl Topic {
                 )
             }
             Self::More => {
-                guide!("More actions", "Use the arrows to select an action and Enter to open it. Press F3 for details about the selected action, including why it may be unavailable.";
+                guide!("More actions", "Use the arrows to select an action and Enter to open it. A unique displayed shortcut also opens that action. Press F3 for details about the selected action, including why it may be unavailable.";
                     "Check which items it affects" => "An item action uses the selected row. A marked action uses all the marks, including hidden rows. A view action belongs to this page. Review a change before approving it.",
                 )
             }
@@ -539,12 +541,12 @@ impl Topic {
             }
             Self::Error => {
                 guide!("When an action fails", "Read the problem, then choose Done to return and correct it.";
-                    "Check for partial effects" => "A failed write may have already changed files or packages. Open Recovery to inspect the operation before trying another change.",
+                    "Check for partial effects" => "A failed write may have already changed files or packages. Open History → 3 Interruptions to inspect the operation before trying another change.",
                 )
             }
             Self::Result => {
                 guide!("Read the result", "Check the outcome and recorded effects. Choose Done to close it.";
-                    "Follow up" => "If work stopped with partial effects, open Recovery before repeating the change.",
+                    "Follow up" => "If work stopped with partial effects, open History → 3 Interruptions before repeating the change.",
                 )
             }
         }

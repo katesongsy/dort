@@ -45,7 +45,7 @@ Open a saved row with **Preview generated file**. If the template changed and th
 
 Local changes take precedence over template changes. Press `Enter` for **Review replacement** for local edits, changed permissions, or an existing destination file without a deployment record. The review shows the detected status, current permissions, proposed permissions, exact old and new contents, and the private path where Dort keeps the old file. When Dort has no record, last deployed permissions read `None recorded`. If you approve, Dort keeps the previous file at the private path in the review and records the deployment. For a tracked deletion, press `Enter` for **Review recreation**. Dort creates the file only if the destination is still missing and its parent folder exists. Press `Esc` to leave the local state alone.
 
-If an update, replacement, or recreation stops, keep any files in place and open **Review generated recovery** in **Recovery**. Recovery checks the destination and private paths. It never creates or replaces the file.
+If an update, replacement, or recreation stops, keep any files in place and open **Review generated recovery** in **History → Interruptions**. Recovery checks the destination and private paths. It never creates or replaces the file.
 
 To stop managing the generated file, choose **Delete generated file** (`d`) on its row. The review names the home file and any template file. Both stay in place. Dort removes only the mapping and names the private copy of the previous manifest.
 

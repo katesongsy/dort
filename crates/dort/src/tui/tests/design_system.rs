@@ -287,32 +287,58 @@ fn compact_shell_keeps_dry_run_and_tools_help_visible() {
 }
 
 #[test]
-fn same_line_scope_keeps_a_gap_after_clipped_titles_and_dry_run() {
-    let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
-    for (dry_run, repository) in [(false, "Installs: this host"), (true, "No repository")] {
-        terminal
-            .draw(|frame| {
-                ui::chrome::shell(
-                    frame,
-                    "Tools / Close installation record",
-                    super::app::Tab::Tools,
-                    dry_run,
-                    false,
-                    &Hits::default(),
-                    Some(ui::chrome::Scope {
-                        repository,
-                        profiles: None,
-                        switch: false,
-                        switch_profiles: false,
-                    }),
+fn scope_header_prioritizes_task_title_and_keeps_scope_available() {
+    for width in [48, 80, 140] {
+        let mut terminal = Terminal::new(TestBackend::new(width, 24)).unwrap();
+        for (dry_run, repository) in [(false, "Installs: this host"), (true, "No repository")] {
+            terminal
+                .draw(|frame| {
+                    ui::chrome::shell(
+                        frame,
+                        "Tools / Close installation record",
+                        super::app::Tab::Tools,
+                        dry_run,
+                        false,
+                        &Hits::default(),
+                        Some(ui::chrome::Scope {
+                            repository,
+                            profiles: None,
+                            switch: false,
+                            switch_profiles: false,
+                        }),
+                    );
+                })
+                .unwrap();
+            let rendered = text(terminal.backend().buffer());
+            let header = rendered.lines().next().unwrap();
+            assert!(
+                header.starts_with("Dort / Tools / Close installation record")
+                    || width == 48 && dry_run,
+                "{rendered}"
+            );
+            assert!(
+                rendered
+                    .lines()
+                    .take(2)
+                    .any(|line| line.contains(repository)),
+                "{rendered}"
+            );
+            if dry_run {
+                assert!(header.contains("[DRY RUN]"), "{rendered}");
+            }
+            if width < 107 {
+                assert!(
+                    rendered
+                        .lines()
+                        .take(2)
+                        .any(|line| line.contains("F8 Sections")),
+                    "{rendered}"
                 );
-            })
-            .unwrap();
-        let rendered = text(terminal.backend().buffer());
-        let header = rendered.lines().next().unwrap();
-        assert_eq!(&header[39..], format!(" {repository}"));
-        let end = if dry_run { "... [DRY RUN]" } else { "..." };
-        assert!(header[..39].ends_with(end), "{header}");
+            } else {
+                assert!(header.contains(repository), "{rendered}");
+                assert!(header.contains("Close installation record"), "{rendered}");
+            }
+        }
     }
 }
 

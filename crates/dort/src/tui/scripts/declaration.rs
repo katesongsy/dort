@@ -10,17 +10,17 @@ use ratatui::crossterm::event::KeyEvent;
 use std::{collections::BTreeSet, path::PathBuf};
 
 pub(super) const LABELS: [&str; 12] = [
-    "Script ID",
-    "Source",
-    "Description",
+    "Script ID (required)",
+    "Source (required)",
+    "Description (optional)",
     "Shell",
     "Policy",
-    "Profiles",
-    "Required tools",
-    "Required files",
-    "Arguments (JSON strings)",
-    "Input files",
-    "After",
+    "Profiles (base by default)",
+    "Required tools (optional)",
+    "Required files (optional)",
+    "Arguments",
+    "Input files (optional)",
+    "After (optional)",
     "Timeout seconds",
 ];
 pub(super) const PICKER_ROWS: &[usize] = &[1, 3, 4, 5, 6, 7, 9, 10];
@@ -119,6 +119,7 @@ impl Field {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Catalog {
     profiles: Vec<String>,
     tools: Vec<String>,
@@ -214,7 +215,10 @@ impl Picker {
         self.field.title()
     }
     pub(in crate::tui) fn count(&self) -> usize {
-        self.options.len()
+        self.options.len() + usize::from(self.field == Field::Source)
+    }
+    pub(super) fn creates_source(&self, index: usize) -> bool {
+        self.field == Field::Source && index == self.options.len()
     }
     pub(in crate::tui) fn multiple(&self) -> bool {
         self.field.multiple()
@@ -229,7 +233,8 @@ impl Picker {
         self.note
     }
     pub(in crate::tui) fn rows(&self) -> Vec<(&str, &str)> {
-        self.options
+        let mut rows = self
+            .options
             .iter()
             .enumerate()
             .map(|(i, option)| {
@@ -243,7 +248,11 @@ impl Picker {
                 };
                 (option.as_str(), status)
             })
-            .collect()
+            .collect::<Vec<_>>();
+        if self.field == Field::Source {
+            rows.push(("Create source…", "New file"));
+        }
+        rows
     }
     pub(in crate::tui) fn toggle(&mut self, index: usize) {
         if !self.multiple() {
@@ -258,7 +267,9 @@ impl Picker {
         }
     }
     pub(in crate::tui) fn validation_error(&self, index: usize) -> Option<&'static str> {
-        if self.field == Field::Inputs && self.pending.len() > 16 {
+        if self.creates_source(index) {
+            None
+        } else if self.field == Field::Inputs && self.pending.len() > 16 {
             Some("Choose up to 16 input files.")
         } else if !self.multiple() && index >= self.unavailable_start {
             Some("Choose an available value or press Esc.")
@@ -271,7 +282,7 @@ impl Picker {
         self.validation_error(index).is_none()
     }
     pub(super) fn apply(&self, draft: &mut Draft, index: usize) {
-        if !self.can_apply(index) {
+        if self.creates_source(index) || !self.can_apply(index) {
             return;
         }
         let values = if self.multiple() {
@@ -283,12 +294,14 @@ impl Picker {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Draft {
     pub(super) before: Option<Declaration>,
     values: Declaration,
     id: LineEdit,
     description: LineEdit,
-    args: LineEdit,
+    args: Vec<LineEdit>,
+    argument: usize,
     timeout: LineEdit,
     pub(super) focus: usize,
 }
@@ -311,9 +324,8 @@ impl Draft {
         Self {
             id: values.id.clone().into(),
             description: values.description.clone().unwrap_or_default().into(),
-            args: serde_json::to_string(&values.args)
-                .unwrap_or_else(|_| "[]".into())
-                .into(),
+            args: values.args.iter().cloned().map(LineEdit::from).collect(),
+            argument: 0,
             timeout: values.timeout_seconds.to_string().into(),
             focus: usize::from(before.is_some()),
             before,
@@ -329,7 +341,9 @@ impl Draft {
         let pending = field.current(&self.values);
         let mut options = catalog.choices(field, self, sources);
         let note = match field {
-            Field::Source if options.is_empty() => "Create a source in Scripts / Sources first.",
+            Field::Source if options.is_empty() => {
+                "Choose Create source to add a file, then return to this declaration."
+            }
             Field::Policy if !self.values.after.is_empty() => {
                 "Clear preceding scripts before choosing manual."
             }
@@ -381,7 +395,7 @@ impl Draft {
         match self.focus {
             0 => Some(&self.id),
             2 => Some(&self.description),
-            8 => Some(&self.args),
+            8 => self.args.get(self.argument),
             11 => Some(&self.timeout),
             _ => None,
         }
@@ -390,7 +404,7 @@ impl Draft {
         match self.focus {
             0 if self.before.is_none() => Some(&mut self.id),
             2 => Some(&mut self.description),
-            8 => Some(&mut self.args),
+            8 => self.args.get_mut(self.argument),
             11 => Some(&mut self.timeout),
             _ => None,
         }
@@ -429,7 +443,10 @@ impl Draft {
                     match index {
                         0 => self.id.as_str(),
                         2 => self.description.as_str(),
-                        8 => self.args.as_str(),
+                        8 => self
+                            .args
+                            .get(self.argument)
+                            .map_or("None · F3 adds an argument", LineEdit::as_str),
                         _ => self.timeout.as_str(),
                     }
                     .to_owned()
@@ -437,21 +454,113 @@ impl Draft {
             })
             .collect()
     }
-    pub(super) fn parse(&self) -> Result<Declaration> {
-        let mut d = self.values.clone();
-        d.id = self.id.as_str().trim().into();
-        if d.source.as_os_str().is_empty() {
-            return Err(Error::Invalid("Choose a source file.".into()));
+    pub(super) fn dirty(&self) -> bool {
+        let initial = Self::new(self.before.clone());
+        self.values != initial.values
+            || self.id.as_str() != initial.id.as_str()
+            || self.description.as_str() != initial.description.as_str()
+            || self.timeout.as_str() != initial.timeout.as_str()
+            || self
+                .args
+                .iter()
+                .map(LineEdit::as_str)
+                .ne(initial.args.iter().map(LineEdit::as_str))
+    }
+    pub(super) fn set_source(&mut self, path: PathBuf) {
+        self.values.source = path;
+        self.focus = 1;
+    }
+    pub(super) fn group(&self) -> (usize, usize, &'static str) {
+        if self.focus < 6 {
+            (0, 6, "Basic")
+        } else {
+            (6, LABELS.len(), "Advanced · dependencies")
         }
-        let description = self.description.as_str().trim();
-        d.description = (!description.is_empty()).then(|| description.to_owned());
-        d.args = serde_json::from_str(self.args.as_str())
-            .map_err(|_| Error::Invalid("Arguments need a JSON array of strings.".into()))?;
-        d.timeout_seconds = self
+    }
+    pub(super) fn toggle_group(&mut self) {
+        self.focus = if self.focus < 6 {
+            6
+        } else {
+            usize::from(self.before.is_some())
+        };
+    }
+    pub(super) fn argument_label(&self) -> String {
+        if self.args.is_empty() {
+            "Arguments (optional)".into()
+        } else {
+            format!(
+                "Argument {} of {} (exact text)",
+                self.argument + 1,
+                self.args.len()
+            )
+        }
+    }
+    pub(super) fn argument_count(&self) -> usize {
+        self.args.len()
+    }
+    pub(super) fn argument_key(&mut self, key: KeyEvent) -> bool {
+        if self.focus != 8 {
+            return false;
+        }
+        match key.code {
+            ratatui::crossterm::event::KeyCode::F(3) if self.args.len() < 64 => {
+                let index = self
+                    .args
+                    .len()
+                    .min(self.argument + usize::from(!self.args.is_empty()));
+                self.args.insert(index, LineEdit::default());
+                self.argument = index;
+            }
+            ratatui::crossterm::event::KeyCode::F(5) if !self.args.is_empty() => {
+                self.args.remove(self.argument);
+                self.argument = self.argument.min(self.args.len().saturating_sub(1));
+            }
+            ratatui::crossterm::event::KeyCode::F(6) if !self.args.is_empty() => {
+                self.argument = (self.argument + 1) % self.args.len();
+            }
+            _ => return false,
+        }
+        true
+    }
+    pub(super) fn invalid_field(&self) -> Option<(usize, &'static str)> {
+        let id = self.id.as_str().trim();
+        if id.len() > 128
+            || !id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            Some((
+                0,
+                "Enter a script ID starting with a letter or digit (letters, digits, ., _, -).",
+            ))
+        } else if self.values.source.as_os_str().is_empty() {
+            Some((1, "Choose a source file."))
+        } else if !self
             .timeout
             .as_str()
-            .parse()
-            .map_err(|_| Error::Invalid("Enter timeout seconds.".into()))?;
+            .parse::<u64>()
+            .is_ok_and(|v| (1..=3600).contains(&v))
+        {
+            Some((11, "Enter a timeout from 1 to 3600 seconds."))
+        } else {
+            None
+        }
+    }
+    pub(super) fn parse(&self) -> Result<Declaration> {
+        if let Some((_, message)) = self.invalid_field() {
+            return Err(Error::Invalid(message.into()));
+        }
+        let mut d = self.values.clone();
+        d.id = self.id.as_str().trim().into();
+        let description = self.description.as_str().trim();
+        d.description = (!description.is_empty()).then(|| description.to_owned());
+        d.args = self
+            .args
+            .iter()
+            .map(|arg| arg.as_str().to_owned())
+            .collect();
+        d.timeout_seconds = self.timeout.as_str().parse().expect("validated timeout");
         Ok(d)
     }
 }
@@ -596,6 +705,29 @@ source = "scripts/manual.sh"
     }
 
     #[test]
+    fn dirty_and_argument_list_are_exact() {
+        let mut draft = Draft::new(None);
+        assert!(!draft.dirty());
+        draft.id = "new".into();
+        draft.set_source("scripts/new.sh".into());
+        draft.focus = 8;
+        use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+        let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        draft.argument_key(key(KeyCode::F(3)));
+        draft.paste("one two").unwrap();
+        draft.argument_key(key(KeyCode::F(3)));
+        draft.paste(r#"literal "quote""#).unwrap();
+        draft.argument_key(key(KeyCode::F(3)));
+        assert_eq!(
+            draft.parse().unwrap().args,
+            ["one two", r#"literal "quote""#, ""]
+        );
+        assert!(draft.dirty());
+        let existing = Draft::new(Some(draft.parse().unwrap()));
+        assert!(!existing.dirty());
+    }
+
+    #[test]
     fn missing_source_is_visible_but_not_selectable_as_new_value() {
         let (catalog, sources) = fixture();
         let existing = catalog
@@ -608,10 +740,11 @@ source = "scripts/manual.sh"
         draft.focus = 1;
         let picker = draft.picker(&catalog, &sources).unwrap();
         assert_eq!(
-            picker.rows().last().copied(),
+            picker.rows().get(picker.count() - 2).copied(),
             Some(("scripts/dependent.sh", "Selected · unavailable"))
         );
-        assert!(!picker.can_apply(picker.count() - 1));
+        assert!(!picker.can_apply(picker.count() - 2));
+        assert!(picker.creates_source(picker.count() - 1));
         assert_eq!(
             draft.parse().unwrap().source,
             PathBuf::from("scripts/dependent.sh")

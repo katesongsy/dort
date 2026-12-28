@@ -96,6 +96,19 @@ impl Fixture {
         self.run(task);
     }
 
+    fn review_source(&mut self) -> Option<Task> {
+        self.app.key(
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+            80,
+            24,
+        )
+    }
+
+    fn run_review_source(&mut self) {
+        let task = self.review_source().expect("Ctrl-S should open review");
+        self.run(task);
+    }
+
     fn screen(&self) -> String {
         render(&self.app, 80, 24)
     }
@@ -157,14 +170,20 @@ fn template_files_create_checks_folder_and_guards_dirty_draft_and_exact_review()
     f.press(KeyCode::Enter);
     assert!(!f.repo.join("templates").exists());
     f.press(KeyCode::Esc);
-    f.press(KeyCode::Char('g'));
-    assert!(f.screen().contains("Discard your changes?"));
-    assert!(f.screen().contains("Git"));
+    assert!(f.screen().contains("Discard unsaved changes?"));
     f.press(KeyCode::Esc);
-    f.press(KeyCode::Char('q'));
+    assert!(
+        f.app
+            .key(
+                KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                80,
+                24
+            )
+            .is_none()
+    );
     assert!(f.screen().contains("Discard your changes and quit Dort?"));
     f.press(KeyCode::Enter);
-    f.run_key(KeyCode::Enter);
+    f.run_review_source();
     let screen = f.screen();
     assert!(
         screen.contains("Create folder: templates | permissions 0755")
@@ -198,8 +217,7 @@ fn template_files_create_checks_folder_and_guards_dirty_draft_and_exact_review()
     f.run_key(KeyCode::Enter);
     f.press(KeyCode::Enter);
     f.app.paste_generated("last", 80, 24);
-    f.press(KeyCode::Esc);
-    f.run_key(KeyCode::Enter);
+    f.run_review_source();
     f.press(KeyCode::End);
     assert!(f.screen().contains("y Save template file"));
     f.run_key(KeyCode::Char('y'));
@@ -284,8 +302,7 @@ fn template_draft_page_keys_move_the_buffer_cursor_without_changing_text() {
         assert!(f.app.key(alias, 80, 24).is_none());
         assert_eq!(f.screen(), screen);
     }
-    f.press(KeyCode::Esc);
-    let Some(Task::ReviewTemplate(_, _, actual)) = f.key(KeyCode::Enter) else {
+    let Some(Task::ReviewTemplate(_, _, actual)) = f.review_source() else {
         panic!("expected a template review");
     };
     assert_eq!(actual, text);
@@ -334,8 +351,7 @@ fn template_file_draft_edits_through_the_external_editor_and_keeps_the_repositor
         // The same control works by click, and the reviewed draft keeps the text.
         assert!(click_label(&mut f.app, w, h, label).is_none());
         assert!(std::mem::take(&mut f.app.shell.open_template_editor));
-        f.press(KeyCode::Esc);
-        f.run_key(KeyCode::Enter);
+        f.run_review_source();
         let screen = render(&f.app, w, h);
         assert!(
             screen.contains("Create template file: templates/new.jinja"),
@@ -389,7 +405,6 @@ fn template_source_pane_offers_edit_and_delete_at_narrow_and_wide_widths() {
         // The keys the footer shows still work from the source pane.
         f.press(KeyCode::Enter);
         assert!(f.screen().contains("templates/used.jinja"), "{w}");
-        f.press(KeyCode::Esc);
         f.press(KeyCode::Esc);
         f.run_key(KeyCode::Enter);
         let task = f.key(KeyCode::Char('d')).expect("delete review");

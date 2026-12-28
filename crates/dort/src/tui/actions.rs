@@ -69,6 +69,65 @@ pub struct FileCounts {
     pub blocked: usize,
     pub plan_blocked: bool,
 }
+/// Declaration counts and last indexed observations, never a script run plan.
+pub struct ScriptSummary {
+    pub active_manual: usize,
+    pub active_on_change: usize,
+    pub inactive: usize,
+    /// Active scripts with a successful, unsuccessful or absent latest record.
+    pub last_attempts: Option<(usize, usize, usize)>,
+}
+
+impl ScriptSummary {
+    fn read(
+        host: &HostContext,
+        root: &Path,
+        registered: bool,
+        profile_rows: &[dort_core::profiles::Row],
+        declarations: &[dort_core::scripts::Declaration],
+    ) -> Option<Self> {
+        use dort_core::{profiles, scripts};
+        if profile_rows.is_empty() {
+            return None;
+        }
+        let profiles = profiles::active(profile_rows);
+        let mut summary = Self {
+            active_manual: 0,
+            active_on_change: 0,
+            inactive: 0,
+            last_attempts: None,
+        };
+        let mut ids = Vec::new();
+        for declaration in declarations {
+            if !profiles::selected(&declaration.profiles, &profiles) {
+                summary.inactive += 1;
+            } else {
+                match declaration.policy {
+                    scripts::Policy::Manual => summary.active_manual += 1,
+                    scripts::Policy::OnChange => summary.active_on_change += 1,
+                }
+                ids.push(declaration.id.clone());
+            }
+        }
+        if registered
+            && !ids.is_empty()
+            && let Ok(Some(attempts)) =
+                scripts::cached_latest_attempts(host, root, ids.iter().cloned())
+        {
+            let succeeded = attempts
+                .values()
+                .filter(|a| a.status == scripts::Status::Succeeded)
+                .count();
+            summary.last_attempts = Some((
+                succeeded,
+                attempts.len() - succeeded,
+                ids.len() - attempts.len(),
+            ));
+        }
+        Some(summary)
+    }
+}
+
 pub type GeneratedRecovery = Option<std::result::Result<UpdateLocation, String>>;
 pub type ConversionRecovery = Option<std::result::Result<ConversionLocation, String>>;
 
@@ -115,6 +174,7 @@ pub struct Data {
     pub managed: Vec<ManagedRow>,
     pub file_declarations: std::sync::Arc<[dort_core::model::ManagedFile]>,
     pub tools: Option<std::result::Result<Vec<dort_core::model::Tool>, String>>,
+    pub scripts_summary: Option<ScriptSummary>,
     pub tools_source: Option<crate::services::declared_tools::Source>,
     pub(super) declaration_sources: Option<DeclarationSources>,
     pub files_error: Option<String>,
@@ -258,6 +318,7 @@ pub(super) fn declarations(
     let mut file_declarations = vec![];
     let mut selected = None;
     let mut tools = None;
+    let mut scripts_summary = None;
     let mut tools_source = None;
     match local {
         Err(error) => {
@@ -301,6 +362,13 @@ pub(super) fn declarations(
                                         requested,
                                     )
                                     .unwrap_or_default();
+                                scripts_summary = ScriptSummary::read(
+                                    host,
+                                    &root,
+                                    registered,
+                                    &profile_rows,
+                                    &manifest.scripts,
+                                );
                                 profile_declarations = Some(manifest.profiles);
                                 file_declarations = manifest.files;
                                 manifest.tools
@@ -327,6 +395,7 @@ pub(super) fn declarations(
         profile_declarations,
         file_declarations: file_declarations.into(),
         tools,
+        scripts_summary,
         tools_source,
         files_error,
         ..Default::default()
@@ -647,6 +716,62 @@ pub enum Pending {
     Bootstrap(bootstrap::RecoveryPreview),
 }
 impl Pending {
+    /// The operation title and confirmation label are deliberately separate: a
+    /// review is not permission to execute until its own approval is accepted.
+    pub fn review_title(&self) -> &'static str {
+        match self {
+            Self::Scripts(p) => p.title(),
+            Self::Sync(p) => p.label(),
+            Self::Handoff(p) => p.action().label(),
+            Self::ApplyTakeover(_) => "Review force take over and apply",
+            Self::Secret(p) => p.label(),
+            Self::AddSecret(..) => "Review secret declaration",
+            Self::DeleteSecret(_) => "Review secret deletion",
+            Self::SecretSetup(_, p) => p.label(),
+            Self::FullCheck(_) => "Review checks",
+            Self::Configuration(p) => p.label(),
+            Self::Environment(p) if p.has_script_review() => "Review environment script run",
+            Self::Environment(_) => "Review environment",
+            Self::EnvironmentAbandon(_) => "Review abandon environment run",
+            Self::Clone(_) => "Review clone repository",
+            Self::Profile(_) => "Review profile choice",
+            Self::ToolDeclaration(p) => match p.change {
+                None => "Review add tool declaration",
+                Some(dort_core::tools::declaration::Change::Edit) => "Review edit tool declaration",
+                Some(dort_core::tools::declaration::Change::Remove) => {
+                    "Review remove tool declaration"
+                }
+            },
+            Self::Ignore(_) => "Review ignored paths",
+            Self::LocalInput(_) => "Review local input",
+            Self::TemplateFile(..) => "Review template source change",
+            Self::GeneratedDeployment(_) => "Review generated file deployment",
+            Self::GeneratedUpdate(p) => match p.action() {
+                UpdateAction::Update => "Review generated update",
+                UpdateAction::Replace => "Review generated replacement",
+                UpdateAction::Recreate => "Review generated recreation",
+            },
+            Self::GeneratedRecovery(_) => "Review generated recovery",
+            Self::GeneratedArchive(_) => "Archive generated record",
+            Self::Conversion(_) => "Review file conversion",
+            Self::ConversionRecovery(_) => "Review conversion recovery",
+            Self::GeneratedDelete(_) => "Review generated file removal",
+            Self::Files(p) => super::review::file_action(&p.inputs.request),
+            Self::Batch(p) => match p.inputs.action {
+                dort_core::batch::Action::Adopt => "Review selected file adoption",
+                dort_core::batch::Action::Apply => "Review selected file apply",
+                dort_core::batch::Action::Keep => "Review selected file unmanage",
+                dort_core::batch::Action::Remove => "Review selected file deletion",
+            },
+            Self::Init(p) if p.report.create => "Review create repository",
+            Self::Init(_) => "Review attach repository",
+            Self::Backup(_) => "Review private copy",
+            Self::BackupVersion(_) => "Compare saved version",
+            Self::Rollback(_) => "Review undo operation",
+            Self::Resolve(..) => "Keep current files",
+            Self::Bootstrap(_) => "Review repository setup recovery",
+        }
+    }
     pub fn report(&self) -> Result<String> {
         Ok(match self {
             Self::Scripts(p) => p.human(),
@@ -691,7 +816,7 @@ impl Pending {
             Self::Batch(plan) => plan.human(),
             Self::Files(plan) => super::review::files_report(plan),
             Self::Init(preview) => format!(
-                "{} local repository\nPath: {:?}\nRepository ID: {}\n\nEffects:\n- {}\n\nThe change is saved only after approval.\nA failure keeps private records; open Recovery.\nExisting dotfiles stay in place.",
+                "{} local repository\nPath: {:?}\nRepository ID: {}\n\nEffects:\n- {}\n\nThe change is saved only after approval.\nA failure keeps private records; open History → 3 Interruptions.\nExisting dotfiles stay in place.",
                 if preview.report.create {
                     "Create"
                 } else {
@@ -785,6 +910,10 @@ impl Pending {
             Self::GeneratedDelete(_) => crate::services::generated_delete::CONFIRMATION_LABEL,
             Self::ConversionRecovery(_) => crate::services::generated_convert::RECOVERY_LABEL,
             Self::Configuration(p) => p.label(),
+            Self::ToolDeclaration(p) => match p.change {
+                Some(dort_core::tools::declaration::Change::Remove) => "Remove declaration",
+                _ => "Save declaration",
+            },
             _ if self.requires_plain_text_confirmation() => "Adopt plain text",
             _ if self.adoption() => "Adopt all",
             _ => "Confirm changes",
@@ -1110,7 +1239,7 @@ impl Approved {
 fn record_output(output: &Output, action: HistoryAction) {
     use dort_core::history::{Outcome, outcome, unchanged};
     match output {
-        Output::ScriptFinished(_, _, true) => outcome(Outcome::Partial),
+        Output::ScriptFinished(_, _, true, _) => outcome(Outcome::Partial),
         Output::EnvironmentRun(run) => action_history::environment(run),
         Output::TemplateWritten(result, _) => action_history::template(result),
         Output::SecretSaved(result) => action_history::secret(result),
@@ -1460,6 +1589,7 @@ impl HandoffRequest {
 }
 
 pub enum Task {
+    ExportScriptOutput(PathBuf, String),
     Scripts(Box<super::scripts::Request>),
     Secrets(super::secrets::Request),
     ReviewSecretSetup(PathBuf, super::secrets::Setup),
@@ -1586,10 +1716,21 @@ pub enum Task {
     Execute(Approved),
 }
 pub enum Output {
+    ScriptOutputExported(std::result::Result<PathBuf, String>),
     Scripts(Box<super::scripts::Page>),
     ScriptHistoryPage(dort_core::scripts::HistoryPage),
+    ScriptDeclarationDraft(
+        Vec<dort_core::template_files::Row>,
+        Option<String>,
+        Option<dort_core::scripts::Declaration>,
+    ),
     ScriptSource(Box<dort_core::template_files::Source>, bool),
-    ScriptFinished(Box<super::scripts::Page>, String, bool),
+    ScriptFinished(
+        Box<super::scripts::Page>,
+        String,
+        bool,
+        Option<dort_core::scripts::Status>,
+    ),
     Secrets(Box<super::secrets::Page>),
     SecretSaved(dort_core::secrets::SecretResult),
     SecretDeleted(Box<super::secrets::Page>, Option<PathBuf>),
@@ -1764,6 +1905,9 @@ pub fn perform_scoped_with_install_progress(
         work: mut work_observer,
     } = observers;
     match task {
+        Task::ExportScriptOutput(path, text) => Ok(Output::ScriptOutputExported(
+            dort_core::scripts::export_output(host, &path, &text).map_err(|e| diagnostic(&e)),
+        )),
         Task::Scripts(request) => {
             super::scripts::dispatch(host, repository.as_deref(), requested, *request)
         }

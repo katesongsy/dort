@@ -50,6 +50,8 @@ Git stores the script and its declaration. Commit both when you are happy with t
 
 Select the declared script. Press **Review run** (`r`) to see the actual code, arguments, interpreter and prerequisites. If the script requires declared tools, Dort first reviews the package-manager checks. Required files must be selected and deployed.
 
+The Declared queue shows the policy separately from the last observed state. Known blockers, such as an inactive profile, untracked source, missing required file or unsuccessful preceding script, replace Review run with an appropriate next step. Unknown prerequisites are checked during review, not by navigating the queue. Press F5 after changing a source or prerequisite outside Dort. Press `/` to filter declared scripts or source paths; Enter or Esc leaves the filter and Delete clears it. Source discovery runs when opening or refreshing Sources, or opening a declaration form, not when looking at History.
+
 Read the script review and press `y` when you want to run it. Dort verifies that the reviewed source, prerequisites and scope still match before executing a private copy. A changed source needs a fresh review.
 
 The result shows the exit status and captured output. For this example, check that `~/.local/bin` exists. A successful run adds an attempt to **Scripts → 3 History**.
@@ -110,9 +112,11 @@ Scripts have your normal filesystem and network access. The private snapshot ide
 
 ## History and recovery
 
-Open **Scripts → 3 History** to see attempts for the selected repository. Enter opens the selected attempt; F5 refreshes recent attempts and F6 loads older pages.
+Open **Scripts → 3 History** to see attempts for the selected repository, ordered newest first with their UTC start date and outcome. Enter opens the selected attempt; F5 refreshes and F6 loads older matching pages. An exclamation mark beside the outcome means its effects have not yet been reconciled.
 
-A failed or interrupted script may have made changes. Ctrl-C requests cancellation, and the configured timeout stops the process group; deliberately detached children may survive. Dort limits output to 64 KiB per stream and does not keep the output in history.
+Press `/` to search the indexed history. Enter applies the filter, Esc leaves it without changing the applied query, and Delete clears it. Search by exact script ID (for example `setup-local-bin`), any outcome (`status:failed`, `status:succeeded`, `status:spawn_failed`, `status:timed_out`, `status:cancelled` or `status:interrupted`), or UTC start date (`since:2026-01-01`). Combine criteria, for example `setup-local-bin status:failed since:2026-01-01`.
+
+A failed or interrupted script may have made changes. Ctrl-C requests cancellation, and the configured timeout stops the process group; deliberately detached children may survive. Dort limits output to 64 KiB per stream and does not keep the output in history. The result screen offers **Review output export** (`e`) for the current run. Review the exact destination and approve with `y` to create a private plaintext copy (mode 0600) under Dort local state, outside the repository. Output can contain credentials or personal data; no copy is saved unless you explicitly approve it, and existing copies are never overwritten. Remove the copy when no longer needed.
 
 If a script stopped:
 

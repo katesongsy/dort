@@ -262,12 +262,9 @@ fn overview_aligns_each_wide_section_without_padding_compact_values() {
         ..Default::default()
     })));
     for (w, wide) in [(48, false), (80, false), (140, true)] {
-        let b = buffer(&app, w, 28);
+        let b = buffer(&app, w, 60);
         for (longest, fields) in [
-            (
-                "Registration:",
-                &[("Repository:", "/", INK), ("Registration:", "R", INK)][..],
-            ),
+            ("Registration:", &[("Registration:", "R", INK)][..]),
             (
                 "Blocked mappings:",
                 &[
@@ -324,8 +321,15 @@ fn overview_aligns_each_wide_section_without_padding_compact_values() {
 
     let path = format!("/synthetic/{}/path-end", "segment/".repeat(18));
     app.data.as_mut().unwrap().repository = Some(path.clone().into());
+    app.data
+        .as_mut()
+        .unwrap()
+        .overview
+        .as_mut()
+        .unwrap()
+        .registered = Some(false);
     for (w, value_offset) in [(48, 12), (140, 14)] {
-        let b = buffer(&app, w, 28);
+        let b = buffer(&app, w, 60);
         let (x, first) = locate(&b, "Repository:");
         let (_, end) = locate(&b, "Registration:");
         assert!(end > first + 1);

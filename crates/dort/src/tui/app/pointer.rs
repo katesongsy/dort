@@ -85,6 +85,11 @@ impl App {
                 self.git_view.scroll_patch(code);
                 return None;
             }
+            if self.result.export_review.is_some()
+                && matches!(wheel, Wheel::Details | Wheel::Preview)
+            {
+                return self.action_key(KeyEvent::new(code, KeyModifiers::NONE), width, height);
+            }
             if matches!(wheel, Wheel::Details) {
                 self.hits.clear();
                 if self.tab == Tab::Git {
@@ -165,10 +170,8 @@ impl App {
             let (_, hidden) = crate::tui::workbench::strip_actions(self, width);
             let mut actions = crate::tui::workbench::actions(self);
             self.hits.clear();
-            if !hidden.is_empty() {
-                actions.extend(hidden);
-                self.open_more(actions);
-            }
+            actions.extend(hidden);
+            self.open_more(actions);
             return None;
         }
         if self.tab == Tab::Files
@@ -332,6 +335,10 @@ impl App {
                 target,
                 Target::NavigationBlocked | Target::Action(Action::Help)
             )
+            && !matches!(target, Target::Key(key)
+                if (key.code == KeyCode::Char('q') && key.modifiers.is_empty())
+                    || (key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL
+                        && self.script_cancel.is_some()))
         {
             return None;
         }
@@ -359,11 +366,9 @@ impl App {
             }
             Target::More => {
                 let (_, hidden) = crate::tui::workbench::strip_actions(self, width);
-                if !hidden.is_empty() {
-                    let mut actions = crate::tui::workbench::actions(self);
-                    actions.extend(hidden);
-                    self.open_more(actions);
-                }
+                let mut actions = crate::tui::workbench::actions(self);
+                actions.extend(hidden);
+                self.open_more(actions);
                 None
             }
             Target::MoreRow(index) => {
@@ -372,11 +377,7 @@ impl App {
                 }
                 None
             }
-            Target::Destination(tab) => self.go_place(if tab == Tab::Recovery {
-                crate::tui::navigation::Place::History
-            } else {
-                crate::tui::navigation::Place::Destination(tab)
-            }),
+            Target::Destination(tab) => self.go_place(crate::tui::navigation::section_place(tab)),
             Target::NavigationBlocked => {
                 let reason = self
                     .navigation_block()
@@ -509,6 +510,10 @@ impl App {
                 if self.tab == Tab::Git {
                     self.git_view.edit_filter();
                 }
+                if self.tab == Tab::Tools && self.tools_view.landing() {
+                    self.tools_view.declared_details = false;
+                    self.tools_view.declared.search.editing = true;
+                }
                 None
             }
             Target::ToolDeclarationField(index) => {
@@ -587,6 +592,8 @@ impl App {
                 if !activate && self.tools_view.settings_open {
                     self.tools_view.settings.focus =
                         index.min(self.tools_view.settings.count() - 1);
+                    self.form_focus = self.form_page();
+                    self.open_control_choice(crate::tui::choice::ControlChoice::Field);
                 }
                 if activate {
                     self.key(

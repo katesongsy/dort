@@ -29,6 +29,7 @@ pub struct State {
     advanced: bool,
     legacy_runtime: Option<String>,
     provider_drafts: BTreeMap<(usize, String), [LineEdit; 3]>,
+    initial_fields: [String; 6],
 }
 fn list(s: &str) -> Vec<String> {
     s.split(',')
@@ -52,6 +53,18 @@ fn tool_id_suggestion(package: &str) -> String {
         .to_owned()
 }
 impl State {
+    pub(super) fn dirty(&self) -> bool {
+        self.fields
+            .iter()
+            .zip(&self.initial_fields)
+            .any(|(field, original)| field.as_str() != original)
+    }
+    fn seed_baseline(&mut self) {
+        self.initial_fields = self
+            .fields
+            .each_ref()
+            .map(|field| field.as_str().to_owned());
+    }
     pub(super) fn seed_installed(&mut self, seed: crate::services::installed_tools::Seed) {
         use dort_core::tools::inspection::Query;
         self.fields[0] = tool_id_suggestion(&seed.package).into();
@@ -65,6 +78,7 @@ impl State {
         if seed.query == Query::NpmGlobals {
             self.fields[i + 2] = seed.version.into();
         }
+        self.seed_baseline();
     }
     pub(super) fn seed_tool(
         &mut self,
@@ -91,6 +105,7 @@ impl State {
             self.fields[i + 1] = install.package.clone().into();
             self.fields[i + 2] = install.version.clone().unwrap_or_default().into();
         }
+        self.seed_baseline();
     }
     pub fn controls(&self) -> Vec<usize> {
         let mut controls = if self.change.is_some() {
@@ -303,7 +318,11 @@ impl State {
                     text: "Dependencies are configured and included in review.",
                     tone: ui::design::Tone::Neutral,
                 })
-            });
+            })
+            .or_else(|| self.dirty().then_some(ui::Feedback {
+                text: "Unsaved declaration. Back retains it in this repository; reopen using Continue draft.",
+                tone: ui::design::Tone::Neutral,
+            }));
         ui::field_page(
             frame,
             area,

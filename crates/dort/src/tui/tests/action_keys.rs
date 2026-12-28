@@ -491,3 +491,48 @@ fn managed_pin_key_targets_the_selected_link() {
     ));
     assert!(app.shell.overlay.is_none());
 }
+
+#[test]
+fn declared_tools_filter_never_edits_a_hidden_declaration() {
+    let mut app = managed_app(true);
+    app.tab = Tab::Tools;
+    app.data.as_mut().unwrap().tools = Some(Ok(["alpha", "beta", "gamma"]
+        .into_iter()
+        .map(|id| Tool {
+            id: id.into(),
+            binary: None,
+            profiles: vec!["base".into()],
+            requires: vec![],
+            install: InstallSpec {
+                provider: Provider::Brew,
+                package: id.into(),
+                version: None,
+                runtime_tool: None,
+            },
+        })
+        .collect()));
+    for (width, height) in [(48, 14), (80, 24), (140, 40)] {
+        let key =
+            |app: &mut App, code| app.key(KeyEvent::new(code, KeyModifiers::NONE), width, height);
+        render(&app, width, height);
+        assert!(key(&mut app, KeyCode::Char('/')).is_none());
+        for ch in "beta".chars() {
+            assert!(key(&mut app, KeyCode::Char(ch)).is_none());
+        }
+        assert!(key(&mut app, KeyCode::Esc).is_none());
+        let screen = render(&app, width, height);
+        assert!(screen.contains("beta"), "{screen}");
+        assert_eq!(app.tools_view.declared_selected, 1);
+        assert!(key(&mut app, KeyCode::Char('/')).is_none());
+        assert!(key(&mut app, KeyCode::Char('x')).is_none());
+        assert!(key(&mut app, KeyCode::Esc).is_none());
+        let screen = render(&app, width, height);
+        assert!(screen.contains("No matching declarations"), "{screen}");
+        assert!(key(&mut app, KeyCode::Char('e')).is_none());
+        assert!(!app.tools_view.declaration_open);
+        assert!(key(&mut app, KeyCode::Char('d')).is_none());
+        assert!(!app.tools_view.declaration_open);
+        assert!(key(&mut app, KeyCode::Delete).is_none());
+        assert!(app.tools_view.declared.search.query.is_empty());
+    }
+}

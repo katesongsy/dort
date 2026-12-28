@@ -660,6 +660,7 @@ fn writes(task: &Task) -> bool {
         Task::Execute(actions::Approved::FullCheck(_)) => false,
         Task::Execute(actions::Approved::Scripts(p)) if p.check_only() => false,
         Task::Execute(_)
+        | Task::ExportScriptOutput(..)
         | Task::ToolClose(_)
         | Task::ToolsInstallMissing(_)
         | Task::ToolsSettingsSave {

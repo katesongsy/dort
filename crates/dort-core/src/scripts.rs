@@ -27,7 +27,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 pub use store::{
-    HistoryPage, history, history_attempt, history_page, latest_attempts, rebuild_history,
+    HistoryFilter, HistoryPage, cached_latest_attempts, history, history_attempt, history_page,
+    history_page_filtered, latest_attempts, rebuild_history,
 };
 
 pub(crate) const MAX_SOURCE: u64 = 1024 * 1024;
@@ -188,6 +189,106 @@ pub fn list(host: &HostContext, root: &Path, temporary: &[String]) -> Result<Vec
         .collect())
 }
 
+/// Known declaration blockers, not an execution-readiness guarantee. No package
+/// providers run and no source directory enumeration or source content occurs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListingBlocker {
+    InactiveProfile(Vec<String>),
+    InactiveScript(String),
+    InactiveTool(String),
+    InactiveFile(String),
+    MissingRequiredFile(String),
+    RequiredScriptNotRun(String),
+    MissingSource(PathBuf),
+    InvalidSource(PathBuf),
+    UntrackedSource(PathBuf),
+    GitUnavailable,
+    PrerequisitesUnavailable(String),
+}
+pub fn listing_blockers(
+    host: &HostContext,
+    root: &Path,
+    temporary: &[String],
+    git: Option<&Git>,
+    latest: &BTreeMap<String, Attempt>,
+) -> Result<BTreeMap<String, ListingBlocker>> {
+    let (_, manifest, _, active) = scope(host, root, temporary)?;
+    let tools = manifest.dependency_order(host.platform, &active);
+    let mut blocked = BTreeMap::new();
+    // Inspect named paths only, caching paths reused by multiple declarations.
+    let mut paths = BTreeMap::new();
+    for declaration in &manifest.scripts {
+        let blocker = if !profiles::selected(&declaration.profiles, &active) {
+            Some(ListingBlocker::InactiveProfile(
+                declaration.profiles.clone(),
+            ))
+        } else if let Some(id) = declaration.after.iter().find(|id| {
+            !manifest
+                .scripts
+                .iter()
+                .any(|s| &s.id == *id && profiles::selected(&s.profiles, &active))
+        }) {
+            Some(ListingBlocker::InactiveScript(id.clone()))
+        } else if let Err(error) = &tools {
+            Some(ListingBlocker::PrerequisitesUnavailable(error.to_string()))
+        } else if let Some(id) = declaration
+            .requires
+            .iter()
+            .find(|id| !tools.as_ref().expect("checked").contains(id))
+        {
+            Some(ListingBlocker::InactiveTool(id.clone()))
+        } else if let Some(id) = declaration.requires_files.iter().find(|id| {
+            !manifest
+                .files
+                .iter()
+                .any(|f| &f.id == *id && profiles::selected(&f.profiles, &active))
+        }) {
+            Some(ListingBlocker::InactiveFile(id.clone()))
+        } else if let Some(id) = declaration.after.iter().find(|id| {
+            !latest
+                .get(*id)
+                .is_some_and(|a| a.status == Status::Succeeded && a.change_fingerprint.is_some())
+        }) {
+            Some(ListingBlocker::RequiredScriptNotRun(id.clone()))
+        } else if let Some(id) = declaration.requires_files.iter().find(|id| {
+            manifest
+                .files
+                .iter()
+                .find(|f| &f.id == *id)
+                .and_then(|f| host.target_path(&f.target, Some(root)).ok())
+                .is_some_and(|target| match std::fs::symlink_metadata(target) {
+                    Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+                    Ok(_) => false,
+                })
+        }) {
+            Some(ListingBlocker::MissingRequiredFile(id.clone()))
+        } else {
+            std::iter::once(&declaration.source)
+                .chain(&declaration.inputs)
+                .find_map(|path| {
+                    paths
+                        .entry(path.clone())
+                        .or_insert_with(|| match std::fs::symlink_metadata(root.join(path)) {
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                                Some(ListingBlocker::MissingSource(path.clone()))
+                            }
+                            Ok(m) if m.is_file() => match git {
+                                Some(git) if git.script_tracked(root, path).is_ok() => None,
+                                Some(_) => Some(ListingBlocker::UntrackedSource(path.clone())),
+                                None => Some(ListingBlocker::GitUnavailable),
+                            },
+                            _ => Some(ListingBlocker::InvalidSource(path.clone())),
+                        })
+                        .clone()
+                })
+        };
+        if let Some(blocker) = blocker {
+            blocked.insert(declaration.id.clone(), blocker);
+        }
+    }
+    Ok(blocked)
+}
+
 #[derive(Serialize)]
 pub struct Review {
     pub repository: PathBuf,
@@ -206,6 +307,107 @@ pub struct Review {
     pub pinned_required_files: BTreeMap<String, CommitOid>,
     pub warning: &'static str,
 }
+impl Review {
+    pub fn human(&self) -> String {
+        let review = self;
+        use std::fmt::Write;
+        let list = |values: &[String]| {
+            if values.is_empty() {
+                "None".to_owned()
+            } else {
+                values.join(", ")
+            }
+        };
+        let mut text = format!(
+            "Script: {}\nSource: {}\nRepository: {}\nActive profiles: {}\n\nWhat will happen:\nRun with {} (timeout {}s) in a private script snapshot.\nWarning: {}\n\nRequired tools: {}\nRequired files: {}\nAfter: {}\nInput files: {}\nArguments:",
+            review.declaration.id,
+            review.declaration.source.display(),
+            review.repository.display(),
+            review
+                .active_profiles
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+            review.interpreter.display(),
+            review.declaration.timeout_seconds,
+            WARNING,
+            list(&review.declaration.requires),
+            list(&review.declaration.requires_files),
+            list(&review.declaration.after),
+            review.inputs.len(),
+        );
+        if review.declaration.args.is_empty() {
+            text.push_str(" None\n");
+        } else {
+            text.push('\n');
+            for (index, arg) in review.declaration.args.iter().enumerate() {
+                let _ = writeln!(
+                    text,
+                    "  {}. {}",
+                    index + 1,
+                    serde_json::to_string(arg).expect("string argument")
+                );
+            }
+        }
+        if review.dirty_source {
+            text.push_str("Source includes uncommitted changes.\n");
+        }
+        text.push_str("\n--- Source ---\n");
+        fn escaped(text: &mut String, value: &str) {
+            for c in value.chars() {
+                if c == '\n' || c == ' ' || c.is_ascii_graphic() {
+                    text.push(c)
+                } else {
+                    text.extend(c.escape_default())
+                }
+            }
+            text.push('\n');
+        }
+        escaped(&mut text, &review.source_text);
+        let _ = writeln!(text, "--- End source ---");
+        for (id, commit) in &review.pinned_required_files {
+            let _ = writeln!(text, "Required pinned file {id}: {commit}");
+        }
+        for entry in &review.required_files {
+            let _ = writeln!(
+                text,
+                "Verified file: {}; SHA-256: {}",
+                entry.path.display(),
+                entry.sha256.as_deref().unwrap_or("Unavailable")
+            );
+        }
+        for input in &review.inputs {
+            let _ = writeln!(text, "--- Input {} ---", input.path.display());
+            escaped(&mut text, &input.text);
+            let _ = writeln!(text, "--- End input ---");
+        }
+        text.push_str("\nTechnical details:\n");
+        for line in &review.revision {
+            let _ = writeln!(text, "  {line}");
+        }
+        let _ = writeln!(
+            text,
+            "Dirty source: {}\nSource SHA-256: {}",
+            if review.dirty_source { "Yes" } else { "No" },
+            review.source_sha256
+        );
+        for dir in &review.search_dirs {
+            let _ = writeln!(text, "PATH: {}", dir.display());
+        }
+        for input in &review.inputs {
+            let _ = writeln!(
+                text,
+                "Input {} SHA-256 {} (dirty: {})",
+                input.path.display(),
+                input.sha256,
+                input.dirty
+            );
+        }
+        text
+    }
+}
+
 pub struct Preview {
     review: Review,
     manifest: Entry,
@@ -675,6 +877,34 @@ impl Approval {
         })
     }
 }
+/// A current run's bounded display output can be saved only by an explicit caller.
+pub const MAX_EXPORTED_OUTPUT: usize = 1024 * 1024;
+
+/// Pure name computation for the review. No directory is created until approval.
+pub fn output_export_path(host: &HostContext, text: &str) -> PathBuf {
+    host.state_dir
+        .join("script-output")
+        .join(format!("{}.txt", crate::journal::digest(text.as_bytes())))
+}
+
+/// Publish an immutable, owner-only copy; refuse symlinks and existing files.
+pub fn export_output(host: &HostContext, target: &Path, text: &str) -> Result<PathBuf> {
+    if text.len() > MAX_EXPORTED_OUTPUT || target != output_export_path(host, text) {
+        return Err(invalid(
+            "Script output or export destination changed. Review again.",
+        ));
+    }
+    let parent = target.parent().expect("validated export path");
+    let name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("validated export filename");
+    let dir = crate::state::PrivateDir::open(parent, true)?.expect("created directory");
+    #[cfg(target_os = "macos")]
+    crate::observation::acl::require_private_stage(&dir.file, parent)?;
+    dir.create_backup(name, text.as_bytes())?;
+    Ok(target.to_owned())
+}
 fn write_snapshot_file(file: &Path, bytes: &[u8]) -> Result<()> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
     std::fs::create_dir_all(file.parent().expect("validated script path"))
@@ -713,6 +943,18 @@ pub enum Status {
     Cancelled,
     Interrupted,
 }
+impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Succeeded => "Succeeded",
+            Self::Failed => "Failed",
+            Self::SpawnFailed => "Could not start",
+            Self::TimedOut => "Timed out",
+            Self::Cancelled => "Cancelled",
+            Self::Interrupted => "Interrupted",
+        }
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Attempt {
@@ -750,4 +992,38 @@ pub struct RunResult {
     pub attempt: Attempt,
     pub stdout: String,
     pub stderr: String,
+}
+impl RunResult {
+    pub fn human(&self) -> String {
+        let result = self;
+        use std::fmt::Write;
+        let a = &result.attempt;
+        let mut text = format!(
+            "Script {}: {}\nAttempt: {}\n",
+            a.script,
+            a.status.label(),
+            a.id
+        );
+        if let Some(code) = a.exit_code {
+            let _ = writeln!(text, "Exit code: {code}");
+        }
+        if let Some(signal) = a.signal {
+            let _ = writeln!(text, "Process signal: {signal}");
+        }
+        if a.status != Status::Succeeded {
+            text.push_str("Some effects may already have occurred. Dort does not roll them back. Review the attempt in Scripts → 3 History before retrying.\n");
+        }
+        if !a.snapshot_cleaned {
+            text.push_str("Private snapshot may remain. Review cleanup in Scripts → 3 History.\n");
+        }
+        if a.stdout_truncated || a.stderr_truncated {
+            text.push_str("Output truncated.\n");
+        }
+        let _ = write!(
+            text,
+            "\nstdout:\n{}\nstderr:\n{}",
+            result.stdout, result.stderr
+        );
+        text
+    }
 }

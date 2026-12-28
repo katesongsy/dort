@@ -51,21 +51,29 @@ impl App {
             return Some("In progress");
         }
         if self.result.visible {
-            return Some(if self.environment_record_open() {
+            return Some(if self.result.export_review.is_some() {
+                "Review private output export"
+            } else if self.environment_record_open() {
                 "Environment run"
             } else {
                 "Results"
             });
         }
         if self.environment_review_open() {
+            if let Some(review) = &self.preview
+                && let super::actions::Pending::Environment(p) = &review.pending
+                && p.has_script_review()
+            {
+                return Some(review.pending.review_title());
+            }
             return Some(if self.tab == Tab::Overview {
                 "Overview / Environment"
             } else {
                 "Review environment"
             });
         }
-        if self.preview.is_some() {
-            return Some("Review changes");
+        if let Some(review) = &self.preview {
+            return Some(review.pending.review_title());
         }
         if let Some(editor) = self.batch_editor.as_ref().filter(|e| e.open) {
             return Some(if editor.details {

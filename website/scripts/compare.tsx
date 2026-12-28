@@ -38,7 +38,7 @@ function ComparisonArticle() {
       </table>
 
       <h2 id="dort">What makes Dort different?</h2>
-      <p>Dort treats the files, tools and scripts of your personal environment as related parts of one setup. You can use its CLI or open the TUI with <code>dort</code>. The comparison covers the development version, including scripts and the latest provider settings. Check the <a href={links.releases}>release notes</a> for the features available in your installed version.</p>
+      <p>Dort treats the files, tools and scripts of your personal environment as related parts of one setup. You can use its CLI or open the TUI with <code>dort</code>. Dort supports reviewed scripts and repository-scoped Homebrew and npm settings. Check the <a href={links.releases}>release notes</a> for the features available in your installed version.</p>
       <figure className="comparison-capture terminal-figure">
         <picture className="terminal-picture">
           <source media="(max-width: 48rem)" srcSet="/tui-files-compact.svg" width="470" height="304" />

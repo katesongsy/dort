@@ -140,56 +140,12 @@ impl ScriptPlan {
         if self.candidates.is_empty() {
             return text;
         }
-        let _ = writeln!(text, "\nScripts (after files and tools):");
-        for row in &self.candidates {
-            let _ = writeln!(text, "  {}: {}", row.id, row.status.label());
-            if let Some(reason) = &row.reason {
-                let _ = writeln!(text, "    {reason}");
-            }
-        }
         if let Some(review) = self.review() {
             let _ = writeln!(
                 text,
-                "\nDedicated script review: {}\nSource: {:?}\nRevision: {:?}\nDirty source: {}\nSource SHA-256: {}\nInterpreter: {:?}\nArguments: {:?}\nTimeout: {}s\nPATH: {:?}\nRequired tools: {:?}\nRequired files: {:?}\nAfter: {:?}\nWorking directory: private snapshot\n{}",
+                "\nDedicated script review: {}\nOnly this reviewed script may run. Later scripts require fresh review.\n{}",
                 review.declaration.id,
-                review.declaration.source,
-                review.revision,
-                review.dirty_source,
-                review.source_sha256,
-                review.interpreter,
-                review.declaration.args,
-                review.declaration.timeout_seconds,
-                review.search_dirs,
-                review.declaration.requires,
-                review.declaration.requires_files,
-                review.declaration.after,
-                scripts::WARNING
-            );
-            for (id, commit) in &review.pinned_required_files {
-                let _ = writeln!(text, "Required pinned file {id}: {commit}");
-            }
-            for file in &review.required_files {
-                let _ = writeln!(
-                    text,
-                    "Verified file: {:?}; SHA-256: {:?}",
-                    file.path, file.sha256
-                );
-            }
-            let _ = writeln!(text, "\n--- Source ---");
-            escaped_lines(&mut text, &review.source_text);
-            let _ = writeln!(text, "--- End source ---");
-            for input in &review.inputs {
-                let _ = writeln!(
-                    text,
-                    "\n--- Input {:?} SHA-256 {} ---",
-                    input.path, input.sha256
-                );
-                escaped_lines(&mut text, &input.text);
-                let _ = writeln!(text, "--- End input ---");
-            }
-            let _ = writeln!(
-                text,
-                "\nOnly this reviewed script may run. Later scripts require fresh review."
+                review.human()
             );
         } else if self.candidates.iter().any(|r| {
             !matches!(
@@ -202,16 +158,13 @@ impl ScriptPlan {
                 "\nPending scripts will need a separate review after prerequisite steps."
             );
         }
+        let _ = writeln!(text, "\nScripts (after files and tools):");
+        for row in &self.candidates {
+            let _ = writeln!(text, "  {}: {}", row.id, row.status.label());
+            if let Some(reason) = &row.reason {
+                let _ = writeln!(text, "    {reason}");
+            }
+        }
         text
     }
-}
-fn escaped_lines(text: &mut String, source: &str) {
-    for c in source.chars() {
-        if c == '\n' || c == ' ' || c.is_ascii_graphic() {
-            text.push(c);
-        } else {
-            text.extend(c.escape_default());
-        }
-    }
-    text.push('\n');
 }

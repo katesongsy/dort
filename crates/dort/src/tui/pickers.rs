@@ -370,7 +370,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
             ];
             rows.extend(roots.iter().map(|p| {
                 Row::new(vec![
-                    Cell::from(ui::clip(
+                    Cell::from(ui::clip_path(
                         p.to_str().unwrap_or("Unavailable"),
                         list.width.saturating_sub(12),
                     )),

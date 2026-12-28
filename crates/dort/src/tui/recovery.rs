@@ -17,7 +17,7 @@ use ratatui::{
     Frame,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     layout::{Constraint, Layout, Rect},
-    text::{Line, Span, Text},
+    text::{Line, Text},
     widgets::{Cell, Paragraph, Row},
 };
 use ui::approval::Approval;
@@ -31,19 +31,6 @@ pub(super) enum Page {
     Interruptions,
     History,
     Backups,
-}
-impl Page {
-    const TABS: [(Self, &str, char); 3] = [
-        (Self::History, "1 History", '1'),
-        (Self::Backups, "2 Backups", '2'),
-        (Self::Interruptions, "3 Interruptions", '3'),
-    ];
-
-    pub(super) fn from_shortcut(key: char) -> Option<Self> {
-        Self::TABS
-            .into_iter()
-            .find_map(|(page, _, shortcut)| (shortcut == key).then_some(page))
-    }
 }
 
 pub(super) struct State {
@@ -367,7 +354,7 @@ fn recovery_options(app: &App, row: &Diagnosis, lines: &mut Vec<Line<'static>>, 
                 Some(Operation::Pin { .. }) if !row.blocks_writes() => {
                     "Choose another version in Git to change the pin."
                 }
-                _ => "Refresh Recovery to check available actions.",
+                _ => "Refresh Interruptions to check available actions.",
             },
         ));
     }
@@ -433,25 +420,6 @@ fn key(character: char) -> Target {
     Target::Key(KeyEvent::new(KeyCode::Char(character), KeyModifiers::NONE))
 }
 
-fn navigation(frame: &mut Frame, area: Rect, app: &App) {
-    let mut x = area.x;
-    let mut tabs = Vec::new();
-    for (page, label, shortcut) in Page::TABS {
-        let active = page == app.history.page;
-        let width = label.len() as u16;
-        if !app.text_entry() {
-            app.hits.click(
-                Rect::new(x, area.y, width.min(area.right().saturating_sub(x)), 1),
-                key(shortcut),
-            );
-        }
-        tabs.push(Span::styled(label, ui::tab_label(active)));
-        tabs.push(Span::raw("  "));
-        x += width + 2;
-    }
-    frame.render_widget(Paragraph::new(Line::from(tabs)), area);
-}
-
 pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     if app.history.page == Page::Backups {
         draw_backups(frame, area, app);
@@ -474,7 +442,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     let other_run = environments.is_some_and(|rows| !rows.is_empty()) && environment.is_none();
     let rows = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Length(1),
         Constraint::Length(u16::from(generated.is_some())),
         Constraint::Length(u16::from(conversion.is_some())),
         Constraint::Length(u16::from(environment.is_some() || other_run)),
@@ -482,7 +449,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         Constraint::Min(3),
     ])
     .split(area);
-    navigation(frame, rows[0], app);
     let visible = app.visible_history_rows();
     let writes = if data.is_none_or(|d| {
         d.history_error.is_some()
@@ -528,7 +494,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     };
     frame.render_widget(
         Paragraph::new(Line::styled(topline, ui::heading())),
-        rows[1],
+        rows[0],
     );
     let announce = |frame: &mut Frame, area, title: &str, path: &str| {
         frame.render_widget(
@@ -544,27 +510,27 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             let label = "Review generated recovery";
             if !app.history.search.editing {
                 app.presented(label, "u", key('u'));
-                app.hits.click(rows[2], key('u'));
+                app.hits.click(rows[1], key('u'));
             }
             announce(
                 frame,
-                rows[2],
+                rows[1],
                 crate::services::generated_update::recovery_status(location.action),
                 &location.destination.display().to_string(),
             );
         } else {
             announce(
                 frame,
-                rows[2],
+                rows[1],
                 "Generated update record unreadable",
                 "Review archive",
             );
             if !app.history.search.editing {
-                app.hits.click(rows[2], key('U'));
+                app.hits.click(rows[1], key('a'));
             }
         }
         if !app.history.search.editing {
-            app.presented(archive_label(ArchiveKind::Update), "U", key('U'));
+            app.presented(archive_label(ArchiveKind::Update), "a", key('a'));
         }
     }
     if let Some(pending) = conversion {
@@ -575,35 +541,35 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                     "c",
                     key('c'),
                 );
-                app.hits.click(rows[3], key('c'));
+                app.hits.click(rows[2], key('c'));
             }
             announce(
                 frame,
-                rows[3],
+                rows[2],
                 crate::services::generated_convert::recovery_status(),
                 &location.destination.display().to_string(),
             );
         } else {
             announce(
                 frame,
-                rows[3],
+                rows[2],
                 "Conversion record unreadable",
                 "Review archive",
             );
             if !app.history.search.editing {
-                app.hits.click(rows[3], key('C'));
+                app.hits.click(rows[2], key('n'));
             }
         }
         if !app.history.search.editing {
-            app.presented(archive_label(ArchiveKind::Conversion), "C", key('C'));
+            app.presented(archive_label(ArchiveKind::Conversion), "n", key('n'));
         }
     }
     if let Some(reason) = environment {
-        announce(frame, rows[4], "Environment", reason);
+        announce(frame, rows[3], "Environment", reason);
     } else if other_run {
         announce(
             frame,
-            rows[4],
+            rows[3],
             "Environment",
             &environments
                 .and_then(|rows| rows.keys().next())
@@ -627,12 +593,12 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         );
         if environment.is_some() {
             app.hits
-                .click(rows[4], Target::Action(Action::EnvironmentRecord));
+                .click(rows[3], Target::Action(Action::EnvironmentRecord));
         }
     }
     ui::design::filter_cursor(
         frame,
-        rows[5],
+        rows[4],
         if page == Page::History {
             "Search history"
         } else {
@@ -642,7 +608,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         (app.history.search.editing && app.hits.input_focus_allowed() && !app.is_busy())
             .then(|| app.history.search.query.cursor()),
     );
-    app.hits.click(rows[5], Target::Filter);
+    app.hits.click(rows[4], Target::Filter);
     if app.history.search.editing {
         app.presented(
             if page == Page::History {
@@ -663,11 +629,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     {
         ui::reader::Reader::new(&app.hits).report(
             frame,
-            rows[6],
+            rows[5],
             "Recovery unavailable",
             Text::from(vec![
                 field("Problem", error, Tone::Error),
-                Line::raw("Refresh Recovery to check which operations need attention."),
+                Line::raw("Refresh Interruptions to check which operations need attention."),
             ]),
             app.details_scroll,
             true,
@@ -679,7 +645,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         app.history.region
     };
-    let workspace = Workspace::new(Scope::Recovery, rows[6], active, !visible.is_empty());
+    let workspace = Workspace::new(Scope::Recovery, rows[5], active, !visible.is_empty());
     workspace.bind(&app.hits);
     if let Some(pane) = workspace.details {
         if page == Page::History {
@@ -916,14 +882,12 @@ fn draw_event_details(frame: &mut Frame, area: Rect, app: &App, focused: bool) {
 
 fn draw_backups(frame: &mut Frame, area: Rect, app: &App) {
     let backups = &app.history.backups;
-    let [tabs, status, filter, list] = Layout::vertical([
-        Constraint::Length(1),
+    let [status, filter, list] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
         Constraint::Min(3),
     ])
     .areas(area);
-    navigation(frame, tabs, app);
     let visible = backups.visible_rows();
     let summary = backups.catalog.as_ref().map_or_else(
         || "Saved copies not loaded.".into(),

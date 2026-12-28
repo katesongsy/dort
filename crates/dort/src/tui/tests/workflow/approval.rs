@@ -44,7 +44,7 @@ fn structured_review_keeps_scope_and_shows_the_full_effects_report() {
     };
     let original = snapshot(&app);
     let screen = crate::tui::tests::render(&app, 48, 14);
-    assert!(screen.starts_with("Dort / Review changes"), "{screen}");
+    assert!(screen.starts_with("Dort / Apply file links"), "{screen}");
     assert!(
         screen.contains("Files to change: 2") && !screen.contains("y Confirm"),
         "{screen}"
@@ -618,4 +618,91 @@ fn unmanage_review_names_removed_platform_sources_and_why_others_stay() {
     assert!(!root.join("source").exists() && !root.join("source-macos").exists());
     assert!(root.join("shared").exists());
     assert!(fixture.host.home.join(".other").is_symlink());
+}
+
+#[test]
+fn output_export_needs_a_fresh_review_and_saves_only_private_local_copy() {
+    use crate::tui::task_surfaces::ResultMessage;
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new(false);
+    let mut app = App::new(false);
+    app.data = Some(actions::load(&fixture.host, Some(&fixture.root)).unwrap());
+    app.result.message = Some(ResultMessage::ScriptRun(
+        "Script fixture: Cancelled\nstdout:\nprivate output".into(),
+    ));
+    app.result.visible = true;
+    let (path, text) = app.script_output_export().unwrap();
+    let text = text.into_owned();
+    assert!(!path.exists());
+    assert!(key(&mut app, KeyCode::Char('e')).is_none());
+    assert!(key(&mut app, KeyCode::Char('y')).is_none());
+    // Even after opening the review, an unread tail is not approval.
+    let compact = render(&app, 48, 14);
+    assert!(compact.contains("Sensitive output"), "{compact}");
+    assert!(key(&mut app, KeyCode::Esc).is_none());
+    assert!(!path.exists());
+    assert!(key(&mut app, KeyCode::Char('e')).is_none());
+    let screen = render(&app, 140, 40);
+    assert!(
+        screen.contains("private output export") && screen.contains("Sensitive output"),
+        "{screen}"
+    );
+    let task = crate::tui::tests::click_label(&mut app, 140, 40, "Save private copy").unwrap();
+    assert!(
+        matches!(&task, Task::ExportScriptOutput(target, contents) if target == &path && contents == &text)
+    );
+    assert!(!path.exists());
+    let output =
+        actions::perform(task, &fixture.host, Some(fixture.root.clone()), |_| Ok(())).unwrap();
+    app.complete(Ok(output));
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert!(app.result.visible);
+    assert!(render(&app, 140, 40).contains("Saved copy"));
+    assert!(dort_core::scripts::export_output(&fixture.host, &path, &text).is_err());
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    assert!(dort_core::scripts::export_output(&fixture.host, &path, "different output").is_err());
+}
+
+#[test]
+fn running_script_cancel_mouse_and_keyboard_share_the_same_guard() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    for mouse in [false, true] {
+        let mut app = App::new(false);
+        let flag = Arc::new(AtomicBool::new(false));
+        app.script_cancel = Some(flag.clone());
+        app.start(true);
+        let screen = render(&app, 48, 14);
+        assert!(screen.contains("Ctrl-C Cancel script"), "{screen}");
+        if mouse {
+            assert!(
+                crate::tui::tests::click_label(&mut app, 48, 14, "Ctrl-C Cancel script").is_none()
+            );
+        } else {
+            assert!(
+                app.key(
+                    KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
+                    48,
+                    14
+                )
+                .is_none()
+            );
+        }
+        assert!(flag.load(Ordering::Relaxed));
+        let stopping = render(&app, 80, 24);
+        assert!(
+            stopping.contains("Stopping script") && !stopping.contains("Ctrl-C Cancel script"),
+            "{stopping}"
+        );
+        app.complete(Err("Cancelled during process stop".into()));
+        assert!(app.script_cancel.is_none());
+        let receipt = render(&app, 80, 24);
+        assert!(!receipt.contains("Stopping script"), "{receipt}");
+    }
 }

@@ -1,6 +1,6 @@
 # TUI navigation and controls
 
-Use this page when you need a particular keyboard action, rather than memorizing the full interface. Start Dort with `dort` or `dort tui`. The bottom action strip and F1 help reflect the currently available actions.
+Use this page when you need a particular keyboard action, rather than memorizing the full interface. Start Dort with `dort` or `dort tui`. The bottom action strip and F1 help reflect the currently available actions. If validation feedback is shortened to fit the screen, F1 shows the complete diagnostic in a scrollable reader.
 
 ## Interactive interface
 
@@ -8,12 +8,14 @@ Run `dort` or `dort tui`.
 
 - `F1`: Help.
 - `Ctrl-P`: Choose a repository. On Overview, `p` also chooses a repository. `Ctrl-T`: Open its profiles. You can also click the scope in the header. Leave a review before switching.
-- `F2`: More actions, including Scripts and About.
-- Sections: Overview `o`, Files `f`, Tools `t`, Scripts `k`, History `h`, Manifest `z`, Git `g`. Press `F5` to refresh the current page.
-- `r`: review a run in Scripts / Declared, or open Recovery elsewhere.
+- `F2`: More actions, including contextual commands and About. Choose a row or press a unique displayed shortcut.
+- `F8`: Sections (also click it on compact terminals). Overview `o`, Files `f`, Tools `t`, Scripts `k`, History `h`, Manifest `z`, Git `g`. Press `F5` to refresh the current page.
+- `r`: review a run in Scripts / Declared. The legacy recovery shortcut still opens Interruptions elsewhere; prefer `h`, then `3`.
 - `Enter`: open the selected item or invoke the primary action.
 - `Esc`: back.
 - `q` / `Ctrl-C`: quit. Active work finishes first.
+
+Forms open with their first editable field focused. Tab and Shift-Tab move between fields; Space opens a focused choice. Enter reviews a draft, while Ctrl-S reviews a multiline editor without inserting a line. Esc goes back; Dort asks before discarding changes, or explicitly retains transferable adoption and repository-scoped declaration drafts.
 
 Use Up and Down to move through lists. Wide lists show details for the selected row on the right. Press `Enter` to read the details, `Tab` to move focus, and `Esc` to go back. `F3` also opens details in Ignored paths, the repository picker and the standalone profile picker.
 `Ctrl-F` and `Ctrl-B` work like `PgDn` and `PgUp` to scroll or move the selection in the active view. They do not page while a filter, single-line field, secret field, or operation ID field has focus. Use `/` where a filter is offered.
@@ -27,9 +29,13 @@ Press `Tab` on a partial path to complete it. If several names match, choose one
 
 Reviews show exact effects. Confirm once. Help keeps drafts; choosing another destination drops approval. A window below 48×14 clears approval. If `dort.toml` changes during an Apply review, open a fresh review before approving.
 
-After a failure, choose Done to return and press `F5` to refresh. Approval is never replayed. Open History (`h`), then press `r` to open Recovery. A blocked earlier operation names its repository and action; open Recovery.
+After a failure, choose Done to return and press `F5` to refresh. Approval is never replayed. Open History (`h`), then press `3` to open Interruptions. A blocked earlier operation names its repository and action; open History → Interruptions.
 
 ### Overview
+
+Overview summarizes the active profiles, current file observations, last approved tool checks, declared scripts and interrupted work. Values are observations, not guarantees: a stale or unavailable check stays distinct from zero missing packages or zero records. Script history comes from the existing local index, and whether on-change scripts need to run is determined when you review the environment. Press `F5` to refresh the displayed data; opening Overview never runs package managers or scripts.
+
+Choose **Review environment** (`w`, or `3`) to prepare the full setup review, including tools, files and on-change scripts. **Apply active files** (`a`) prepares the narrower file-only review. Use **History → 3 Interruptions** to inspect unresolved work. On an empty repository, select profiles, adopt files or declare tools and scripts before reviewing the environment.
 
 If Yazi is on your PATH when Dort starts, press `y` or choose **Open Yazi** in **F2 More**. Yazi opens the repository folder. Quit Yazi to return to Overview.
 
@@ -47,15 +53,15 @@ Press `f` to open **1 Managed**. Use `2` for **Discover**, `3` for **Ignored pat
 
 ## Tools
 
-Open Tools (`t`), then use **1 Declared**, **2 Installed**, **3 History** or **4 Settings**. Settings combines Homebrew and npm. See [Tool commands](commands-tools.md) for actions.
+Open Tools (`t`), then use **1 Declared**, **2 Installed**, **3 History** or **4 Settings**. Settings combines Homebrew and npm. In Declared, press / to filter by tool ID, package, provider or status; Esc leaves the filter and Delete clears it. See [Tool commands](commands-tools.md) for actions.
 
 ## Scripts
 
 Open Scripts (`k`):
 
-- **1 Declared:** Add (`a`), Edit (`e`), Remove (`d`), Enter for details, Review run (`r`). Use Space to open a picker or toggle choices, then Enter to accept the selection. Review and save the declaration before running.
+- **1 Declared:** Add (`a`), Edit (`e`), Remove (`d`), Enter for details, Review run (`r`). Use Space to open a picker or toggle choices, then Enter to accept the selection. F4 switches between Basic and Advanced fields. Add, remove and step through literal arguments with the displayed function keys. The source picker can create a new source without leaving the declaration draft. Review and save the declaration before running. A known blocker offers a corrective action instead of Review run.
 - **2 Sources:** New source (`n`), Enter to view, Edit (`e`), Ctrl-S to review saving the source. Track saved sources and inputs with Git.
-- **3 History:** Enter for attempt details, F5 to refresh, F6 to load more, Reconcile effects (`u`), Review cleanup (`x`).
+- **3 History:** Enter for attempt details, / to filter by exact script ID, status and since date, F5 to refresh, F6 to load older matching attempts, Reconcile effects (`u`), Review cleanup (`x`).
 
 Tab moves focus between list and details. Read the review and press `y` to approve a run. Ctrl-C requests cancellation. See [Run setup scripts](scripts.md).
 

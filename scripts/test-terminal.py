@@ -267,7 +267,8 @@ class Session:
     def edit_fields(self, label):
         self.wait(label.encode())
         self.settle()
-        self.send(b'\t')  # Forms start outside editing.
+        if not self.screen.cursor_visible:
+            self.send(b'\t')  # Legacy path/batch focus if required.
         self.focused_field(label)
 
     def focused_field(self, label):
@@ -315,8 +316,11 @@ class Session:
         self.send(sections[group])  # Section keys open the section's first page.
         self.settle()
         if group == 'Git' and label == 'Choose Git scope':
-            self.send(b'w')
-            self.settle()
+            # Without a repository, Git opens an already-focused exact-root
+            # field. Do not type the navigation shortcut into that field.
+            if b'Exact Git root' not in self.screen.text():
+                self.send(b'w')
+                self.settle()
             return
         page = pages.get(group, {}).get(label)
         if page:
@@ -744,7 +748,7 @@ def history_copies(binary):
             session.send(b"\x1b[3~")
             session.press(b"/manifest-repairs\r", b"1 saved copy shown")
             session.wait(b"Manifest repaired")
-            session.press(b"3", b"Recovery / Interruptions")
+            session.press(b"3", b"History / Interruptions")
             session.click_label("1 History")
             session.wait(b"Search history")
             assert b"manifest-repairs" not in session.screen.text()
@@ -1124,7 +1128,7 @@ def run():
                 session.wait(b"Files / Managed")
                 session.send(b"m")
                 session.wait(b"TARGET")
-                session.send(b"\t~/.editor")
+                session.send(b"~/.editor")
                 session.wait(b"~/.editor")
                 session.send(b"\tq")
                 session.settle()
@@ -1343,9 +1347,7 @@ def run():
             session.wait(b"REPOSITORY")
             session.send(b"\x0e")  # Ctrl-N opens Create/attach; no footer focus.
             session.edit_fields('Path')
-            session.send(b"\x1b")  # Stop editing.
-            session.settle()
-            session.send(b"\x1b")  # Leave the form.
+            session.send(b"\x1b")  # Back to the repository picker.
             session.settle()
             session.send(b"v")
             session.edit_fields('Manifest path')
@@ -1452,9 +1454,7 @@ def run():
             session.click_label("ID")
             session.send(b"\x15mouse-id")
             session.wait(b"mouse-id")
-            session.send(b"\x1b")  # Stop editing.
-            session.settle()
-            session.send(b"\x1b")  # Return to the selected file.
+            session.send(b"\x1b")  # Return to the selected file; transferable draft retained.
             session.settle()
             session.send(b"\r")  # Explicit inspection, independent of earlier paging/focus
             session.resize((14, 48))
@@ -1508,7 +1508,8 @@ def run():
             session.wait(b'NAME')
             session.send(b'j\r')  # List selection, then explicit compact reader.
             session.wait(b'second-file-marker')
-            session.send(b'\x1bq')
+            session.escape()
+            session.send(b'q')
             session.finish()
         assert not (focus_home / '.config').exists() and not (focus_home / '.local').exists()
         print('PASS Discover content focus, wrapped Vim pages/end, compact resize and separate file cursor without writes')
@@ -1788,7 +1789,7 @@ def run():
             session.wait(b"Overview / Profiles")
             session.click_action("New profile")
             session.wait(b"Profile name")
-            session.send(b"\twork")  # Tab focuses the name field.
+            session.send(b"work")  # Profile name is focused on entry.
             session.wait(b"work")
             session.send(b"\t ")  # Tab to the first default, then toggle it.
             session.wait(b"[x] On")
@@ -1798,7 +1799,7 @@ def run():
             session.settle()
             session.send(b"\x1bOP")
             session.settle()
-            session.wait(b"Esc Stop editing")
+            session.wait(b"Esc Back")
             session.wait(b"Default on Linux")
             screen = session.screen.text()
             assert b"work" in screen and b"[x] On" in screen, screen.decode()
@@ -1808,11 +1809,11 @@ def run():
             session.settle()
             session.send(b"\x1b[11~")
             session.settle()
-            session.wait(b"Esc Stop editing")
+            session.wait(b"Esc Back")
             session.wait(b"Default on Linux")
             session.send(b"\x1b")
-            session.wait(b"Esc Back")
-            session.send(b"\x1b")
+            session.wait(b"Discard unsaved changes?")
+            session.send(b"d")
             session.wait(b"Overview / Profiles")
             session.send(b"q")
             session.finish()
@@ -2007,7 +2008,8 @@ def run():
             for label in (b"1 History", b"2 Backups", b"3 Interruptions"):
                 session.wait(label)
             session.click_label("1 History")
-            session.wait(b"Dort / History")
+            session.wait(b"Search history [")
+            session.settle()
             session.send(b"/not-present")
             session.wait(b"Search history [not-present")
             session.click_label("3 Interruptions")
@@ -2015,11 +2017,12 @@ def run():
             screen = session.screen.text()
             assert b"Dort / History" in screen and b"Search history [not-present" in screen
             session.press(b"\r", b"No matches")
-            session.press(b"3", b"Recovery / Interruptions")
+            session.press(b"3", b"History / Interruptions")
             session.press(b'\x1b[15~', b'Recovery refreshed')
-            assert b"Recovery / Interruptions" in session.screen.text()
+            assert b"History / Interruptions" in session.screen.text()
             session.click_label("1 History")
-            session.wait(b"Dort / History")
+            session.wait(b"Search history [")
+            session.settle()
             session.send(b"/Apply files\r")
             session.wait(b"2 events")
             session.click_label("Succeeded", min_row=5)
@@ -2042,7 +2045,12 @@ def run():
             session.resize((14, 48))
             session.wait(b"Event details [Active]")
             assert b"ACTION" not in session.screen.text()
-            session.send(b"\x1b")
+            # A concurrent metadata refresh may finish during the resize.
+            # Retry Back after that owned read completes; never retry approval.
+            for attempt in range(3):
+                session.escape()
+                if b"History [Active]" in session.stable():
+                    break
             session.wait(b"History [Active]")
             session.wait(b"2 events")
             session.click_label("Succeeded", min_row=5)
@@ -2176,7 +2184,7 @@ def run():
             session.wait(b'All editable defaults')
             session.send(b'je')  # Select only-b and open a separate item form.
             session.wait(b'Edit item')
-            session.send(b'\t\t\x15edited-b\r')  # Enter fields, TARGET -> ID; Enter retains edits.
+            session.send(b'\t\x15edited-b\r')  # TARGET -> ID; Enter retains edits.
             session.wait(b'Review all')
             session.send(b'e')
             session.wait(b'edited-b')

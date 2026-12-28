@@ -128,6 +128,16 @@ impl App {
         let abandoned = run.abandoned();
         let complete = run.complete();
         let awaiting = run.awaiting_script_review();
+        if run.script_output().is_some()
+            && let Some(summary) = self
+                .data
+                .as_mut()
+                .and_then(|data| data.scripts_summary.as_mut())
+        {
+            // Foreground work owns the selected scope. A new attempt exists;
+            // Overview must not present the old count as current.
+            summary.last_attempts = None;
+        }
         self.result.next = awaiting.then_some(ResultNext::RecoverRun);
         self.show_environment_result(Some(run), activity, !complete && !abandoned && !awaiting);
         self.status = if abandoned {
@@ -137,7 +147,8 @@ impl App {
         } else if awaiting {
             "Scripts pending. Resume to review the next script.".into()
         } else {
-            "Environment stopped. Open Environment run in Recovery to review it.".into()
+            "Environment stopped. Open Environment run in History → 3 Interruptions to review it."
+                .into()
         };
         self.tools_view.declared.invalidate();
         None

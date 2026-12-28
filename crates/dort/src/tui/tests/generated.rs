@@ -213,10 +213,11 @@ impl Workshop {
     }
 
     fn continue_form(&mut self) {
-        if self.app.form_page().is_some() && self.app.form_has_focus() {
-            self.press(KeyCode::Esc);
+        if self.app.form_page().is_some() && self.app.draft_continue_key() == "Ctrl-S" {
+            self.press_with(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        } else {
+            self.press(KeyCode::Enter);
         }
-        self.press(KeyCode::Enter);
     }
 
     fn paste(&mut self, text: &str) {
@@ -260,31 +261,23 @@ fn generated_fields_own_keys_until_esc_and_continue_accepts_a_click() {
     let mut w = Workshop::new(100, 26);
     w.press(KeyCode::Char('n'));
     w.paste("prefs");
-    w.press(KeyCode::Enter);
-    assert!(w.screen().contains("File ID"));
     w.press(KeyCode::Tab);
     w.paste("~/settings");
     w.press(KeyCode::Tab);
     w.press(KeyCode::Tab);
     w.paste("theme={{ theme }}");
-    w.press(KeyCode::Enter);
+    w.press(KeyCode::Enter); // Multiline editor inserts a line.
     w.press(KeyCode::Char('q'));
     assert!(!w.app.should_quit());
-    w.press(KeyCode::F(4));
-    assert!(w.screen().contains("theme={{ theme }}"));
-    assert!(!w.screen().contains("Input: theme"));
+    assert!(w.screen().contains("Ctrl-S Continue"));
     w.press(KeyCode::Esc);
-    let screen = w.screen();
-    assert!(screen.contains("Enter Continue") && screen.contains("Tab Edit field"));
+    assert!(w.screen().contains("Discard unsaved changes?"));
     w.paste("not inserted");
-    w.press(KeyCode::Tab);
-    assert!(w.screen().contains("Esc Leave field"));
+    w.press(KeyCode::Esc);
+    assert!(w.screen().contains("theme={{ theme }}"));
     w.click("Continue");
     w.paste("dark");
-    w.press(KeyCode::Enter);
-    assert!(w.app.preview.is_none());
-    w.press(KeyCode::Esc);
-    w.press(KeyCode::Enter);
+    w.press(KeyCode::Enter); // Value field submits directly.
     assert!(w.review().contains("theme=dark\nq"));
     assert!(!w.review().contains("not inserted"));
 }
@@ -298,7 +291,6 @@ fn dirty_generated_inputs_guard_review_navigation_without_approving_or_leaking_k
     w.continue_form();
     w.click("Input: theme");
     w.paste("g");
-    w.press(KeyCode::Esc);
     w.press(KeyCode::Enter);
     let review = w.review().to_owned();
     assert!(review.contains("darkg"));
@@ -356,18 +348,16 @@ fn dirty_generated_template_guards_another_workflow_and_quit_but_not_overlays() 
     assert!(w.screen().contains("quit Dort?"));
     w.press(KeyCode::Enter);
     assert!(!w.app.should_quit());
-    assert!(w.screen().contains("Esc Leave field"));
+    assert!(w.screen().contains("Esc Back"));
     w.press_with(KeyCode::Char('n'), KeyModifiers::CONTROL);
     w.press(KeyCode::Char('d'));
     assert!(w.screen().contains("Session / Create or attach repository"));
     assert!(!w.app.should_quit());
 
     w.press(KeyCode::Esc);
-    w.press(KeyCode::Esc);
     w.press(KeyCode::Char('n'));
     w.paste("second");
-    w.press(KeyCode::Esc);
-    w.press(KeyCode::Char('q'));
+    w.press_with(KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert!(w.screen().contains("quit Dort?"));
     w.press(KeyCode::Char('d'));
     assert!(w.app.should_quit());
@@ -379,7 +369,6 @@ fn generated_navigation_is_clean_when_untouched_or_reverted() {
     w.press(KeyCode::Char('n'));
     w.paste("a");
     w.press(KeyCode::Backspace);
-    w.press(KeyCode::Esc);
     w.press(KeyCode::Esc);
     assert!(w.screen().contains("New generated file"));
     assert!(!w.screen().contains("File ID"));
@@ -401,7 +390,8 @@ fn generated_navigation_is_clean_when_untouched_or_reverted() {
     w.press(KeyCode::Tab);
     w.press(KeyCode::Char(' '));
     w.press(KeyCode::Char(' '));
-    w.press(KeyCode::Esc);
+    w.press(KeyCode::Esc); // Return from inputs to template.
+    w.press(KeyCode::Esc); // Reverted draft is clean; back to list.
     w.press(KeyCode::Char('1'));
     assert!(w.screen().contains("Files / Managed"));
     assert!(!w.screen().contains("Discard unsaved changes?"));
@@ -423,20 +413,16 @@ fn local_input_value_keeps_the_field_draft_across_back_and_review() {
     w.press(KeyCode::Enter);
     w.paste("private value");
     w.press(KeyCode::Enter);
-    assert!(w.app.preview.is_none());
+    assert!(w.app.preview.is_some());
     w.press(KeyCode::Esc);
     assert!(w.screen().contains("Enter Review value"));
-    w.paste("not inserted");
     w.press(KeyCode::Esc);
     assert!(w.screen().contains("Discard unsaved changes?"));
+    w.paste("not inserted");
     w.press(KeyCode::Esc);
     assert!(w.screen().contains("private value"));
-    w.press(KeyCode::Tab);
-    assert!(w.screen().contains("Esc Leave field"));
-    w.press(KeyCode::Esc);
-    w.click("local.extra");
     w.paste(" more");
-    assert!(w.screen().contains("Esc Leave field"));
+    assert!(w.screen().contains("Esc Back"));
     w.click("Review value");
     let review = w.review().to_owned();
     assert!(review.contains("Proposed value: \"private value more\""));
@@ -468,7 +454,6 @@ fn local_input_value_keeps_the_field_draft_across_back_and_review() {
     w.press(KeyCode::Enter);
     w.paste(" discard me");
     w.press(KeyCode::Esc);
-    w.press(KeyCode::Esc);
     w.press(KeyCode::Char('d'));
     assert!(w.screen().contains("private value more"));
     assert!(!w.screen().contains("discard me"));
@@ -490,21 +475,13 @@ fn blank_repository_can_create_cancel_save_preview_and_edit_generated_template()
         assert!(
             screen.contains("File ID")
                 && screen.contains("Continue")
-                && screen.contains(if width < 80 {
-                    "Esc Unfocus"
-                } else {
-                    "Esc Leave field"
-                })
+                && screen.contains("Esc Back")
                 && !screen.contains("F4 Continue")
                 && screen.contains("Template"),
             "{screen}"
         );
         assert!(
-            screen.contains(if width < 80 {
-                "F5 Editor"
-            } else {
-                "F5 Open in editor"
-            }),
+            super::tests::has_action(&w.app, "Open in editor"),
             "{screen}"
         );
         for c in "prefs".chars() {
@@ -521,7 +498,6 @@ fn blank_repository_can_create_cancel_save_preview_and_edit_generated_template()
         w.continue_form();
         assert!(w.app.preview.is_none());
         assert!(w.screen().contains("Needs attention"));
-        w.press(KeyCode::Tab);
         w.app.key(
             ratatui::crossterm::event::KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
             width,
@@ -544,7 +520,6 @@ fn blank_repository_can_create_cancel_save_preview_and_edit_generated_template()
         w.press(KeyCode::F(6));
         w.press(KeyCode::Tab);
         w.paste(" dark ");
-        w.press(KeyCode::Esc);
         w.press(KeyCode::Esc);
         w.continue_form();
         assert!(w.screen().contains(" dark"));
@@ -718,7 +693,6 @@ fn generated_local_inputs_from_empty_repository_to_deploy_and_update() {
         w.continue_form();
         assert!(w.app.preview.is_none());
         assert_eq!(w.manifest(), blank);
-        w.press(KeyCode::Tab);
         if width < 80 {
             w.press(KeyCode::Char(' '));
         } else {
@@ -728,7 +702,6 @@ fn generated_local_inputs_from_empty_repository_to_deploy_and_update() {
         w.press(KeyCode::Tab);
         assert!(w.screen().contains("local.later (undeclared"));
         w.press(KeyCode::Char(' '));
-        w.press(KeyCode::Esc);
         w.press(KeyCode::Esc);
         w.continue_form();
         assert!(w.screen().contains("local.editor (declared"));
@@ -929,7 +902,7 @@ fn stale_generated_review_cannot_replace_a_new_manifest() {
     w.press(KeyCode::Enter);
     assert!(w.app.error.is_none());
     assert!(w.screen().contains("theme=dark"));
-    w.press(KeyCode::Char('q'));
+    w.press_with(KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert!(w.screen().contains("quit Dort?"));
     assert_eq!(w.manifest(), external);
     assert_eq!(fs::read_dir(&w.host.home).unwrap().count(), 0);
@@ -1030,7 +1003,6 @@ target = "~/config/settings"
         w.press(KeyCode::Char('e'));
         assert!(w.screen().contains("Edit file mapping"));
         w.press(KeyCode::Esc);
-        w.press(KeyCode::Esc);
         assert!(w.screen().contains("4 Generated"));
         click_label(&mut w.app, width, height, "4 Generated");
         assert!(w.screen().contains("settings4"));
@@ -1062,7 +1034,6 @@ target = "~/config/settings"
         );
         assert!(w.screen().contains("File ID"));
         w.press(KeyCode::Esc);
-        w.press(KeyCode::Esc);
         assert!(w.screen().contains("settings4"));
         assert_eq!(w.manifest(), original);
     }
@@ -1077,8 +1048,8 @@ fn editor_launches_by_key_and_mouse_and_only_updates_the_draft() {
     w.press(KeyCode::Tab);
     w.paste("~/settings");
     w.press(KeyCode::Tab);
+    w.press(KeyCode::Tab);
     w.paste("before\n");
-    w.press(KeyCode::Esc);
     w.press(KeyCode::F(5));
     assert!(std::mem::take(&mut w.app.shell.open_template_editor));
     w.app
@@ -1328,7 +1299,6 @@ local_inputs = ["token"]
         w.press(KeyCode::Esc);
         w.press(KeyCode::Char('e'));
         assert_eq!(w.app.form_page(), Some("generated file"), "{width}");
-        w.press(KeyCode::Esc);
         w.press(KeyCode::Esc);
         let task = w.app.key(key(KeyCode::Enter), width, height).unwrap();
         assert!(matches!(task, Task::PreviewGenerated(_)), "{width}");

@@ -18,7 +18,9 @@ const VERSION: i32 = 1;
 
 pub(crate) type Database = Connection;
 
-pub(crate) fn checked_read_only(host: &HostContext) -> Result<Option<(Database, PathBuf)>> {
+/// Read an existing shared database without creating it, recovering a journal,
+/// migrating components, or performing an expensive full integrity scan.
+pub(crate) fn existing_read_only(host: &HostContext) -> Result<Option<(Database, PathBuf)>> {
     let Some(dir) = directory(host, false)? else {
         return Ok(None);
     };
@@ -27,6 +29,13 @@ pub(crate) fn checked_read_only(host: &HostContext) -> Result<Option<(Database, 
     };
     let path = dir.path.join(NAME);
     validate_shared(&db, &path)?;
+    Ok(Some((db, path)))
+}
+
+pub(crate) fn checked_read_only(host: &HostContext) -> Result<Option<(Database, PathBuf)>> {
+    let Some((db, path)) = existing_read_only(host)? else {
+        return Ok(None);
+    };
     verify_integrity(&db, &path)?;
     Ok(Some((db, path)))
 }

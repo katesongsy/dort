@@ -42,7 +42,7 @@ impl App {
         if width >= 48
             && height >= 14
             && self.entering_script_input()
-            && key.code != KeyCode::F(1)
+            && !matches!(key.code, KeyCode::F(1 | 2 | 8))
             && !(key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL)
         {
             return self.scripts_key(key);
@@ -52,7 +52,7 @@ impl App {
             && self.entering_secret_input()
             && !matches!(
                 key.code,
-                KeyCode::F(1 | 2 | 7) | KeyCode::Tab | KeyCode::Up | KeyCode::Down
+                KeyCode::F(1 | 2 | 7 | 8) | KeyCode::Tab | KeyCode::Up | KeyCode::Down
             )
             && !(key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL)
         {
@@ -84,12 +84,8 @@ impl App {
         if transient_before != transient_after {
             self.hits.invalidate_review();
         }
-        if !transient_before
-            && !transient_after
-            && form_before != self.form_page()
-            && self.form_focus != self.form_page()
-        {
-            self.form_focus = None;
+        if !transient_before && !transient_after {
+            self.focus_on_form_entry(form_before);
         }
         crate::tui::discover_content::sync(self, width, height);
         if self.help.is_none()
@@ -122,7 +118,7 @@ impl App {
             && let Some(flag) = &self.script_cancel
         {
             flag.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.status = "Cancellation requested. Waiting for the script process to stop.".into();
+            self.status = "Stopping script… Waiting for the process to stop.".into();
             return None;
         }
         if !interrupt && self.archive_confirmation_active() {
@@ -163,7 +159,24 @@ impl App {
                 return self.go_place(crate::tui::navigation::Place::Action(action));
             }
         }
+        if key.code == KeyCode::F(8) && key.modifiers.is_empty() && width >= 48 && height >= 14 {
+            self.toggle_sections();
+            return None;
+        }
+        if key.modifiers.is_empty()
+            && let Some(menu) = self.more.as_ref()
+            && menu.title == "Sections"
+            && let KeyCode::Char(letter) = key.code
+            && let Some(index) = menu
+                .items
+                .iter()
+                .position(|item| item.action.key.starts_with(letter))
+        {
+            self.more.as_mut().expect("sections open").selected = index;
+            return self.more_key(KeyCode::Enter, width, height);
+        }
         if section_shortcuts
+            && self.more.is_none()
             && key.modifiers == KeyModifiers::NONE
             && !self.context_owns_section_key(key.code)
             && !self.key_text_entry()
@@ -223,6 +236,50 @@ impl App {
             }
             return None;
         }
+        if self.error.is_none() && self.result.visible && !self.is_busy() {
+            if self.more.is_some() {
+                return self.more_key(key.code, width, height);
+            }
+            if key.code == KeyCode::F(2) && self.result.export_review.is_none() {
+                self.open_more(more_actions.unwrap_or_default());
+                return None;
+            }
+            if self.result.export_review.is_some() {
+                if key.code == KeyCode::Esc {
+                    self.result.export_review = None;
+                    self.hits.invalidate_review();
+                } else if Approval::review(
+                    &self.hits,
+                    ReviewStage::ScriptOutputExport,
+                    self.dry_run,
+                    false,
+                )
+                .accepts(key)
+                    && width >= 48
+                    && height >= 14
+                {
+                    if let Some((path, text)) = self.script_output_export() {
+                        let text = text.into_owned();
+                        self.result.export_review = None;
+                        self.result.visible = false;
+                        return Some(Task::ExportScriptOutput(path, text));
+                    }
+                } else if let Some(reader) = &self.result.export_review {
+                    reader.key(&self.hits, ReviewStage::ScriptOutputExport, key.code);
+                }
+                return None;
+            }
+            if key.code == KeyCode::Char('e')
+                && key.modifiers.is_empty()
+                && !self.dry_run
+                && self.result.exported.is_none()
+                && self.script_output_export().is_some()
+            {
+                self.result.export_review = Some(Default::default());
+                self.hits.invalidate_review();
+                return None;
+            }
+        }
         if self.error.is_some() || self.result.visible {
             if self.error.is_none()
                 && !self.is_busy()
@@ -248,13 +305,11 @@ impl App {
                     .is_some()
                 {
                     self.choice = None;
-                } else if self.template_form().is_some() {
-                    if self.form_page().is_some() && self.form_has_focus() {
-                        self.form_focus = None;
-                    } else if !self.is_busy() {
-                        let intent = self.shell.key(key, 0, false);
-                        return intent.and_then(|intent| self.intent(intent));
-                    }
+                } else if self.form_page().is_some()
+                    || self.template_form().is_some()
+                    || matches!(&self.shell.overlay, Some(Overlay::Scripts(page)) if page.editing())
+                {
+                    self.status = "Resize to continue editing; draft retained.".into();
                 } else if self.shell.overlay.is_some() {
                     self.shell.back();
                 } else {
@@ -271,7 +326,10 @@ impl App {
             return self.choice_key(key.code);
         }
         if self.more.is_some() {
-            return self.more_key(key.code, width, height);
+            if key.modifiers.is_empty() || key.code == KeyCode::BackTab {
+                return self.more_key(key.code, width, height);
+            }
+            return None;
         }
         if key.code == KeyCode::F(2) {
             if self.dialog_title().is_none() {
@@ -460,9 +518,16 @@ impl App {
                 self.form_focus = Some(owner);
                 return None;
             }
-            if key.code == KeyCode::Esc && self.form_has_focus() {
-                self.form_focus = None;
-                return None;
+            if key.code == KeyCode::Esc {
+                if matches!(owner, "configuration" | "manifest repair")
+                    && self.defer_draft_exit(DraftExit::Back)
+                {
+                    return None;
+                }
+                if matches!(owner, "batch item" | "git scope") && self.form_has_focus() {
+                    self.form_focus = None;
+                    return None;
+                }
             }
             if !self.form_has_focus()
                 && !key
@@ -568,9 +633,12 @@ impl App {
                 self.leave_template_form();
                 return None;
             }
-            if key.code == KeyCode::Enter
+            if (key.code == KeyCode::Enter
                 && key.modifiers.is_empty()
-                && (self.form_page().is_none() || !self.form_has_focus())
+                && self.draft_continue_key() == "Enter")
+                || (key.code == KeyCode::Char('s')
+                    && key.modifiers == KeyModifiers::CONTROL
+                    && self.form_page().is_some())
             {
                 return self.intent(Intent::Submit(Form::TemplateFile));
             }
@@ -690,26 +758,6 @@ impl App {
         self.workspace_key(key)
     }
     fn workspace_key(&mut self, key: KeyEvent) -> Option<Task> {
-        if self.tab == Tab::Recovery
-            && !self.text_entry()
-            && key.modifiers.is_empty()
-            && let KeyCode::Char(ch) = key.code
-            && let Some(page) = crate::tui::recovery::Page::from_shortcut(ch)
-        {
-            use crate::tui::recovery::Page;
-            self.open_history_page(page);
-            return match page {
-                Page::History => Some(Task::OperationHistory),
-                Page::Backups => Some(
-                    self.history
-                        .backups
-                        .query
-                        .clone()
-                        .map_or(Task::Backups, |query| Task::SearchBackups(query, None)),
-                ),
-                Page::Interruptions => self.interruption_actions(),
-            };
-        }
         if self.tab == Tab::Files && self.files_page == FilesPage::Templates {
             let root = self.template_repository()?;
             if self.inventory.details && !self.text_entry() {
@@ -1086,16 +1134,16 @@ impl App {
             {
                 return Some(Task::ReviewGeneratedRecovery);
             }
-            KeyCode::Char(letter @ ('U' | 'C'))
+            KeyCode::Char(letter @ ('a' | 'n'))
                 if self.tab == Tab::Recovery
                     && self.history.page == crate::tui::recovery::Page::Interruptions =>
             {
                 let data = self.data.as_ref()?;
                 return match letter {
-                    'U' if data.generated_recovery.is_some() => {
+                    'a' if data.generated_recovery.is_some() => {
                         Some(Task::ReviewGeneratedArchive(ArchiveKind::Update))
                     }
-                    'C' if data.conversion_recovery.is_some() => {
+                    'n' if data.conversion_recovery.is_some() => {
                         Some(Task::ReviewGeneratedArchive(ArchiveKind::Conversion))
                     }
                     _ => None,

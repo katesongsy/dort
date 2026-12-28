@@ -89,8 +89,6 @@ policy="on-change"
             session.send(b"n")
             session.wait(b"New source under scripts/")
             session.send(b"\x1b")
-            session.wait(b"Discard unsaved changes?")
-            session.send(b"d")
             session.wait(b"Scripts / Sources")
             session.send(b"n")
             session.wait(b"New source under scripts/")
@@ -117,6 +115,25 @@ policy="on-change"
             # Constrained fields accept choices, not manually typed paths or IDs.
             session.send(b"native\t")
             session.send(b"not-an-option")
+            session.send(b"\x1bOQ")  # F2 More must work in focused fields.
+            session.wait(b"More actions")
+            session.click_label("Choose script source")
+            session.send(b"\r")
+            session.wait(b"Choose script source")
+            session.click_label("Create source")
+            session.send(b"\r")
+            session.wait(b"New source under scripts/")
+            session.send(b"\x15scripts/inline.sh\r")
+            session.wait(b"Edit script source")
+            session.send(b"\x13")
+            session.ready_review(b"y Save script source")
+            session.send(b"y")
+            session.wait(b"Script source saved")
+            session.done()
+            session.wait(b"Script ID")
+            session.wait(b"scripts/inline.sh")
+            session.wait(b"native")
+            assert (repo / "scripts/inline.sh").exists()
             session.send(b" ")
             session.wait(b"Choose script source")
             session.click_label("scripts/new.sh")
@@ -150,27 +167,33 @@ policy="on-change"
             session.wait(b"Choose required tools")
             session.click_label("fixture-tool")
             session.send(b"\r")
-            session.wait(b"Script ID")
+            session.wait(b"Advanced")
 
             # Mouse click on a choice field opens the same dialog as Space.
             session.click_label("Required files")
             session.wait(b"Choose required files")
             session.click_label("fixture-file")
             session.send(b"\r")
-            session.wait(b"Script ID")
+            session.wait(b"Advanced")
 
-            session.send(b"\t\t ")
+            session.send(b"\t")
+            session.wait(b"Arguments")
+            session.send(b"\x1bOR")  # F3 adds a literal argument.
+            session.send(b"one two")
+            session.send(b"\x1bOR")
+            session.send(b"literal quote")
+            session.send(b"\t ")
             session.wait(b"Choose input files")
             assert b"scripts/new.sh" not in session.screen.text(), "Source must not be selectable as its own input"
             session.click_label("scripts/data input.txt")
             session.send(b"\r")
-            session.wait(b"Script ID")
+            session.wait(b"Advanced")
 
             session.send(b"\t ")
             session.wait(b"Choose preceding scripts")
             session.click_label("predecessor")
             session.send(b"\r")
-            session.wait(b"Script ID")
+            session.wait(b"Advanced")
             session.send(b"\r")
             session.ready_review(b"y Save script declaration")
             session.send(b"y")
@@ -184,6 +207,7 @@ policy="on-change"
             assert saved["requires"] == ["fixture-tool"], saved
             assert saved["requires_files"] == ["fixture-file"], saved
             assert saved["inputs"] == ["scripts/data input.txt"], saved
+            assert saved["args"] == ["one two", "literal quote"], saved
             assert saved["after"] == ["predecessor"], saved
             # Editing retains the typed and selected values; the ID stays fixed.
             session.click_label("native")
@@ -196,8 +220,6 @@ policy="on-change"
             session.send(b"\x1b")
             session.wait(b"Script ID (fixed)")
             session.send(b"\x1b")
-            session.wait(b"Discard unsaved changes?")
-            session.send(b"d")
             session.wait(b"1 Declared")
             assert next(s for s in tomllib.loads((repo / "dort.toml").read_text())["scripts"] if s["id"] == "native") == saved
             assert not (home / "started").exists()
@@ -212,8 +234,20 @@ policy="on-change"
             while not (home / "started").exists() and time.monotonic() < deadline:
                 session.pump()
             assert (home / "started").exists(), "Approved script did not start"
-            session.send(b"\x03")
+            session.wait(b"Ctrl-C Cancel script")
+            session.click_label("Ctrl-C Cancel script")
             session.wait(b"Cancelled")
+            assert b"Stopping script" not in session.screen.text(), "Cancelled receipt must not retain a stopping message"
+            session.send(b"e")
+            session.wait(b"Review private output export")
+            session.ready_review(b"y Save private copy")
+            assert not list(home.rglob("script-output/*.txt")), "Review must not write output"
+            session.send(b"y")
+            session.wait(b"Private script output saved")
+            exports = list(home.rglob("script-output/*.txt"))
+            assert len(exports) == 1, exports
+            assert exports[0].stat().st_mode & 0o777 == 0o600
+            assert "Cancelled" in exports[0].read_text()
             session.done()
             session.wait(b"1 Declared")
             session.press(b"3", b"Scripts / History")
@@ -263,9 +297,26 @@ policy="on-change"
             assert b"archived-100" not in session.screen.text()
             session.send(b"\x1b[17~")  # F6: load the next indexed page.
             session.wait(b"archived-100")
+            session.send(b"/")
+            session.send(b"archived-105 status:cancelled\r")
+            session.wait(b"archived-105")
+            assert b"archived-104" not in session.screen.text()
             session.send(b"q")
             session.finish()
-        print("PASS native script create, choice-based declaration, review, run, cancellation and indexed history pagination")
+        with Session([binary, "tui"], env, size=(14, 48)) as session:
+            session.wait(b"loaded.")
+            session.wait(b"F8 Sections")
+            session.click_label("F8 Sections")
+            session.wait(b"Sections")
+            session.send(b"k")
+            session.wait(b"1 Declared")
+            session.send(b"3")
+            session.wait(b"3 History")
+            session.send(b"/setup\r")
+            session.wait(b"Cancelled")
+            session.send(b"q")
+            session.finish()
+        print("PASS native script create, choice-based declaration, reviewed cancellation/export, indexed filters and compact navigation")
 
 if __name__ == "__main__":
     run(sys.argv[1] if len(sys.argv)>1 else artifact(["build","-p","dort"],"binary"))

@@ -68,6 +68,11 @@ pub(super) fn overview_controls(app: &App) -> impl Iterator<Item = ui::ActionBut
     let yazi = Action::OpenExternal(Tool::Yazi);
     [
         ui::ActionButton {
+            label: Action::EnvironmentPlan.label(),
+            key: "w",
+            target: Target::Action(Action::EnvironmentPlan),
+        },
+        ui::ActionButton {
             label: "Create or attach",
             key: "n",
             target: Target::Action(Action::Init),
@@ -84,15 +89,100 @@ pub(super) fn overview_controls(app: &App) -> impl Iterator<Item = ui::ActionBut
         },
     ]
     .into_iter()
-    .filter(|button| {
-        !matches!(button.target, Target::Action(Action::Init | Action::Clone))
-            || !app.registered_repository()
+    .filter(|button| match button.target {
+        Target::Action(Action::EnvironmentPlan) => app.registered_repository(),
+        Target::Action(Action::Init | Action::Clone) => !app.registered_repository(),
+        _ => true,
     })
     .chain(app.offers_action(yazi).then_some(ui::ActionButton {
         label: yazi.label(),
         key: super::workbench::shortcut(yazi),
         target: Target::Action(yazi),
     }))
+}
+
+fn tool_readiness(app: &App, data: &super::actions::Data) -> (String, Tone) {
+    use super::declared_tools::RowStatus;
+    use dort_core::profiles;
+    let Some(Ok(tools)) = &data.tools else {
+        return ("Declarations unavailable".into(), Tone::Attention);
+    };
+    if tools.is_empty() {
+        return ("None declared".into(), Tone::Neutral);
+    }
+    if data.profile_rows.is_empty() && data.profiles.is_empty() {
+        return ("Active profiles unknown".into(), Tone::Attention);
+    }
+    let active = if data.profile_rows.is_empty() {
+        data.profiles.iter().cloned().collect()
+    } else {
+        profiles::active(&data.profile_rows)
+    };
+    let selected: Vec<_> = tools
+        .iter()
+        .filter(|tool| profiles::selected(&tool.profiles, &active))
+        .collect();
+    let total = selected.len();
+    if total == 0 {
+        return (
+            format!("None active · {} inactive", tools.len()),
+            Tone::Neutral,
+        );
+    }
+    let checked = &app.tools_view.declared;
+    if checked.stale {
+        return (
+            format!("{total} active · check needed (stale)"),
+            Tone::Attention,
+        );
+    }
+    if checked.checked.is_none() && checked.installed.is_none() {
+        return (format!("{total} active · not checked"), Tone::Attention);
+    }
+    let mut installed = 0;
+    let mut missing = 0;
+    let mut other = 0;
+    for tool in selected {
+        match checked.row_status(&tool.id) {
+            RowStatus::Installed => installed += 1,
+            RowStatus::Missing => missing += 1,
+            _ => other += 1,
+        }
+    }
+    (
+        format!(
+            "{installed}/{total} installed · {missing} missing · {other} need check/attention (last check)"
+        ),
+        if missing + other == 0 {
+            Tone::Success
+        } else {
+            Tone::Attention
+        },
+    )
+}
+
+fn script_readiness(data: &super::actions::Data) -> (String, Tone) {
+    let Some(scripts) = &data.scripts_summary else {
+        return ("Declarations unavailable".into(), Tone::Attention);
+    };
+    if scripts.active_manual + scripts.active_on_change + scripts.inactive == 0 {
+        return ("None declared".into(), Tone::Neutral);
+    }
+    let mut label = format!(
+        "{} manual · {} on-change · {} inactive",
+        scripts.active_manual, scripts.active_on_change, scripts.inactive
+    );
+    if scripts.active_on_change > 0 {
+        label.push_str(" · pending status needs review");
+    }
+    (
+        label,
+        if scripts.active_on_change > 0 {
+            Tone::Attention
+        } else {
+            Tone::Neutral
+        },
+    )
 }
 
 pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
@@ -129,7 +219,9 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
     let mut fields = Vec::new();
     if let Some(root) = root {
         let path = root.to_str().unwrap_or("Unavailable non-UTF-8 root");
-        fields.push(("Repository", path.into(), Tone::Neutral));
+        if registration != "Registered" {
+            fields.push(("Repository", path.into(), Tone::Neutral));
+        }
         fields.push((
             "Registration",
             registration.into(),
@@ -153,12 +245,12 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
             "v",
             Target::Action(Action::CheckStandalone),
         );
-        lines.push(section("Welcome"));
+        lines.push(section("Start here"));
         lines.push(Line::raw(
-            "Clone, create or attach a repository to manage files.",
+            "Clone, create or attach a repository to manage your environment.",
         ));
         lines.push(muted_note(
-            "Discovery, standalone checks and Recovery need no repository.",
+            "Discovery, standalone checks and History need no repository.",
         ));
     }
     if !app.loading_history && blockers.is_none_or(|n| n > 0) {
@@ -171,14 +263,114 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
                 Tone::Attention
             },
         ));
-        fields.push(("Next", "Open Recovery.".into(), Tone::Neutral));
+        fields.push(("Next", "History → 3 Interruptions.".into(), Tone::Neutral));
     }
     lines.extend(ui::reader::fields(fields, align));
+    start_section(&mut lines, "Environment readiness");
+    // All observations here come from the last repository refresh or the
+    // approved check results already in memory, not from rendering the page.
+    let (file_summary, file_tone) = if app.loading_files.is_some() {
+        ("Checking file status...".into(), Tone::Neutral)
+    } else if let Some(files) = files {
+        (
+            format!("{} need apply · {} blocked", files.changes, files.blocked),
+            if files.blocked > 0 {
+                Tone::Error
+            } else if files.changes > 0 {
+                Tone::Attention
+            } else {
+                Tone::Success
+            },
+        )
+    } else {
+        ("File counts unavailable.".into(), Tone::Attention)
+    };
+    let active = if data.profile_rows.is_empty() {
+        data.profiles.clone()
+    } else {
+        dort_core::profiles::active(&data.profile_rows)
+            .into_iter()
+            .collect()
+    };
+    let (tools, tools_tone) = tool_readiness(app, data);
+    let (scripts, scripts_tone) = script_readiness(data);
+    let other_recovery = usize::from(data.generated_recovery.is_some())
+        + usize::from(data.conversion_recovery.is_some());
+    let interrupts = if app.loading_history {
+        "Loading history...".into()
+    } else if let Some(blockers) = blockers {
+        let env = data.environments.len();
+        if blockers + other_recovery + env == 0 {
+            "None recorded · Blocked writes: 0".into()
+        } else {
+            format!(
+                "{blockers} blocked writes · {other_recovery} generated-file records · {env} environment records need attention (h, 3)"
+            )
+        }
+    } else {
+        "Unknown (history unavailable)".into()
+    };
+    let interrupt_tone = if app.loading_history {
+        Tone::Neutral
+    } else if blockers.is_none()
+        || blockers.is_some_and(|n| n > 0)
+        || other_recovery > 0
+        || !data.environments.is_empty()
+    {
+        Tone::Attention
+    } else {
+        Tone::Neutral
+    };
+    lines.extend(ui::reader::fields(
+        vec![
+            ("Active files", file_summary, file_tone),
+            (
+                "Profiles",
+                if active.is_empty() {
+                    "Unknown".into()
+                } else {
+                    names(&active)
+                },
+                Tone::Neutral,
+            ),
+            ("Tools", tools, tools_tone),
+            ("Scripts", scripts, scripts_tone),
+            ("Interruptions", interrupts, interrupt_tone),
+        ],
+        align,
+    ));
+    if let Some(summary) = &data.scripts_summary
+        && summary.active_manual + summary.active_on_change > 0
+    {
+        lines.push(muted_note(&match summary.last_attempts {
+            Some((success, other, none)) => format!(
+                "Last indexed runs: {success} succeeded · {other} unsuccessful · {none} not recorded."
+            ),
+            None => "Last indexed runs unavailable.".into(),
+        }));
+    }
+    if app.registered_repository() {
+        lines.push(muted_note("Review environment (w) for tools, files and on-change scripts; Apply active files (a) only reviews files."));
+        lines.push(muted_note("Cached observations may have changed. F5 refreshes data; package checks and script reviews stay explicit."));
+        if data.file_declarations.is_empty()
+            && data
+                .tools
+                .as_ref()
+                .is_some_and(|t| t.as_ref().is_ok_and(Vec::is_empty))
+            && data
+                .scripts_summary
+                .as_ref()
+                .is_some_and(|s| s.active_manual + s.active_on_change + s.inactive == 0)
+        {
+            start_section(&mut lines, "Start here");
+            lines.push(muted_note("Choose profiles (2), discover/adopt files (f), declare tools (t) or scripts (k), then review environment (w)."));
+        }
+    }
     if let Some(result) = app.result.message_text() {
         start_section(&mut lines, "Last result");
         lines.extend(result.lines().map(|line| note(line, Tone::Neutral)));
     }
-    start_section(&mut lines, "Active files");
+    start_section(&mut lines, "Active file details");
     if app.loading_files.is_some() {
         lines.push(muted_note("Checking file status..."));
     } else if let Some(files) = files {
@@ -232,6 +424,11 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
             Tone::Neutral,
         ),
     ];
+    if registration == "Registered"
+        && let Some(root) = root
+    {
+        fields.push(("Repository", path_text(root), Tone::Neutral));
+    }
     if !app.loading_history {
         fields.push((
             "Operations",
@@ -267,7 +464,7 @@ pub fn overview(frame: &mut Frame, area: Rect, app: &App) {
         lines.push(muted_note("Loading recovery history..."));
     }
     lines.push(muted_note(
-        "Templates, secrets, sync and Git writes need other tools.",
+        "Use Files for templates, generated files, secrets and pinned links. Git writes use external tools.",
     ));
     if let Some(error) = &data.files_error {
         lines.extend(error.lines().map(|line| note(line, Tone::Attention)));

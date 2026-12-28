@@ -17,6 +17,7 @@ impl DraftExit {
             Self::Quit => return "Discard your changes and quit Dort?".into(),
             Self::Navigate(Place::Manifest) => "Manifest",
             Self::Navigate(Place::History) => "History",
+            Self::Navigate(Place::HistoryPage(_)) => "History",
             Self::Navigate(Place::Files(page)) => page.location(),
             Self::Navigate(Place::Destination(tab)) => Action::Destination(tab).label(),
             Self::Navigate(Place::Action(action)) | Self::Open(action) => action.label(),
@@ -53,9 +54,18 @@ impl App {
         let focused = self.form_has_focus();
         let continues = match (&self.shell.overlay, &self.shell.generated) {
             (Some(Overlay::Form(Form::Generated)), Some(draft)) => draft.enter_continues(focused),
-            _ => !focused,
+            (Some(Overlay::Form(Form::TemplateFile)), _) => {
+                !focused
+                    || !self
+                        .shell
+                        .template_file
+                        .as_ref()
+                        .and_then(|screen| screen.draft())
+                        .is_some_and(|draft| draft.editing_content())
+            }
+            _ => true,
         };
-        if continues { "Enter" } else { "" }
+        if continues { "Enter" } else { "Ctrl-S" }
     }
 
     pub(in crate::tui) fn defer_draft_exit(&mut self, exit: DraftExit) -> bool {
@@ -80,9 +90,27 @@ impl App {
                 .as_ref()
                 .is_some_and(|panel| panel.dirty()),
             _ => false,
+        } || match self.shell.overlay {
+            Some(Overlay::Form(Form::Configure)) => self
+                .shell
+                .configuration
+                .as_ref()
+                .is_some_and(|draft| draft.dirty()),
+            Some(Overlay::Form(Form::Repair)) => self
+                .shell
+                .repair
+                .as_ref()
+                .is_some_and(|draft| draft.dirty()),
+            _ => false,
         };
-        let dirty =
-            dirty || matches!(&self.shell.overlay, Some(Overlay::Scripts(page)) if page.editing());
+        let dirty = dirty
+            || matches!(&self.shell.overlay, Some(Overlay::Scripts(page))
+                if if matches!(exit, DraftExit::Back) { page.dirty() } else { page.any_dirty() });
+        let dirty = dirty
+            || matches!(exit, DraftExit::Quit)
+                && self.tab == super::Tab::Tools
+                && (self.tools_view.declaration_open && self.tools_view.declaration.dirty()
+                    || self.tools_view.settings_open && self.tools_view.settings.dirty());
         if dirty {
             self.draft_exit = Some(exit);
             self.hits.invalidate_review();
@@ -135,8 +163,20 @@ impl App {
             KeyCode::Char('d') => self.draft_exit.take()?,
             _ => return None,
         };
+        if matches!(
+            self.shell.overlay,
+            Some(Overlay::Form(Form::Configure | Form::Repair))
+        ) {
+            self.shell.configuration = None;
+            self.shell.repair = None;
+            self.form_focus = None;
+        }
         if let Some(page) = self.scripts_page() {
-            page.back();
+            if matches!(exit, DraftExit::Back) {
+                page.back_from_edit();
+            } else {
+                page.back();
+            }
         }
         match exit {
             DraftExit::Back if self.scripts_page().is_some() => None,

@@ -253,7 +253,7 @@ fn startup_keeps_navigation_and_help_available_until_files_load() {
     for (section, title) in [
         ('f', "Files / Managed"),
         ('t', "Tools / Declared tools"),
-        ('r', "Recovery / Interruptions"),
+        ('r', "History / Interruptions"),
         ('z', "Manifest"),
         ('f', "Files / Managed"),
     ] {
@@ -345,7 +345,7 @@ fn startup_publishes_tools_and_file_names_before_status_and_history() {
     )));
     let history = render(&app, 140, 40);
     assert!(!history.contains("Loading recovery history"));
-    assert!(history.contains("Recovery / Interruptions"));
+    assert!(history.contains("History / Interruptions"));
 }
 
 #[test]
@@ -536,7 +536,7 @@ fn welcome_next_steps_are_visible_at_the_floor_without_creating_state() {
     )));
     let screen = super::tests::render(&app, 48, 14);
     assert!(
-        screen.contains("Welcome")
+        screen.contains("Start here")
             && screen.contains("n Create/attach")
             && screen.contains("l Clone"),
         "{screen}"
@@ -1602,6 +1602,48 @@ fn overview_counts_match_the_shared_full_scope_plan_without_creating_state() {
     assert!(!fixture.host.config_dir.exists() && !fixture.host.state_dir.exists());
 }
 #[test]
+fn overview_readiness_has_explicit_scope_and_no_implicit_execution() {
+    let fixture = Fixture::new(true);
+    fs::write(
+        fixture.root.join("dort.toml"),
+        "schema=1\n[[tools]]\nid='demo'\ninstall={provider='brew',package='demo'}\n[[scripts]]\nid='setup'\nsource='scripts/setup.sh'\npolicy='on-change'\n",
+    ).unwrap();
+    // Deliberately absent script source and history: declarations are visible
+    // without scanning scripts/ or trying to execute a package manager.
+    let mut app = onboarding_app(&fixture, false);
+    let index = fixture.host.state_dir.join("state.db");
+    let before = fs::read(&index).ok();
+    let text = render(&app, 140, 40);
+    assert!(text.contains("Environment readiness"), "{text}");
+    assert!(text.contains("1 active · not checked"), "{text}");
+    assert!(
+        text.contains("1 on-change") && text.contains("pending status needs review"),
+        "{text}"
+    );
+    assert!(text.contains("1 not recorded"), "{text}");
+    assert!(
+        !text.contains("Templates, secrets, sync and Git writes need other tools."),
+        "{text}"
+    );
+    assert!(super::tests::has_action(&app, "Review environment"));
+    assert!(matches!(
+        super::tests::click_label(&mut app, 140, 40, "w Review environment"),
+        Some(Task::Environment { resume: false, .. })
+    ));
+    assert!(matches!(
+        key(&mut app, KeyCode::Char('w')),
+        Some(Task::Environment { resume: false, .. })
+    ));
+    assert!(app.preview.is_none());
+    assert!(matches!(
+        key(&mut app, KeyCode::Char('a')),
+        Some(Task::Files(Request::Apply))
+    ));
+    assert_eq!(fs::read(&index).ok(), before);
+    assert!(!fixture.root.join("scripts").exists());
+}
+
+#[test]
 fn malformed_manifest_errors_never_render_source_lines() {
     let fixture = Fixture::new(false);
     fs::write(
@@ -1838,7 +1880,6 @@ fn create_profile_and_map_existing_repository_file_without_deploying() {
     click_label(&mut app, 80, 24, "Profiles (blank uses base)");
     click_label(&mut app, 80, 24, "work");
     key(&mut app, KeyCode::Enter);
-    key(&mut app, KeyCode::Esc);
     save(&mut app);
     let manifest =
         dort_core::Manifest::parse(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
@@ -2007,7 +2048,6 @@ fn managed_edit_shows_stale_profile_and_tool_errors_in_a_compact_form() {
     click_label(&mut app, 80, 24, "Required tools");
     click_label(&mut app, 80, 24, "missing");
     key(&mut app, KeyCode::Enter);
-    key(&mut app, KeyCode::Esc);
     fs::write(&path, original).unwrap();
     let task = key(&mut app, KeyCode::Enter).unwrap();
     run_task(&mut app, &f, task);
@@ -2037,7 +2077,6 @@ fn managed_edit_shows_stale_profile_and_tool_errors_in_a_compact_form() {
     click_label(&mut app, 48, 14, "typo");
     click_label(&mut app, 48, 14, "work");
     key(&mut app, KeyCode::Enter);
-    key(&mut app, KeyCode::Esc);
     let task = key(&mut app, KeyCode::Enter).unwrap();
     run_task(&mut app, &f, task);
     assert!(app.preview.is_some());
@@ -2086,7 +2125,7 @@ fn contextual_workflows_remain_reachable_after_resize() {
     let overview = render(&app, 48, 14);
     let footer = overview.lines().last().unwrap();
     assert!(
-        !footer.contains("Env plan") && !footer.contains("Profiles"),
+        footer.contains("Env plan") && !footer.contains("Profiles"),
         "{overview}"
     );
     assert!(overview.contains("Repository details") && overview.contains("Active files"));
@@ -2109,6 +2148,7 @@ fn contextual_workflows_remain_reachable_after_resize() {
     assert!(click_label(&mut app, 48, 14, "n New profile").is_none());
     assert!(render(&app, 48, 14).contains("Profile name"));
 
+    key(&mut app, KeyCode::Esc); // Unchanged draft returns to list.
     key(&mut app, KeyCode::Char('f'));
     assert!(click_label(&mut app, 48, 14, "n Add").is_none());
     assert!(render(&app, 48, 14).contains("Add file mapping"));
@@ -2122,6 +2162,7 @@ fn contextual_workflows_remain_reachable_after_resize() {
     );
     assert!(!f.host.home.join(".editor").exists());
 
+    key(&mut app, KeyCode::Esc); // Unchanged draft returns to list.
     key(&mut app, KeyCode::Char('t'));
     key(&mut app, KeyCode::F(2));
     let labels: Vec<_> = app

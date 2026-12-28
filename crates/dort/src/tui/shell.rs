@@ -216,7 +216,7 @@ impl Action {
         match self {
             Self::Destination(Tab::Overview) => "Overview",
             Self::Destination(Tab::Files) => "Files: managed mappings",
-            Self::Destination(Tab::Recovery) => "Recovery: all repositories",
+            Self::Destination(Tab::Recovery) => "History / Interruptions: all repositories",
             Self::Destination(Tab::Checks) => "Manifest: validate dort.toml",
             Self::Destination(Tab::Git) => "Git: Status",
             Self::Destination(Tab::Tools) => "Tools: declared, installed, history and settings",
@@ -786,6 +786,9 @@ impl Shell {
                 match key.code {
                     KeyCode::Esc if !draft.back() => return Some(Intent::LeaveDraft),
                     KeyCode::Esc => self.form_feedback = None,
+                    KeyCode::Char('s') if key.modifiers == KeyModifiers::CONTROL => {
+                        return Some(Intent::Submit(Form::Generated));
+                    }
                     KeyCode::Enter
                         if draft.enter_continues(focused) && key.modifiers.is_empty() =>
                     {
@@ -815,8 +818,11 @@ impl Shell {
                 let panel = self.local_inputs.as_mut()?;
                 match key.code {
                     KeyCode::Esc => return Some(Intent::LeaveDraft),
-                    KeyCode::Enter
-                        if (!panel.editing() || !focused) && key.modifiers.is_empty() =>
+                    KeyCode::Enter if key.modifiers.is_empty() => {
+                        return Some(Intent::Submit(Form::LocalInputs));
+                    }
+                    KeyCode::Char('s')
+                        if panel.editing() && key.modifiers == KeyModifiers::CONTROL =>
                     {
                         return Some(Intent::Submit(Form::LocalInputs));
                     }

@@ -147,19 +147,27 @@ pub struct Failure {
 }
 pub(super) enum ResultMessage {
     Text(String),
+    ScriptRun(String),
     EnvironmentRun(Run),
 }
 impl ResultMessage {
+    pub(super) fn exportable_text(&self) -> Option<Cow<'_, str>> {
+        match self {
+            Self::ScriptRun(text) => Some(Cow::Borrowed(text)),
+            Self::EnvironmentRun(run) => run.script_output().map(Cow::Borrowed),
+            Self::Text(_) => None,
+        }
+    }
     pub(super) fn plain_text(&self) -> Cow<'_, str> {
         match self {
-            Self::Text(text) => Cow::Borrowed(text),
+            Self::Text(text) | Self::ScriptRun(text) => Cow::Borrowed(text),
             Self::EnvironmentRun(run) => Cow::Owned(run.human()),
         }
     }
 
     fn styled_lines(&self) -> Vec<Line<'static>> {
         match self {
-            Self::Text(text) => styled_detail_lines(text),
+            Self::Text(text) | Self::ScriptRun(text) => styled_detail_lines(text),
             Self::EnvironmentRun(run) => {
                 let mut lines = vec![detail_line(&ResultDetail::Note(run.heading()))];
                 lines.extend(
@@ -203,6 +211,7 @@ impl Activity {
     }
     pub fn for_task(task: &Task, app: &App) -> Self {
         let operation = match task {
+            Task::ExportScriptOutput(..) => "Save private script output",
             Task::Scripts(_) => "Prepare script workflow",
             Task::Secrets(super::secrets::Request::Add(..)) => "Check secret settings",
             Task::Secrets(super::secrets::Request::Import(..)) => "Prepare encrypted copy",
@@ -549,7 +558,14 @@ impl Activity {
     }
     pub fn for_pending(pending: &Pending) -> Self {
         let (operation, scope) = match pending {
-            Pending::Scripts(p) => (p.label(), vec![]),
+            Pending::Scripts(p) => {
+                let (path, profiles) = p.scope();
+                let mut scope = vec![("Repository", path.display().to_string())];
+                if !profiles.is_empty() {
+                    scope.push(("Active profiles", profiles.join(", ")));
+                }
+                (p.label(), scope)
+            }
             Pending::Sync(preview) => (preview.label(), vec![]),
             Pending::Handoff(preview) => {
                 let verified = preview
@@ -1154,6 +1170,40 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         width,
         area.height,
     );
+    if app.result.visible
+        && let Some(reader) = &app.result.export_review
+        && let Some((path, text)) = app.script_output_export()
+    {
+        use super::components::{approval::Approval, reader::ReviewStage};
+        let stage = ReviewStage::ScriptOutputExport;
+        let lines = Text::from(vec![
+            Line::styled(
+                "Sensitive output may contain credentials or personal data.",
+                ui::danger(),
+            ),
+            Line::raw("Save a local plaintext copy of the current bounded output only."),
+            Line::raw(
+                "The copy is private (0600), not part of history or the repository. Delete it when no longer needed.",
+            ),
+            Line::raw("Existing files are never overwritten."),
+            ui::metadata("Bytes", &text.len().to_string()),
+            ui::metadata("Destination", &path.display().to_string()),
+        ]);
+        ui::reader::Reader::new(&app.hits)
+            .with_wheel(Wheel::Details)
+            .review(
+                frame,
+                area,
+                Some("Review private output export"),
+                &lines,
+                stage,
+                reader,
+            );
+        Approval::review(&app.hits, stage, app.dry_run, false)
+            .present_key(&app.hits, "Save private copy");
+        app.presented("Back", "Esc", Target::Back);
+        return;
+    }
     if let Some(error) = &app.error {
         if let Some(blocker) = app.failure.as_ref().and_then(|f| f.recovery.as_ref()) {
             let mut lines = vec![
@@ -1169,7 +1219,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 ui::metadata("Repository ID", &blocker.transaction.repository_id),
                 ui::metadata("Operation ID", &blocker.transaction.transaction_id),
                 Line::raw(""),
-                Line::raw("Open Recovery to inspect the operation."),
+                Line::raw("Open History → 3 Interruptions to inspect the operation."),
             ]);
             panel(
                 frame,
@@ -1213,7 +1263,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             lines.push(Line::raw(""));
         }
         lines.push(Line::raw(if app.failed_write {
-            "Open Recovery before trying another write."
+            "Open History → 3 Interruptions before trying another write."
         } else {
             "Choose Done, correct the problem, then start the action again."
         }));
@@ -1313,6 +1363,12 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             append_operation_id(&mut lines, transaction_id(activity));
             lines.push(Line::raw(""));
         }
+        if let Some(error) = &app.result.export_error {
+            lines.extend(styled_detail_lines(error));
+        }
+        if let Some(path) = &app.result.exported {
+            lines.push(ui::metadata("Saved copy", &path.display().to_string()));
+        }
         lines.extend(result.styled_lines());
         panel(
             frame,
@@ -1343,8 +1399,24 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 "Enter",
                 Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
             );
+        } else if !app.dry_run
+            && app.result.exported.is_none()
+            && app.script_output_export().is_some()
+        {
+            app.presented(
+                "Done",
+                "Enter",
+                Target::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
+            );
         } else {
             ui::done(&app.hits);
+        }
+        if !app.dry_run && app.result.exported.is_none() && app.script_output_export().is_some() {
+            app.presented(
+                "Review output export",
+                "e",
+                Target::Key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE)),
+            );
         }
     } else if app.is_busy() {
         let activity = app.activity.as_ref();
@@ -1378,16 +1450,38 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             area,
             app,
             &title,
-            if app.exit_requested() {
+            if app
+                .script_cancel
+                .as_ref()
+                .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+            {
+                "Stopping script… Waiting for the process to stop."
+            } else if app.exit_requested() {
                 "Dort will quit when this finishes."
             } else if app.activity.as_ref().is_some_and(|a| a.provider_inspection) {
                 "This package-manager check can change caches."
+            } else if app.script_cancel.is_some() {
+                "In progress. Cancellation stops the process, not its effects."
             } else {
-                "In progress"
+                "In progress. This worker cannot be cancelled safely."
             },
             false,
             lines,
         );
+        if app
+            .script_cancel
+            .as_ref()
+            .is_some_and(|flag| !flag.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            app.presented(
+                "Cancel script",
+                "Ctrl-C",
+                super::input::Target::Key(ratatui::crossterm::event::KeyEvent::new(
+                    ratatui::crossterm::event::KeyCode::Char('c'),
+                    ratatui::crossterm::event::KeyModifiers::CONTROL,
+                )),
+            );
+        }
         app.presented(
             "Quit after finish",
             "q",

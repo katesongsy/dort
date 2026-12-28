@@ -7,10 +7,10 @@ When a reviewed change fails or you want an earlier file back, start by finding 
 | Situation | Where to start |
 | --- | --- |
 | I want an earlier version of a normal file | History or Backups |
-| A file operation stopped unexpectedly | Recovery / Interruptions |
-| An environment run stopped | Environment → Review resume, or Recovery → Environment run |
+| A file operation stopped unexpectedly | History / Interruptions |
+| An environment run stopped | Environment → Review resume, or History → Interruptions → Environment run |
 | A package install failed or its result is uncertain | Tools → History |
-| A generated file operation stopped | Recovery → Review generated recovery |
+| A generated file operation stopped | History → Interruptions → Review generated recovery |
 | A secret or age identity is missing | Secrets recovery |
 
 Do not delete the state folder, move recovery copies away or repeat an uncertain operation just to unblock it.
@@ -29,7 +29,7 @@ For eligible ordinary text files, choose **View diff** and review **Restore this
 
 ## Resolve an interruption
 
-Open Recovery with `r` outside Scripts / Declared (where `r` reviews a script) and select the named operation. Review current files, saved copies and the intended effects. Choose a supported resume, undo or resolution only when you understand the resulting state.
+Open History with `h`, then choose Interruptions (`3`) and select the named operation. Review current files, saved copies and the intended effects. Choose a supported resume, undo or resolution only when you understand the resulting state.
 
 A generated recovery check reconciles what happened and does not create or replace the generated file. If the operation can no longer be reconciled, Dort may offer keeping current files and archiving the record. An archived operation is no longer available for Undo; it preserves existing partial effects, so review it carefully.
 

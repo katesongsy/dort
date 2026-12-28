@@ -16,7 +16,11 @@ use std::{
 };
 
 const COMPONENT: &str = "script_attempts";
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
+const FILTER_INDEXES: &str = "
+    CREATE INDEX script_attempts_status ON script_attempts(repository_id, status, started_ns DESC, id DESC);
+    CREATE INDEX script_attempts_script_status ON script_attempts(repository_id, script, status, started_ns DESC, id DESC);
+";
 const DIRECTORY: &str = "scripts-attempts";
 const MAX_RECORD: u64 = 64 * 1024;
 const PAGE_LIMIT: usize = 100;
@@ -206,14 +210,14 @@ impl Store {
             .map(|(db, p)| state_db::component_version(db, p, COMPONENT))
             .transpose()?
             .unwrap_or(0);
-        if version != 0 && version != VERSION {
+        if !(0..=VERSION).contains(&version) {
             return Err(invalid("Unsupported script history index version."));
         }
         let (db, path) = if version == VERSION {
             open.expect("version requires database")
         } else {
-            let legacy = state(host)?;
-            if !write && legacy.is_none() {
+            let legacy = if version == 0 { state(host)? } else { None };
+            if version == 0 && !write && legacy.is_none() {
                 return Ok(None);
             }
             drop(open);
@@ -227,9 +231,12 @@ impl Store {
             if version == 0 {
                 state_db::sql(&path, tx.execute_batch(SCHEMA))?;
                 import(&tx, &path, legacy.as_ref())?;
-                state_db::set_component_version(&tx, &path, COMPONENT, VERSION)?;
-            } else if version != VERSION {
+            } else if !(1..=VERSION).contains(&version) {
                 return Err(invalid("Unsupported script history index version."));
+            }
+            if version < VERSION {
+                state_db::sql(&path, tx.execute_batch(FILTER_INDEXES))?;
+                state_db::set_component_version(&tx, &path, COMPONENT, VERSION)?;
             }
             state_db::sql(&path, tx.commit())?;
             (db, path)
@@ -269,7 +276,13 @@ impl Store {
         .map(indexed)
         .transpose()
     }
-    fn list(&self, repo: &str, before: Option<&str>, limit: Option<usize>) -> Result<Vec<Attempt>> {
+    fn list(
+        &self,
+        repo: &str,
+        before: Option<&str>,
+        limit: Option<usize>,
+        filter: &HistoryFilter,
+    ) -> Result<Vec<Attempt>> {
         let cursor = if let Some(id) = before {
             let r = self
                 .one("WHERE repository_id=?1 AND id=?2", params![repo, id])?
@@ -278,22 +291,36 @@ impl Store {
         } else {
             None
         };
-        let limit = limit.map_or(-1, |n| n as i64);
-        let query = if cursor.is_some() {
-            format!(
-                "SELECT {COLUMNS} FROM script_attempts WHERE repository_id=?1 AND (started_ns,id)<(?2,?3) ORDER BY started_ns DESC,id DESC LIMIT ?4"
-            )
-        } else {
-            format!(
-                "SELECT {COLUMNS} FROM script_attempts WHERE repository_id=?1 ORDER BY started_ns DESC,id DESC LIMIT ?2"
-            )
-        };
+        // Build only fixed SQL clauses; values are bound parameters. Optional
+        // equality predicates retain the matching repository/script/status index.
+        use rusqlite::types::Value;
+        let mut query = format!("SELECT {COLUMNS} FROM script_attempts WHERE repository_id=?");
+        let mut args = vec![Value::Text(repo.to_owned())];
+        if let Some(script) = &filter.script {
+            query.push_str(" AND script=?");
+            args.push(Value::Text(script.clone()));
+        }
+        if let Some(status_value) = filter.status {
+            query.push_str(" AND status=?");
+            args.push(Value::Text(status(status_value).to_owned()));
+        }
+        if let Some(since) = filter.since {
+            let ns = since
+                .checked_mul(1_000_000_000)
+                .and_then(|n| i64::try_from(n).ok())
+                .ok_or_else(|| invalid("Invalid script history start time."))?;
+            query.push_str(" AND started_ns>=?");
+            args.push(Value::Integer(ns));
+        }
+        if let Some((time, id)) = cursor {
+            query.push_str(" AND (started_ns,id)<(?,?)");
+            args.push(Value::Integer(time));
+            args.push(Value::Text(id));
+        }
+        query.push_str(" ORDER BY started_ns DESC,id DESC LIMIT ?");
+        args.push(Value::Integer(limit.map_or(-1, |n| n as i64)));
         let mut select = self.sql(self.db.prepare(&query))?;
-        let mut rows = if let Some((time, id)) = cursor {
-            self.sql(select.query(params![repo, time, id, limit]))?
-        } else {
-            self.sql(select.query(params![repo, limit]))?
-        };
+        let mut rows = self.sql(select.query(rusqlite::params_from_iter(args)))?;
         let mut out = Vec::new();
         while let Some(r) = self.sql(rows.next())? {
             out.push(indexed(self.sql(row(r))?)?.attempt);
@@ -410,6 +437,15 @@ fn verify_saved(host: &HostContext, r: &Indexed) -> Result<()> {
     Ok(())
 }
 
+/// Indexed history criteria. The cursor is always the last visible attempt ID.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HistoryFilter {
+    pub script: Option<String>,
+    pub status: Option<Status>,
+    /// Include attempts started at or after these UTC epoch seconds.
+    pub since: Option<u64>,
+}
+
 pub struct HistoryPage {
     pub rows: Vec<Attempt>,
     pub next: Option<String>,
@@ -419,9 +455,17 @@ pub fn history(host: &HostContext, root: &Path) -> Result<Vec<Attempt>> {
     let Some(store) = Store::open(host, false)? else {
         return Ok(vec![]);
     };
-    store.list(&repo, None, None)
+    store.list(&repo, None, None, &HistoryFilter::default())
 }
 pub fn history_page(host: &HostContext, root: &Path, before: Option<&str>) -> Result<HistoryPage> {
+    history_page_filtered(host, root, before, &HistoryFilter::default())
+}
+pub fn history_page_filtered(
+    host: &HostContext,
+    root: &Path,
+    before: Option<&str>,
+    filter: &HistoryFilter,
+) -> Result<HistoryPage> {
     let repo = repository_id(host, root)?;
     let Some(store) = Store::open(host, false)? else {
         return Ok(HistoryPage {
@@ -429,7 +473,7 @@ pub fn history_page(host: &HostContext, root: &Path, before: Option<&str>) -> Re
             next: None,
         });
     };
-    let mut rows = store.list(&repo, before, Some(PAGE_LIMIT + 1))?;
+    let mut rows = store.list(&repo, before, Some(PAGE_LIMIT + 1), filter)?;
     let next = if rows.len() > PAGE_LIMIT {
         rows.truncate(PAGE_LIMIT);
         rows.last().map(|a| a.id.clone())
@@ -469,6 +513,41 @@ pub fn latest_attempts(
     }
     Ok(result)
 }
+/// Last indexed attempt for each requested script, for non-authoritative
+/// dashboards only. None means legacy records require indexing or a publication is
+/// pending. Never imports, repairs, or scans
+/// historical records when presenting Overview.
+pub fn cached_latest_attempts(
+    host: &HostContext,
+    root: &Path,
+    ids: impl IntoIterator<Item = String>,
+) -> Result<Option<BTreeMap<String, Attempt>>> {
+    let repo = repository_id(host, root)?;
+    let Some((db, path)) = state_db::existing_read_only(host)? else {
+        return Ok(state(host)?.is_none().then(BTreeMap::new));
+    };
+    let version = state_db::component_version(&db, &path, COMPONENT)?;
+    if version == 0 {
+        return Ok(state(host)?.is_none().then(BTreeMap::new));
+    }
+    // v2 adds only filter indexes; v1 has the same attempt columns.
+    // Overview can read either layout without performing a migration.
+    if !(1..=VERSION).contains(&version) {
+        return Err(invalid("Unsupported script history index version."));
+    }
+    let store = Store { db, path };
+    if store.has_pending()? {
+        return Ok(None);
+    }
+    let mut result = BTreeMap::new();
+    for id in ids {
+        if let Some(a) = store.latest(host, &repo, &id, false, false)? {
+            result.insert(id, a);
+        }
+    }
+    Ok(Some(result))
+}
+
 pub fn rebuild_history(host: &HostContext) -> Result<usize> {
     let _lock = WriterLock::acquire(host)?;
     let version = state_db::shared(host, false)?
@@ -602,11 +681,18 @@ mod tests {
         // record would fail a filesystem scan, but normal queries stay indexed.
         let poison = format!("{}.json", "f".repeat(64));
         dir.create_backup(&poison, b"invalid JSON").unwrap();
-        let first = store.list(&repo, None, Some(PAGE_LIMIT)).unwrap();
+        let first = store
+            .list(&repo, None, Some(PAGE_LIMIT), &HistoryFilter::default())
+            .unwrap();
         assert_eq!(first.len(), 100);
         assert_eq!(first[0].started_ns, Some(105));
         let rest = store
-            .list(&repo, Some(&first.last().unwrap().id), Some(PAGE_LIMIT))
+            .list(
+                &repo,
+                Some(&first.last().unwrap().id),
+                Some(PAGE_LIMIT),
+                &HistoryFilter::default(),
+            )
             .unwrap();
         assert_eq!(rest.len(), 5);
         assert_eq!(rest.last().unwrap().started_ns, Some(1));
@@ -626,12 +712,39 @@ mod tests {
                 .started_ns,
             Some(104)
         );
+        let filter = HistoryFilter {
+            script: Some("setup".into()),
+            status: Some(Status::Succeeded),
+            since: Some(0),
+        };
+        let first_filtered = store.list(&repo, None, Some(PAGE_LIMIT), &filter).unwrap();
+        let rest_filtered = store
+            .list(
+                &repo,
+                Some(&first_filtered.last().unwrap().id),
+                Some(PAGE_LIMIT),
+                &filter,
+            )
+            .unwrap();
+        assert_eq!(first_filtered.len(), 100);
+        assert_eq!(first_filtered[0].started_ns, Some(104));
+        assert_eq!(rest_filtered.len(), 4);
         let plan = crate::search::explain(
             &store.db,
-            "SELECT record FROM script_attempts WHERE repository_id=?1 AND script=?2 AND status='succeeded' ORDER BY started_ns DESC,id DESC LIMIT 1",
+            "SELECT record FROM script_attempts WHERE repository_id=?1 AND script=?2 AND status=?3 ORDER BY started_ns DESC,id DESC LIMIT 100",
+            params![repo, "setup", "succeeded"],
+        );
+        assert!(plan.contains("script_attempts_script_status"), "{plan}");
+        let plan = crate::search::explain(
+            &store.db,
+            "SELECT record FROM script_attempts WHERE repository_id=?1 AND script=?2 AND status='succeeded'  ORDER BY started_ns DESC,id DESC LIMIT 1",
             params![repo, "setup"],
         );
-        assert!(plan.contains("script_attempts_success"), "{plan}");
+        assert!(
+            plan.contains("script_attempts_success")
+                || plan.contains("script_attempts_script_status"),
+            "{plan}"
+        );
         let plan = crate::search::explain(
             &store.db,
             "SELECT record FROM script_attempts WHERE repository_id=?1 ORDER BY started_ns DESC,id DESC LIMIT 100",
@@ -642,14 +755,106 @@ mod tests {
         assert!(rebuild_history(&host).is_err());
         // A failed rebuild leaves the old index intact.
         let db = Store::open(&host, false).unwrap().unwrap();
-        assert_eq!(db.list(&repo, None, None).unwrap().len(), 105);
+        assert_eq!(
+            db.list(&repo, None, None, &HistoryFilter::default())
+                .unwrap()
+                .len(),
+            105
+        );
         drop(db);
         std::fs::remove_file(dir.path.join(poison)).unwrap();
         assert_eq!(rebuild_history(&host).unwrap(), 105);
         // Deleting just the index database causes a one-time rebuild on next open.
         std::fs::remove_file(host.state_dir.join(state_db::NAME)).unwrap();
         let db = Store::open(&host, false).unwrap().unwrap();
-        assert_eq!(db.list(&repo, None, None).unwrap().len(), 105);
+        assert_eq!(
+            db.list(&repo, None, None, &HistoryFilter::default())
+                .unwrap()
+                .len(),
+            105
+        );
+    }
+
+    #[test]
+    fn dashboard_cache_never_imports_or_repairs_history() {
+        let (_temp, host, dir) = fixture();
+        let root = host.home.join("repo");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join("dort.toml"), "schema=1\n").unwrap();
+        let lock = WriterLock::acquire(&host).unwrap();
+        let repo = crate::local::RepositoryRegistry::register(&host, &lock, &root).unwrap();
+        drop(lock);
+        let mut a = attempt(&host, 1, Status::Succeeded);
+        a.repository_id = repo.clone();
+        dir.create_backup(&format!("{}.json", a.id), encode(&a).unwrap().as_bytes())
+            .unwrap();
+        let ids = || ["setup".into()];
+        let index = host.state_dir.join(state_db::NAME);
+        let index_before = std::fs::read(&index).ok();
+        assert!(
+            cached_latest_attempts(&host, &root, ids())
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(std::fs::read(&index).ok(), index_before);
+        let store = Store::open(&host, false).unwrap().unwrap();
+        // Poison a legacy directory entry after migration. The dashboard must
+        // only use the index, never enumerate or even open saved attempts.
+        dir.create_backup(&format!("{}.json", "f".repeat(64)), b"invalid")
+            .unwrap();
+        assert_eq!(
+            cached_latest_attempts(&host, &root, ids())
+                .unwrap()
+                .unwrap()["setup"]
+                .status,
+            Status::Succeeded
+        );
+        a.status = Status::Failed;
+        store
+            .db
+            .execute(
+                "INSERT INTO script_attempt_pending VALUES (?1,NULL,?2)",
+                params![a.id, encode(&a).unwrap()],
+            )
+            .unwrap();
+        assert!(
+            cached_latest_attempts(&host, &root, ids())
+                .unwrap()
+                .is_none()
+        );
+        assert!(store.has_pending().unwrap());
+    }
+
+    #[test]
+    fn version_one_history_upgrades_indexes_without_reimporting_records() {
+        let (_temp, host, dir) = fixture();
+        let a = attempt(&host, 7, Status::Failed);
+        dir.create_backup(&format!("{}.json", a.id), encode(&a).unwrap().as_bytes())
+            .unwrap();
+        let db = Store::open(&host, false).unwrap().unwrap();
+        db.db
+            .execute_batch(
+                "DROP INDEX script_attempts_status; DROP INDEX script_attempts_script_status;",
+            )
+            .unwrap();
+        state_db::set_component_version(&db.db, &db.path, COMPONENT, 1).unwrap();
+        drop(db);
+        dir.create_backup(&format!("{}.json", "f".repeat(64)), b"invalid JSON")
+            .unwrap();
+        let db = Store::open(&host, false).unwrap().unwrap();
+        let filter = HistoryFilter {
+            status: Some(Status::Failed),
+            ..HistoryFilter::default()
+        };
+        let rows = db
+            .list(&a.repository_id, None, Some(PAGE_LIMIT), &filter)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, a.id);
+        assert_eq!(
+            state_db::component_version(&db.db, &db.path, COMPONENT).unwrap(),
+            VERSION
+        );
     }
 
     #[test]
@@ -716,6 +921,11 @@ mod tests {
         .unwrap();
         assert!(rebuild_history(&host).is_err());
         let db = Store::open(&host, false).unwrap().unwrap();
-        assert_eq!(db.list(&a.repository_id, None, None).unwrap()[0].id, a.id);
+        assert_eq!(
+            db.list(&a.repository_id, None, None, &HistoryFilter::default())
+                .unwrap()[0]
+                .id,
+            a.id
+        );
     }
 }

@@ -50,14 +50,14 @@ pub fn section_tab(group: usize) -> Option<Tab> {
         _ => None,
     }
 }
-const SECTION_HINTS: [(&str, char); 7] = [
-    ("Overview", 'o'),
-    ("Files", 'f'),
-    ("History", 'h'),
-    ("Manifest", 'z'),
-    ("Git", 'g'),
-    ("Tools", 't'),
-    ("Scripts", 'k'),
+const SECTION_HINTS: [(&str, &str); 7] = [
+    ("Overview", "o"),
+    ("Files", "f"),
+    ("History", "h"),
+    ("Manifest", "z"),
+    ("Git", "g"),
+    ("Tools", "t"),
+    ("Scripts", "k"),
 ];
 pub fn section_shortcut(key: char) -> Option<Place> {
     if key == 'r' {
@@ -65,7 +65,7 @@ pub fn section_shortcut(key: char) -> Option<Place> {
     }
     let group = SECTION_HINTS
         .iter()
-        .position(|&(_, shortcut)| shortcut == key)?
+        .position(|&(_, shortcut)| shortcut.starts_with(key))?
         + 1;
     section_tab(group).map(section_place)
 }
@@ -77,13 +77,14 @@ pub fn section_place(tab: Tab) -> Place {
         tab => Place::Destination(tab),
     }
 }
-pub fn section_hint(tab: Tab) -> (&'static str, char) {
+pub fn section_hint(tab: Tab) -> (&'static str, &'static str) {
     SECTION_HINTS[index(tab)]
 }
 /// One page or operation reachable from the destination rail and its digit key.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Place {
     Destination(Tab),
+    HistoryPage(super::recovery::Page),
     Files(FilesPage),
     Manifest,
     History,
@@ -104,6 +105,17 @@ pub fn local_catalog(group: usize) -> &'static [(&'static str, Place)] {
             ("4 Generated", Place::Files(FilesPage::Generated)),
             ("5 Templates", Place::Files(FilesPage::Templates)),
             ("6 Secrets", Place::Action(Action::Secrets)),
+        ],
+        3 => &[
+            ("1 History", Place::History),
+            (
+                "2 Backups",
+                Place::HistoryPage(super::recovery::Page::Backups),
+            ),
+            (
+                "3 Interruptions",
+                Place::HistoryPage(super::recovery::Page::Interruptions),
+            ),
         ],
         4 => &[
             ("1 Manifest checks", Place::Manifest),
@@ -182,7 +194,7 @@ pub fn location(app: &App) -> &'static str {
         },
         Tab::Files => app.files_page.location(),
         Tab::Recovery => match app.history.page {
-            super::recovery::Page::Interruptions => "Recovery / Interruptions",
+            super::recovery::Page::Interruptions => "History / Interruptions",
             super::recovery::Page::History => "History",
             super::recovery::Page::Backups => "History / Backups",
         },
@@ -212,7 +224,50 @@ impl App {
     pub(super) fn navigation_available(&self) -> bool {
         self.navigation_block().is_none()
     }
+    fn go_history_page(&mut self, page: super::recovery::Page) -> Option<super::actions::Task> {
+        use super::{actions::Task, recovery::Page};
+        self.go_tab(Tab::Recovery);
+        self.open_history_page(page);
+        match page {
+            Page::History => Some(Task::OperationHistory),
+            Page::Backups => Some(
+                self.history
+                    .backups
+                    .query
+                    .clone()
+                    .map_or(Task::Backups, |query| Task::SearchBackups(query, None)),
+            ),
+            Page::Interruptions => self.interruption_actions(),
+        }
+    }
+    fn active_filter(&self) -> bool {
+        use super::shell::Overlay;
+        match self.tab {
+            Tab::Scripts => {
+                matches!(&self.shell.overlay, Some(Overlay::Scripts(page)) if page.filtering())
+            }
+            Tab::Files => {
+                self.shell.overlay.is_none() && self.inventory.search(self.files_page).editing
+            }
+            Tab::Recovery if self.shell.overlay.is_none() => match self.history.page {
+                super::recovery::Page::Backups => self.history.backups.search.editing,
+                _ => self.history.search.editing,
+            },
+            Tab::Tools => {
+                self.tools_view.landing() && self.tools_view.declared.search.editing
+                    || self.tools_view.installed_open && self.tools_view.installed.searching
+            }
+            Tab::Git => !self.git_view.editing_root && self.git_view.search.editing,
+            _ => false,
+        }
+    }
     pub(super) fn go_place(&mut self, place: Place) -> Option<super::actions::Task> {
+        if self.active_filter() {
+            let reason = "Finish the filter with Enter or Esc before navigating.";
+            self.interaction_notice = Some(reason);
+            self.status = reason.into();
+            return None;
+        }
         if let Some(reason) = self.navigation_block() {
             self.interaction_notice = Some(reason);
             self.status = reason.into();
@@ -232,10 +287,10 @@ impl App {
             && let Some(page) = self.scripts_page()
             && page.is_destination()
         {
-            page.switch(kind);
+            let task = page.switch_task(kind);
             self.status = "".into();
             self.interaction_notice = None;
-            return None;
+            return task;
         }
         self.leave_page_for_navigation();
         match place {
@@ -251,11 +306,8 @@ impl App {
                 }
                 None
             }
-            Place::History => {
-                self.go_tab(Tab::Recovery);
-                self.open_history_page(super::recovery::Page::History);
-                Some(super::actions::Task::OperationHistory)
-            }
+            Place::History => self.go_history_page(super::recovery::Page::History),
+            Place::HistoryPage(page) => self.go_history_page(page),
             Place::Destination(tab) => self.activate(Action::Destination(tab)),
             Place::Action(action) => self.activate(action),
         }
@@ -279,6 +331,10 @@ fn current(app: &App, group: usize) -> Place {
         }
         Tab::Files if app.discovering() => Place::Action(Action::Discover),
         Tab::Files => Place::Files(app.files_page),
+        Tab::Recovery => match app.history.page {
+            super::recovery::Page::History => Place::History,
+            page => Place::HistoryPage(page),
+        },
         Tab::Checks if app.showing_diagnostics => Place::Action(Action::Diagnostics),
         Tab::Checks => Place::Manifest,
         Tab::Scripts => Place::Action(Action::Scripts(match &app.shell.overlay {
@@ -328,7 +384,7 @@ pub fn local_available(app: &App) -> bool {
             && !files_page
             && !scripts
             && !(overview && (app.profiles.open || app.environment_review_open()))
-            && !matches!(app.tab, Tab::Files | Tab::Git)
+            && !matches!(app.tab, Tab::Files | Tab::Git | Tab::Recovery)
             && !(app.tab == Tab::Tools && app.tools_view.workspace_visible())
     {
         return false;
@@ -341,11 +397,30 @@ pub fn local(frame: &mut Frame, area: Rect, app: &App) -> Rect {
     }
     let group = group(app);
     let current = current(app, group);
+    let interruptions_label = (app.tab == Tab::Recovery)
+        .then_some(app.data.as_ref())
+        .flatten()
+        .filter(|data| data.history_error.is_none())
+        .map(|data| {
+            data.history
+                .iter()
+                .filter(|row| row.blocks_writes())
+                .count()
+                + usize::from(data.generated_recovery.is_some())
+                + usize::from(data.conversion_recovery.is_some())
+                + data.environments.len()
+        })
+        .filter(|count| *count != 0)
+        .map(|count| format!("3 Interruptions ({count})"));
     let items: Vec<_> = local_catalog(group)
         .iter()
         .enumerate()
         .map(|(index, (label, place))| ui::navigation::Destination {
-            label,
+            label: if app.tab == Tab::Recovery && index == 2 {
+                interruptions_label.as_deref().unwrap_or(label)
+            } else {
+                label
+            },
             target: Target::LocalDestination(group, index),
             selected: current == *place,
         })
@@ -357,7 +432,7 @@ pub fn local(frame: &mut Frame, area: Rect, app: &App) -> Rect {
         items.iter().map(|item| item.label.len() + 3).sum::<usize>() > usize::from(area.width);
     let per_line = match (wrap, app.tab) {
         (true, Tab::Files) => 3,
-        (true, Tab::Tools) => 2,
+        (true, Tab::Tools | Tab::Recovery) => 2,
         _ => items.len(),
     };
     let mut height = 0;

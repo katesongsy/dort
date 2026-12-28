@@ -101,14 +101,47 @@ impl App {
             {
                 continue;
             }
-            let reason = if let Target::Action(action) = action.target {
-                self.action_reason(action)
-            } else {
-                None
-            };
-            items.push(Item { action, reason });
+            items.push(Item::for_action(self, action));
         }
         self.more = Some(More::new("More actions", items));
+    }
+    pub(super) fn toggle_sections(&mut self) {
+        use super::navigation;
+        if self
+            .more
+            .as_ref()
+            .is_some_and(|menu| menu.title == "Sections")
+        {
+            self.more = None;
+            return;
+        }
+        if let Some(reason) = self.navigation_block() {
+            self.interaction_notice = Some(reason);
+            return;
+        }
+        let mut selected = 0;
+        let items = navigation::SECTION_ORDER
+            .into_iter()
+            .filter_map(navigation::section_tab)
+            .enumerate()
+            .map(|(index, tab)| {
+                if tab == self.tab {
+                    selected = index;
+                }
+                let (label, key) = navigation::section_hint(tab);
+                Item {
+                    action: ui::ActionButton {
+                        label,
+                        key,
+                        target: Target::Destination(tab),
+                    },
+                    reason: None,
+                }
+            })
+            .collect();
+        let mut menu = More::new("Sections", items);
+        menu.selected = selected;
+        self.more = Some(menu);
     }
     pub(super) fn more_key(&mut self, code: KeyCode, width: u16, height: u16) -> Option<Task> {
         let page_rows = usize::from(self.hits.page_rows());
@@ -121,6 +154,40 @@ impl App {
             return None;
         }
         let count = menu.items.len().max(1);
+        // A shortcut shown in the menu selects and activates the same typed
+        // action as Enter. Duplicates require an explicit row choice.
+        let code = if !matches!(
+            code,
+            KeyCode::Esc
+                | KeyCode::F(2 | 3)
+                | KeyCode::Down
+                | KeyCode::Up
+                | KeyCode::Tab
+                | KeyCode::BackTab
+                | KeyCode::PageDown
+                | KeyCode::PageUp
+                | KeyCode::Home
+                | KeyCode::End
+                | KeyCode::Enter
+        ) {
+            let mut matches = menu
+                .items
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.action.matches_key(code));
+            if let Some((index, _)) = matches.next() {
+                if matches.next().is_some() {
+                    menu.feedback = Some("More than one action uses this key. Choose a row.");
+                    return None;
+                }
+                menu.selected = index;
+                KeyCode::Enter
+            } else {
+                code
+            }
+        } else {
+            code
+        };
         match code {
             KeyCode::Esc | KeyCode::F(2) => self.more = None,
             KeyCode::Down | KeyCode::Tab => menu.selected = (menu.selected + 1) % count,

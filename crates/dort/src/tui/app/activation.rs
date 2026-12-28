@@ -354,6 +354,12 @@ impl App {
     }
 
     pub(in crate::tui) fn activate(&mut self, action: Action) -> Option<Task> {
+        let previous = self.form_page();
+        let task = self.activate_inner(action);
+        self.focus_on_form_entry(previous);
+        task
+    }
+    fn activate_inner(&mut self, action: Action) -> Option<Task> {
         if !self.offers_action(action) {
             return None;
         }
@@ -633,6 +639,7 @@ impl App {
             Action::ToolDeclaration => {
                 self.go_tab(Tab::Tools);
                 self.tools_view.declare();
+                self.form_focus = self.form_page();
             }
             Action::ToolsConfigure => {
                 let data = self.data.as_ref()?;
@@ -875,7 +882,7 @@ impl App {
                         _ => Task::Bootstrap(r, t, RecoveryAction::Abandon),
                     });
                 }
-                self.status = "Choose an operation in Recovery first.".into();
+                self.status = "Choose an operation in History → 3 Interruptions first.".into();
             }
             Action::DismissWarning
                 if self.tab == Tab::Recovery

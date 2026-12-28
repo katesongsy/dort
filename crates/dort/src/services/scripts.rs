@@ -107,9 +107,21 @@ pub fn prepare(
     })))
 }
 impl CheckReview {
+    pub fn review_scope(&self) -> (&Path, Vec<&str>) {
+        (
+            &self.scope.root,
+            self.preview
+                .review()
+                .scope
+                .active_profiles
+                .iter()
+                .map(String::as_str)
+                .collect(),
+        )
+    }
     pub fn human(&self) -> String {
         format!(
-            "Check required tools for script {:?}\n\n{}\nOnly these reviewed checks run. Script execution needs its own review.",
+            "Step 1 of 2: Check required tools for script {:?}\nOnly these reviewed checks run. Step 2 reviews the exact script before execution.\n\n{}",
             self.scope.id,
             presentation::check_review(&self.preview.review())
         )
@@ -169,8 +181,28 @@ impl RunReview {
     pub fn root(&self) -> &Path {
         &self.scope.root
     }
+    pub fn checked_tools(&self) -> bool {
+        self.tool_check.is_some()
+    }
+    pub fn review_scope(&self) -> (&Path, Vec<&str>) {
+        (
+            &self.scope.root,
+            self.preview
+                .review()
+                .active_profiles
+                .iter()
+                .map(String::as_str)
+                .collect(),
+        )
+    }
     pub fn human(&self) -> String {
         let mut text = review_text(self.preview.review());
+        if self.checked_tools() {
+            text.insert_str(
+                0,
+                "Step 2 of 2: Required tools checked. Review script execution separately.\n\n",
+            );
+        }
         if self.preview.review().declaration.policy == Policy::OnChange
             && let Ok(fingerprint) = self.preview.change_fingerprint(&self.facts, &self.after)
         {
@@ -237,98 +269,49 @@ impl RunApproval {
     }
 }
 pub fn review_text(review: &scripts::Review) -> String {
-    use std::fmt::Write;
-    let mut text = format!(
-        "Repository: {:?}\nScript: {:?}\nSource: {:?}\nRevision: {:?}\nDirty source: {}\nInterpreter: {:?}\nArguments: {:?}\nTimeout: {}s\nSource SHA-256: {}\nPATH: {:?}\nRequired tools: {:?}\nRequired files: {:?}\nAfter: {:?}\nWorking directory: private script snapshot.\n{}\n\n--- Source ---\n",
-        review.repository,
-        review.declaration.id,
-        review.declaration.source,
-        review.revision,
-        review.dirty_source,
-        review.interpreter,
-        review.declaration.args,
-        review.declaration.timeout_seconds,
-        review.source_sha256,
-        review.search_dirs,
-        review.declaration.requires,
-        review.declaration.requires_files,
-        review.declaration.after,
-        scripts::WARNING
-    );
-    fn escaped(text: &mut String, value: &str) {
-        for c in value.chars() {
-            if c == '\n' || c == ' ' || c.is_ascii_graphic() {
-                text.push(c)
-            } else {
-                text.extend(c.escape_default())
-            }
-        }
-        text.push('\n');
-    }
-    escaped(&mut text, &review.source_text);
-    let _ = writeln!(text, "--- End source ---");
-    for (id, commit) in &review.pinned_required_files {
-        let _ = writeln!(text, "Required pinned file {id}: {commit}");
-    }
-    for entry in &review.required_files {
-        let _ = writeln!(
-            text,
-            "Verified file: {:?}; SHA-256: {:?}",
-            entry.path, entry.sha256
-        );
-    }
-    for input in &review.inputs {
-        let _ = writeln!(
-            text,
-            "--- Input {:?} SHA-256 {} (dirty: {}) ---",
-            input.path, input.sha256, input.dirty
-        );
-        escaped(&mut text, &input.text);
-        let _ = writeln!(text, "--- End input ---");
-    }
-    presentation::safe(&text)
+    presentation::safe(&review.human())
 }
 pub fn result_text(result: &RunResult) -> String {
-    format!(
-        "Attempt {}: {:?} (exit: {:?}, signal: {:?})\nstdout:\n{}\nstderr:\n{}{}{}",
-        result.attempt.id,
-        result.attempt.status,
-        result.attempt.exit_code,
-        result.attempt.signal,
-        result.stdout,
-        result.stderr,
-        if result.attempt.stdout_truncated || result.attempt.stderr_truncated {
-            "\nOutput truncated."
-        } else {
-            ""
-        },
-        if result.attempt.snapshot_cleaned {
-            ""
-        } else {
-            "\nPrivate snapshot may remain. Review recovery in Scripts History."
-        }
-    )
+    presentation::safe(&result.human())
 }
 pub fn recovery_text(review: &scripts::RecoveryReview) -> String {
-    format!(
-        "Script {:?}, attempt {}: {:?}\nAcknowledge effects: {}\nClean snapshot: {}\nSnapshot: {:?}\nReviewed entries: {:#?}\n\n{}",
+    use std::fmt::Write;
+    let mut text = format!(
+        "Script {} — {}\nAttempt: {}\n\nWhat will happen:\n",
         review.script,
-        review.attempt,
-        review.status,
-        review.reconcile,
-        review.cleanup,
-        review.snapshot,
-        review.entries,
-        review.warning
-    )
+        review.status.label(),
+        review.attempt
+    );
+    if review.reconcile {
+        text.push_str("Acknowledge the effects of this attempt.\n");
+    }
+    if review.cleanup {
+        text.push_str("Remove only the reviewed private snapshot.\n");
+    }
+    let _ = writeln!(text, "{}\n", review.warning);
+    if let Some(snapshot) = &review.snapshot {
+        let _ = writeln!(text, "Snapshot: {}", snapshot.display());
+    }
+    for entry in &review.entries {
+        let _ = writeln!(text, "  {}", entry.display());
+    }
+    text
 }
 pub fn recovery_result(result: &scripts::RecoveryResult) -> String {
     format!(
-        "Attempt {}: {:?}. Reconciled: {}. Snapshot cleaned: {}.{}",
+        "Attempt {}: {}.\nEffects acknowledged: {}.\nSnapshot removed: {}.{}",
         result.attempt.id,
-        result.attempt.status,
-        result.attempt.reconciled_at.is_some(),
-        result.attempt.snapshot_cleaned,
+        result.attempt.status.label(),
+        if result.attempt.reconciled_at.is_some() {
+            "Yes"
+        } else {
+            "No"
+        },
+        if result.attempt.snapshot_cleaned {
+            "Yes"
+        } else {
+            "No"
+        },
         result
             .cleanup_error
             .as_ref()

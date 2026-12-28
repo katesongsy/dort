@@ -60,6 +60,9 @@ pub(super) struct ResultState {
     pub(super) receipt: Option<super::task_surfaces::Receipt>,
     pub(super) activity: Option<super::task_surfaces::Activity>,
     pub(super) activity_failed: bool,
+    pub(super) export_review: Option<ReviewScroll>,
+    pub(super) exported: Option<PathBuf>,
+    pub(super) export_error: Option<String>,
     pub(super) visible: bool,
     next: Option<ResultNext>,
 }
@@ -521,7 +524,10 @@ impl App {
             }
             return None;
         }
-        self.complete_foreground(result)
+        let previous = self.form_page();
+        let task = self.complete_foreground(result);
+        self.focus_on_form_entry(previous);
+        task
     }
 
     fn workspace_region(&self, scope: Scope) -> Option<Region> {
@@ -649,6 +655,7 @@ impl App {
     }
 
     fn replace_data(&mut self, data: Data) {
+        self.tools_view.declaration_scope(data.repository.clone());
         let saved_template = self.inventory.saved_template.take().and_then(|id| {
             data.files
                 .iter()
@@ -760,9 +767,30 @@ impl App {
         }
     }
 
+    pub(super) fn script_output_export(&self) -> Option<(PathBuf, std::borrow::Cow<'_, str>)> {
+        let host = &self.data.as_ref()?.overview.as_ref()?.host;
+        let text = self.result.message.as_ref()?.exportable_text()?;
+        if text.len() > dort_core::scripts::MAX_EXPORTED_OUTPUT {
+            return None;
+        }
+        let path = dort_core::scripts::output_export_path(host, &text);
+        Some((path, text))
+    }
+
     fn dismiss_feedback(&mut self) -> Option<Task> {
         self.details_scroll = 0;
         self.status = "".into();
+        self.result.export_review = None;
+        self.result.exported = None;
+        self.result.export_error = None;
+        if self
+            .result
+            .message
+            .as_ref()
+            .is_some_and(|message| message.exportable_text().is_some())
+        {
+            self.result.message = None;
+        }
         if self.error.take().is_some() {
             self.failure = None;
             self.failed_write = false;
@@ -858,6 +886,26 @@ impl App {
             return Some("tool settings");
         }
         None
+    }
+    /// Newly entered forms own field input. Temporary Help/choice/review
+    /// overlays retain the field selection rather than restarting the draft.
+    pub(super) fn focus_on_form_entry(&mut self, previous: Option<&'static str>) {
+        let current = self.form_page();
+        if current != previous && current.is_some() {
+            self.form_focus = current;
+        } else if current.is_none()
+            && self.help.is_none()
+            && self.more.is_none()
+            && self.choice.is_none()
+            && self.preview.is_none()
+            && self.draft_exit.is_none()
+            && !self.is_busy()
+            && !self.result.visible
+            && self.error.is_none()
+            && !self.shell.form_details
+        {
+            self.form_focus = None;
+        }
     }
     pub(super) fn form_has_focus(&self) -> bool {
         self.form_page()
@@ -1018,6 +1066,8 @@ impl App {
         self.invalidate_discovery();
         self.profiles = Default::default();
         self.tools_view.declared.invalidate();
+        self.tools_view.declared.search = Default::default();
+        self.tools_view.declared_selected = 0;
         self.git_view.discard_preview();
         if self.git_view.follows_files {
             self.git_view.scope_changed();
@@ -1028,7 +1078,16 @@ impl App {
         self.inventory.managed_marks.clear();
         self.inventory.generated_selected = 0;
         self.inventory.saved_template = None;
-        // Adoption paths/drafts are retained; the new root is freshly core-validated.
+        // A destination-independent adoption path may be reused deliberately. Repo-specific
+        // source IDs/profiles and cached configuration inputs must not cross this boundary.
+        self.shell.configuration = None;
+        self.shell.generated = None;
+        self.shell.template_file = None;
+        self.shell.local_inputs = None;
+        self.shell.form_feedback = None;
+        // Adoption is an intentionally transferable draft; a new repository's
+        // review always validates destination-specific target, source and profiles.
+        self.form_focus = None;
         if let Some(editor) = &mut self.batch_editor {
             editor.open = false;
         }

@@ -292,6 +292,8 @@ struct Reader {
 pub struct State {
     topic: Topic,
     reader: Cell<Reader>,
+    feedback: Option<String>,
+    actions: Vec<ui::menu::Item>,
     pub content_focus: bool,
     pub content_scroll: u16,
 }
@@ -301,6 +303,8 @@ impl State {
         Self {
             topic: Topic::for_app(app),
             reader: Cell::default(),
+            feedback: app.hits.feedback(),
+            actions: app.hits.help_actions(),
             content_focus: app.content.focused,
             content_scroll: app.content.scroll,
         }
@@ -353,7 +357,14 @@ pub fn draw(frame: &mut Frame, mut area: Rect, app: &App, help: &State) {
         area.y += height;
         area.height -= height;
     }
-    let rows = ui::help::draw(frame, area, help.topic.guide(), help.reader.get().offset);
+    let rows = ui::help::draw_context(
+        frame,
+        area,
+        help.topic.guide(),
+        help.reader.get().offset,
+        help.feedback.as_deref(),
+        &help.actions,
+    );
     help.reader.set(Reader {
         offset: rows.start,
         end: rows.max_scroll,

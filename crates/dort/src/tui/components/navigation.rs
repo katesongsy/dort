@@ -3,8 +3,8 @@ use super::{self as ui, design};
 use crate::tui::input::{Hits, Target};
 use ratatui::{Frame, layout::Rect, text::Line, widgets::Paragraph};
 
-pub struct Destination {
-    pub label: &'static str,
+pub struct Destination<'a> {
+    pub label: &'a str,
     pub target: Target,
     pub selected: bool,
 }
@@ -13,13 +13,13 @@ pub struct Destination {
 fn destinations(
     frame: &mut Frame,
     area: Rect,
-    items: &[Destination],
+    items: &[Destination<'_>],
     hits: &Hits,
     reserve: u16,
 ) -> bool {
     let selected = items.iter().position(|item| item.selected).unwrap_or(0);
     let budget = area.width.saturating_sub(reserve);
-    let cells = |item: &Destination| Line::raw(item.label).width() as u16 + 3;
+    let cells = |item: &Destination<'_>| Line::raw(item.label).width() as u16 + 3;
     let mut start = 0;
     while start < selected
         && items[start..=selected].iter().map(cells).sum::<u16>() + if start > 0 { 2 } else { 0 }
@@ -63,7 +63,7 @@ fn destinations(
 pub fn local(
     frame: &mut Frame,
     area: Rect,
-    items: &[Destination],
+    items: &[Destination<'_>],
     overflow: Option<Target>,
     hits: &Hits,
 ) {

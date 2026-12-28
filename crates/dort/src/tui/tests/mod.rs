@@ -443,6 +443,7 @@ fn navigation_and_metadata_escaping() {
     let mut app = App::new(true);
     app.complete(Ok(Output::Data(Data {
         tools: None,
+        scripts_summary: None,
         tools_source: None,
         declaration_sources: None,
         overview: None,
@@ -546,6 +547,7 @@ fn busy_shell_cannot_change_scope_or_toggle_mode_or_start_another_job() {
 fn refresh_preserves_selected_identity_and_clamps_if_it_disappears() {
     let data = |ids: &[&str]| Data {
         tools: None,
+        scripts_summary: None,
         tools_source: None,
         declaration_sources: None,
         overview: None,
@@ -598,6 +600,7 @@ fn completion_keeps_noop_result_visible_through_refresh_and_read_failure() {
     app.start(false);
     app.complete(Ok(Output::Data(Data {
         tools: None,
+        scripts_summary: None,
         tools_source: None,
         declaration_sources: None,
         overview: None,

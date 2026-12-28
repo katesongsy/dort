@@ -51,6 +51,11 @@ pub struct Preview {
     #[serde(skip)]
     binding: String,
 }
+impl Preview {
+    pub fn active_profiles(&self) -> &std::collections::BTreeSet<String> {
+        &self.active
+    }
+}
 pub struct Approval(Preview);
 impl Approval {
     pub fn from_preview(preview: Preview) -> Result<Self> {

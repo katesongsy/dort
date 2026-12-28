@@ -604,10 +604,27 @@ impl App {
             _ => None,
         }
     }
+    pub(super) fn npm_settings_picker_label(&self) -> Option<&'static str> {
+        if self.form_page() == Some("tool settings") && self.form_has_focus() {
+            self.tools_view.settings.picker_label()
+        } else {
+            None
+        }
+    }
     pub(super) fn open_control_choice(&mut self, control: ControlChoice) -> bool {
         if self.is_busy() || self.help.is_some() || self.more.is_some() || self.choice.is_some() {
             return false;
         }
+        let control =
+            if control == ControlChoice::Field && self.npm_settings_picker_label().is_some() {
+                if self.tools_view.settings.focus == 2 {
+                    ControlChoice::NpmLocation
+                } else {
+                    ControlChoice::InstallProvider
+                }
+            } else {
+                control
+            };
         if control == ControlChoice::Field
             && let Some(field) = self.focused_reference()
         {
@@ -912,7 +929,9 @@ impl App {
                             },
                         );
                     }
-                    Value::NpmManual => (),
+                    Value::NpmManual => {
+                        self.tools_view.settings.manual_paths = true;
+                    }
                     Value::ClosureProvider(index) => {
                         self.tools_view.installation.choose_closure_provider(index)
                     }

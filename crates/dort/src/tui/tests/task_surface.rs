@@ -1519,7 +1519,7 @@ fn failed_operation_keeps_full_log_with_last_entry_failed() {
     assert!(!screen.contains("▸ Applying change"), "{screen}");
     assert!(row_of(&screen, "Operation ID") > row_of(&screen, "Actions"));
     assert!(
-        screen.contains("Open Recovery before trying another write."),
+        screen.contains("Open History → 3 Interruptions before trying another write."),
         "{screen}"
     );
     let buffer = super::design_tests::buffer(&app, 100, 40);

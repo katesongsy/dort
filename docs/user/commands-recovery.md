@@ -91,7 +91,7 @@ dort recovery archive-generated update
 - `resolve`: keep current files and archive an unfinished or damaged operation after review. For unattended commands, review with `--dry-run`, then pass `--yes --confirm-operation OPERATION_ID`. `--yes` alone does not approve.
 - `archive-generated`: keep current files and archive a pending generated update or conversion after review. Use the same `--dry-run` and `--confirm-operation OPERATION_ID` checks.
 
-For an interrupted generated update, replacement or recreation, open **Recovery** and choose **Review generated recovery** (`u`), or run:
+For an interrupted generated update, replacement or recreation, open **History → Interruptions** and choose **Review generated recovery** (`u`), or run:
 
 ```sh
 dort recovery recover-update --dry-run

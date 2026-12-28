@@ -262,35 +262,34 @@ pub fn actions(app: &App) -> Vec<ui::ActionButton> {
             target: Target::Back,
         });
     }
-    if app.form_page().is_some() && app.form_has_focus() {
+    if let Some(owner) = app.form_page()
+        && app.form_has_focus()
+    {
         for action in &mut result {
             if action.key == "Esc" {
-                action.label = if app.template_form().is_some() {
-                    "Leave field"
-                } else {
-                    "Stop editing"
+                action.label = match owner {
+                    "declaration" if app.tools_view.declaration.dirty() => "Keep draft",
+                    "tool settings" if app.tools_view.settings.dirty() => "Keep draft",
+                    "adopt" => "Keep draft",
+                    "batch item" | "git scope" => "Stop editing",
+                    _ => "Back",
                 };
             }
         }
     }
     if app.focused_path().is_some() {
-        let index = usize::from(!result.is_empty());
-        result.insert(
-            index,
+        result.extend([
             ui::ActionButton {
                 label: "Browse paths",
                 key: "F7",
                 target: Target::Key(KeyEvent::new(KeyCode::F(7), KeyModifiers::NONE)),
             },
-        );
-        result.insert(
-            index + 1,
             ui::ActionButton {
                 label: "Complete path",
                 key: "Tab",
                 target: Target::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)),
             },
-        );
+        ]);
     }
     if app.form_page().is_some() && !app.form_has_focus() {
         result.push(ui::ActionButton {
@@ -388,6 +387,8 @@ fn compact(label: &'static str) -> &'static str {
         "Copy to path"
     } else if label == "Review generated recovery" {
         "Generated recovery"
+    } else if label == "Review output export" {
+        "Export review"
     } else if label == "Review resume" {
         "Resume review"
     } else if label == "Edit profile defaults" {
@@ -412,6 +413,8 @@ fn compact(label: &'static str) -> &'static str {
         "Load"
     } else if label.starts_with("Done") {
         "Done"
+    } else if label == "Keep draft" {
+        "Keep"
     } else if matches!(label, "Stop editing" | "Leave field") {
         "Unfocus"
     } else if label == "Edit field" {
@@ -460,14 +463,23 @@ pub(super) fn strip_actions(
             target: Target::Action(Action::Help),
         });
     }
-    let choice_action = app.focused_reference().map(|field| field.action());
+    let choice_action = app
+        .focused_reference()
+        .map(|field| field.action())
+        .or_else(|| app.script_picker_label())
+        .or_else(|| app.npm_settings_picker_label());
     let click_continue = |a: &ui::ActionButton| {
         app.template_form().is_some()
             && a.key.is_empty()
             && matches!(a.target, Target::FormAction(super::forms::Command::Submit))
     };
     let primary = |a: &ui::ActionButton| {
-        a.key == "Enter" || matches!(a.target, Target::Continue) || click_continue(a)
+        a.key == "Enter"
+            || matches!(
+                a.target,
+                Target::Continue | Target::FormAction(super::forms::Command::Submit)
+            )
+            || click_continue(a)
     };
     available.sort_by_key(|a| !primary(a));
     let more_allowed = app.more.is_none()
@@ -524,8 +536,7 @@ pub(super) fn strip_actions(
         };
         let cells = ratatui::text::Line::raw(format!(" {} {} ", action.key, label)).width()
             + usize::from(!shown.is_empty());
-        let enabled =
-            !matches!(action.target, Target::Action(value) if app.action_reason(value).is_some());
+        let enabled = ui::menu::Item::for_action(app, action).reason.is_none();
         if (!action.key.is_empty() || click_continue(&action))
             && !(app.key_text_entry()
                 && (action.key.chars().count() == 1 || action.key == "Space")
@@ -605,7 +616,28 @@ pub(super) fn strip_actions(
     (output, hidden)
 }
 fn strip(frame: &mut Frame, area: Rect, app: &App) {
-    let (output, _) = strip_actions(app, frame.area().width);
+    let (output, hidden) = strip_actions(app, frame.area().width);
+    let all = actions(app);
+    let mut help_actions = Vec::new();
+    for action in &output {
+        // Keep full labels in Help even where the footer uses compact ones.
+        let full = all
+            .iter()
+            .find(|a| a.key == action.key && a.label == action.label)
+            .or_else(|| all.iter().find(|a| a.key == action.key));
+        let button = full.copied().unwrap_or(ui::ActionButton {
+            label: action.label,
+            key: action.key,
+            target: action.target,
+        });
+        help_actions.push(ui::menu::Item::for_action(app, button));
+    }
+    // Overflowed controls are reached via More, not typed into an active field.
+    for mut action in hidden {
+        action.key = "";
+        help_actions.push(ui::menu::Item::for_action(app, action));
+    }
+    app.hits.set_help_actions(help_actions);
     ui::design::action_strip(frame, area, &output, &app.hits);
 }
 fn title(app: &App) -> &'static str {
@@ -748,15 +780,7 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
     } else {
         ui::review_text(&preview.text)
     };
-    let title = match &preview.pending {
-        Pending::Files(plan) => super::review::file_action(&plan.inputs.request),
-        Pending::Handoff(preview) => preview.action().label(),
-        Pending::ApplyTakeover(_) => "Review force take over and apply",
-        Pending::BackupVersion(_) => "Compare saved version",
-        Pending::Resolve(..) => "Keep current files",
-        Pending::GeneratedArchive(_) => "Archive generated record",
-        _ => "Proposed changes",
-    };
+    let title = preview.pending.review_title();
     let mut area = area;
     if let Pending::Resolve(review, input) = &preview.pending
         && !app.dry_run
@@ -771,9 +795,16 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
             "Type or paste the exact operation ID."
         };
         let width = area.width.saturating_sub(4) as usize;
-        let visible = &input[input.len().saturating_sub(width)..];
+        let visible = input
+            .chars()
+            .rev()
+            .take(width)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<String>();
         frame.render_widget(
-            Paragraph::new(vec![Line::raw(instruction), ui::metadata("ID", visible)]),
+            Paragraph::new(vec![Line::raw(instruction), ui::metadata("ID", &visible)]),
             Rect::new(area.x, area.bottom(), area.width, 2),
         );
     }
@@ -960,37 +991,116 @@ fn scope_header(app: &App, width: u16) -> Option<(String, Option<String>)> {
     }
     if let Some(review) = &app.preview {
         use super::actions::Pending;
-        let (kind, path, profiles) = match &review.pending {
+        let scope = |kind: &str, path: &std::path::Path, profiles: Vec<&str>| {
+            (
+                format!("{kind}: {}", short_path(path)),
+                (!profiles.is_empty()).then(|| profile_label(profiles)),
+            )
+        };
+        return match &review.pending {
             Pending::Environment(plan) => {
                 let (path, profiles) = plan.scope();
-                ("Repo", path, profiles)
+                Some(scope(
+                    "Repo",
+                    path,
+                    profiles.iter().map(String::as_str).collect(),
+                ))
             }
-            Pending::Files(plan) => (
+            Pending::Scripts(p) => {
+                let (path, mut profiles) = p.scope();
+                if profiles.is_empty()
+                    && let Some(data) = &app.data
+                    && data.repository.as_deref() == Some(path)
+                {
+                    profiles = data
+                        .profile_rows
+                        .iter()
+                        .filter(|row| row.on)
+                        .map(|row| row.name.as_str())
+                        .collect();
+                }
+                Some(scope("Repo", path, profiles))
+            }
+            Pending::Files(p) => Some(scope(
                 "Repo",
-                plan.inputs.repository.as_path(),
-                &plan.inputs.active_profiles,
-            ),
-            Pending::FullCheck(check) => {
-                let (path, profiles) = check.scope();
-                ("Manifest", path, profiles)
+                &p.inputs.repository,
+                p.inputs
+                    .active_profiles
+                    .iter()
+                    .map(String::as_str)
+                    .collect(),
+            )),
+            Pending::Batch(p) => p.inputs.items.first().map(|item| {
+                scope(
+                    "Repo",
+                    &item.repository,
+                    item.active_profiles.iter().map(String::as_str).collect(),
+                )
+            }),
+            Pending::FullCheck(p) => {
+                let (path, profiles) = p.scope();
+                Some(scope(
+                    "Manifest",
+                    path,
+                    profiles.iter().map(String::as_str).collect(),
+                ))
             }
-            Pending::Handoff(_) | Pending::ApplyTakeover(_) => {
-                let data = app.data.as_ref();
-                let path = data
-                    .and_then(|data| data.repository.as_deref())
-                    .unwrap_or_else(|| std::path::Path::new("Unavailable"));
-                let profiles = data.map_or(&[][..], |data| data.profiles.as_slice());
-                return Some((
-                    format!("Repo: {}", short_path(path)),
-                    Some(profile_label(profiles.iter().map(String::as_str).collect())),
-                ));
+            Pending::GeneratedDeployment(p) => {
+                let r = p.review();
+                Some(scope(
+                    "Repo",
+                    r.repository,
+                    r.active_profiles.iter().map(String::as_str).collect(),
+                ))
             }
-            _ => return None,
+            Pending::GeneratedUpdate(p) => {
+                let r = p.review();
+                Some(scope(
+                    "Repo",
+                    r.repository,
+                    r.active_profiles.iter().map(String::as_str).collect(),
+                ))
+            }
+            Pending::Conversion(p) => {
+                let r = p.review();
+                Some(scope(
+                    "Repo",
+                    r.repository,
+                    r.active_profiles.iter().map(String::as_str).collect(),
+                ))
+            }
+            Pending::ToolDeclaration(p) => Some(scope(
+                "Repo",
+                &p.repository,
+                p.active_profiles().iter().map(String::as_str).collect(),
+            )),
+            Pending::LocalInput(p) => Some(scope("Repo", p.review().repository, vec![])),
+            Pending::AddSecret(path, _) | Pending::SecretSetup(path, _) => {
+                Some(scope("Repo", path, vec![]))
+            }
+            Pending::DeleteSecret(p) => Some(scope("Repo", p.repository(), vec![])),
+            Pending::Clone(p) => Some(scope("Destination", p.destination(), vec![])),
+            Pending::Init(p) => Some(scope("Repo", &p.report.repository, vec![])),
+            Pending::Bootstrap(p) => Some(scope("Repo", &p.repository, vec![])),
+            // These operations are tied to the current session repository. The
+            // body still shows exact paths and records from the bound preview.
+            Pending::Handoff(_)
+            | Pending::ApplyTakeover(_)
+            | Pending::Sync(_)
+            | Pending::Secret(_) => app.data.as_ref().and_then(|data| {
+                let path = data.repository.as_deref()?;
+                let profiles = data
+                    .profile_rows
+                    .iter()
+                    .filter(|row| row.on)
+                    .map(|row| row.name.as_str())
+                    .collect();
+                Some(scope("Repo", path, profiles))
+            }),
+            // Host-level recovery, backup and configuration reviews can target
+            // a different repository. Never imply the current repo is the target.
+            _ => None,
         };
-        return Some((
-            format!("{kind}: {}", short_path(path)),
-            Some(profile_label(profiles.iter().map(String::as_str).collect())),
-        ));
     }
     if app.tab == Tab::Git && !app.git_view.follows_files {
         return app
@@ -1126,15 +1236,6 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 );
             }
         }
-    }
-    if !foreground && app.focused_path().is_some() && body.height > 0 {
-        body.height -= 1;
-        ui::prose(
-            frame,
-            Rect::new(body.x, body.bottom(), body.width, 1),
-            "Tab Complete path  ·  F7 Browse paths",
-            ui::muted(),
-        );
     }
     app.hits.wheel(body, Wheel::Details);
     let (body, footer) = if let Some(title) = app.dialog_title() {

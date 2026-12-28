@@ -291,7 +291,7 @@ impl Draft {
     }
 
     pub fn enter_continues(&self, focused: bool) -> bool {
-        !focused || self.on_content_row()
+        !focused || !self.template_focused()
     }
 
     pub fn content_is_inline(&self) -> bool {

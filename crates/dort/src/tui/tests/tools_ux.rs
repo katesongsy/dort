@@ -202,10 +202,8 @@ fn tools_collections_share_numbered_tabs_clicks_and_guarded_keyboard_navigation(
         assert!(app.tools_view.at_root());
         key(&mut app, KeyCode::Char('a'));
         assert!(!super::navigation::local_available(&app));
-        key(&mut app, KeyCode::Tab);
         key(&mut app, KeyCode::Char('2'));
         assert_eq!(app.tools_view.declaration.fields[0], "2");
-        key(&mut app, KeyCode::Esc);
         key(&mut app, KeyCode::Esc);
         for letter in ['v', 'H'] {
             assert!(key(&mut app, KeyCode::Char(letter)).is_none());
@@ -280,6 +278,23 @@ fn scripts_lowercase_shortcuts_are_contextual_and_panes_have_no_switch_hint() {
         f.repo.join("dort.toml"),
         "schema=1\n[[scripts]]\nid='first'\nsource='scripts/first.sh'\n[[scripts]]\nid='second'\nsource='scripts/second.sh'\n",
     ).unwrap();
+    std::fs::remove_dir(f.repo.join(".git")).unwrap();
+    std::fs::create_dir(f.repo.join("scripts")).unwrap();
+    for name in ["first", "second"] {
+        std::fs::write(f.repo.join(format!("scripts/{name}.sh")), "true\n").unwrap();
+    }
+    for args in [&["init"][..], &["add", "scripts"][..]] {
+        assert!(
+            std::process::Command::new("git")
+                .args(args)
+                .current_dir(&f.repo)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
     let mut app = app(&f, false);
     for (width, height) in [(140, 40), (80, 24)] {
         let press = |app: &mut super::app::App, code| {
@@ -325,9 +340,75 @@ fn scripts_lowercase_shortcuts_are_contextual_and_panes_have_no_switch_hint() {
             matches!(task, Task::Scripts(request) if matches!(&*request, Request::Run(_, _, id) if id == "first"))
         );
         assert!(app.tab == Tab::Scripts && app.preview.is_none());
-        assert!(press(&mut app, KeyCode::Char('3')).is_none());
+        let task = press(&mut app, KeyCode::Char('3')).expect("Separate indexed History load");
+        run(&f, &mut app, task);
         assert!(app.scripts_page().unwrap().kind() == Kind::History);
         let _ = press(&mut app, KeyCode::Char('r'));
         assert!(app.tab == Tab::Recovery);
+    }
+}
+
+#[test]
+fn script_blockers_filters_and_history_navigation_use_worker_without_source_walk() {
+    use super::scripts::{Kind, Request};
+    let f = Fixture::new();
+    std::fs::write(f.repo.join("dort.toml"),
+        "schema=1\n[profiles]\navailable=['work']\n[[scripts]]\nid='inactive'\nsource='scripts/first.sh'\nprofiles=['work']\n[[scripts]]\nid='missing'\nsource='scripts/missing.sh'\n").unwrap();
+    let mut app = app(&f, false);
+    for (width, height) in [(48, 14), (80, 24), (140, 40)] {
+        let press = |app: &mut super::app::App, code| {
+            app.key(KeyEvent::new(code, KeyModifiers::NONE), width, height)
+        };
+        let _ = press(&mut app, KeyCode::Char('f'));
+        let task = press(&mut app, KeyCode::Char('k')).unwrap();
+        run(&f, &mut app, task);
+        let summary = app.data.as_ref().unwrap().scripts_summary.as_ref().unwrap();
+        assert_eq!(
+            (
+                summary.active_manual,
+                summary.active_on_change,
+                summary.inactive
+            ),
+            (1, 0, 1)
+        );
+        assert_eq!(summary.last_attempts, Some((0, 0, 1)));
+        render(&app, width, height);
+        let (shown, hidden) = super::workbench::strip_actions(&app, width);
+        assert!(!(shown.iter().any(|a| a.key == "r") || hidden.iter().any(|a| a.key == "r")));
+        assert!(
+            shown.iter().any(|a| a.label == "Open Profiles")
+                || hidden.iter().any(|a| a.label == "Open Profiles")
+        );
+        // The hidden run key cannot reach Prepare/Review.
+        assert!(press(&mut app, KeyCode::Char('r')).is_none());
+        assert!(app.preview.is_none());
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Char('/'));
+        for c in "missing".chars() {
+            assert!(press(&mut app, KeyCode::Char(c)).is_none());
+        }
+        press(&mut app, KeyCode::Enter);
+        let screen = render(&app, width, height);
+        assert!(screen.contains("missing"), "{screen}");
+        let (shown, hidden) = super::workbench::strip_actions(&app, width);
+        assert!(!(shown.iter().any(|a| a.key == "r") || hidden.iter().any(|a| a.key == "r")));
+        assert!(
+            shown.iter().any(|a| a.label == "Open Sources")
+                || hidden.iter().any(|a| a.label == "Open Sources")
+        );
+        press(&mut app, KeyCode::Delete);
+        // A corrupt or unavailable manifest cannot break indexed history view.
+        let task = press(&mut app, KeyCode::Char('3')).unwrap();
+        assert!(
+            matches!(&task, Task::Scripts(r) if matches!(&**r, Request::Reload(_, _, Kind::History, _)))
+        );
+        let path = f.repo.join("dort.toml");
+        let old = std::fs::read(&path).unwrap();
+        std::fs::write(&path, "invalid manifest").unwrap();
+        run(&f, &mut app, task);
+        assert!(app.scripts_page().unwrap().kind() == Kind::History);
+        assert!(app.error.is_none());
+        std::fs::write(path, old).unwrap();
+        assert!(f.calls().is_empty(), "Browsing ran an executable provider");
     }
 }

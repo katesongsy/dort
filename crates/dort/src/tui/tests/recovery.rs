@@ -168,7 +168,7 @@ fn recovery_digits_switch_views_only_outside_the_filter() {
     key(&mut app, KeyCode::Char('3'));
     let screen = render(&app, 48, 14);
     assert!(
-        screen.contains("Recovery / Interruptions") && screen.contains("0 shown"),
+        screen.contains("History / Interruptions") && screen.contains("0 shown"),
         "{screen}"
     );
     assert!(matches!(
@@ -505,4 +505,138 @@ fn keep_current_files_uses_l_without_conflicting_with_scripts() {
     assert!(
         matches!(key(&mut app, KeyCode::Char('l')), Some(Task::Resolve(r, t)) if r == "b".repeat(64) && t == "b".repeat(64))
     );
+}
+
+#[test]
+fn compact_sections_menu_reaches_every_destination_by_key_and_click() {
+    use crate::tui::{navigation, tests::click_label};
+    for (width, height) in [(48, 14), (80, 24)] {
+        for group in navigation::SECTION_ORDER {
+            let Some(tab) = navigation::section_tab(group) else {
+                continue;
+            };
+            let (label, shortcut) = navigation::section_hint(tab);
+            let mut app = App::new(false);
+            let screen = render(&app, width, height);
+            assert!(screen.contains("F8 Sections"), "{screen}");
+            app.key(
+                KeyEvent::new(KeyCode::F(8), KeyModifiers::NONE),
+                width,
+                height,
+            );
+            assert_eq!(app.more.as_ref().unwrap().items.len(), 7);
+            app.key(
+                KeyEvent::new(
+                    KeyCode::Char(shortcut.chars().next().unwrap()),
+                    KeyModifiers::NONE,
+                ),
+                width,
+                height,
+            );
+            assert!(app.tab == tab && app.more.is_none(), "shortcut {shortcut}");
+
+            let mut app = App::new(false);
+            click_label(&mut app, width, height, "F8 Sections");
+            assert_eq!(app.more.as_ref().unwrap().items.len(), 7);
+            let index = app
+                .more
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .position(|item| item.action.label == label)
+                .unwrap();
+            // Page through the bounded menu to ensure the desired row is visible.
+            for _ in 0..index {
+                app.key(
+                    KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+                    width,
+                    height,
+                );
+            }
+            render(&app, width, height);
+            let (column, row) = (0..height)
+                .flat_map(|row| (0..width).map(move |column| (column, row)))
+                .find(|&(column, row)| {
+                    matches!(
+                        app.hits.target(column,row),
+                        Some(crate::tui::input::Target::MoreRow(found)) if found==index
+                    )
+                })
+                .expect("menu row hit");
+            use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+            app.mouse(
+                MouseEvent {
+                    kind: MouseEventKind::Down(MouseButton::Left),
+                    column,
+                    row,
+                    modifiers: KeyModifiers::NONE,
+                },
+                width,
+                height,
+            );
+            app.key(
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
+                width,
+                height,
+            );
+            assert!(app.tab == tab && app.more.is_none(), "click {label}");
+        }
+    }
+}
+
+#[test]
+fn recovery_archives_review_with_lowercase_keys_only() {
+    use dort_core::generated::ArchiveKind;
+    let mut app = App::new(false);
+    app.tab = Tab::Recovery;
+    app.history.page = recovery::Page::Interruptions;
+    app.complete(Ok(Output::Data(Data {
+        generated_recovery: Some(Err("unreadable".into())),
+        conversion_recovery: Some(Err("unreadable".into())),
+        ..Default::default()
+    })));
+    for (letter, kind) in [('a', ArchiveKind::Update), ('n', ArchiveKind::Conversion)] {
+        render(&app, 140, 40);
+        assert!(
+            matches!(key(&mut app,KeyCode::Char(letter)),Some(Task::ReviewGeneratedArchive(found)) if found==kind)
+        );
+    }
+    for letter in ['U', 'C'] {
+        assert!(key(&mut app, KeyCode::Char(letter)).is_none());
+    }
+}
+
+#[test]
+fn history_details_keep_shared_local_destinations_available() {
+    for (width, height) in [(48, 14), (80, 24), (140, 40)] {
+        let mut app = App::new(false);
+        app.tab = Tab::Recovery;
+        app.history.page = super::recovery::Page::History;
+        app.history.region = super::workspace::Region::Details;
+        let screen = render(&app, width, height);
+        assert!(screen.contains("2 Backups"), "{screen}");
+        let task = app.key(
+            KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE),
+            width,
+            height,
+        );
+        assert!(matches!(task, Some(Task::Backups)));
+        assert!(app.history.page == super::recovery::Page::Backups);
+    }
+}
+
+#[test]
+fn active_history_filter_blocks_mouse_destination_without_losing_text() {
+    let mut app = App::new(false);
+    app.tab = Tab::Recovery;
+    app.history.page = super::recovery::Page::History;
+    app.history.search.editing = true;
+    app.history.search.query = "not-present".into();
+    render(&app, 80, 24);
+    let task = super::tests::click_label(&mut app, 80, 24, "3 Interruptions");
+    assert!(task.is_none());
+    assert!(app.history.page == super::recovery::Page::History);
+    assert_eq!(app.history.search.query, "not-present");
+    assert!(app.history.search.editing);
 }
