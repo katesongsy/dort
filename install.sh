@@ -300,7 +300,11 @@ install_brew() {
     return 1
   fi
   fetch "$BREW_INSTALLER" >"$WORK/homebrew-install.sh" || return 1
-  NONINTERACTIVE=1 run_with_tty /bin/bash "$WORK/homebrew-install.sh" || return 1
+  if [ "$ASSUME_YES" -eq 1 ]; then
+    NONINTERACTIVE=1 run_with_tty /bin/bash "$WORK/homebrew-install.sh" || return 1
+  else
+    run_with_tty /bin/bash "$WORK/homebrew-install.sh" || return 1
+  fi
   for brew in /opt/homebrew/bin/brew /usr/local/bin/brew "$HOME/homebrew/bin/brew"; do
     if [ -x "$brew" ]; then
       eval "$("$brew" shellenv)" || return 1

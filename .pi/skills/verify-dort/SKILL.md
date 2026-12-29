@@ -84,6 +84,8 @@ The footer is the navigation truth, not the body prose. `drive.py` reuses `scrip
 
 **Plain shell.** When a journey needs a side effect the two above do not cover, `eval "$(drive.py env my-proof)"` and use the real `dort` binary and the real filesystem. Still record evidence by hand into `$DORT_EVIDENCE`.
 
+**Install script.** Run `python3 scripts/test-install.py`. The tests run `install.sh` against a local release, use a test terminal for prompts, and stand in for Homebrew and sudo. They verify the prompts, installed binary, and exit status.
+
 ## Evidence
 
 Every command appends a numbered file to `temp/verify-dort/runs/<name>/evidence/`. `temp/` is gitignored, and cleanup never deletes this directory.
