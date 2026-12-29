@@ -249,6 +249,29 @@ fn symlinked_homebrew_node_uses_the_path_entry_prefix_for_npm() {
 }
 
 #[test]
+fn homebrew_keg_uses_the_outer_cli_when_its_npm_links_there() {
+    let f = Fixture::new();
+    let prefix = f.root.join("homebrew");
+    let node = f.program("homebrew/Cellar/node/25.0.0/bin/node");
+    let cli = f.program("homebrew/lib/node_modules/npm/bin/npm-cli.js");
+    let bin = node.parent().unwrap();
+    let inputs = Inputs {
+        search_dirs: vec![bin.to_owned()],
+        ..Default::default()
+    };
+    assert!(inputs.npm_candidates(&f.host, None).is_empty());
+    std::os::unix::fs::symlink(&cli, bin.join("npm")).unwrap();
+    let candidates = inputs.npm_candidates(&f.host, None);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].request.npm_cli.as_ref(), Some(&cli));
+    assert_eq!(candidates[0].request.prefix.as_ref(), Some(&prefix));
+    fs::remove_file(&cli).unwrap();
+    let other_cli = f.program("homebrew/Cellar/node@22/22.0.0/lib/node_modules/npm/bin/npm-cli.js");
+    std::os::unix::fs::symlink(other_cli, &cli).unwrap();
+    assert!(inputs.npm_candidates(&f.host, None).is_empty());
+    assert!(!f.host.home.join("calls").exists());
+}
+#[test]
 fn retained_overrides_are_prepared_without_running_or_silently_replaced() {
     use super::tools::Request;
     use dort_core::tools::inspection::Query;
