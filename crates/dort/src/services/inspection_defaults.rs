@@ -50,41 +50,43 @@ fn layout_cli(prefix: &Path) -> Option<PathBuf> {
 fn npm_layout(entry: &Path, canonical: &Path) -> Option<(PathBuf, PathBuf)> {
     let physical_prefix = canonical.parent()?.parent()?;
     let physical_cli = layout_cli(physical_prefix);
-    // A Cellar version is not Homebrew's global prefix. Prefer the outer
-    // layout only when it does not mix the selected Node with a different CLI.
-    let brew = canonical
-        .ancestors()
-        .find(|p| p.file_name().is_some_and(|name| name == "Cellar"))
-        .and_then(Path::parent);
+    if let Some(cellar) = physical_prefix
+        .parent()
+        .and_then(Path::parent)
+        .filter(|p| p.ends_with("Cellar"))
+    {
+        let prefix = cellar.parent().filter(|p| *p != Path::new("/"))?;
+        let cli = physical_cli.or_else(|| {
+            let cli = layout_cli(prefix)?;
+            if cli.starts_with(cellar) {
+                return None;
+            }
+            (physical_prefix.join("bin/npm").canonicalize().ok().as_ref() == Some(&cli)
+                || (physical_prefix
+                    .parent()
+                    .is_some_and(|formula| formula.ends_with("node"))
+                    && executable(prefix.join("bin/node")).as_deref() == Some(canonical)))
+            .then_some(cli)
+        })?;
+        return Some((prefix.to_owned(), cli));
+    }
     let entry_prefix = entry.parent()?.parent()?;
-    let prefixes = [
-        brew,
-        Some(entry_prefix),
-        brew.is_none().then_some(physical_prefix),
-    ];
-    prefixes.into_iter().flatten().find_map(|prefix| {
-        if prefix == Path::new("/")
-            || !prefix.is_absolute()
-            || brew.is_some() && prefix == physical_prefix
-        {
-            return None;
-        }
-        let cli = layout_cli(prefix)?;
-        if brew == Some(prefix)
-            && physical_cli.is_none()
-            && executable(prefix.join("bin/node")).as_deref() != Some(canonical)
-        {
-            return None;
-        }
-        if physical_cli
-            .as_ref()
-            .is_some_and(|physical| physical != &cli)
-        {
-            return None;
-        }
-        let prefix = prefix.canonicalize().ok()?;
-        Some((prefix, cli))
-    })
+    [entry_prefix, physical_prefix]
+        .into_iter()
+        .find_map(|prefix| {
+            if prefix == Path::new("/") || !prefix.is_absolute() {
+                return None;
+            }
+            let cli = layout_cli(prefix)?;
+            if physical_cli
+                .as_ref()
+                .is_some_and(|physical| physical != &cli)
+            {
+                return None;
+            }
+            let prefix = prefix.canonicalize().ok()?;
+            Some((prefix, cli))
+        })
 }
 #[derive(Clone)]
 pub struct NpmCandidate {

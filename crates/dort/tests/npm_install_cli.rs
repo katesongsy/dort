@@ -215,6 +215,54 @@ fn npm_attempts_have_known_and_damaged_scope_closure_without_current_manifest() 
 }
 
 #[test]
+fn npm_check_uses_the_homebrew_keg_cli_and_outer_prefix() {
+    for (formula, version, has_outer_cli) in
+        [("node@22", "22.0.0", true), ("node@24", "24.0.0", false)]
+    {
+        let f = Fixture::new();
+        let manifest = f.repo.join("dort.toml");
+        fs::write(&manifest, "schema=1\n[[tools]]\nid='demo'\n[tools.install]\nprovider='npm'\npackage='demo'\nversion='1.2.3'\n").unwrap();
+        let prefix = f.host.home.join("linuxbrew/.linuxbrew");
+        let keg = prefix.join("Cellar").join(formula).join(version);
+        let opt = prefix.join("opt").join(formula);
+        let node = keg.join("bin/node");
+        let cli = keg.join("lib/node_modules/npm/bin/npm-cli.js");
+        fs::create_dir_all(node.parent().unwrap()).unwrap();
+        fs::create_dir_all(cli.parent().unwrap()).unwrap();
+        fs::create_dir_all(opt.parent().unwrap()).unwrap();
+        fs::rename(&f.node, &node).unwrap();
+        fs::rename(&f.cli, &cli).unwrap();
+        std::os::unix::fs::symlink(
+            "../lib/node_modules/npm/bin/npm-cli.js",
+            keg.join("bin/npm"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&keg, &opt).unwrap();
+        if has_outer_cli {
+            let outer = prefix.join("lib/node_modules/npm/bin/npm-cli.js");
+            fs::create_dir_all(outer.parent().unwrap()).unwrap();
+            fs::write(outer, "UNRELATED_OUTER_CLI").unwrap();
+        }
+        let output = f
+            .cmd()
+            .env("PATH", opt.join("bin"))
+            .args(["tools", "check", "--dry-run", "--json", "--manifest"])
+            .arg(&manifest)
+            .assert()
+            .success();
+        let value: serde_json::Value = serde_json::from_slice(&output.get_output().stdout).unwrap();
+        let review = &value["check_review"];
+        assert_eq!(review["needs_setup"], serde_json::json!([]), "{formula}");
+        assert_eq!(
+            review["inspections"][0]["query"]["provider"]["npm_binding"],
+            serde_json::json!({"node": node, "npm_cli": cli, "prefix": prefix}),
+            "{formula}"
+        );
+        assert!(f.calls().is_empty());
+    }
+}
+
+#[test]
 fn npm_only_manifest_detects_and_persists_the_native_runtime_without_a_node_tool() {
     use dort_core::local::{LocalConfig, NPM_SETTINGS_ID};
     let f = Fixture::new();
