@@ -61,8 +61,11 @@ fn npm_layout(entry: &Path, canonical: &Path) -> Option<(PathBuf, PathBuf)> {
             if cli.starts_with(cellar) {
                 return None;
             }
-            (executable(prefix.join("bin/node")).as_deref() == Some(canonical)
-                || physical_prefix.join("bin/npm").canonicalize().ok().as_ref() == Some(&cli))
+            (physical_prefix.join("bin/npm").canonicalize().ok().as_ref() == Some(&cli)
+                || (physical_prefix
+                    .parent()
+                    .is_some_and(|formula| formula.ends_with("node"))
+                    && executable(prefix.join("bin/node")).as_deref() == Some(canonical)))
             .then_some(cli)
         })?;
         return Some((prefix.to_owned(), cli));
