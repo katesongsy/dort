@@ -2,6 +2,7 @@
 """Offline installer checks. A loopback HTTP server serves a fake release; no real network."""
 
 import argparse
+import errno
 import functools
 import hashlib
 import http.server
@@ -9,12 +10,16 @@ import io
 import os
 from pathlib import Path
 import platform
+import pty
 import runpy
+import select
 import shutil
+import signal
 import subprocess
 import tarfile
 import tempfile
 import threading
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,8 +124,7 @@ def serve(directory):
     return server
 
 
-def run_installer(scope, base, *arguments, path=None, target=None):
-    """Run install.sh with a detached session, so no terminal prompt can reach a person."""
+def run_installer(scope, base, *arguments, path=None, target=None, terminal_replies=None):
     environment = {
         "HOME": str(scope / "home"),
         "PATH": path or os.environ.get("PATH", "/usr/bin:/bin"),
@@ -130,6 +134,9 @@ def run_installer(scope, base, *arguments, path=None, target=None):
     }
     if target is not None:
         environment["DORT_TARGET"] = target
+    if terminal_replies is not None:
+        command = [BASH, "-c", 'cat "$1" | "$BASH" -s -- "${@:2}"', "install", str(INSTALLER), *arguments]
+        return run_in_terminal(command, environment, terminal_replies)
     return subprocess.run(
         [BASH, str(INSTALLER), *arguments],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -137,8 +144,57 @@ def run_installer(scope, base, *arguments, path=None, target=None):
     )
 
 
+def run_in_terminal(command, environment, replies):
+    pid, terminal = pty.fork()
+    if pid == 0:
+        os.execve(command[0], command, environment)
+    output = bytearray()
+    replies = list(replies)
+    deadline = time.monotonic() + TIMEOUT
+    try:
+        while select.select([terminal], [], [], max(0, deadline - time.monotonic()))[0]:
+            try:
+                chunk = os.read(terminal, 4096)
+            except OSError as error:
+                if error.errno != errno.EIO:
+                    raise
+                break
+            if not chunk:
+                break
+            output.extend(chunk)
+            if replies and replies[0][0] in output:
+                os.write(terminal, replies.pop(0)[1])
+        else:
+            raise subprocess.TimeoutExpired(command, TIMEOUT, output=bytes(output))
+    except BaseException:
+        os.killpg(pid, signal.SIGKILL)
+        raise
+    finally:
+        os.close(terminal)
+        _, status = os.waitpid(pid, 0)
+    return subprocess.CompletedProcess(command, os.waitstatus_to_exitcode(status), output.decode(), "")
+
+
 def describe(result):
     return f"exit {result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+
+
+def tool_farm(scope, uname=None):
+    directory = scope / "farm"
+    directory.mkdir()
+    real = os.environ.get("PATH", "/usr/bin:/bin")
+    for name in FARM_TOOLS:
+        found = shutil.which(name, path=real)
+        if found and not (name == "uname" and uname):
+            (directory / name).symlink_to(found)
+    if uname:
+        system, machine = uname
+        fake = directory / "uname"
+        fake.write_text(f'#!/bin/sh\ncase "$1" in -s) echo {system} ;; -m) echo {machine} ;; *) exit 1 ;; esac\n')
+        fake.chmod(0o755)
+    if not (directory / "curl").exists() and not (directory / "wget").exists():
+        raise unittest.SkipTest("host has no curl or wget to place in the farm")
+    return str(directory)
 
 
 class InstallerCases(unittest.TestCase):
@@ -170,23 +226,6 @@ class InstallerCases(unittest.TestCase):
         directory = scope / "release"
         release(directory, target or self.host, **options)
         return self.base(directory)
-
-    def farm(self, scope, uname=None):
-        directory = scope / "farm"
-        directory.mkdir()
-        real = os.environ.get("PATH", "/usr/bin:/bin")
-        for name in FARM_TOOLS:
-            found = shutil.which(name, path=real)
-            if found and not (name == "uname" and uname):
-                (directory / name).symlink_to(found)
-        if uname:
-            system, machine = uname
-            fake = directory / "uname"
-            fake.write_text(f'#!/bin/sh\ncase "$1" in -s) echo {system} ;; -m) echo {machine} ;; *) exit 1 ;; esac\n')
-            fake.chmod(0o755)
-        if not (directory / "curl").exists() and not (directory / "wget").exists():
-            self.skipTest("host has no curl or wget to place in the farm")
-        return str(directory)
 
     def test_fresh_install(self):
         scope = self.scope("fresh")
@@ -256,7 +295,7 @@ class InstallerCases(unittest.TestCase):
         base = self.fixture(scope, "x86_64-unknown-linux-gnu")
         install_dir = scope / "bin"
         result = run_installer(scope, base, "--install-dir", str(install_dir),
-                               path=self.farm(scope, uname=("Linux", "x86_64")))
+                               path=tool_farm(scope, uname=("Linux", "x86_64")))
         self.assertEqual(result.returncode, 0, describe(result))
         for name in ("brew", "git", "node"):
             self.assertIn(f"Skipped {name}. Install it with:", result.stdout)
@@ -270,7 +309,7 @@ class InstallerCases(unittest.TestCase):
         base = self.fixture(scope, "s390x-unknown-linux-gnu")
         install_dir = scope / "bin"
         result = run_installer(scope, base, "--install-dir", str(install_dir),
-                               path=self.farm(scope, uname=("Linux", "s390x")))
+                               path=tool_farm(scope, uname=("Linux", "s390x")))
         self.assertEqual(result.returncode, 0, describe(result))
         self.assertIn("Installing dort for s390x-unknown-linux-gnu", result.stdout)
         self.assertNotIn("brew", result.stdout.lower())
@@ -299,7 +338,7 @@ class InstallerCases(unittest.TestCase):
         base = self.fixture(scope, "s390x-unknown-linux-gnu")
         install_dir = scope / "bin"
         detected = run_installer(scope, base, "--install-dir", str(install_dir), "--skip-deps",
-                                 path=self.farm(scope, uname=("Darwin", "s390x")))
+                                 path=tool_farm(scope, uname=("Darwin", "s390x")))
         self.assertNotEqual(detected.returncode, 0, describe(detected))
         self.assertIn("unsupported host Darwin/s390x", detected.stderr)
         overridden = run_installer(scope, base, "--install-dir", str(install_dir), "--skip-deps",
@@ -319,6 +358,54 @@ class InstallerCases(unittest.TestCase):
         self.assertEqual(printed.stdout.strip(), "1.0.0")
         unknown = run_installer(scope, base, "--bogus")
         self.assertEqual(unknown.returncode, 2, describe(unknown))
+
+
+class PipedInstallerCases(unittest.TestCase):
+    def test_piped_homebrew_sudo(self):
+        for flags in ((), ("--yes",)):
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as directory:
+                scope = Path(directory).resolve()
+                (scope / "home").mkdir()
+                (scope / "tmp").mkdir()
+                release_dir = scope / "release"
+                release(release_dir, "x86_64-unknown-linux-gnu")
+                farm = Path(tool_farm(scope, uname=("Linux", "x86_64")))
+                for name, script in {
+                    "curl": 'for url do :; done\ncat "$HOME/../release/${url##*/}"',
+                    "id": "echo 1000",
+                    "git": "exit 0",
+                    "node": "exit 0",
+                    "npm": "exit 0",
+                }.items():
+                    fake = farm / name
+                    fake.unlink(missing_ok=True)
+                    fake.write_text(f"#!/bin/sh\n{script}\n")
+                    fake.chmod(0o755)
+                (release_dir / "install.sh").write_text("""\
+if [[ -n "${NONINTERACTIVE:-}" ]]; then
+  echo 'Fake sudo: password required (noninteractive)'
+elif [[ -t 0 ]]; then
+  echo 'Fake sudo password:'
+  if IFS= read -r -t 5 password && [[ "$password" = "fixture-password" ]]; then
+    echo 'Fake sudo: password accepted'
+  fi
+fi
+exit 1
+""")
+                install_dir = scope / "bin"
+                replies = [] if flags else [
+                    (b"Install brew now? [y/N]", b"y\n"),
+                    (b"Fake sudo password:", b"fixture-password\n"),
+                ]
+                result = run_installer(scope, release_dir.as_uri(), "--install-dir", str(install_dir),
+                                       *flags, path=str(farm), terminal_replies=replies)
+                self.assertEqual(result.returncode, 0, describe(result))
+                expected = ["Fake sudo: password required (noninteractive)"] if flags else [
+                    "Fake sudo password:", "Fake sudo: password accepted",
+                ]
+                self.assertEqual([line for line in result.stdout.splitlines() if line.startswith("Fake sudo")],
+                                 expected, describe(result))
+                self.assertEqual(version_of(install_dir / "dort"), FAKE_VERSION)
 
 
 def self_test():
@@ -370,8 +457,9 @@ def main():
     if arguments.self_test:
         self_test()
         return
-    result = unittest.TextTestRunner(verbosity=2).run(
-        unittest.defaultTestLoader.loadTestsFromTestCase(InstallerCases))
+    cases = (PipedInstallerCases, InstallerCases)
+    suite = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(case) for case in cases)
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
     raise SystemExit(0 if result.wasSuccessful() else 1)
 
 
