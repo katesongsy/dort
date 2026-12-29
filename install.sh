@@ -305,7 +305,7 @@ install_brew() {
   else
     run_with_tty /bin/bash "$WORK/homebrew-install.sh" || return 1
   fi
-  for brew in /opt/homebrew/bin/brew /usr/local/bin/brew "$HOME/homebrew/bin/brew"; do
+  for brew in /opt/homebrew/bin/brew /usr/local/bin/brew /home/linuxbrew/.linuxbrew/bin/brew "$HOME/homebrew/bin/brew"; do
     if [ -x "$brew" ]; then
       eval "$("$brew" shellenv)" || return 1
       break
