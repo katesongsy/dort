@@ -277,14 +277,14 @@ Dort manages local dotfiles and tools from the terminal or command line.
 
 ## What's new
 
-- Run reviewed setup scripts from the **Scripts** screen, with manual or on-change policy, tracked inputs, prerequisites and attempt history.
-- Bind npm packages to a local Node runtime and install location in **Tools → 4 Settings**, and configure repository provider settings from Tools.
-- Clone repositories from SSH sources with the SSH agent and known_hosts checks.
-- Accept group-writable owned template files, and watch only live link mappings during apply.
+- Navigate a refined terminal interface with improved forms, review screens and contextual actions.
+- Filter declared scripts and search script history by ID, status or date. Review an optional private export of script output.
+- Pair Node and npm runtimes in **Tools → 4 Settings** and follow the runtime's default install location or choose a custom location.
+- Discover Homebrew Node installations and their matching npm programs on macOS and Linux.
 
 ## Upgrade notes
 
-0.9.1 keeps the 0.8.0 local `state.db` format and `schema = 1` manifests. Existing files, links and saved copies continue to work. Set the shared Node runtime and npm install location in **Tools → 4 Settings**; older `runtime_tool` fields are ignored and removed when edited. Run `dort scripts rebuild-history` if an older binary wrote script records without updating the history index.
+Review your Node runtime and install location in **Tools → 4 Settings** after upgrading. A custom npm install location remains selected when you switch runtimes.
 
 ## Installation
 Choose the archive matching your CPU and OS. Linux binaries require Ubuntu 24.04+ (glibc 2.39+); macOS binaries require macOS 15+. Verify its SHA-256 against `SHA256SUMS`, extract into an empty directory and run `./dort --version`. Checksums detect corruption, not an independent publisher signature. Each archive includes the MIT license, third-party dependency and Rust standard-library notices, and build provenance.

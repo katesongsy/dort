@@ -144,8 +144,18 @@ fn tracked_update_displays_exact_escaped_diff_and_requires_a_fresh_approval() {
     assert!(!screen.contains("Review deployment"));
     let task = click_label(&mut w.app, w.width, w.height, "Review update").unwrap();
     w.run(task);
-    let screen = w.screen();
-    assert!(screen.contains("Permissions: 0600 -> 0644"), "{screen}");
+    let permissions = "Permissions: 0600 -> 0644";
+    let mut screen = w.screen();
+    for _ in 0..100 {
+        if screen.contains(permissions) {
+            break;
+        }
+        w.press(KeyCode::PageDown);
+        screen = w.screen();
+    }
+    assert!(screen.contains(permissions), "{screen}");
+    w.press(KeyCode::Home);
+    w.screen();
     assert!(w.review().contains("Final newline: Yes -> No"));
     assert!(w.review().contains("OLD | old\\x20value\\n"));
     assert!(!w.review().contains("OLD | keep"));

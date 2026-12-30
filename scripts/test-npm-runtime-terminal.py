@@ -45,7 +45,7 @@ def run(binary):
             session.wait(b"Choose Node runtime")
             session.wait(b"v22.1.0")
             session.send(b"\x1b[H\r")
-            session.wait(b"Node program")
+            session.wait(b"Enter Save on this host")
             assert calls(home) == ""
             session.send(b"\x1b[17~")  # F6
             session.wait(b"Choose install location")
@@ -57,7 +57,7 @@ def run(binary):
             session.send(b"\x1b[17~")
             session.wait(b"Choose install location")
             session.send(b"\x1b[H\r")
-            session.wait(b"Node program")
+            session.wait(b"Enter Save on this host")
             session.send(b"\r")
             session.done()
             session.wait(b"Package managers")
