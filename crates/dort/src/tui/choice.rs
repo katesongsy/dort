@@ -687,11 +687,17 @@ impl App {
                         },
                         value: Value::NpmDefaultLocation,
                     }];
-                    items.extend(editor.locations.iter().map(|(path, status)| Item {
-                        label: path.display().to_string(),
-                        scope: status.clone(),
-                        value: Value::NpmLocation(path.clone()),
-                    }));
+                    items.extend(
+                        editor
+                            .locations
+                            .iter()
+                            .filter(|(path, _)| path != std::path::Path::new(default))
+                            .map(|(path, status)| Item {
+                                label: path.display().to_string(),
+                                scope: status.clone(),
+                                value: Value::NpmLocation(path.clone()),
+                            }),
+                    );
                     if !self.dry_run && !node.is_empty() && !cli.is_empty() {
                         items.push(Item {
                             label: "Run npm prefix discovery".into(),
@@ -914,30 +920,29 @@ impl App {
                         return Some(super::actions::Task::ReadDraftSource(root, path.into()));
                     }
                 };
+                let paths = super::local_paths::LocalPaths {
+                    home: &self.home,
+                    launch: &self.launch_directory,
+                };
                 match value {
                     Value::SaveProfile(name, value) => {
                         let root = self.data.as_ref()?.repository.clone()?;
                         return Some(super::actions::Task::Profile(root, name, value));
                     }
                     Value::NpmCandidate(index) if self.tools_view.settings_open => {
-                        self.tools_view.settings.choose_npm_runtime(index);
+                        self.tools_view.settings.choose_npm_runtime(index, paths);
                     }
                     Value::NpmLocation(path) if self.tools_view.settings_open => {
                         self.tools_view.settings.choose_npm_location(Some(&path));
                     }
                     Value::NpmDiscoverPrefix if self.tools_view.settings_open && !self.dry_run => {
-                        return self.tools_view.settings.discover_prefix(
-                            super::local_paths::LocalPaths {
-                                home: &self.home,
-                                launch: &self.launch_directory,
-                            },
-                        );
+                        return self.tools_view.settings.discover_prefix(paths);
                     }
                     Value::NpmDefaultLocation => {
                         self.tools_view.settings.choose_npm_location(None);
                     }
                     Value::NpmCustomPaths(picker) => {
-                        self.tools_view.settings.edit_npm_paths(picker);
+                        self.tools_view.settings.edit_npm_paths(picker, paths);
                     }
                     Value::ClosureProvider(index) => {
                         self.tools_view.installation.choose_closure_provider(index)

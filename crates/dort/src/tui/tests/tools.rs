@@ -631,6 +631,64 @@ fn npm_settings_select_and_reopen_a_homebrew_runtime_at_the_brew_root() {
     assert!(f.calls().is_empty());
 }
 #[test]
+fn npm_settings_follow_the_runtime_after_opening_an_unchanged_location() {
+    let f = Fixture::new();
+    let (_, _, nvm) = brew_and_nvm_runtimes(&f);
+    let homebrew = f.host.home.join("prefix");
+    for leave_with_escape in [true, false] {
+        let mut ui = app(&f, false);
+        open_npm_settings(&f, &mut ui);
+        key(&mut ui, KeyCode::F(4));
+        select_choice(&mut ui, KeyCode::Down);
+        assert_location(&ui, &homebrew);
+        key(&mut ui, KeyCode::F(6));
+        select_choice(&mut ui, KeyCode::End);
+        if leave_with_escape {
+            key(&mut ui, KeyCode::Esc);
+        }
+        key(&mut ui, KeyCode::F(4));
+        select_choice(&mut ui, KeyCode::Home);
+        assert_location(&ui, &nvm);
+    }
+}
+#[test]
+fn npm_settings_treat_the_current_default_as_one_location_choice() {
+    let f = Fixture::new();
+    let (_, _, nvm) = brew_and_nvm_runtimes(&f);
+    let homebrew = f.host.home.join("prefix");
+    let mut ui = app(&f, false);
+    ui.home.clone_from(&f.host.home);
+    open_npm_settings(&f, &mut ui);
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Down);
+    key(&mut ui, KeyCode::F(6));
+    let picker = render(&ui, 180, 40);
+    assert!(picker.contains("Use runtime default"));
+    assert!(
+        picker
+            .lines()
+            .all(|line| line.contains("Use runtime default")
+                || !line.contains(homebrew.to_str().unwrap())),
+        "{picker}"
+    );
+    select_choice(&mut ui, KeyCode::End);
+    replace_settings_path(&mut ui, Path::new("~/prefix"));
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Home);
+    assert_location(&ui, &nvm);
+
+    key(&mut ui, KeyCode::F(6));
+    select_choice(&mut ui, KeyCode::End);
+    replace_settings_path(&mut ui, &homebrew);
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Down);
+    key(&mut ui, KeyCode::F(6));
+    select_choice(&mut ui, KeyCode::End);
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Home);
+    assert_location(&ui, &homebrew);
+}
+#[test]
 fn npm_settings_keep_a_chosen_location_until_the_runtime_default_is_restored() {
     let f = Fixture::new();
     let (node, cli, nvm) = brew_and_nvm_runtimes(&f);

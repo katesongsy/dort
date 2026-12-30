@@ -60,11 +60,19 @@ enum NpmEdit {
     #[default]
     Choices,
     Runtime,
-    Location,
+    Location(LineEdit),
 }
 enum InstallLocation {
     RuntimeDefault,
-    Chosen(LineEdit),
+    Chosen(String),
+}
+impl InstallLocation {
+    fn from_path(path: Option<&Path>, default: &str) -> Self {
+        match path {
+            Some(path) if path != Path::new(default) => Self::Chosen(path.display().to_string()),
+            _ => Self::RuntimeDefault,
+        }
+    }
 }
 struct NpmRuntime {
     node: LineEdit,
@@ -97,12 +105,8 @@ struct NpmDraft {
 impl NpmDraft {
     fn new(editor: &SettingsEditor) -> Self {
         let runtime = NpmRuntime::new(&editor.request, editor);
-        let prefix = path_text(editor.request.prefix.as_deref());
-        let location = if prefix == runtime.default_prefix {
-            InstallLocation::RuntimeDefault
-        } else {
-            InstallLocation::Chosen(prefix.into())
-        };
+        let location =
+            InstallLocation::from_path(editor.request.prefix.as_deref(), &runtime.default_prefix);
         Self {
             runtime,
             location,
@@ -110,9 +114,12 @@ impl NpmDraft {
         }
     }
     fn location(&self) -> &str {
+        if let NpmEdit::Location(path) = &self.edit {
+            return path.as_str();
+        }
         match &self.location {
             InstallLocation::RuntimeDefault => &self.runtime.default_prefix,
-            InstallLocation::Chosen(path) => path.as_str(),
+            InstallLocation::Chosen(path) => path,
         }
     }
 }
@@ -159,7 +166,7 @@ impl Settings {
         if self
             .npm
             .as_ref()
-            .is_some_and(|npm| !matches!(npm.edit, NpmEdit::Location))
+            .is_some_and(|npm| !matches!(npm.edit, NpmEdit::Location(_)))
         {
             2
         } else {
@@ -172,7 +179,7 @@ impl Settings {
             Some(NpmEdit::Choices) => None,
             Some(NpmEdit::Runtime) if self.focus == 0 => Some(SettingsPath::Node),
             Some(NpmEdit::Runtime) => Some(SettingsPath::NpmCli),
-            Some(NpmEdit::Location) => Some(SettingsPath::Location),
+            Some(NpmEdit::Location(_)) => Some(SettingsPath::Location),
         }
     }
     pub(super) fn path_line_mut(&mut self, path: SettingsPath) -> Option<&mut LineEdit> {
@@ -180,9 +187,9 @@ impl Settings {
             SettingsPath::Brew => Some(&mut self.brew_program),
             SettingsPath::Node => Some(&mut self.npm.as_mut()?.runtime.node),
             SettingsPath::NpmCli => Some(&mut self.npm.as_mut()?.runtime.cli),
-            SettingsPath::Location => match &mut self.npm.as_mut()?.location {
-                InstallLocation::Chosen(path) => Some(path),
-                InstallLocation::RuntimeDefault => None,
+            SettingsPath::Location => match &mut self.npm.as_mut()?.edit {
+                NpmEdit::Location(path) => Some(path),
+                _ => None,
             },
         }
     }
@@ -212,7 +219,8 @@ impl Settings {
             .as_ref()
             .map_or("", |npm| npm.runtime.default_prefix.as_str())
     }
-    pub fn choose_npm_runtime(&mut self, index: usize) {
+    pub fn choose_npm_runtime(&mut self, index: usize, paths: LocalPaths<'_>) {
+        self.finish_npm_path_edit(paths);
         if let Some(npm) = &mut self.npm
             && let Some(editor) = &mut self.editor
             && let Some(candidate) = editor.candidates.get(index)
@@ -229,34 +237,36 @@ impl Settings {
     }
     pub fn choose_npm_location(&mut self, location: Option<&Path>) {
         if let Some(npm) = &mut self.npm {
-            npm.location = match location {
-                Some(path) => InstallLocation::Chosen(path.display().to_string().into()),
-                None => InstallLocation::RuntimeDefault,
-            };
+            npm.location = InstallLocation::from_path(location, &npm.runtime.default_prefix);
             npm.edit = NpmEdit::Choices;
             self.focus = 1;
             self.error = None;
         }
     }
-    pub(super) fn edit_npm_paths(&mut self, picker: NpmPicker) {
+    pub(super) fn edit_npm_paths(&mut self, picker: NpmPicker, paths: LocalPaths<'_>) {
+        if matches!(picker, NpmPicker::Runtime) {
+            self.finish_npm_path_edit(paths);
+        }
         if let Some(npm) = &mut self.npm {
             npm.edit = match picker {
                 NpmPicker::Runtime => NpmEdit::Runtime,
-                NpmPicker::Location => {
-                    if matches!(npm.location, InstallLocation::RuntimeDefault) {
-                        npm.location = InstallLocation::Chosen(npm.location().into());
-                    }
-                    NpmEdit::Location
-                }
+                NpmPicker::Location => NpmEdit::Location(npm.location().into()),
             };
             self.focus = 0;
             self.error = None;
         }
     }
-    fn finish_npm_path_edit(&mut self) {
+    fn finish_npm_path_edit(&mut self, paths: LocalPaths<'_>) {
         if let Some(npm) = &mut self.npm {
-            self.focus = usize::from(matches!(npm.edit, NpmEdit::Location));
-            npm.edit = NpmEdit::Choices;
+            let edit = std::mem::take(&mut npm.edit);
+            self.focus = usize::from(matches!(edit, NpmEdit::Location(_)));
+            if let NpmEdit::Location(path) = edit
+                && path.as_str() != npm.location()
+            {
+                let prefix = (!path.is_empty()).then(|| paths.expand_home(&path));
+                npm.location =
+                    InstallLocation::from_path(prefix.as_deref(), &npm.runtime.default_prefix);
+            }
         }
     }
     pub fn discover_prefix(&self, paths: LocalPaths<'_>) -> Option<Task> {
@@ -275,8 +285,8 @@ impl Settings {
         if let Some(npm) = &self.npm {
             request.executable = paths.expand_home(&npm.runtime.node);
             request.npm_cli = Some(paths.expand_home(&npm.runtime.cli));
-            request.prefix =
-                (!npm.location().is_empty()).then(|| paths.expand_home(npm.location()));
+            let location = or_label(npm.location(), &npm.runtime.default_prefix);
+            request.prefix = (!location.is_empty()).then(|| paths.expand_home(location));
         } else {
             request.executable = paths.expand_home(&self.brew_program);
         }
@@ -691,7 +701,7 @@ impl State {
             let n = self.settings.count();
             return Some(match key.code {
                 KeyCode::Esc if self.settings.editing_npm_paths() => {
-                    self.settings.finish_npm_path_edit();
+                    self.settings.finish_npm_path_edit(paths);
                     None
                 }
                 KeyCode::Esc => self.back(),
@@ -774,12 +784,9 @@ impl State {
                         }),
                         &[],
                     ),
-                    NpmEdit::Location => (
-                        vec![("Install location", npm.location())],
-                        match &npm.location {
-                            InstallLocation::Chosen(path) => Some(path.cursor()),
-                            InstallLocation::RuntimeDefault => None,
-                        },
+                    NpmEdit::Location(ref path) => (
+                        vec![("Install location", path.as_str())],
+                        Some(path.cursor()),
                         &[],
                     ),
                 },
