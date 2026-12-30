@@ -19,6 +19,7 @@ use std::{
 pub struct Inputs {
     pub search_dirs: Vec<PathBuf>,
     pub overrides: Vec<Request>,
+    pub homebrew_prefix: Option<PathBuf>,
 }
 pub struct Choice {
     pub request: Option<Request>,
