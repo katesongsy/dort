@@ -3,6 +3,43 @@
 Generated with git-cliff from committed Git history. Do not edit entries by hand.
 Uncommitted changes are not included. Untagged history appears under Unreleased.
 
+## v0.10.0 — 2026-12-30
+
+### Fixes
+
+- **tui:** keep npm settings on the runtime default ([6dee9b2](https://github.com/katesongsy/dort/commit/6dee9b2acda6941b3f72cda7bfc11b340fd30264))
+
+- **tui:** pair Node and npm runtime settings ([2c55e5e](https://github.com/katesongsy/dort/commit/2c55e5e6ce2d2784a3444af8cbda362de6ace266))
+
+- **tools:** discover Linuxbrew Node and its keg-local npm ([7a4b0e0](https://github.com/katesongsy/dort/commit/7a4b0e0780195bbeec3983c66b0343de42ef36be))
+
+- **npm:** require matching npm for versioned Homebrew Node ([ad0e9c0](https://github.com/katesongsy/dort/commit/ad0e9c035c3a2d53518722587e033cf9ae9250de))
+
+- **npm:** discover Homebrew keg runtimes ([692cafa](https://github.com/katesongsy/dort/commit/692cafa72498785d4417a01ce176e62bca70b688))
+
+- **install:** find Homebrew at its default Linux path ([c6fb7af](https://github.com/katesongsy/dort/commit/c6fb7afa7774076679d82d9e6223e5462f371f59))
+
+- **install:** let Homebrew prompt for sudo ([53c145a](https://github.com/katesongsy/dort/commit/53c145a0ca20a4a38c2090389b77233ece8e91e1))
+
+### Maintenance
+
+- Merge pull request #98 from katesongsy/fix/linuxbrew-node-discovery ([73494f1](https://github.com/katesongsy/dort/commit/73494f1b4e89577d82e71694363020570d176591))
+
+- Merge pull request #99 from katesongsy/feat/pair-npm-runtime-settings ([ee2edf1](https://github.com/katesongsy/dort/commit/ee2edf13cdf551571595dbb1c6430884cd6b40c9))
+
+- Merge pull request #97 from katesongsy/fix/homebrew-node-discovery ([53029ba](https://github.com/katesongsy/dort/commit/53029ba1bd08853e6b273a35fc714b1cceda68fe))
+
+- Consolidate the Dort terminal UX after the consistency audit ([fd782bd](https://github.com/katesongsy/dort/commit/fd782bdc7bd7385178563f3f835c107ce098def8))
+
+### Tests
+
+- **tui:** find update permissions in the rendered review ([c77bcba](https://github.com/katesongsy/dort/commit/c77bcba283ef85c42bf9374b5081866f7c31c30b))
+
+- **tools:** reproduce missing Linuxbrew Node discovery ([6bfd4aa](https://github.com/katesongsy/dort/commit/6bfd4aad9e6836938d1eed35b0c20af803aa869a))
+
+- **npm:** reproduce Homebrew keg discovery ([1ab1869](https://github.com/katesongsy/dort/commit/1ab186994e1d30bd22636c3e6e23f107b1ca3e17))
+
+- **install:** reproduce the missing Homebrew sudo prompt ([ec4e150](https://github.com/katesongsy/dort/commit/ec4e1501f385ed49534feed049e7fd876694a646))
 ## v0.9.1 — 2026-12-23
 
 ### Fixes
