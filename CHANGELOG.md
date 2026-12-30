@@ -33,6 +33,8 @@ Uncommitted changes are not included. Untagged history appears under Unreleased.
 
 ### Tests
 
+- **tui:** wait for Undo in the history footer ([7c19b70](https://github.com/katesongsy/dort/commit/7c19b70706a7c35eae1ab9aad058b0abc629a4db))
+
 - **tui:** wait for history copies before navigating ([8cd2089](https://github.com/katesongsy/dort/commit/8cd20897fc5574595d6b5392086b6edd6df0df30))
 
 - **tui:** wait for npm settings after picker selection ([97f5c34](https://github.com/katesongsy/dort/commit/97f5c34f9b106d250e2b82cf43da2b14fff1b6df))
