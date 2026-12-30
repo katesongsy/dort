@@ -58,11 +58,20 @@ fn npm_layout(entry: &Path, canonical: &Path) -> Option<(PathBuf, PathBuf)> {
     {
         let prefix = cellar.parent().filter(|p| *p != Path::new("/"))?;
         let cli = physical_cli.or_else(|| {
+            let adjacent_cli = physical_prefix.join("bin/npm").canonicalize().ok();
+            if let Some(cli) = adjacent_cli.as_ref().filter(|cli| {
+                cli.starts_with(physical_prefix)
+                    && cli.ends_with("npm-cli.js")
+                    && cli.is_file()
+                    && cli.to_str().is_some()
+            }) {
+                return Some(cli.clone());
+            }
             let cli = layout_cli(prefix)?;
             if cli.starts_with(cellar) {
                 return None;
             }
-            (physical_prefix.join("bin/npm").canonicalize().ok().as_ref() == Some(&cli)
+            (adjacent_cli.as_ref() == Some(&cli)
                 || (physical_prefix
                     .parent()
                     .is_some_and(|formula| formula.ends_with("node"))
@@ -269,12 +278,18 @@ impl Inputs {
             prefix: Some(prefix),
         })
     }
-    /// Bound the immediate children of known manager version folders. No recursive walk
-    /// or manager invocation; PATH candidates are always offered first.
     pub fn npm_candidates(
         &self,
         host: &HostContext,
         manifest: Option<PathBuf>,
+    ) -> Vec<NpmCandidate> {
+        self.discover_npm_candidates(host, manifest, self.homebrew_prefix.as_deref())
+    }
+    fn discover_npm_candidates(
+        &self,
+        host: &HostContext,
+        manifest: Option<PathBuf>,
+        homebrew_prefix: Option<&Path>,
     ) -> Vec<NpmCandidate> {
         let mut entries: Vec<_> = self
             .search_path()
@@ -304,23 +319,28 @@ impl Inputs {
             versions.sort();
             entries.extend(versions);
         }
-        let mut result: Vec<NpmCandidate> = vec![];
-        for entry in entries {
+        let append = |result: &mut Vec<NpmCandidate>, entry: PathBuf| {
             let Some(request) = self.npm_request(&entry, manifest.clone()) else {
-                continue;
+                return;
             };
-            // A PATH alias and its versioned executable describe the same physical pair.
             if result.iter().any(|c| {
                 c.request.executable == request.executable && c.request.npm_cli == request.npm_cli
             }) {
-                continue;
+                return;
             }
             if let Some(candidate) = NpmCandidate::from_request(host, request) {
                 result.push(candidate);
-                if result.len() == 64 {
-                    break;
-                }
             }
+        };
+        let mut result = vec![];
+        for entry in entries {
+            append(&mut result, entry);
+            if result.len() == 64 {
+                break;
+            }
+        }
+        if let Some(prefix) = homebrew_prefix {
+            append(&mut result, prefix.join("bin/node"));
         }
         result
     }
@@ -466,7 +486,7 @@ impl Inputs {
             {
                 request
             } else {
-                let mut candidates = self.npm_candidates(host, manifest.clone());
+                let mut candidates = self.discover_npm_candidates(host, manifest.clone(), None);
                 if candidates.len() > 1 {
                     return Err(invalid("Choose an unambiguous Node with --npm-node."));
                 }
@@ -517,7 +537,7 @@ impl Inputs {
                     "Selected Node/npm settings need adjustment.",
                 )
             } else {
-                let candidates = self.npm_candidates(host, manifest.clone());
+                let candidates = self.discover_npm_candidates(host, manifest.clone(), None);
                 if candidates.len() == 1 {
                     (
                         candidates[0].request.clone(),

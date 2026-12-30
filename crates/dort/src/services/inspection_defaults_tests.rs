@@ -337,13 +337,12 @@ fn runtime_picker_lists_off_path_linuxbrew_without_overriding_a_single_path_runt
         vec![distro.clone(), brew.clone()]
     );
     assert_eq!(default_node(inputs.clone()), distro);
-    assert_eq!(
-        default_node(Inputs {
-            search_dirs: vec![],
-            ..inputs.clone()
-        }),
-        brew
-    );
+    let off_path_only = Inputs {
+        search_dirs: vec![],
+        ..inputs.clone()
+    };
+    assert_eq!(picker_paths(off_path_only.clone()), vec![brew.clone()]);
+    assert!(default_node(off_path_only).as_os_str().is_empty());
 
     let on_path = Inputs {
         search_dirs: vec![brew_bin, distro.parent().unwrap().to_owned()],
