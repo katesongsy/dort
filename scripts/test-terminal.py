@@ -713,7 +713,7 @@ def history_copies(binary):
             session.wait(b"3 Interruptions")
             assert b"Saved copies" not in session.screen.text()
             session.resize((24, 110))
-            session.wait(b"Saved copies")
+            session.wait(b"Original file          home/.other-proof")
             session.press(b"\x1b[B", b"Original file          home/.history-proof")
             screen = session.stable()
             right = b"\n".join(line[56:] for line in screen.splitlines())
