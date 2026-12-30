@@ -35,7 +35,11 @@ All Homebrew tools in this repository share one local Homebrew program. All npm 
 
 Dort derives the command search path automatically from PATH and existing local settings. Review the exact command and search path before running a package-manager check or install.
 
-Use **Choose runtime** to select a detected Node installation, or enter the exact Node and npm CLI paths. Use **Choose install location** to select a folder. For an unusual layout, choose **Run npm prefix discovery** to suggest the native location before saving. Dort lists the packages under that location and installs commands into its `bin` folder. A read-only location can be checked. To install, choose a writable location. A user-owned native prefix, including Homebrew or an existing nvm installation, is supported. Dort does not switch selected runtimes or change PATH automatically.
+Use **Node runtime** to select a detected Node installation and its matching npm CLI. For an unusual layout, choose **Enter custom runtime** and enter both paths.
+
+**Install location** follows the detected runtime by default. For Homebrew Node, the default is the Homebrew installation root. Choose another folder or use **Enter custom location** to keep a location when you switch runtimes. Select **Use runtime default** to follow the runtime again. **Run npm prefix discovery** queries npm for its native location.
+
+Dort lists packages under the install location and installs commands into its `bin` folder. You can check a read-only location. To install, choose a writable folder. Dort does not change PATH or switch your shell's Node runtime.
 
 Saving paths stays on this host and does not run a package manager. Changing location leaves old packages in place. Revalidate settings if Node changes or disappears. If a command directory is missing from PATH, Dort shows the path to add before install.
 

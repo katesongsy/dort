@@ -265,7 +265,8 @@ impl Topic {
             }
             Self::NpmSettings => {
                 guide!("npm tool settings", "Select the Node installation and npm install location for this repository. Node can be installed separately.";
-                    "Choose runtime and install location" => "Space opens the focused runtime or install-location picker. F4 selects a detected runtime. F6 chooses an install location or runs the native location query. Choose the explicit manual path option for unusual layouts. Check a read-only location or choose a writable folder to install.",
+                    "Node runtime" => "Press F4 or Space on Node runtime to open the picker. A detected runtime sets both paths. Choose Enter custom runtime to edit the Node and npm CLI paths together.",
+                    "Install location" => "Press F6 or Space on Install location to open the picker. A chosen location stays when you switch runtimes. Choose Use runtime default to follow the runtime again. Check a read-only location or choose a writable folder to install.",
                     "Save on this host" => "Saving affects all npm tools in this repository on this machine. Changing the install location leaves existing packages in place. Validate paths in dry run checks the inputs without saving.",
                 )
             }

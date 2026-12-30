@@ -118,12 +118,12 @@ fn back_returns_to_the_actual_tool_parent_with_retained_drafts() {
     let f = Fixture::new();
     let mut app = app(&f, false);
     settings(&f, &mut app);
-    app.tools_view.settings.fields[0] = "retained setting".into();
+    app.tools_view.settings.brew_program = "retained setting".into();
     key(&mut app, KeyCode::Esc);
     assert!(app.tools_view.declared_details);
     let task = key(&mut app, KeyCode::Char('s')).unwrap();
     run(&f, &mut app, task);
-    assert_eq!(app.tools_view.settings.fields[0], "retained setting");
+    assert_eq!(app.tools_view.settings.brew_program, "retained setting");
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('e'));
     app.tools_view.declaration.fields[1] = "retained-profile".into();

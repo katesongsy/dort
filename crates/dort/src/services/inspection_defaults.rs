@@ -102,9 +102,10 @@ fn npm_layout(entry: &Path, canonical: &Path) -> Option<(PathBuf, PathBuf)> {
 pub struct NpmCandidate {
     pub request: Request,
     pub label: String,
+    pub detected: bool,
 }
 impl NpmCandidate {
-    fn from_request(host: &HostContext, request: Request) -> Option<Self> {
+    fn from_request(host: &HostContext, request: Request, detected: bool) -> Option<Self> {
         let binding = binding(&request)?;
         dort_core::tools::npm_runtime::Identity::observe(&binding).ok()?;
         let access = if dort_core::tools::install::npm::install_location(
@@ -148,7 +149,11 @@ impl NpmCandidate {
             "{source} {version} · {} · {access}",
             binding.prefix.display()
         );
-        Some(Self { request, label })
+        Some(Self {
+            request,
+            label,
+            detected,
+        })
     }
 }
 
@@ -328,7 +333,7 @@ impl Inputs {
             }) {
                 return;
             }
-            if let Some(candidate) = NpmCandidate::from_request(host, request) {
+            if let Some(candidate) = NpmCandidate::from_request(host, request, true) {
                 result.push(candidate);
             }
         };
@@ -633,7 +638,7 @@ pub fn edit_provider(
     if scope.query == Query::NpmGlobals {
         for saved in legacy_npm_settings(rows) {
             let request = saved_request(&manifest, saved);
-            if let Some(c) = NpmCandidate::from_request(host, request)
+            if let Some(c) = NpmCandidate::from_request(host, request, false)
                 && !candidates.iter().any(|old| {
                     old.request.executable == c.request.executable
                         && old.request.npm_cli == c.request.npm_cli

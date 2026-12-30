@@ -5,6 +5,7 @@ use super::{
     help::Topic,
     shell::{AdoptionDraft, Form, Overlay},
     tool_declaration::{self, PROVIDER_FIELD},
+    tools::NpmPicker,
     tools_install,
 };
 use ratatui::{Frame, crossterm::event::KeyCode};
@@ -193,7 +194,8 @@ enum Value {
     ClosureProvider(usize),
     NpmCandidate(usize),
     NpmLocation(std::path::PathBuf),
-    NpmManual,
+    NpmDefaultLocation,
+    NpmCustomPaths(NpmPicker),
     NpmDiscoverPrefix,
     SaveProfile(String, dort_core::profiles::Choice),
     DeclarationProvider {
@@ -604,27 +606,29 @@ impl App {
             _ => None,
         }
     }
-    pub(super) fn npm_settings_picker_label(&self) -> Option<&'static str> {
+    fn focused_npm_settings_picker(&self) -> Option<NpmPicker> {
         if self.form_page() == Some("tool settings") && self.form_has_focus() {
-            self.tools_view.settings.picker_label()
+            self.tools_view.settings.focused_picker()
         } else {
             None
         }
+    }
+    pub(super) fn npm_settings_picker_label(&self) -> Option<&'static str> {
+        self.focused_npm_settings_picker().map(NpmPicker::label)
     }
     pub(super) fn open_control_choice(&mut self, control: ControlChoice) -> bool {
         if self.is_busy() || self.help.is_some() || self.more.is_some() || self.choice.is_some() {
             return false;
         }
-        let control =
-            if control == ControlChoice::Field && self.npm_settings_picker_label().is_some() {
-                if self.tools_view.settings.focus == 2 {
-                    ControlChoice::NpmLocation
-                } else {
-                    ControlChoice::InstallProvider
-                }
-            } else {
-                control
-            };
+        let control = if control == ControlChoice::Field {
+            match self.focused_npm_settings_picker() {
+                Some(NpmPicker::Runtime) => ControlChoice::InstallProvider,
+                Some(NpmPicker::Location) => ControlChoice::NpmLocation,
+                None => control,
+            }
+        } else {
+            control
+        };
         if control == ControlChoice::Field
             && let Some(field) = self.focused_reference()
         {
@@ -649,62 +653,62 @@ impl App {
         }
         let tools = &self.tools_view;
         let choice = if tools.settings_open
-            && tools.settings.count() == 3
-            && matches!(
-                control,
-                ControlChoice::InstallProvider | ControlChoice::NpmLocation
-            ) {
+            && let Some((node, cli)) = tools.settings.npm_paths()
+            && let Some(picker) = match control {
+                ControlChoice::InstallProvider => Some(NpmPicker::Runtime),
+                ControlChoice::NpmLocation => Some(NpmPicker::Location),
+                ControlChoice::Field => None,
+            } {
             let editor = tools.settings.editor.as_ref().expect("npm settings");
-            let (title, mut items) = if control == ControlChoice::NpmLocation {
-                (
-                    "Choose install location",
-                    editor
-                        .locations
-                        .iter()
-                        .map(|(path, status)| Item {
-                            label: path.display().to_string(),
-                            scope: status.clone(),
-                            value: Value::NpmLocation(path.clone()),
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            } else {
-                (
-                    "Choose Node runtime",
-                    editor
-                        .candidates
-                        .iter()
-                        .enumerate()
-                        .map(|(index, candidate)| Item {
-                            label: candidate.request.executable.display().to_string(),
-                            scope: candidate.label.clone(),
-                            value: Value::NpmCandidate(index),
-                        })
-                        .collect::<Vec<_>>(),
-                )
+            let items = match picker {
+                NpmPicker::Runtime => editor
+                    .candidates
+                    .iter()
+                    .enumerate()
+                    .map(|(index, candidate)| Item {
+                        label: candidate.request.executable.display().to_string(),
+                        scope: candidate.label.clone(),
+                        value: Value::NpmCandidate(index),
+                    })
+                    .chain(std::iter::once(Item {
+                        label: "Enter custom runtime".into(),
+                        scope: "Edit the Node and npm CLI paths together".into(),
+                        value: Value::NpmCustomPaths(picker),
+                    }))
+                    .collect(),
+                NpmPicker::Location => {
+                    let default = tools.settings.npm_default_location();
+                    let mut items = vec![Item {
+                        label: "Use runtime default".into(),
+                        scope: if default.is_empty() {
+                            "Follow the next detected runtime".into()
+                        } else {
+                            default.into()
+                        },
+                        value: Value::NpmDefaultLocation,
+                    }];
+                    items.extend(editor.locations.iter().map(|(path, status)| Item {
+                        label: path.display().to_string(),
+                        scope: status.clone(),
+                        value: Value::NpmLocation(path.clone()),
+                    }));
+                    if !self.dry_run && !node.is_empty() && !cli.is_empty() {
+                        items.push(Item {
+                            label: "Run npm prefix discovery".into(),
+                            scope: format!("{node} {cli} prefix --global (reads native default)"),
+                            value: Value::NpmDiscoverPrefix,
+                        });
+                    }
+                    items.push(Item {
+                        label: "Enter custom location".into(),
+                        scope: "Edit the install folder".into(),
+                        value: Value::NpmCustomPaths(picker),
+                    });
+                    items
+                }
             };
-            if control == ControlChoice::NpmLocation
-                && !self.dry_run
-                && !tools.settings.fields[0].is_empty()
-                && !tools.settings.fields[1].is_empty()
-            {
-                items.push(Item {
-                    label: "Run npm prefix discovery".into(),
-                    scope: format!(
-                        "{} {} prefix --global (reads native default)",
-                        tools.settings.fields[0].as_str(),
-                        tools.settings.fields[1].as_str()
-                    ),
-                    value: Value::NpmDiscoverPrefix,
-                });
-            }
-            items.push(Item {
-                label: "Enter exact paths".into(),
-                scope: "Edit settings fields".into(),
-                value: Value::NpmManual,
-            });
             Some(Choice::new(
-                title,
+                picker.label(),
                 Topic::NpmSettings,
                 Choices::Commands(items),
                 0,
@@ -919,7 +923,7 @@ impl App {
                         self.tools_view.settings.choose_npm_runtime(index);
                     }
                     Value::NpmLocation(path) if self.tools_view.settings_open => {
-                        self.tools_view.settings.choose_npm_location(&path);
+                        self.tools_view.settings.choose_npm_location(Some(&path));
                     }
                     Value::NpmDiscoverPrefix if self.tools_view.settings_open && !self.dry_run => {
                         return self.tools_view.settings.discover_prefix(
@@ -929,8 +933,11 @@ impl App {
                             },
                         );
                     }
-                    Value::NpmManual => {
-                        self.tools_view.settings.manual_paths = true;
+                    Value::NpmDefaultLocation => {
+                        self.tools_view.settings.choose_npm_location(None);
+                    }
+                    Value::NpmCustomPaths(picker) => {
+                        self.tools_view.settings.edit_npm_paths(picker);
                     }
                     Value::ClosureProvider(index) => {
                         self.tools_view.installation.choose_closure_provider(index)

@@ -158,7 +158,7 @@ impl App {
                     }
                 }
             } else if t.settings_open {
-                if t.settings.count() == 3 {
+                if t.settings.is_npm() {
                     "Tools / Settings / npm"
                 } else {
                     "Tools / Settings / Homebrew"
