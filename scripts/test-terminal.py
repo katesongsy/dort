@@ -2204,7 +2204,7 @@ def run():
             session.wait(b"OUTCOME")
             session.send(b"\r")
             session.wait(b"Event details")
-            session.wait(b"Available for review")
+            session.wait(b"b Undo")
             session.send(b'b')
             session.wait(b'Undo: Adopt files')
             session.ready_review(b'y Undo operation')
