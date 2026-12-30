@@ -6,7 +6,10 @@ use super::{
     line_edit::LineEdit,
     local_paths::LocalPaths,
 };
-use crate::services::inspection_defaults::{self, SettingsEditor};
+use crate::services::{
+    inspection_defaults::{self, SettingsEditor},
+    tools::Request,
+};
 use dort_core::{
     model::Tool,
     tools::{declaration::Change, inspection::Query},
@@ -17,7 +20,10 @@ use ratatui::{
     layout::{Constraint, Rect},
     widgets::{Cell, Row},
 };
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -29,84 +35,245 @@ pub(super) enum Page {
     History,
     Installed,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum NpmPicker {
+    Runtime,
+    Location,
+}
+impl NpmPicker {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Runtime => "Choose Node runtime",
+            Self::Location => "Choose install location",
+        }
+    }
+}
+#[derive(Clone, Copy)]
+pub(super) enum SettingsPath {
+    Brew,
+    Node,
+    NpmCli,
+    Location,
+}
+#[derive(Default)]
+enum NpmEdit {
+    #[default]
+    Choices,
+    Runtime,
+    Location(LineEdit),
+}
+enum InstallLocation {
+    RuntimeDefault,
+    Chosen(String),
+}
+impl InstallLocation {
+    fn from_path(path: Option<&Path>, default: &str) -> Self {
+        match path {
+            Some(path) if path != Path::new(default) => Self::Chosen(path.display().to_string()),
+            _ => Self::RuntimeDefault,
+        }
+    }
+}
+struct NpmRuntime {
+    node: LineEdit,
+    cli: LineEdit,
+    default_prefix: String,
+}
+impl NpmRuntime {
+    fn new(request: &Request, editor: &SettingsEditor) -> Self {
+        let default_prefix = editor
+            .candidates
+            .iter()
+            .find(|candidate| {
+                candidate.detected
+                    && candidate.request.executable == request.executable
+                    && candidate.request.npm_cli == request.npm_cli
+            })
+            .and_then(|candidate| candidate.request.prefix.as_deref());
+        Self {
+            node: request.executable.display().to_string().into(),
+            cli: path_text(request.npm_cli.as_deref()).into(),
+            default_prefix: path_text(default_prefix),
+        }
+    }
+}
+struct NpmDraft {
+    runtime: NpmRuntime,
+    location: InstallLocation,
+    edit: NpmEdit,
+}
+impl NpmDraft {
+    fn new(editor: &SettingsEditor) -> Self {
+        let runtime = NpmRuntime::new(&editor.request, editor);
+        let location =
+            InstallLocation::from_path(editor.request.prefix.as_deref(), &runtime.default_prefix);
+        Self {
+            runtime,
+            location,
+            edit: NpmEdit::Choices,
+        }
+    }
+    fn location(&self) -> &str {
+        if let NpmEdit::Location(path) = &self.edit {
+            return path.as_str();
+        }
+        match &self.location {
+            InstallLocation::RuntimeDefault => &self.runtime.default_prefix,
+            InstallLocation::Chosen(path) => path,
+        }
+    }
+}
+fn path_text(path: Option<&Path>) -> String {
+    path.map(|p| p.display().to_string()).unwrap_or_default()
+}
 #[derive(Default)]
 pub struct Settings {
-    pub fields: [LineEdit; 3],
+    pub brew_program: LineEdit,
     pub focus: usize,
     pub editor: Option<SettingsEditor>,
     pub error: Option<String>,
-    pub(super) manual_paths: bool,
+    npm: Option<NpmDraft>,
 }
 impl Settings {
     pub(super) fn dirty(&self) -> bool {
         self.editor.as_ref().is_some_and(|editor| {
             let request = &editor.request;
-            self.fields[0].as_str() != request.executable.to_string_lossy()
-                || (self.count() == 3
-                    && (self.fields[1].as_str()
-                        != request.npm_cli.as_ref().map_or_else(
-                            || std::borrow::Cow::Borrowed(""),
-                            |path| path.to_string_lossy(),
-                        )
-                        || self.fields[2].as_str()
-                            != request.prefix.as_ref().map_or_else(
-                                || std::borrow::Cow::Borrowed(""),
-                                |path| path.to_string_lossy(),
-                            )))
+            if let Some(npm) = &self.npm {
+                npm.runtime.node.as_str() != request.executable.to_string_lossy()
+                    || npm.runtime.cli.as_str() != path_text(request.npm_cli.as_deref())
+                    || npm.location() != path_text(request.prefix.as_deref())
+            } else {
+                self.brew_program.as_str() != request.executable.to_string_lossy()
+            }
         })
     }
-    pub(super) fn picker_label(&self) -> Option<&'static str> {
-        (self.count() == 3 && !self.manual_paths).then_some(if self.focus == 2 {
-            "Choose install location"
+    pub(super) fn is_npm(&self) -> bool {
+        self.npm.is_some()
+    }
+    pub(super) fn focused_picker(&self) -> Option<NpmPicker> {
+        matches!(self.npm.as_ref()?.edit, NpmEdit::Choices).then_some(if self.focus == 0 {
+            NpmPicker::Runtime
         } else {
-            "Choose Node runtime"
+            NpmPicker::Location
         })
+    }
+    pub(super) fn editing_npm_paths(&self) -> bool {
+        self.npm
+            .as_ref()
+            .is_some_and(|npm| !matches!(npm.edit, NpmEdit::Choices))
     }
     pub fn count(&self) -> usize {
         if self
-            .editor
+            .npm
             .as_ref()
-            .is_some_and(|editor| editor.request.query == Query::NpmGlobals)
+            .is_some_and(|npm| !matches!(npm.edit, NpmEdit::Location(_)))
         {
-            3
+            2
         } else {
             1
         }
     }
-    pub fn choose_npm_runtime(&mut self, index: usize) {
-        let Some(editor) = self.editor.as_mut() else {
+    pub(super) fn focused_path(&self) -> Option<SettingsPath> {
+        match self.npm.as_ref().map(|npm| &npm.edit) {
+            None => Some(SettingsPath::Brew),
+            Some(NpmEdit::Choices) => None,
+            Some(NpmEdit::Runtime) if self.focus == 0 => Some(SettingsPath::Node),
+            Some(NpmEdit::Runtime) => Some(SettingsPath::NpmCli),
+            Some(NpmEdit::Location(_)) => Some(SettingsPath::Location),
+        }
+    }
+    pub(super) fn path_line_mut(&mut self, path: SettingsPath) -> Option<&mut LineEdit> {
+        match path {
+            SettingsPath::Brew => Some(&mut self.brew_program),
+            SettingsPath::Node => Some(&mut self.npm.as_mut()?.runtime.node),
+            SettingsPath::NpmCli => Some(&mut self.npm.as_mut()?.runtime.cli),
+            SettingsPath::Location => match &mut self.npm.as_mut()?.edit {
+                NpmEdit::Location(path) => Some(path),
+                _ => None,
+            },
+        }
+    }
+    pub(super) fn update_path(&mut self, path: SettingsPath, edit: impl FnOnce(&mut LineEdit)) {
+        let Some(line) = self.path_line_mut(path) else {
             return;
         };
-        let Some(candidate) = editor.candidates.get(index) else {
-            return;
-        };
-        let request = &candidate.request;
-        self.manual_paths = false;
-        self.fields[0] = request.executable.display().to_string().into();
-        editor.request.search_dirs = request.search_dirs.clone();
-        self.fields[1] = request
-            .npm_cli
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default()
-            .into();
-        self.fields[2] = request
-            .prefix
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default()
-            .into();
+        let before =
+            matches!(path, SettingsPath::Node | SettingsPath::NpmCli).then(|| line.clone());
+        edit(line);
+        if before.is_some_and(|before| before != *line)
+            && let Some(npm) = &mut self.npm
+        {
+            npm.runtime.default_prefix.clear();
+            if matches!(path, SettingsPath::Node) {
+                npm.runtime.cli.clear();
+            }
+        }
         self.error = None;
     }
-    pub fn choose_npm_location(&mut self, location: &std::path::Path) {
-        self.manual_paths = false;
-        self.fields[2] = location.display().to_string().into();
-        self.error = None;
+    pub(super) fn npm_paths(&self) -> Option<(&str, &str)> {
+        let npm = self.npm.as_ref()?;
+        Some((npm.runtime.node.as_str(), npm.runtime.cli.as_str()))
     }
-    pub fn discover_prefix(&mut self, paths: LocalPaths<'_>) -> Option<Task> {
+    pub(super) fn npm_default_location(&self) -> &str {
+        self.npm
+            .as_ref()
+            .map_or("", |npm| npm.runtime.default_prefix.as_str())
+    }
+    pub fn choose_npm_runtime(&mut self, index: usize, paths: LocalPaths<'_>) {
+        self.finish_npm_path_edit(paths);
+        if let Some(npm) = &mut self.npm
+            && let Some(editor) = &mut self.editor
+            && let Some(candidate) = editor.candidates.get(index)
+        {
+            npm.runtime = NpmRuntime::new(&candidate.request, editor);
+            editor
+                .request
+                .search_dirs
+                .clone_from(&candidate.request.search_dirs);
+            npm.edit = NpmEdit::Choices;
+            self.focus = 0;
+            self.error = None;
+        }
+    }
+    pub fn choose_npm_location(&mut self, location: Option<&Path>) {
+        if let Some(npm) = &mut self.npm {
+            npm.location = InstallLocation::from_path(location, &npm.runtime.default_prefix);
+            npm.edit = NpmEdit::Choices;
+            self.focus = 1;
+            self.error = None;
+        }
+    }
+    pub(super) fn edit_npm_paths(&mut self, picker: NpmPicker, paths: LocalPaths<'_>) {
+        if matches!(picker, NpmPicker::Runtime) {
+            self.finish_npm_path_edit(paths);
+        }
+        if let Some(npm) = &mut self.npm {
+            npm.edit = match picker {
+                NpmPicker::Runtime => NpmEdit::Runtime,
+                NpmPicker::Location => NpmEdit::Location(npm.location().into()),
+            };
+            self.focus = 0;
+            self.error = None;
+        }
+    }
+    fn finish_npm_path_edit(&mut self, paths: LocalPaths<'_>) {
+        if let Some(npm) = &mut self.npm {
+            let edit = std::mem::take(&mut npm.edit);
+            self.focus = usize::from(matches!(edit, NpmEdit::Location(_)));
+            if let NpmEdit::Location(path) = edit
+                && path.as_str() != npm.location()
+            {
+                let prefix = (!path.is_empty()).then(|| paths.expand_home(&path));
+                npm.location =
+                    InstallLocation::from_path(prefix.as_deref(), &npm.runtime.default_prefix);
+            }
+        }
+    }
+    pub fn discover_prefix(&self, paths: LocalPaths<'_>) -> Option<Task> {
         let mut request = self.editor.as_ref()?.request.clone();
-        request.executable = paths.expand_home(&self.fields[0]);
-        request.npm_cli = Some(paths.expand_home(&self.fields[1]));
+        let (node, cli) = self.npm_paths()?;
+        request.executable = paths.expand_home(node);
+        request.npm_cli = Some(paths.expand_home(cli));
         request.prefix = None;
         request.search_dirs =
             inspection_defaults::settings_execution_path(&request.executable, &request.search_dirs);
@@ -115,16 +282,22 @@ impl Settings {
     pub fn prepare(&self, preview_only: bool, paths: LocalPaths<'_>) -> Option<Task> {
         let mut editor = self.editor.clone()?;
         let request = &mut editor.request;
-        request.executable = paths.expand_home(&self.fields[0]);
-        if request.query == Query::NpmGlobals {
-            request.npm_cli = Some(paths.expand_home(&self.fields[1]));
-            request.prefix = Some(paths.expand_home(&self.fields[2]));
+        if let Some(npm) = &self.npm {
+            request.executable = paths.expand_home(&npm.runtime.node);
+            request.npm_cli = Some(paths.expand_home(&npm.runtime.cli));
+            let location = or_label(npm.location(), &npm.runtime.default_prefix);
+            request.prefix = (!location.is_empty()).then(|| paths.expand_home(location));
+        } else {
+            request.executable = paths.expand_home(&self.brew_program);
         }
         Some(Task::ToolsSettingsSave {
             editor,
             preview_only,
         })
     }
+}
+fn or_label<'a>(value: &'a str, empty: &'a str) -> &'a str {
+    if value.is_empty() { empty } else { value }
 }
 #[derive(Default)]
 pub struct State {
@@ -388,27 +561,18 @@ impl State {
             .as_ref()
             .is_none_or(|previous| !previous.matches(&editor))
         {
-            let request = &editor.request;
             self.settings.focus = 0;
-            self.settings.fields = [
-                request.executable.display().to_string(),
-                request
-                    .npm_cli
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default(),
-                request
-                    .prefix
-                    .as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_default(),
-            ]
-            .map(LineEdit::from);
+            if editor.request.query == Query::NpmGlobals {
+                self.settings.npm = Some(NpmDraft::new(&editor));
+            } else {
+                self.settings.npm = None;
+                self.settings.brew_program = editor.request.executable.display().to_string().into();
+            }
         }
         self.settings.editor = Some(editor);
         self.settings.error = None;
     }
-    pub fn settings_saved(&mut self, request: crate::services::tools::Request) {
+    pub fn settings_saved(&mut self, request: Request) {
         // Both provider inventories and declared results may have changed scope.
         self.installed = Default::default();
         if let Some(editor) = self
@@ -416,6 +580,12 @@ impl State {
             .iter_mut()
             .find(|e| e.request.query == request.query)
         {
+            if request.query == Query::NpmGlobals
+                && let Some(current) = &self.settings.editor
+            {
+                editor.candidates.clone_from(&current.candidates);
+                editor.locations.clone_from(&current.locations);
+            }
             editor.request = request;
             editor.saved = true;
             editor.legacy_warning = false;
@@ -530,6 +700,10 @@ impl State {
         if self.settings_open {
             let n = self.settings.count();
             return Some(match key.code {
+                KeyCode::Esc if self.settings.editing_npm_paths() => {
+                    self.settings.finish_npm_path_edit(paths);
+                    None
+                }
                 KeyCode::Esc => self.back(),
                 KeyCode::Tab => {
                     self.settings.focus = (self.settings.focus + 1) % n;
@@ -550,11 +724,9 @@ impl State {
                 }
                 KeyCode::Enter => self.settings.prepare(dry_run, paths),
                 _ => {
-                    if self.settings.picker_label().is_some() {
-                        return Some(None);
+                    if let Some(path) = self.settings.focused_path() {
+                        self.settings.update_path(path, |line| line.key(key));
                     }
-                    self.settings.error = None;
-                    self.settings.fields[self.settings.focus.min(n - 1)].key(key);
                     None
                 }
             });
@@ -584,31 +756,47 @@ impl State {
             return;
         }
         if self.settings_open {
-            let labels = [
-                if self
-                    .settings
-                    .editor
-                    .as_ref()
-                    .is_some_and(|editor| editor.request.query == Query::NpmGlobals)
-                {
-                    "Node program"
-                } else {
-                    "Homebrew program"
+            let (fields, cursor, choices): (_, _, &[usize]) = match &self.settings.npm {
+                Some(npm) => match npm.edit {
+                    NpmEdit::Choices => (
+                        vec![
+                            (
+                                "Node runtime",
+                                or_label(&npm.runtime.node, "Choose a runtime"),
+                            ),
+                            (
+                                "Install location",
+                                or_label(npm.location(), "Choose a location"),
+                            ),
+                        ],
+                        None,
+                        &[0, 1],
+                    ),
+                    NpmEdit::Runtime => (
+                        vec![
+                            ("Node program", npm.runtime.node.as_str()),
+                            ("npm CLI script", npm.runtime.cli.as_str()),
+                        ],
+                        Some(if self.settings.focus == 0 {
+                            npm.runtime.node.cursor()
+                        } else {
+                            npm.runtime.cli.cursor()
+                        }),
+                        &[],
+                    ),
+                    NpmEdit::Location(ref path) => (
+                        vec![("Install location", path.as_str())],
+                        Some(path.cursor()),
+                        &[],
+                    ),
                 },
-                if self.settings.manual_paths {
-                    "npm CLI script"
-                } else {
-                    "npm CLI script (paired runtime)"
-                },
-                "Install location",
-            ];
-            let fields = labels
-                .iter()
-                .zip(&self.settings.fields)
-                .take(self.settings.count())
-                .map(|(a, b)| (*a, b.as_str()))
-                .collect::<Vec<_>>();
-            let npm = self.settings.count() == 3;
+                None => (
+                    vec![("Homebrew program", self.settings.brew_program.as_str())],
+                    Some(self.settings.brew_program.cursor()),
+                    &[],
+                ),
+            };
+            let npm = self.settings.is_npm();
             let note = if dry_run {
                 "Dry run validates paths without saving."
             } else if self
@@ -618,10 +806,10 @@ impl State {
                 .is_some_and(|e| e.legacy_warning)
             {
                 "Save one selection for all packages from this provider, replacing older per-tool settings."
-            } else if npm && self.settings.manual_paths {
-                "Manual paths. F4/F6 return to runtime/location choices. All npm tools in this repository share these settings."
+            } else if self.settings.editing_npm_paths() {
+                "Press Esc to return to npm settings and keep your edits."
             } else if npm {
-                "Choose runtime/location; all npm tools in this repository share these settings. Enter exact paths from either picker if needed."
+                "All npm tools in this repository share these settings."
             } else {
                 "Applies to all Homebrew tools in this repository."
             };
@@ -646,9 +834,9 @@ impl State {
                     ratatui::crossterm::event::KeyModifiers::NONE,
                 )),
             });
-            if let Some(label) = self.settings.picker_label() {
+            if let Some(picker) = self.settings.focused_picker() {
                 buttons.push(ui::ActionButton {
-                    label,
+                    label: picker.label(),
                     key: "Space",
                     target: Target::Key(KeyEvent::new(
                         KeyCode::Char(' '),
@@ -689,15 +877,8 @@ impl State {
                 hits,
                 |i| Target::ToolsControl(i, false),
                 ui::FormActions {
-                    cursor: Some(
-                        self.settings.fields[self.settings.focus.min(self.settings.count() - 1)]
-                            .cursor(),
-                    ),
-                    choices: if self.settings.picker_label().is_some() {
-                        &[0, 1, 2]
-                    } else {
-                        &[]
-                    },
+                    cursor,
+                    choices,
                     toggles: &[],
                     buttons: &buttons,
                     feedback: Some(ui::Feedback {

@@ -425,16 +425,16 @@ impl App {
                         .editor
                         .as_ref()
                         .is_some_and(|e| e.manifest == manifest)
-                    && crate::services::expand_home(
-                        std::path::Path::new(settings.fields[0].as_str()),
-                        &self.home,
-                    ) == node
-                    && crate::services::expand_home(
-                        std::path::Path::new(settings.fields[1].as_str()),
-                        &self.home,
-                    ) == cli
+                    && settings.npm_paths().is_some_and(|(node_path, cli_path)| {
+                        crate::services::expand_home(std::path::Path::new(node_path), &self.home)
+                            == node
+                            && crate::services::expand_home(
+                                std::path::Path::new(cli_path),
+                                &self.home,
+                            ) == cli
+                    })
                 {
-                    settings.choose_npm_location(&prefix);
+                    settings.choose_npm_location(Some(&prefix));
                     self.status =
                         "Native install location found. Review settings before saving.".into();
                 }

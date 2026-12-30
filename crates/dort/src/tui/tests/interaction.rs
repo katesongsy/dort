@@ -163,7 +163,7 @@ fn unicode_typography_renders_and_unsafe_provider_metadata_stays_escaped() {
     let mut app = App::new(false);
     app.tab = Tab::Tools;
     app.tools_view.settings_open = true;
-    app.tools_view.settings.fields[0] = path.display().to_string().into();
+    app.tools_view.settings.brew_program = path.display().to_string().into();
     app.status = "Provider metadata: · \u{202e}\u{1b}".to_owned().into();
     let s = render(&app, 320, 40);
     assert!(s.contains("Tools / Settings"));

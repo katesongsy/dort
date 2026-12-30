@@ -269,6 +269,9 @@ pub fn actions(app: &App) -> Vec<ui::ActionButton> {
             if action.key == "Esc" {
                 action.label = match owner {
                     "declaration" if app.tools_view.declaration.dirty() => "Keep draft",
+                    "tool settings" if app.tools_view.settings.editing_npm_paths() => {
+                        "Back to settings"
+                    }
                     "tool settings" if app.tools_view.settings.dirty() => "Keep draft",
                     "adopt" => "Keep draft",
                     "batch item" | "git scope" => "Stop editing",

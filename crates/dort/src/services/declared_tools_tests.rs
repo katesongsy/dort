@@ -96,7 +96,7 @@ esac
             profiles: vec![],
             detection: super::inspection_defaults::Inputs {
                 search_dirs: vec![self.bin.clone()],
-                overrides: vec![],
+                ..Default::default()
             },
         }
     }

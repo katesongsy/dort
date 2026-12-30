@@ -1,7 +1,8 @@
-use super::inspection_defaults::Inputs;
+use super::inspection_defaults::{Inputs, edit_provider};
 use dort_core::{
     context::HostContext,
     platform::{Architecture, Platform},
+    tools::inspection::Query,
 };
 use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
@@ -272,6 +273,87 @@ fn homebrew_keg_uses_the_outer_cli_when_its_npm_links_there() {
     assert!(!f.host.home.join("calls").exists());
 }
 #[test]
+fn homebrew_keg_uses_its_adjacent_libexec_npm_cli_but_refuses_another_keg() {
+    let f = Fixture::new();
+    let node = f.program("homebrew/Cellar/node/26.15.1_2/bin/node");
+    let cli =
+        f.program("homebrew/Cellar/node/26.15.1_2/libexec/lib/node_modules/npm/bin/npm-cli.js");
+    let npm = node.with_file_name("npm");
+    std::os::unix::fs::symlink("../libexec/lib/node_modules/npm/bin/npm-cli.js", &npm).unwrap();
+    let inputs = Inputs {
+        search_dirs: vec![node.parent().unwrap().to_owned()],
+        ..Default::default()
+    };
+    let defaults = inputs.clone().detect(&f.host, None);
+    let request = defaults.choices[1].request.clone().unwrap();
+    assert_eq!(request.executable, node);
+    assert_eq!(request.npm_cli.as_ref(), Some(&cli));
+    assert_eq!(request.prefix.as_ref(), Some(&f.root.join("homebrew")));
+    assert!(request.prepare(&f.host).is_ok());
+
+    fs::remove_file(&npm).unwrap();
+    let other =
+        f.program("homebrew/Cellar/node/26.15.1_1/libexec/lib/node_modules/npm/bin/npm-cli.js");
+    std::os::unix::fs::symlink(other, &npm).unwrap();
+    assert!(inputs.npm_candidates(&f.host, None).is_empty());
+    assert!(!f.host.home.join("calls").exists());
+}
+
+#[test]
+fn runtime_picker_lists_off_path_linuxbrew_without_overriding_a_single_path_runtime() {
+    let f = Fixture::new();
+    let distro = f.program("distro/bin/node");
+    f.program("distro/share/nodejs/npm/bin/npm-cli.js");
+    let brew = f.program("homebrew/Cellar/node/26.15.1_2/bin/node");
+    f.program("homebrew/Cellar/node/26.15.1_2/lib/node_modules/npm/bin/npm-cli.js");
+    let prefix = f.root.join("homebrew");
+    let brew_bin = prefix.join("bin");
+    fs::create_dir(&brew_bin).unwrap();
+    std::os::unix::fs::symlink(&brew, brew_bin.join("node")).unwrap();
+    let inputs = Inputs {
+        search_dirs: vec![distro.parent().unwrap().to_owned()],
+        homebrew_prefix: Some(prefix),
+        ..Default::default()
+    };
+    let manifest = f.manifest("");
+    let picker_paths = |inputs: Inputs| {
+        edit_provider(&f.host, manifest.clone(), Query::NpmGlobals, inputs)
+            .unwrap()
+            .candidates
+            .into_iter()
+            .map(|candidate| candidate.request.executable)
+            .collect::<Vec<_>>()
+    };
+    let default_node = |inputs: Inputs| {
+        inputs.detect(&f.host, None).choices[1]
+            .request
+            .as_ref()
+            .unwrap()
+            .executable
+            .clone()
+    };
+    assert_eq!(
+        picker_paths(inputs.clone()),
+        vec![distro.clone(), brew.clone()]
+    );
+    assert_eq!(default_node(inputs.clone()), distro);
+    let off_path_only = Inputs {
+        search_dirs: vec![],
+        ..inputs.clone()
+    };
+    assert_eq!(picker_paths(off_path_only.clone()), vec![brew.clone()]);
+    assert!(default_node(off_path_only).as_os_str().is_empty());
+
+    let on_path = Inputs {
+        search_dirs: vec![brew_bin, distro.parent().unwrap().to_owned()],
+        ..inputs
+    };
+    assert_eq!(picker_paths(on_path.clone()), vec![brew, distro]);
+    assert!(default_node(on_path).as_os_str().is_empty());
+    assert!(!f.host.home.join("calls").exists());
+}
+
+#[test]
 fn force_linked_versioned_homebrew_node_requires_matching_npm() {
     let f = Fixture::new();
     let node = f.program("homebrew/Cellar/node@22/22.0.0/bin/node");
@@ -311,6 +393,7 @@ fn retained_overrides_are_prepared_without_running_or_silently_replaced() {
     let defaults = Inputs {
         search_dirs: vec![f.root.join("bin")],
         overrides: vec![request],
+        ..Default::default()
     }
     .detect(&f.host, None);
     assert_eq!(
@@ -369,7 +452,7 @@ fn migrate_legacy_locations_only_after_reviewer_selects_one_shared_scope() {
     drop(lock);
     let input = Inputs {
         search_dirs: vec![selected_node.parent().unwrap().to_owned()],
-        overrides: vec![],
+        ..Default::default()
     };
     let mut edit = super::inspection_defaults::edit_provider(
         &f.host,

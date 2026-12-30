@@ -3,11 +3,11 @@ use super::{
     actions::Task,
     app::{App, Tab},
     shell::Action,
-    tests::render,
+    tests::{click_label, render},
 };
 use crate::services::declared_tools_tests::Fixture;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use std::fs;
+use std::{fs, os::unix::fs::symlink, path::Path};
 
 pub(super) fn key(app: &mut App, code: KeyCode) -> Option<Task> {
     app.key(KeyEvent::new(code, KeyModifiers::NONE), 80, 24)
@@ -62,6 +62,7 @@ pub(super) fn settings(f: &Fixture, app: &mut App) {
         panic!("Selected tool settings")
     };
     inputs.search_dirs = vec![f.bin.clone()];
+    inputs.homebrew_prefix = None;
     run(f, app, Task::ToolsSettingsDetect { query, inputs });
     assert!(app.tools_view.settings_open && app.tools_view.settings.editor.is_some());
 }
@@ -97,7 +98,7 @@ fn bad_package_manager_path_stays_in_settings_without_write_warning() {
     let config = f.host.local_config_path();
     let before = fs::read(&config).unwrap();
     settings(&f, &mut app);
-    app.tools_view.settings.fields[0] = f.bin.join("not-installed").display().to_string().into();
+    app.tools_view.settings.brew_program = f.bin.join("not-installed").display().to_string().into();
     let task = key(&mut app, KeyCode::Enter).unwrap();
     run(&f, &mut app, task);
     let screen = render(&app, 48, 14);
@@ -124,12 +125,12 @@ fn saved_paths_survive_restart_and_are_scoped_to_one_manifest_and_provider() {
     let mut first = app(&f, false);
     settings(&f, &mut first);
     assert!(render(&first, 100, 30).contains("Save on this host"));
-    first.tools_view.settings.fields[0] = "relative-program".into();
+    first.tools_view.settings.brew_program = "relative-program".into();
     let task = key(&mut first, KeyCode::Enter).unwrap();
     run(&f, &mut first, task);
     assert!(first.tools_view.settings.error.is_some() && first.error.is_none());
     assert_eq!(fs::read(&config).unwrap(), before);
-    first.tools_view.settings.fields[0] = custom.display().to_string().into();
+    first.tools_view.settings.brew_program = custom.display().to_string().into();
     let task = key(&mut first, KeyCode::Enter).unwrap();
     run(&f, &mut first, task);
     let screen = render(&first, 100, 30);
@@ -146,7 +147,7 @@ fn saved_paths_survive_restart_and_are_scoped_to_one_manifest_and_provider() {
     let mut reopened = app(&f, false);
     settings(&f, &mut reopened);
     assert_eq!(
-        reopened.tools_view.settings.fields[0].as_str(),
+        reopened.tools_view.settings.brew_program.as_str(),
         custom.display().to_string()
     );
     reopened.tools_view.back();
@@ -219,7 +220,7 @@ fn saved_paths_are_rebound_before_execution_and_never_fall_back_when_invalid() {
     let mut ui = app(&f, false);
     settings(&f, &mut ui);
     let custom = f.bin.join("custom-brew");
-    ui.tools_view.settings.fields[0] = custom.display().to_string().into();
+    ui.tools_view.settings.brew_program = custom.display().to_string().into();
     let task = key(&mut ui, KeyCode::Enter).unwrap();
     run(&f, &mut ui, task);
     let mut input = f.input();
@@ -251,15 +252,15 @@ fn settings_and_declaration_drafts_survive_help_but_navigation_drops_reviews() {
     for c in "q?;oC3".chars() {
         assert!(key(&mut app, KeyCode::Char(c)).is_none());
     }
-    let draft = app.tools_view.settings.fields.clone();
+    let draft = app.tools_view.settings.brew_program.clone();
     key(&mut app, KeyCode::F(1)); // Help retains the draft.
     key(&mut app, KeyCode::Esc);
-    assert_eq!(app.tools_view.settings.fields, draft);
+    assert_eq!(app.tools_view.settings.brew_program, draft);
     assert!(!app.should_quit() && app.tools_view.settings_open);
     key(&mut app, KeyCode::Esc); // Tool details, retaining this repository's settings draft.
     assert!(app.tools_view.declared_details && !app.tools_view.settings_open);
     settings(&f, &mut app);
-    assert_eq!(app.tools_view.settings.fields, draft);
+    assert_eq!(app.tools_view.settings.brew_program, draft);
     assert!(f.calls().is_empty());
     app.activate(Action::Destination(Tab::Files));
     assert!(!app.tools_view.settings_open);
@@ -305,7 +306,7 @@ fn needed_settings_are_selected_tool_configuration_not_internal_binding_forms() 
         .position(|t| t.id == "cli")
         .unwrap();
     settings(&f, &mut app);
-    assert_eq!(app.tools_view.settings.count(), 3);
+    assert_eq!(app.tools_view.settings.count(), 2);
     let request = &app.tools_view.settings.editor.as_ref().unwrap().request;
     assert!(request.runtime_tool.is_none());
     assert_eq!(request.manifest.as_ref(), Some(&path));
@@ -319,11 +320,8 @@ fn needed_settings_are_selected_tool_configuration_not_internal_binding_forms() 
     ] {
         assert!(!text.contains(internal), "{text}");
     }
-    assert!(
-        text.contains("Node program")
-            && text.contains("npm CLI")
-            && text.contains("Install location")
-    );
+    assert!(text.contains("Node runtime") && text.contains("Install location"));
+    assert!(!text.contains("Node program") && !text.contains("npm CLI"));
     assert!(f.calls().is_empty());
 }
 #[test]
@@ -439,9 +437,10 @@ fn settings_tab_opens_both_providers_before_any_declarations_and_returns_to_coll
 
     key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.tools_view.settings.count(), 3);
+    assert_eq!(app.tools_view.settings.count(), 2);
     let screen = render(&app, 100, 30);
-    assert!(screen.contains("Node program") && screen.contains("npm CLI script"));
+    assert!(screen.contains("Node runtime") && screen.contains("Install location"));
+    assert!(!screen.contains("npm CLI script"));
     assert!(!screen.contains("Command search folders"));
     key(&mut app, KeyCode::Esc);
     if app.tools_view.settings_open {
@@ -505,7 +504,284 @@ fn settings_overview_click_selects_npm_and_numbered_nav_remains_available() {
         30,
     );
     key(&mut app, KeyCode::Enter);
-    assert_eq!(app.tools_view.settings.count(), 3);
+    assert_eq!(app.tools_view.settings.count(), 2);
     assert!(!super::navigation::local_available(&app));
+    assert!(f.calls().is_empty());
+}
+
+fn fake_npm_runtime(f: &Fixture, node: &Path, cli: &Path) {
+    for path in [node, cli] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        f.program(
+            path.to_str().unwrap(),
+            r#"printf X >> "$HOME/calls"; exit 99"#,
+        );
+    }
+}
+fn open_npm_settings(f: &Fixture, app: &mut App) {
+    let Some(Task::ToolsSettingsOverview(mut inputs)) = key(app, KeyCode::Char('4')) else {
+        panic!("Open Tools settings");
+    };
+    inputs.search_dirs = vec![f.bin.clone()];
+    inputs.homebrew_prefix = Some(f.host.home.join("prefix"));
+    run(f, app, Task::ToolsSettingsOverview(inputs));
+    key(app, KeyCode::Down);
+    key(app, KeyCode::Enter);
+}
+fn select_choice(app: &mut App, navigation: KeyCode) {
+    assert!(key(app, navigation).is_none());
+    assert!(key(app, KeyCode::Enter).is_none());
+}
+fn replace_settings_path(app: &mut App, path: &Path) {
+    app.key(
+        KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL),
+        140,
+        40,
+    );
+    for ch in path.to_str().unwrap().chars() {
+        assert!(key(app, KeyCode::Char(ch)).is_none());
+    }
+}
+fn assert_location(app: &App, expected: &Path) {
+    let screen = render(app, 180, 40);
+    let location = screen
+        .lines()
+        .skip_while(|line| !line.ends_with("Install location"))
+        .nth(1);
+    assert!(
+        location.is_some_and(|line| line.contains(&format!("[{} ", expected.display()))),
+        "{screen}"
+    );
+}
+fn save_npm_settings(f: &Fixture, app: &mut App) -> dort_core::local::ToolSettings {
+    let save = key(app, KeyCode::Enter).expect("Save npm settings");
+    run(f, app, save);
+    done(app);
+    let config = dort_core::local::LocalConfig::load(&f.host).unwrap();
+    config
+        .tool_settings(&f.repo.join("dort.toml"))
+        .iter()
+        .find(|row| row.scope.id == dort_core::local::NPM_SETTINGS_ID)
+        .expect("Saved npm settings")
+        .clone()
+}
+fn brew_and_nvm_runtimes(
+    f: &Fixture,
+) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
+    let homebrew = f.host.home.join("prefix");
+    let keg = homebrew.join("Cellar/node/25.0.0");
+    let node = keg.join("bin/node");
+    let cli = keg.join("libexec/lib/node_modules/npm/bin/npm-cli.js");
+    fake_npm_runtime(f, &node, &cli);
+    symlink(&cli, keg.join("bin/npm")).unwrap();
+    symlink(&keg, homebrew.join("opt/node")).unwrap();
+    symlink(
+        homebrew.join("opt/node/bin/node"),
+        homebrew.join("bin/node"),
+    )
+    .unwrap();
+    let nvm = f.host.home.join(".nvm/versions/node/v24.0.0");
+    fake_npm_runtime(
+        f,
+        &nvm.join("bin/node"),
+        &nvm.join("lib/node_modules/npm/bin/npm-cli.js"),
+    );
+    (node, cli, nvm)
+}
+#[test]
+fn npm_settings_select_and_reopen_a_homebrew_runtime_at_the_brew_root() {
+    let f = Fixture::new();
+    let (node, cli, nvm) = brew_and_nvm_runtimes(&f);
+    let mut ui = app(&f, false);
+    open_npm_settings(&f, &mut ui);
+    let screen = render(&ui, 180, 40);
+    for label in ["Node runtime", "Install location"] {
+        assert_eq!(
+            screen.lines().filter(|line| line.ends_with(label)).count(),
+            1,
+            "{screen}"
+        );
+    }
+    assert!(screen.contains("Dort / Tools / Settings / npm"));
+    assert!(!screen.contains("npm CLI script"));
+    key(&mut ui, KeyCode::F(7));
+    assert!(render(&ui, 180, 40).contains("Node runtime"));
+    assert!(click_label(&mut ui, 180, 40, "Node runtime").is_none());
+    assert!(render(&ui, 180, 40).contains("Choose Node runtime"));
+    select_choice(&mut ui, KeyCode::Down);
+    let homebrew = f.host.home.join("prefix");
+    assert_location(&ui, &homebrew);
+    let saved = save_npm_settings(&f, &mut ui);
+    assert_eq!(saved.program, node);
+    assert_eq!(saved.npm_cli.as_deref(), Some(cli.as_path()));
+    assert_eq!(saved.prefix.as_deref(), Some(homebrew.as_path()));
+
+    let mut reopened = app(&f, false);
+    open_npm_settings(&f, &mut reopened);
+    assert_location(&reopened, &homebrew);
+    key(&mut reopened, KeyCode::BackTab);
+    key(&mut reopened, KeyCode::Char(' '));
+    assert!(render(&reopened, 180, 40).contains("Choose install location"));
+    key(&mut reopened, KeyCode::Esc);
+    key(&mut reopened, KeyCode::Tab);
+    key(&mut reopened, KeyCode::Char(' '));
+    assert!(render(&reopened, 180, 40).contains("Choose Node runtime"));
+    select_choice(&mut reopened, KeyCode::Home);
+    assert_location(&reopened, &nvm);
+    assert!(f.calls().is_empty());
+}
+#[test]
+fn npm_settings_follow_the_runtime_after_opening_an_unchanged_location() {
+    let f = Fixture::new();
+    let (_, _, nvm) = brew_and_nvm_runtimes(&f);
+    let homebrew = f.host.home.join("prefix");
+    for leave_with_escape in [true, false] {
+        let mut ui = app(&f, false);
+        open_npm_settings(&f, &mut ui);
+        key(&mut ui, KeyCode::F(4));
+        select_choice(&mut ui, KeyCode::Down);
+        assert_location(&ui, &homebrew);
+        key(&mut ui, KeyCode::F(6));
+        select_choice(&mut ui, KeyCode::End);
+        if leave_with_escape {
+            key(&mut ui, KeyCode::Esc);
+        }
+        key(&mut ui, KeyCode::F(4));
+        select_choice(&mut ui, KeyCode::Home);
+        assert_location(&ui, &nvm);
+    }
+}
+#[test]
+fn npm_settings_treat_the_current_default_as_one_location_choice() {
+    let f = Fixture::new();
+    let (_, _, nvm) = brew_and_nvm_runtimes(&f);
+    let homebrew = f.host.home.join("prefix");
+    let mut ui = app(&f, false);
+    ui.home.clone_from(&f.host.home);
+    open_npm_settings(&f, &mut ui);
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Down);
+    key(&mut ui, KeyCode::F(6));
+    let picker = render(&ui, 180, 40);
+    assert!(picker.contains("Use runtime default"));
+    assert!(
+        picker
+            .lines()
+            .all(|line| line.contains("Use runtime default")
+                || !line.contains(homebrew.to_str().unwrap())),
+        "{picker}"
+    );
+    select_choice(&mut ui, KeyCode::End);
+    replace_settings_path(&mut ui, Path::new("~/prefix"));
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Home);
+    assert_location(&ui, &nvm);
+
+    key(&mut ui, KeyCode::F(6));
+    select_choice(&mut ui, KeyCode::End);
+    replace_settings_path(&mut ui, &homebrew);
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Down);
+    key(&mut ui, KeyCode::F(6));
+    select_choice(&mut ui, KeyCode::End);
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Home);
+    assert_location(&ui, &homebrew);
+}
+#[test]
+fn npm_settings_keep_a_chosen_location_until_the_runtime_default_is_restored() {
+    let f = Fixture::new();
+    let (node, cli, nvm) = brew_and_nvm_runtimes(&f);
+    let mut ui = app(&f, false);
+    open_npm_settings(&f, &mut ui);
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Down);
+    assert!(click_label(&mut ui, 180, 40, "Install location").is_none());
+    let picker = render(&ui, 180, 40);
+    assert!(picker.contains("Choose install location") && picker.contains("Enter custom location"));
+    select_choice(&mut ui, KeyCode::End);
+    assert!(
+        !render(&ui, 180, 40)
+            .lines()
+            .any(|line| line.ends_with("Node runtime"))
+    );
+    let custom_location = f.host.home.join("custom-globals");
+    replace_settings_path(&mut ui, &custom_location);
+    key(&mut ui, KeyCode::Esc);
+    let Some(Task::ToolsSettingsDetect { query, mut inputs }) = key(&mut ui, KeyCode::F(5)) else {
+        panic!("Refresh Node candidates");
+    };
+    inputs.search_dirs = vec![f.bin.clone()];
+    inputs.homebrew_prefix = Some(f.host.home.join("prefix"));
+    run(&f, &mut ui, Task::ToolsSettingsDetect { query, inputs });
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Home);
+    assert_location(&ui, &custom_location);
+    let saved = save_npm_settings(&f, &mut ui);
+    assert_eq!(saved.program, nvm.join("bin/node"));
+    assert_eq!(saved.prefix.as_deref(), Some(custom_location.as_path()));
+
+    let mut reopened = app(&f, false);
+    open_npm_settings(&f, &mut reopened);
+    key(&mut reopened, KeyCode::F(4));
+    select_choice(&mut reopened, KeyCode::Down);
+    assert_location(&reopened, &custom_location);
+    key(&mut reopened, KeyCode::F(6));
+    assert!(render(&reopened, 180, 40).contains("Use runtime default"));
+    select_choice(&mut reopened, KeyCode::Home);
+    let saved = save_npm_settings(&f, &mut reopened);
+    assert_eq!(saved.program, node);
+    assert_eq!(saved.npm_cli.as_deref(), Some(cli.as_path()));
+    assert_eq!(saved.prefix, Some(f.host.home.join("prefix")));
+    assert!(f.calls().is_empty());
+}
+#[test]
+fn npm_settings_require_a_fresh_npm_cli_when_editing_the_node_path() {
+    let f = Fixture::new();
+    let (node, cli, _) = brew_and_nvm_runtimes(&f);
+    let custom_node = node.with_file_name("custom-node");
+    let custom_cli = f.host.home.join("manual/npm-cli.js");
+    fake_npm_runtime(&f, &custom_node, &custom_cli);
+    let mut ui = app(&f, false);
+    open_npm_settings(&f, &mut ui);
+    key(&mut ui, KeyCode::F(4));
+    select_choice(&mut ui, KeyCode::Down);
+    key(&mut ui, KeyCode::F(4));
+    assert!(render(&ui, 180, 40).contains("Enter custom runtime"));
+    select_choice(&mut ui, KeyCode::End);
+    assert!(render(&ui, 180, 40).contains(cli.to_str().unwrap()));
+    key(&mut ui, KeyCode::F(7));
+    assert!(click_label(&mut ui, 180, 40, "custom-node").is_none());
+    assert!(key(&mut ui, KeyCode::Enter).is_none());
+    let screen = render(&ui, 180, 40);
+    assert!(
+        screen.contains("npm CLI script") && !screen.contains(cli.to_str().unwrap()),
+        "{screen}"
+    );
+    let save = key(&mut ui, KeyCode::Enter).unwrap();
+    run(&f, &mut ui, save);
+    assert!(render(&ui, 180, 40).contains("Enter the full path to the npm CLI file."));
+    key(&mut ui, KeyCode::Tab);
+    replace_settings_path(&mut ui, &custom_cli);
+    key(&mut ui, KeyCode::F(6));
+    select_choice(&mut ui, KeyCode::End);
+    let custom_location = f.host.home.join("custom-globals");
+    replace_settings_path(&mut ui, &custom_location);
+    let saved = save_npm_settings(&f, &mut ui);
+    assert_eq!(saved.program, custom_node);
+    assert_eq!(saved.npm_cli.as_deref(), Some(custom_cli.as_path()));
+    assert_eq!(saved.prefix.as_deref(), Some(custom_location.as_path()));
+
+    let mut reopened = app(&f, false);
+    open_npm_settings(&f, &mut reopened);
+    key(&mut reopened, KeyCode::F(4));
+    select_choice(&mut reopened, KeyCode::End);
+    let screen = render(&reopened, 180, 40);
+    for path in [custom_node, custom_cli] {
+        assert!(screen.contains(path.to_str().unwrap()), "{screen}");
+    }
+    key(&mut reopened, KeyCode::F(4));
+    select_choice(&mut reopened, KeyCode::Down);
+    assert_location(&reopened, &custom_location);
     assert!(f.calls().is_empty());
 }

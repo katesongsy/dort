@@ -61,7 +61,9 @@ pub fn inspection_inputs() -> crate::services::inspection_defaults::Inputs {
         search_dirs: std::env::var_os("PATH")
             .map(|p| std::env::split_paths(&p).collect())
             .unwrap_or_default(),
-        overrides: vec![],
+        homebrew_prefix: cfg!(target_os = "linux")
+            .then(|| PathBuf::from("/home/linuxbrew/.linuxbrew")),
+        ..Default::default()
     }
 }
 
