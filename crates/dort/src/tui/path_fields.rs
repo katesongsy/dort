@@ -2,6 +2,7 @@ use super::{
     app::App,
     line_edit::LineEdit,
     path_picker::{Base, Completion, Input, Kind, Patch, Picker},
+    tools::SettingsPath,
 };
 use ratatui::crossterm::event::KeyCode;
 
@@ -18,7 +19,7 @@ pub(super) enum Field {
     Generated(Base),
     Template,
     Git,
-    ToolsSettings(usize),
+    ToolsSettings(SettingsPath),
     CloseRecord(usize),
     Secret,
 }
@@ -31,8 +32,9 @@ impl Field {
             Self::Choose | Self::Init | Self::Clone(_) | Self::Git => (Local, Folder),
             Self::Incoming => (Git, Folder),
             Self::Check => (Local, File),
-            Self::ToolsSettings(0 | 1) | Self::CloseRecord(0) => (Absolute, File),
-            Self::ToolsSettings(_) | Self::CloseRecord(_) => (Absolute, Folder),
+            Self::ToolsSettings(SettingsPath::Location) => (Absolute, Folder),
+            Self::ToolsSettings(_) | Self::CloseRecord(0) => (Absolute, File),
+            Self::CloseRecord(_) => (Absolute, Folder),
             Self::Adopt(0) | Self::Batch(0) | Self::Secret => (Home, File),
             Self::Adopt(_) | Self::Batch(_) => (Repository, File),
             Self::Configure(base, kind) => (base, kind),
@@ -55,7 +57,7 @@ impl Field {
             }
             Self::Configure(..) => app.shell.configuration.as_mut()?.focused_line_mut()?,
             Self::Git => &mut app.git_view.draft,
-            Self::ToolsSettings(index) => &mut app.tools_view.settings.fields[index],
+            Self::ToolsSettings(path) => app.tools_view.settings.path_line_mut(path)?,
             Self::CloseRecord(index) => &mut app.tools_view.installation.fields[index],
             Self::Secret => app.secret_path_mut()?,
             Self::Generated(_) | Self::Template => return None,
@@ -98,6 +100,9 @@ impl Field {
                     draft.apply_path(patch);
                 }
             }
+            Self::ToolsSettings(path) => app.tools_view.settings.update_path(path, |line| {
+                line.replace(patch.range, &patch.text);
+            }),
             _ => {
                 if let Some(line) = self.line_mut(app) {
                     line.replace(patch.range, &patch.text);
@@ -175,7 +180,7 @@ impl App {
                 Field::Template
             }
             "git scope" => Field::Git,
-            "tool settings" => Field::ToolsSettings(tools.settings.focus),
+            "tool settings" => Field::ToolsSettings(tools.settings.focused_path()?),
             "installation" => Field::CloseRecord(tools.installation.focus),
             _ => return None,
         })
