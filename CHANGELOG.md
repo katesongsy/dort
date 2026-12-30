@@ -23,6 +23,8 @@ Uncommitted changes are not included. Untagged history appears under Unreleased.
 
 ### Maintenance
 
+- run coverage on the Apple Silicon macOS 26 runner ([38d2b37](https://github.com/katesongsy/dort/commit/38d2b377c7da899a266129093662d27482d8d120))
+
 - run Apple Silicon release checks on macOS 26 ([ca562a1](https://github.com/katesongsy/dort/commit/ca562a18b3d24b9cbfc60ddae4aafb9d6e69af2b))
 
 - Merge pull request #98 from katesongsy/fix/linuxbrew-node-discovery ([73494f1](https://github.com/katesongsy/dort/commit/73494f1b4e89577d82e71694363020570d176591))
