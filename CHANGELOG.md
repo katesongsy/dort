@@ -33,6 +33,10 @@ Uncommitted changes are not included. Untagged history appears under Unreleased.
 
 ### Tests
 
+- **tui:** wait for history copies before navigating ([8cd2089](https://github.com/katesongsy/dort/commit/8cd20897fc5574595d6b5392086b6edd6df0df30))
+
+- **tui:** wait for npm settings after picker selection ([97f5c34](https://github.com/katesongsy/dort/commit/97f5c34f9b106d250e2b82cf43da2b14fff1b6df))
+
 - **tui:** find update permissions in the rendered review ([c77bcba](https://github.com/katesongsy/dort/commit/c77bcba283ef85c42bf9374b5081866f7c31c30b))
 
 - **tools:** reproduce missing Linuxbrew Node discovery ([6bfd4aa](https://github.com/katesongsy/dort/commit/6bfd4aad9e6836938d1eed35b0c20af803aa869a))
