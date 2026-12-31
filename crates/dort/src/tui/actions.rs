@@ -2627,8 +2627,14 @@ pub fn perform_scoped_with_install_progress(
         }
         Task::Init { root, git } => {
             work_observer("Inspecting repository setup", None);
-            BootstrapPreview::prepare(host, &root, &git)
-                .map(|p| Output::Preview(Pending::Init(Box::new(p))))
+            match BootstrapPreview::prepare(host, &root, &git) {
+                Ok(preview) => Ok(Output::Preview(Pending::Init(Box::new(preview)))),
+                Err(Error::Parse(_) | Error::Validation(_)) => {
+                    dort_core::manifest_edit::RepairDraft::open(host, &root, &git)
+                        .map(|draft| Output::RepairDraft(Box::new(draft)))
+                }
+                Err(error) => Err(error),
+            }
         }
         Task::Batch(request) => {
             work_observer("Checking files for batch review", None);

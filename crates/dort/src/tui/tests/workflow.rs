@@ -2408,6 +2408,26 @@ fn clone_form_review_registers_without_creating_home_link() {
 }
 
 #[test]
+fn attach_with_invalid_manifest_offers_repair_before_registration() {
+    let f = Fixture::new(false);
+    let git = commit_fixture(&f);
+    let manifest = f.root.join("dort.toml");
+    let original =
+        "schema = 1\n[profiles]\navailable = ['dev']\n[profiles.platform]\nubuntu = ['dev']\n";
+    fs::write(&manifest, original).unwrap();
+    let mut app = onboarding_app(&f, false);
+    app.git = Ok(git);
+    key(&mut app, KeyCode::Char('n'));
+    type_text(&mut app, f.root.to_str().unwrap());
+    let task = submit_path(&mut app);
+    assert!(run_task(&mut app, &f, task).is_none());
+    assert!(super::tests::render(&app, 100, 28).contains("Manifest repair draft"));
+    assert!(app.preview.is_none());
+    assert_eq!(fs::read_to_string(manifest).unwrap(), original);
+    assert!(!f.host.local_config_path().exists());
+}
+
+#[test]
 fn unregistered_manifest_repair_opens_a_draft_and_requires_diff_approval() {
     let f = Fixture::new(false);
     let git = crate::environment::resolve_git().unwrap();
