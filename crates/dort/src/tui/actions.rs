@@ -1307,8 +1307,10 @@ impl Approved {
                         _ => "Pinned version change",
                     };
                     let id = result.transaction_id.clone();
-                    update = Update::Pins(Box::new(result));
-                    (operation, Some(id), None)
+                    if id.is_some() {
+                        update = Update::Pins(Box::new(result));
+                    }
+                    (operation, id, None)
                 }
             },
             Self::Handoff(approval) => {

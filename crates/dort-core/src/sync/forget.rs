@@ -101,7 +101,9 @@ impl LiveSwitches {
                             "The reviewed link or repository changed. Review again.",
                         ));
                     }
-                    fresh.apply(lock, |_| Ok(()))
+                    fresh
+                        .apply(lock, |_| Ok(()))?
+                        .ok_or_else(|| invalid("No switch to live was recorded."))
                 })()
                 .map_err(|error| blocked(&link.id, &link.target, error))?;
                 record = receipt.active;

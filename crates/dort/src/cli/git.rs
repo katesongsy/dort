@@ -190,18 +190,21 @@ pub(super) fn sync_change(
     })?;
     if cli.json {
         print_git_json(&applied)?;
-    } else if applied.review.action == dort_core::sync::Action::SwitchToLive {
-        println!("Switched to live. Operation: {}", applied.transaction_id);
-    } else if applied.review.action == dort_core::sync::Action::RestoreVersion {
-        println!(
-            "Restored pinned version {}. Operation: {}",
-            applied.review.candidate, applied.transaction_id
-        );
     } else {
-        println!(
-            "Pinned version {}. Operation: {}",
-            applied.review.candidate, applied.transaction_id
-        );
+        use dort_core::sync::Action;
+        let message = match applied.review.action {
+            Action::Repair => format!("Repaired pin at {}.", applied.review.candidate),
+            Action::SwitchToLive => "Switched to live.".into(),
+            Action::RestoreVersion => {
+                format!("Restored pinned version {}.", applied.review.candidate)
+            }
+            _ => format!("Pinned version {}.", applied.review.candidate),
+        };
+        if let Some(id) = applied.transaction_id {
+            println!("{message} Operation: {id}");
+        } else {
+            println!("{message}");
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

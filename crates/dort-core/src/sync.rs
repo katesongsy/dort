@@ -255,6 +255,12 @@ pub struct LinkChange {
 }
 
 #[derive(Serialize)]
+pub struct RestoredCopy {
+    pub source: PathBuf,
+    pub destination: PathBuf,
+}
+
+#[derive(Serialize)]
 pub struct Review {
     pub action: Action,
     pub active: Option<CommitOid>,
@@ -262,6 +268,8 @@ pub struct Review {
     pub paths: Vec<ChangedPath>,
     pub live_links: Vec<PathBuf>,
     pub pinned_links: Vec<LinkChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restored_copy: Option<RestoredCopy>,
 }
 
 impl Review {
@@ -270,7 +278,7 @@ impl Review {
             Action::Pin if self.pinned_links.len() > 1 => "Pin marked files",
             Action::Pin => "Pin version",
             Action::Activate => "Activate pinned version",
-            Action::Repair => "Repair pinned link",
+            Action::Repair => "Repair pin",
             Action::SwitchToLive if self.pinned_links.len() > 1 => "Switch marked files to live",
             Action::SwitchToLive => "Switch to live",
             Action::RestoreVersion => "Restore pinned version",
@@ -292,6 +300,15 @@ impl Review {
                 "Pinning keeps a read-only copy. Choose Switch to live to use the checkout again."
                     .into(),
             );
+        }
+        if let Some(copy) = &self.restored_copy {
+            lines.push(format!(
+                "Restore saved copy of {:?} to:\n{:?}",
+                copy.source, copy.destination
+            ));
+            if self.pinned_links.is_empty() {
+                lines.push("The Home link stays unchanged.".into());
+            }
         }
         lines.extend(
             self.paths
@@ -435,7 +452,8 @@ pub struct Approval(Preview);
 
 #[derive(Serialize)]
 pub struct Applied {
-    pub transaction_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transaction_id: Option<String>,
     pub review: Review,
     #[serde(skip)]
     pub history: Vec<journal::Diagnosis>,
@@ -467,8 +485,17 @@ impl Preview {
             .ok_or_else(|| invalid("No files to pin"))
     }
     pub fn repair(host: &HostContext, repository: &Path, id: &str) -> Result<Self> {
-        Self::prepare(host, repository, None, Request::Repair(id.into()))?
-            .ok_or_else(|| invalid("No link repair needed"))
+        Self::repair_with_git(host, repository, None, id)
+    }
+
+    pub fn repair_with_git(
+        host: &HostContext,
+        repository: &Path,
+        git: Option<&Path>,
+        id: &str,
+    ) -> Result<Self> {
+        Self::prepare(host, repository, git, Request::Repair(id.into()))?
+            .ok_or_else(|| invalid("No pin repair needed"))
     }
     pub fn switch_to_live(host: &HostContext, repository: &Path, id: &str) -> Result<Self> {
         Self::prepare(
@@ -519,9 +546,15 @@ impl Preview {
         let inventory = Inventory::load(host)?;
         inventory.verify_manifest(host, repository, Some(&scope.id), &scope.manifest)?;
         let (previous, record) = pins::pin_record(host, &scope.id)?;
-        let git_entry = git.map(executable).transpose()?;
-        let backend = git.map(|path| Git::new(path.to_owned())).transpose()?;
-        let git_config = backend
+        let initial_git = match &request {
+            Request::Pin(_) | Request::Activate(_) => git,
+            _ => None,
+        };
+        let mut git_entry = initial_git.map(executable).transpose()?;
+        let backend = initial_git
+            .map(|path| Git::new(path.to_owned()))
+            .transpose()?;
+        let mut git_config = backend
             .as_ref()
             .map(|git| git.guard_sync_checkout(repository))
             .transpose()?;
@@ -532,6 +565,7 @@ impl Preview {
         let mut paths = Vec::new();
         let mut live_links = Vec::new();
         let mut pinned_links = Vec::new();
+        let mut restored_copy = None;
         let mut transition = pin_journal::Transition::KeepPinned;
         let action;
         let mut next;
@@ -638,18 +672,54 @@ impl Preview {
                     .pins
                     .get(id)
                     .ok_or_else(|| invalid("Choose a pinned file"))?;
+                pins::guard_target_scope(&pin.target, &local, &protected)?;
                 let entry = target_entry(&pin.target)?;
                 let path = next.retained(host, &scope.id, pin)?;
-                watched.push(pins::retained_entry(&path, &pin.blob)?);
-                if pins::owned_link(&entry, &path) {
-                    return Ok(None);
+                let link_missing = entry.kind == Kind::Missing;
+                if !link_missing && !pins::owned_link(&entry, &path) {
+                    return Err(invalid(format!(
+                        "Move the changed Home entry to a safe location, then retry.\n{:?}",
+                        pin.target
+                    )));
                 }
-                if entry.kind != Kind::Missing {
-                    return Err(invalid(
-                        "Move the changed Home entry aside before repairing. Dort will not replace it.",
-                    ));
+                match pins::retained(&path, &pin.blob)? {
+                    pins::Retained::Valid(retained) => {
+                        if !link_missing {
+                            return Ok(None);
+                        }
+                        watched.push(retained);
+                    }
+                    pins::Retained::Changed => return Err(pins::changed_retained(&path)),
+                    pins::Retained::Missing(retained) => {
+                        if protected.pin_path(&repository.join(&pin.source)) {
+                            return Err(invalid(
+                                "Protected sources cannot be restored as pinned files",
+                            ));
+                        }
+                        let (program, config, bytes) = recover_blob(
+                            host, repository, &scope.id, git, &next.active, pin, id,
+                        )
+                        .map_err(|error| {
+                            invalid(format!(
+                                "Cannot restore {:?} from pinned commit {}. {error}\nMake that exact commit available locally and retry, or restore the verified saved copy at:\n{path:?}",
+                                pin.source, next.active
+                            ))
+                        })?;
+                        git_entry = Some(program);
+                        git_config = Some(config);
+                        blobs.push((pin.blob.clone(), bytes));
+                        restored_copy = Some(RestoredCopy {
+                            source: pin.source.clone(),
+                            destination: path,
+                        });
+                        watched.push(retained);
+                    }
                 }
-                targets.push((id.clone(), entry));
+                if link_missing {
+                    targets.push((id.clone(), entry));
+                } else {
+                    watched.push(entry);
+                }
             }
             Request::SwitchToLive(ids) => {
                 action = Action::SwitchToLive;
@@ -759,18 +829,12 @@ impl Preview {
         }
         if let Some(old) = &previous {
             for (id, pin) in &old.pins {
-                if matches!(&request, Request::Repair(selected) if selected != id)
+                if matches!(&request, Request::Repair(_))
                     || matches!(&request, Request::SwitchToLive(selected) if !selected.contains(id))
                 {
                     continue;
                 }
-                let path = old.retained(host, &scope.id, pin)?;
-                if matches!(&request, Request::Repair(repair) if repair == id) {
-                    watched.push(pins::retained_entry(&path, &pin.blob)?);
-                    watched.push(target_entry(&pin.target)?);
-                } else {
-                    watched.extend(check_pin(host, &scope.id, old, id, pin)?);
-                }
+                watched.extend(check_pin(host, &scope.id, old, id, pin)?);
             }
         }
         if action == Action::Activate
@@ -786,7 +850,7 @@ impl Preview {
                 pin_journal::Transition::KeepPinned => {
                     let pin = &next.pins[id];
                     let after = next.retained(host, &scope.id, pin)?;
-                    if action != Action::RestoreVersion
+                    if !matches!(action, Action::Repair | Action::RestoreVersion)
                         && observation::inspect(&after, false)?.kind != Kind::Missing
                     {
                         watched.push(pins::retained_entry(&after, &pin.blob)?);
@@ -828,6 +892,7 @@ impl Preview {
             paths,
             live_links,
             pinned_links,
+            restored_copy,
         };
         Ok(Some(Self {
             report,
@@ -1029,6 +1094,41 @@ fn read_blob(
     Ok((blob, bytes))
 }
 
+fn recover_blob(
+    host: &HostContext,
+    repository: &Path,
+    repository_id: &str,
+    git: Option<&Path>,
+    commit: &CommitOid,
+    pin: &Pin,
+    id: &str,
+) -> Result<(Entry, Entry, Vec<u8>)> {
+    let path = git.ok_or_else(|| invalid("Git is required to restore a missing saved copy."))?;
+    let program = executable(path)?;
+    let git = Git::new(path.to_owned())?;
+    let config = git.guard_sync_checkout(repository)?;
+    let read = |root: &Path| -> Result<Vec<u8>> {
+        let tree = git.sync_tree(root, commit)?;
+        let (blob, bytes) = read_blob(&git, root, &tree, &pin.source, id)?;
+        if blob != pin.blob {
+            return Err(invalid("The exact Git file does not match the pin."));
+        }
+        Ok(bytes)
+    };
+    let bytes = match read(repository) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let inbox = inbox(host, repository_id)?.join(commit.as_str());
+            if observation::inspect(&inbox, false)?.kind == Kind::Missing {
+                return Err(error);
+            }
+            git.verify_inbox(&inbox, commit)?;
+            read(&inbox)?
+        }
+    };
+    Ok((program, config, bytes))
+}
+
 pub fn incoming(
     host: &HostContext,
     repository: &Path,
@@ -1082,17 +1182,22 @@ impl Approval {
             return Err(invalid("Pin review is stale. Review again."));
         }
         let receipt = fresh.apply(&lock, observer)?;
-        journal::record_completed(
-            &mut history,
-            p.repository_id,
-            &receipt.transaction_id,
-            pin_journal::SCHEMA,
-            2,
-        );
+        let (transaction_id, destinations) = if let Some(receipt) = receipt {
+            journal::record_completed(
+                &mut history,
+                p.repository_id,
+                &receipt.transaction_id,
+                pin_journal::SCHEMA,
+                2,
+            );
+            (Some(receipt.transaction_id), receipt.links)
+        } else {
+            (None, Vec::new())
+        };
         Ok(Applied {
-            transaction_id: receipt.transaction_id,
+            transaction_id,
             review: p.report,
-            destinations: receipt.links,
+            destinations,
             history,
             manifest: p.facts.manifest,
             local_config: p.facts.config,
@@ -1104,7 +1209,7 @@ impl Preview {
         self,
         lock: &WriterLock,
         observer: impl FnMut(&Event) -> Result<()>,
-    ) -> Result<pin_journal::Applied> {
+    ) -> Result<Option<pin_journal::Applied>> {
         lock.check_context(&self.host)?;
         let mut retained = Vec::new();
         for (blob, bytes) in self.blobs {
@@ -1121,6 +1226,19 @@ impl Preview {
                 .retained(&self.host, &self.repository_id, pin)?;
             retained.push((path, blob, bytes));
         }
+        let mut prepare_retained_files = || -> Result<()> {
+            for (path, blob, bytes) in retained.drain(..) {
+                retain(&path, &blob, &bytes)?;
+            }
+            Ok(())
+        };
+        if self.report.restored_copy.is_some() {
+            prepare_retained_files()?;
+            crate::history::effect();
+            if self.facts.targets.is_empty() {
+                return Ok(None);
+            }
+        }
         pin_journal::execute(
             &self.host,
             pin_journal::Change {
@@ -1133,14 +1251,10 @@ impl Preview {
                 transition: self.facts.transition,
                 targets: self.facts.targets,
             },
-            || {
-                for (path, blob, bytes) in retained {
-                    retain(&path, &blob, &bytes)?;
-                }
-                Ok(())
-            },
+            prepare_retained_files,
             observer,
         )
+        .map(Some)
     }
 }
 
@@ -1225,7 +1339,10 @@ pub fn status_for(
                 let path = group.retained(host, id, pin)?;
                 pins::retained_entry(&path, &pin.blob)?;
                 if !pins::owned_link(&target_entry(&pin.target)?, &path) {
-                    return Err(invalid("Pinned Home link needs repair"));
+                    return Err(invalid(format!(
+                        "Pinned Home link needs repair. {}",
+                        pins::REPAIR_PIN
+                    )));
                 }
                 Ok(())
             })();

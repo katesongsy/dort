@@ -82,7 +82,7 @@ fn short(app: &App, action: Action) -> &'static str {
         Action::ToggleMark => "Mark/unmark",
         Action::ApplyMarked => "Apply marked",
         Action::Pin => "Pin selected",
-        Action::RepairPin => "Repair selected pin",
+        Action::RepairPin => "Repair pin",
         Action::PinMarked => "Pin marked",
         Action::SwitchToLiveMarked => "Switch marked to live",
         Action::KeepMarked => "Unmanage marked",
@@ -484,7 +484,12 @@ pub(super) fn strip_actions(
             )
             || click_continue(a)
     };
-    available.sort_by_key(|a| !primary(a));
+    available.sort_by_key(|a| {
+        (
+            !primary(a),
+            !matches!(a.target, Target::Action(Action::RepairPin)),
+        )
+    });
     let more_allowed = app.more.is_none()
         && app.choice.is_none()
         && app.help.is_none()

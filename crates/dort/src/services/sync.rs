@@ -42,7 +42,10 @@ impl FileAction {
     pub fn review(self, host: &HostContext, repo: &Path, id: &str) -> Result<sync::Preview> {
         match self {
             Self::Pin => sync::Preview::pin(host, repo, &crate::environment::resolve_git()?, id),
-            Self::Repair => sync::Preview::repair(host, repo, id),
+            Self::Repair => {
+                let git = crate::environment::resolve_git().ok();
+                sync::Preview::repair_with_git(host, repo, git.as_deref(), id)
+            }
             Self::SwitchToLive => sync::Preview::switch_to_live(host, repo, id),
         }
     }

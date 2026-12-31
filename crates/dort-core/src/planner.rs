@@ -492,9 +492,10 @@ impl<'a> FileObserver<'a> {
                 observation::checked_parent(&target_path)?;
                 let entry = observation::inspect(&target_path, false)?;
                 if !crate::pins::owned_link(&entry, &source_path) {
-                    return Err(Error::Invalid(
-                        "Pinned Home link needs repair. Use Files to repair it.".into(),
-                    ));
+                    return Err(Error::Invalid(format!(
+                        "Pinned Home link needs repair. {}",
+                        crate::pins::REPAIR_PIN
+                    )));
                 }
                 destination = Some(entry);
                 Ok(())
