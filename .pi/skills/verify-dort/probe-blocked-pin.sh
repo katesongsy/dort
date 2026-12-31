@@ -49,7 +49,7 @@ mv "$retained" "$DORT_EVIDENCE/local-changes.txt"
 python3 "$driver" tui "$name" --label repair-pin --size 33 145 \
   "wait:loaded." "send:'f'" "wait:Managed" "send:'='" "wait:config.fish" \
   "send:'\x1b[B\x1b[B'" "wait:Status: Blocked" "send:'p'" "wait:y Repair pin" "snap:repair-plan" \
-  "send:'y'" "wait:Pinned version change" "snap:repaired"
+  "send:'y'" "wait:Enter Done" "snap:repaired"
 [ "$(readlink "$home_file")" = "$retained" ]
 cmp "$home_file" "$DORT_EVIDENCE/expected.txt"
 [ "$(<"$DORT_EVIDENCE/local-changes.txt")" = 'local changes' ]
