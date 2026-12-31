@@ -188,7 +188,11 @@ fn details(app: &App) -> Text<'static> {
                 lines.push(ui::metadata("Pinned commit", commit.as_str()));
             }
             for reason in &row.blockers {
-                lines.push(field("Reason", reason, Tone::Error));
+                let mut reason = reason.lines();
+                if let Some(first) = reason.next() {
+                    lines.push(field("Reason", first, Tone::Error));
+                }
+                lines.extend(reason.map(|line| Line::styled(safe(line), Tone::Error.style())));
             }
             lines.push(ui::metadata(
                 "Source",
@@ -201,12 +205,14 @@ fn details(app: &App) -> Text<'static> {
                 "Destination",
                 row.target.to_str().unwrap_or("unavailable"),
             ));
-            if row.pinned.is_some() {
-                lines.push(Line::raw("Use Git to review updates to this pin."));
-            } else {
-                lines.push(Line::raw(
+            match row.pinned {
+                Some(_) if row.blockers.is_empty() => {
+                    lines.push(Line::raw("Use Git to review updates to this pin."));
+                }
+                None => lines.push(Line::raw(
                     "Unmanage leaves a local copy; both remove unused sources.",
-                ));
+                )),
+                Some(_) => (),
             }
             lines.push(Line::default());
             lines.push(section("File types"));

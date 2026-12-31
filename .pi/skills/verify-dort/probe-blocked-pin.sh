@@ -3,7 +3,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd -P)
 name=${1:-blocked-pin}
 driver="$root/.pi/skills/verify-dort/drive.py"
-bin=${DORT_BLOCKED_PIN_BIN:-$root/target/debug/dort}
+bin="$root/target/debug/dort"
 python3 "$driver" new "$name"
 trap 'python3 "$driver" cleanup "$name"' EXIT
 eval "$(python3 "$driver" env "$name")"
@@ -40,8 +40,9 @@ cat "$DORT_EVIDENCE/repair-changed.txt"
 [ "$(<"$retained")" = 'local changes' ]
 python3 "$driver" tui "$name" --label blocked-pin --size 33 145 \
   "wait:loaded." "send:'f'" "wait:Managed" "send:'='" "wait:config.fish" \
-  "send:'\x1b[B\x1b[B'" "wait:Status: Blocked" "snap:blocked" "send:'p'" \
-  "wait:Move the changed" "snap:repair-blocked"
+  "send:'\x1b[B\x1b[B'" "wait:Status: Blocked" "wait:p Repair pin" \
+  "wait:Reason: Move the changed" "snap:blocked" "send:'p'" \
+  "wait:Could not finish" "wait:Move the changed" "snap:repair-blocked"
 grep -F 'Move' "$DORT_EVIDENCE/repair-changed.txt"
 mv "$retained" "$DORT_EVIDENCE/local-changes.txt"
 "$bin" --dry-run files repair-pin fish-config > "$DORT_EVIDENCE/repair-preview.txt" 2>&1

@@ -349,7 +349,7 @@ enum FilesCommand {
     Pin { id: String },
     /// Review switching a pinned link back to its live checkout source.
     Unpin { id: String },
-    /// Review restoring a missing pinned link from its retained file.
+    /// Review restoring a pinned link or rebuilding its saved copy from Git.
     RepairPin { id: String },
     /// Show pinned files, their active commit and any problems.
     Pins,

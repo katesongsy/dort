@@ -863,7 +863,14 @@ fn message_result_keeps_full_log_with_done_and_failed_symbols() {
         assert!(app.complete(Ok(Output::EnvironmentRun(run))).is_none());
         assert_eq!(app.result.activity_failed, !complete);
         let screen = render(&app, 100, 40);
-        assert!(screen.contains("Results"), "{screen}");
+        assert!(
+            screen.contains(if complete {
+                "Results"
+            } else {
+                "Dort / Environment run"
+            }),
+            "{screen}"
+        );
         let demo_row = screen.lines().nth(row_of(&screen, "demo")).unwrap();
         assert!(
             demo_row.contains(if complete { "Confirmed" } else { "Uncertain" }),

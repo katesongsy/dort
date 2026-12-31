@@ -228,7 +228,15 @@ pub fn actions(app: &App) -> Vec<ui::ActionButton> {
         .iter()
         .find(|action| matches!(action.target, Target::Done))
     {
-        return vec![*done];
+        return if app
+            .failure
+            .as_ref()
+            .is_some_and(|failure| failure.recovery.is_some())
+        {
+            result
+        } else {
+            vec![*done]
+        };
     }
     if let Some(field) = app.focused_reference() {
         result.insert(
@@ -406,7 +414,7 @@ fn compact(label: &'static str) -> &'static str {
         "Review"
     } else if label.starts_with("Install") {
         "Install"
-    } else if label.starts_with("Inspect") {
+    } else if label.starts_with("Inspect") && label != "Inspect operation" {
         "Inspect"
     } else if label.starts_with("Reconcile") || label.starts_with("Compare") {
         "Compare"
