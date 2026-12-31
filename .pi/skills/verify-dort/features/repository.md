@@ -79,6 +79,6 @@ dort --yes init "$HOME/existing"
 
 - **Previews print before the write.** `dort init` without `--dry-run` prints the preview object, then does the work. Exit `2` with "write requires --yes in JSON/nonterminal mode" means it stopped after the preview.
 - **Registration is global.** `local.toml` is shared by every run that uses the same `XDG_CONFIG_HOME`. Isolate it — `drive.py env` does.
-- **Attach does not repair.** A tree without a valid `dort.toml` is rejected; it is not scaffolded.
+- **Invalid manifest.** In Create or attach, a repairable `dort.toml` opens a draft. Cancelling leaves the manifest and registration unchanged. Saving a repair requires approval, then a separate attach review.
 - **Unresolved transactions block later writes** until inspected in Recovery (`r`).
 - **`--repo` picks a registered repository** for one command; it is not a path override for an unregistered tree.
