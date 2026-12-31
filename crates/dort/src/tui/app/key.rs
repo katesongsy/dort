@@ -445,10 +445,14 @@ impl App {
         {
             return self.activate(Action::EnvironmentCheck);
         }
-        if key.modifiers == KeyModifiers::NONE && self.environment_blocked_by_unfinished_run() {
+        if key.modifiers == KeyModifiers::NONE {
             match key.code {
-                KeyCode::Char('s') => return self.activate(Action::EnvironmentResume),
-                KeyCode::Char('x') => return self.activate(Action::EnvironmentAbandon),
+                KeyCode::Char('s') if self.environment_blocked_by_unfinished_run() => {
+                    return self.activate(Action::EnvironmentResume);
+                }
+                KeyCode::Char('x') if self.environment_can_review_abandon() => {
+                    return self.activate(Action::EnvironmentAbandon);
+                }
                 _ => (),
             }
         }

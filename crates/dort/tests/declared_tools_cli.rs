@@ -560,6 +560,30 @@ fn environment_abandon_archives_and_requires_fresh_check_but_not_install_close()
     fs::remove_file(f.bin.join("b")).unwrap();
     let blocked = f.json(&["--json", "environment", "plan"], 4);
     assert!(blocked["blockers"].to_string().contains("unfinished run"));
+    let manifest = f.repo.join("dort.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "{}\n# edited while interrupted\n",
+            fs::read_to_string(&manifest).unwrap()
+        ),
+    )
+    .unwrap();
+    let resume = f
+        .cmd()
+        .args(["--dry-run", "environment", "resume"])
+        .assert()
+        .code(4);
+    let output = String::from_utf8_lossy(&resume.get_output().stdout);
+    assert!(
+        output.contains("Manifest or profile choices changed. Abandon this run"),
+        "{output}"
+    );
+    assert!(
+        output.contains("dort --dry-run environment abandon"),
+        "{output}"
+    );
+    assert!(output.contains("dort environment abandon"), "{output}");
     let review = f.json(&["--json", "--dry-run", "environment", "abandon"], 0);
     let archive = Path::new(review["archive"].as_str().unwrap());
     assert!(!archive.exists());

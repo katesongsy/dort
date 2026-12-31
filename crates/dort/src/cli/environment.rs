@@ -35,6 +35,9 @@ pub(super) fn run(
                     print_git_json(&run)?;
                 } else {
                     println!("{}", crate::services::presentation::safe(&run.human()));
+                    println!(
+                        "Use `dort environment apply` to check tools and review a fresh plan."
+                    );
                 }
             }
             return Ok(ExitCode::SUCCESS);
@@ -81,6 +84,14 @@ pub(super) fn run(
         }
         if !cli.json {
             print!("{}", crate::services::presentation::safe(&preview.human()));
+            if preview.can_review_abandon() {
+                if preview.blocked_by_unfinished_run() {
+                    println!(
+                        "Review the remaining steps with `dort --dry-run environment resume`."
+                    );
+                }
+                print_abandon_hint();
+            }
         }
         let blocked = preview.blocked();
         if apply.is_none() || cli.dry_run || blocked {
@@ -136,6 +147,20 @@ pub(super) fn run(
             resume = true;
             continue;
         }
+        if !cli.json && run.unfinished() {
+            if run.awaiting_script_review() {
+                println!("Use `dort environment resume` in a terminal to review the next script.");
+            } else {
+                println!("Use `dort environment resume` to check and review the remaining steps.");
+            }
+            print_abandon_hint();
+        }
         return Ok(ExitCode::from(if run.complete() { 0 } else { 4 }));
     }
+}
+
+fn print_abandon_hint() {
+    println!(
+        "To start over, review `dort --dry-run environment abandon`, then confirm with `dort environment abandon`. Completed effects stay in place."
+    );
 }

@@ -580,7 +580,7 @@ fn environment_run_batches_installed_tools_before_linking() {
     assert_eq!(f.calls().strip_prefix(&check_calls), Some("QQ"));
 }
 
-fn blocked_environment_plan_fixture() -> (Fixture, super::app::App) {
+fn stopped_environment_run_fixture() -> (Fixture, super::app::App) {
     let f = Fixture::new();
     f.program(
         "brew",
@@ -614,6 +614,10 @@ fn blocked_environment_plan_fixture() -> (Fixture, super::app::App) {
     run(&f, &mut app, approved);
     assert!(app.result.visible);
     assert!(!f.host.home.join(".editor").exists());
+    (f, app)
+}
+fn blocked_environment_plan_fixture() -> (Fixture, super::app::App) {
+    let (f, mut app) = stopped_environment_run_fixture();
     assert!(key(&mut app, KeyCode::Esc).is_none());
     assert!(!app.result.visible);
 
@@ -692,6 +696,48 @@ fn blocked_environment_plan_offers_direct_review_resume() {
     );
 }
 
+#[test]
+fn stopped_environment_run_can_be_abandoned_from_blocked_resume() {
+    let (f, mut app) = stopped_environment_run_fixture();
+    let result = render(&app, 150, 35);
+    assert!(result.contains("s Review resume"), "{result}");
+    assert!(result.contains("x Review abandon"), "{result}");
+    let calls = f.calls();
+    let manifest = f.repo.join("dort.toml");
+    std::fs::write(
+        &manifest,
+        format!(
+            "{}\n# edited after stopping\n",
+            std::fs::read_to_string(&manifest).unwrap()
+        ),
+    )
+    .unwrap();
+    let resume = key(&mut app, KeyCode::Char('s')).unwrap();
+    run(&f, &mut app, resume);
+    let blocked = render(&app, 150, 35);
+    assert!(
+        blocked.contains("Manifest or profile choices changed"),
+        "{blocked}"
+    );
+    assert!(blocked.contains("x Review abandon"), "{blocked}");
+    assert!(!blocked.contains("s Review resume"), "{blocked}");
+    assert!(super::tests::approve_ready(&mut app, 80, 24).is_none());
+    let abandon = key(&mut app, KeyCode::Char('x')).unwrap();
+    run(&f, &mut app, abandon);
+    assert!(render(&app, 120, 30).contains("Keep the old record"));
+    let latest = || {
+        dort_core::environment::Run::latest(&f.host, &f.repo)
+            .unwrap()
+            .unwrap()
+    };
+    assert!(!latest().abandoned());
+    let approved = super::tests::approve_ready(&mut app, 80, 24).unwrap();
+    run(&f, &mut app, approved);
+    assert!(latest().abandoned());
+    assert_eq!(f.calls(), calls);
+    assert!(f.host.home.join("a").is_file());
+    assert!(!f.host.home.join(".editor").exists());
+}
 #[test]
 fn blocked_environment_plan_abandons_and_refreshes() {
     let (f, mut app) = blocked_environment_plan_fixture();

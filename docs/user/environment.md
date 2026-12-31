@@ -53,7 +53,7 @@ Use `dort environment apply --skip-scripts` to apply tools and ordinary links wh
 
 ## Resume a stopped run
 
-An environment run that stops may leave completed installations, link changes or script effects. Open Environment again and choose **Review resume** on the blocked plan, or open **History → Interruptions → Environment run** and review resume there.
+An environment run that stops may leave completed installations, link changes or script effects. Choose **Review resume** on the stopped result or the blocked Environment plan. You can also find the run in **History → Interruptions → Environment run**.
 
 Dort rechecks confirmed work and checks uncertain installs before continuing. If an installation is still uncertain or a tool version cannot be confirmed, repair or inspect it before proceeding. A changed manifest, profile choice, file or effect can make the original plan impossible to resume. If a script failed or stopped, inspect its attempt under Scripts / History and reconcile its effects before retrying. Dort never silently replays an uncertain script.
 
@@ -62,11 +62,12 @@ dort --dry-run environment resume
 dort environment resume
 ```
 
-If you need to start over instead, review **Abandon environment run**. Abandoning preserves the record and leaves completed effects in place. It is not a rollback.
+To start over, choose **Review abandon** on the stopped result or blocked review, then confirm **Abandon environment run**. Dort keeps the run record and completed effects. Reopen Environment to review a fresh plan.
 
 ```sh
 dort --dry-run environment abandon
 dort environment abandon
+dort environment apply
 ```
 
 An unfinished environment run must be reconciled or abandoned before replacing it with a new plan. For standalone package installs, use the separate Tools History record and a fresh check. See [Recovery](recovery.md).

@@ -847,6 +847,8 @@ fn preview(frame: &mut Frame, area: Rect, app: &App) {
             "s",
             Target::Action(Action::EnvironmentResume),
         );
+    }
+    if app.environment_can_review_abandon() {
         app.presented(
             "Review abandon",
             "x",
