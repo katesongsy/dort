@@ -397,6 +397,64 @@ fn done_returns_from_preview_error_and_a_new_review_uses_corrected_input() {
 }
 
 #[test]
+fn blocked_write_opens_the_other_repositorys_interruption_without_writing() {
+    use dort_core::{adoption::Boundary, bootstrap, journal};
+
+    let f = Fixture::new(true);
+    let mut app = App::new(false);
+    app.repository = Some(f.root.clone());
+    run_task(&mut app, &f, Task::Files(Request::Apply));
+    let write = approve(&mut app);
+
+    let other = f.root.parent().unwrap().join("interrupted-setup");
+    let git = fake_git(&f);
+    let preview = bootstrap::preview(&f.host, &other, &git).unwrap();
+    let lock = WriterLock::acquire(&f.host).unwrap();
+    let interrupted = bootstrap::execute(
+        &f.host,
+        &lock,
+        bootstrap::Approval::from_preview(preview).unwrap(),
+        &git,
+        |event| {
+            if event.boundary == Boundary::Mutation {
+                Err(dort_core::Error::Invalid("stop after publication".into()))
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(interrupted.is_err() && other.exists());
+    drop(lock);
+
+    assert!(run_task(&mut app, &f, write).is_none());
+    assert!(render(&app, 80, 24).contains("Changes blocked"));
+    let before = journal::diagnose(&f.host).unwrap();
+    assert_eq!(before.len(), 1);
+    assert!(before[0].blocks_writes());
+    let manifest = fs::read(f.root.join("dort.toml")).unwrap();
+    let other_manifest = fs::read(other.join("dort.toml")).unwrap();
+
+    let inspect = key(&mut app, KeyCode::Char('i')).unwrap();
+    assert!(run_task(&mut app, &f, inspect).is_none());
+    let selected = app.history_selection().unwrap();
+    assert_eq!(selected.repository_id, before[0].repository_id);
+    assert_eq!(selected.transaction_id, before[0].transaction_id);
+    assert_eq!(selected.summary.as_ref().unwrap().repository, other);
+    assert_eq!(app.repository.as_ref(), Some(&f.root));
+    assert!(render(&app, 80, 24).contains("Operation details"));
+    assert!(key(&mut app, KeyCode::Char('y')).is_none());
+    assert!(app.preview.is_none());
+
+    assert!(!f.host.home.join(".editor").exists());
+    assert_eq!(fs::read(f.root.join("dort.toml")).unwrap(), manifest);
+    assert_eq!(fs::read(other.join("dort.toml")).unwrap(), other_manifest);
+    assert_eq!(
+        serde_json::to_value(journal::diagnose(&f.host).unwrap()).unwrap(),
+        serde_json::to_value(before).unwrap()
+    );
+}
+
+#[test]
 fn bootstrap_running_recovery_uses_contextual_preview_and_retains_published_artifacts() {
     use dort_core::{adoption::Boundary, bootstrap};
     for abandon in [false, true] {

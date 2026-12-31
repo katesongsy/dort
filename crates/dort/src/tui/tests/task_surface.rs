@@ -459,12 +459,83 @@ fn earlier_operation_blocker_has_its_own_message_scope_and_recovery_action() {
             } else {
                 "did not finish"
             }));
-            assert_done_footer(&render(&app, width, height));
+            let footer = screen.lines().last().unwrap();
+            assert!(footer.contains("i Inspect operation") && footer.contains("Enter Done"));
+            assert!(key(&mut app, KeyCode::Char('r')).is_none());
+            assert!(app.error.is_some() && app.tab != Tab::Recovery);
             assert!(key(&mut app, KeyCode::Enter).is_none());
             assert!(app.error.is_none());
             key(&mut app, KeyCode::Char('r'));
             assert!(app.tab == Tab::Recovery);
         }
+    }
+}
+
+#[test]
+fn inspect_blocker_matches_both_ids_after_refresh_or_stays_in_the_queue() {
+    use crate::tui::{recovery::Page, workspace::Region};
+    use dort_core::journal::{Diagnosis, Phase, WriteBlocker};
+
+    let row = |repository: &str, operation: &str, phase| Diagnosis {
+        repository_id: repository.into(),
+        transaction_id: operation.into(),
+        phase: Some(phase),
+        journal_schema: Some(6),
+        valid_checkpoints: 1,
+        summary: None,
+        actions: Default::default(),
+        problem: None,
+    };
+    for (click, phase) in [
+        (false, Some(Phase::Running)),
+        (true, Some(Phase::Running)),
+        (false, Some(Phase::Completed)),
+        (true, None),
+    ] {
+        let mut app = App::new(false);
+        app.repository = Some("/synthetic/selected-repo".into());
+        app.history.search.query = "matching nothing".into();
+        app.complete(super::actions::present(Err(
+            dort_core::Error::RecoveryRequired(Box::new(WriteBlocker {
+                transaction: row("other-repo", "exact-id", Phase::Running),
+                repository_root: None,
+            })),
+        )));
+        let task = if click {
+            super::tests::click_label(&mut app, 48, 14, "i Inspect operation")
+        } else {
+            key(&mut app, KeyCode::Char('i'))
+        };
+        assert!(matches!(task, Some(Task::History)));
+        assert!(app.error.is_none() && app.tab == Tab::Recovery);
+        assert!(app.history.page == Page::Interruptions && app.history.search.query.is_empty());
+
+        let mut rows = vec![
+            row("selected-repo", "exact-id", Phase::Running),
+            row("other-repo", "different-id", Phase::Running),
+        ];
+        if let Some(phase) = phase {
+            rows.push(row("other-repo", "exact-id", phase));
+        }
+        app.complete(Ok(Output::History {
+            operation_history: None,
+            rows,
+            environments: Default::default(),
+            error: None,
+            generated_recovery: None,
+            conversion_recovery: None,
+        }));
+        let selected = app.history_selection().unwrap();
+        if phase == Some(Phase::Running) {
+            assert!(app.history.region == Region::Details);
+            assert_eq!(selected.repository_id, "other-repo");
+            assert_eq!(selected.transaction_id, "exact-id");
+        } else {
+            assert!(app.history.region == Region::Queue);
+            assert_eq!(selected.repository_id, "selected-repo");
+            assert!(render(&app, 80, 24).contains("That operation no longer appears"));
+        }
+        assert!(app.preview.is_none());
     }
 }
 

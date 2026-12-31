@@ -12,6 +12,7 @@ use dort_core::{
 };
 use ratatui::{
     Frame,
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     layout::Rect,
     text::{Line, Span, Text},
     widgets::Paragraph,
@@ -1218,8 +1219,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             lines.extend([
                 ui::metadata("Repository ID", &blocker.transaction.repository_id),
                 ui::metadata("Operation ID", &blocker.transaction.transaction_id),
-                Line::raw(""),
-                Line::raw("Open History → 3 Interruptions to inspect the operation."),
             ]);
             panel(
                 frame,
@@ -1229,6 +1228,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 "An earlier change needs attention",
                 true,
                 lines,
+            );
+            app.presented(
+                "Inspect operation",
+                "i",
+                Target::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE)),
             );
             ui::done(&app.hits);
             return;
@@ -1337,7 +1341,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     } else if app.result.visible
         && let Some(result) = &app.result.message
     {
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let is_record = app.environment_record_open();
         let state = if app.result.activity_failed {
             RenderState::Failed

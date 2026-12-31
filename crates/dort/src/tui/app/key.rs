@@ -281,6 +281,14 @@ impl App {
             }
         }
         if self.error.is_some() || self.result.visible {
+            if key.code == KeyCode::Char('i')
+                && key.modifiers.is_empty()
+                && width >= 48
+                && height >= 14
+                && self.failure.as_ref().is_some_and(|f| f.recovery.is_some())
+            {
+                return self.open_blocking_operation();
+            }
             if self.error.is_none()
                 && !self.is_busy()
                 && key.modifiers.is_empty()

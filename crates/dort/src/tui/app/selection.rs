@@ -1,4 +1,4 @@
-use super::{App, Tab};
+use super::{App, DraftExit, Tab};
 use crate::tui::{
     actions::Task,
     components::approval::Approval,
@@ -7,7 +7,7 @@ use crate::tui::{
     shell::{Form, Overlay},
     workspace::{Region, Scope},
 };
-use dort_core::search::Query;
+use dort_core::{history::JournalRef, search::Query};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::Arc;
 
@@ -427,8 +427,29 @@ impl App {
         None
     }
 
+    pub(super) fn open_blocking_operation(&mut self) -> Option<Task> {
+        if self.error.is_none() || self.is_busy() {
+            return None;
+        }
+        let blocker = self.failure.as_ref()?.recovery.as_ref()?;
+        let target = JournalRef {
+            repository_id: blocker.transaction.repository_id.clone(),
+            transaction_id: blocker.transaction.transaction_id.clone(),
+        };
+        if self.defer_draft_exit(DraftExit::InspectBlocker) {
+            return None;
+        }
+        self.dismiss_feedback();
+        self.leave_page_for_navigation();
+        self.go_tab(Tab::Recovery);
+        self.open_history_page(Page::Interruptions);
+        self.history.interruption_target = Some(target);
+        Some(Task::History)
+    }
+
     pub(in crate::tui) fn open_history_page(&mut self, page: Page) {
         self.history.page = page;
+        self.history.interruption_target = None;
         self.history.search = Default::default();
         self.history.event_query = None;
         self.history.search_results = None;

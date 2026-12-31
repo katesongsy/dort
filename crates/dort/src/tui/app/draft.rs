@@ -6,6 +6,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent};
 pub(in crate::tui) enum DraftExit {
     Back,
     Navigate(Place),
+    InspectBlocker,
     Open(Action),
     Quit,
 }
@@ -18,6 +19,7 @@ impl DraftExit {
             Self::Navigate(Place::Manifest) => "Manifest",
             Self::Navigate(Place::History) => "History",
             Self::Navigate(Place::HistoryPage(_)) => "History",
+            Self::InspectBlocker => "Interruptions",
             Self::Navigate(Place::Files(page)) => page.location(),
             Self::Navigate(Place::Destination(tab)) => Action::Destination(tab).label(),
             Self::Navigate(Place::Action(action)) | Self::Open(action) => action.label(),
@@ -187,6 +189,10 @@ impl App {
             DraftExit::Navigate(place) => {
                 self.clear_template_form();
                 self.go_place(place)
+            }
+            DraftExit::InspectBlocker => {
+                self.clear_template_form();
+                self.open_blocking_operation()
             }
             DraftExit::Open(action) => {
                 self.leave_page_for_navigation();
