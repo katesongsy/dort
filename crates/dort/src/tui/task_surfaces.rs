@@ -288,7 +288,7 @@ impl Activity {
             Task::Rollback(..) => "Review undo",
             Task::Resolve(..) => "Review keeping current files",
             Task::ReviewHandoff(request) => request.review_label(),
-            Task::ReviewApplyTakeover { .. } => "Review force take over and apply",
+            Task::ReviewApplyTakeover(_) => "Review force take over and apply",
             Task::Bootstrap(..) => "Preview repository setup recovery",
             Task::Git(_) => "Check Git status",
             Task::Versions(..) => "Read pinned versions",
@@ -488,19 +488,19 @@ impl Activity {
                     )),
                 }
             }
-            Task::ReviewApplyTakeover {
-                repository,
-                blocked,
-                remaining,
-                ..
-            } => {
-                scope.push(("Repository", repository.display().to_string()));
+            Task::ReviewApplyTakeover(selection) => {
+                scope.push(("Repository", selection.repository.display().to_string()));
                 scope.push((
                     "Take over links",
-                    blocked.iter().cloned().collect::<Vec<_>>().join(", "),
+                    selection
+                        .blocked
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", "),
                 ));
-                if !remaining.is_empty() {
-                    scope.push(("Then apply", remaining.join(", ")));
+                if !selection.remaining.is_empty() {
+                    scope.push(("Then apply", selection.remaining.join(", ")));
                 }
             }
             _ => {

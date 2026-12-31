@@ -35,6 +35,7 @@ pub enum Tab {
 }
 pub struct Preview {
     pub pending: Pending,
+    pub takeover: Option<super::actions::ApplyTakeoverSelection>,
     pub text: String,
     pub reader: ReviewScroll,
     pub diff: Option<super::compare::Comparison>,

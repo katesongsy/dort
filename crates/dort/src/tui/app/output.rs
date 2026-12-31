@@ -1,6 +1,6 @@
 use super::*;
 use crate::tui::{
-    actions::{Completion, Data, Diagnostics, Pending, Task},
+    actions::{ApplyTakeoverSelection, Completion, Data, Diagnostics, Pending, Task},
     task_surfaces::{Activity, ResultDetail},
 };
 use dort_core::journal;
@@ -481,7 +481,18 @@ impl App {
             {
                 None
             }
-            Ok(Output::Preview(pending)) => self.accept_preview(pending),
+            Ok(Output::Preview(pending)) => self.accept_preview(pending, None),
+            Ok(Output::ApplyReview(pending, takeover)) => {
+                self.accept_preview(pending, Some(takeover))
+            }
+            Ok(Output::ApplyTakeoverUnavailable(error)) => {
+                if let Some(preview) = &mut self.preview {
+                    preview.takeover = None;
+                }
+                self.status = "Takeover review unavailable.".into();
+                self.error = Some(format!("{error}\nEsc returns to the Apply review."));
+                None
+            }
             Ok(Output::MappingUnchanged) => self.accept_mapping_unchanged(),
             Ok(Output::InputRejected) => {
                 self.status = "".into();
@@ -1054,7 +1065,11 @@ impl App {
         None
     }
 
-    pub(super) fn accept_preview(&mut self, pending: Pending) -> Option<Task> {
+    pub(super) fn accept_preview(
+        &mut self,
+        pending: Pending,
+        takeover: Option<ApplyTakeoverSelection>,
+    ) -> Option<Task> {
         match pending.report() {
             Ok(text) => {
                 let text = if pending.review_len().is_some() {
@@ -1084,6 +1099,7 @@ impl App {
                 .into();
                 self.preview = Some(Preview {
                     pending,
+                    takeover,
                     text,
                     reader: ReviewScroll::default(),
                     diff: None,

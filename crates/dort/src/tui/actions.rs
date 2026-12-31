@@ -24,7 +24,10 @@ use dort_core::{
     state::WriterLock,
     template_files,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 mod updates;
 pub use updates::Update;
@@ -678,6 +681,130 @@ fn recovery_notice<T>(result: Result<Option<T>>) -> Option<std::result::Result<T
 pub struct ApplyTakeoverPreview {
     pub handoff: handoff::Preview,
     pub apply: Option<dort_core::batch::Plan>,
+}
+
+#[derive(Clone)]
+pub struct ApplyTakeoverSelection {
+    pub repository: PathBuf,
+    profiles: Vec<String>,
+    pub blocked: BTreeSet<String>,
+    pub remaining: Vec<String>,
+}
+
+impl ApplyTakeoverSelection {
+    fn from_pending(pending: &Pending) -> Option<Self> {
+        use dort_core::{batch, observation::Kind, planner::Outcome};
+        let plans = match pending {
+            Pending::Files(plan) if matches!(plan.inputs.request, Request::Apply) => {
+                std::slice::from_ref(plan.as_ref())
+            }
+            Pending::Batch(plan)
+                if plan.inputs.action == batch::Action::Apply && plan.blockers.is_empty() =>
+            {
+                &plan.items
+            }
+            _ => return None,
+        };
+        let inputs = &plans.first()?.inputs;
+        let mut blocked = BTreeSet::new();
+        let mut remaining = Vec::new();
+        for plan in plans {
+            for (file, input) in plan.files.iter().zip(&plan.inputs.files) {
+                match file.outcome {
+                    Outcome::Blocked => {
+                        if input.pinned.is_some()
+                            || !input.mapping.requires.is_empty()
+                            || !input
+                                .source
+                                .as_ref()
+                                .is_some_and(|s| s.kind == Kind::Regular)
+                            || !input
+                                .destination
+                                .as_ref()
+                                .is_some_and(|d| d.kind == Kind::Symlink)
+                        {
+                            return None;
+                        }
+                        blocked.insert(file.id.clone());
+                    }
+                    Outcome::Change => remaining.push(file.id.clone()),
+                    Outcome::NoOp => {}
+                }
+            }
+        }
+        (!blocked.is_empty()
+            && blocked.len() <= batch::MAX_FILES
+            && remaining.len() <= batch::MAX_FILES)
+            .then(|| Self {
+                repository: inputs.repository.clone(),
+                profiles: inputs.temporary_profiles.clone(),
+                blocked,
+                remaining,
+            })
+    }
+
+    fn handoff(&self, host: &HostContext, local: &LocalConfig) -> Result<handoff::Preview> {
+        let id = local
+            .repositories
+            .iter()
+            .find(|(_, record)| {
+                record.root == self.repository
+                    || std::fs::canonicalize(&record.root).is_ok_and(|path| path == self.repository)
+            })
+            .map(|(id, _)| id.clone())
+            .ok_or_else(|| Error::Invalid("Choose a registered repository.".into()))?;
+        handoff::preview(
+            host,
+            handoff::Request::TakeOver {
+                repository: id,
+                profiles: self.profiles.clone(),
+                ids: self.blocked.clone(),
+            },
+        )
+    }
+
+    fn review(self, host: &HostContext) -> Result<Pending> {
+        let local = LocalConfig::load(host)?;
+        let handoff = self.handoff(host, &local)?;
+        if !handoff.can_approve() {
+            return Err(Error::Invalid(
+                "Some blocked links can no longer be taken over. Review Apply again.".into(),
+            ));
+        }
+        let apply = if self.remaining.is_empty() {
+            None
+        } else {
+            let snapshot = dort_core::batch::observe(
+                host,
+                &self.repository,
+                &self.profiles,
+                dort_core::batch::Request::Apply(self.remaining),
+            )?;
+            let plan = dort_core::batch::plan(snapshot);
+            if plan.has_blockers() {
+                return Err(Error::Invalid(
+                    "Other Apply blockers remain. Resolve them before forcing takeover.".into(),
+                ));
+            }
+            Some(plan)
+        };
+        Ok(Pending::ApplyTakeover(Box::new(ApplyTakeoverPreview {
+            handoff,
+            apply,
+        })))
+    }
+}
+
+fn file_review(host: &HostContext, local: &LocalConfig, pending: Pending) -> Output {
+    if let Some(selection) = ApplyTakeoverSelection::from_pending(&pending)
+        && selection
+            .handoff(host, local)
+            .is_ok_and(|p| p.can_approve())
+    {
+        Output::ApplyReview(pending, selection)
+    } else {
+        Output::Preview(pending)
+    }
 }
 
 pub enum Pending {
@@ -1702,12 +1829,7 @@ pub enum Task {
     Rollback(String, String),
     Resolve(String, String),
     ReviewHandoff(HandoffRequest),
-    ReviewApplyTakeover {
-        repository: PathBuf,
-        profiles: Vec<String>,
-        blocked: std::collections::BTreeSet<String>,
-        remaining: Vec<String>,
-    },
+    ReviewApplyTakeover(ApplyTakeoverSelection),
     Bootstrap(String, String, bootstrap::RecoveryAction),
     Clone {
         source: String,
@@ -1718,6 +1840,8 @@ pub enum Task {
     Execute(Approved),
 }
 pub enum Output {
+    ApplyReview(Pending, ApplyTakeoverSelection),
+    ApplyTakeoverUnavailable(String),
     ScriptOutputExported(std::result::Result<PathBuf, String>),
     Scripts(Box<super::scripts::Page>),
     ScriptHistoryPage(dort_core::scripts::HistoryPage),
@@ -2642,16 +2766,18 @@ pub fn perform_scoped_with_install_progress(
             work_observer("Checking files for batch review", None);
             let local = LocalConfig::load(host)?;
             crate::services::batch_plan(host, &local, repository.as_deref(), requested, request)
-                .map(|p| Output::Preview(Pending::Batch(Box::new(p))))
+                .map(|p| file_review(host, &local, Pending::Batch(Box::new(p))))
         }
         Task::Files(request) => {
             work_observer("Checking files", None);
             let local = LocalConfig::load(host)?;
             let snapshot =
                 crate::services::observe(host, &local, repository.as_deref(), requested, request)?;
-            Ok(Output::Preview(Pending::Files(Box::new(planner::plan(
-                snapshot,
-            )))))
+            Ok(file_review(
+                host,
+                &local,
+                Pending::Files(Box::new(planner::plan(snapshot))),
+            ))
         }
         Task::Rollback(r, t) => {
             work_observer("Reviewing undo", None);
@@ -2681,57 +2807,13 @@ pub fn perform_scoped_with_install_progress(
             handoff::preview(host, request)
                 .map(|preview| Output::Preview(Pending::Handoff(Box::new(preview))))
         }
-        Task::ReviewApplyTakeover {
-            repository,
-            profiles,
-            blocked,
-            remaining,
-        } => {
+        Task::ReviewApplyTakeover(selection) => {
             work_observer("Reviewing takeover and apply", None);
-            let local = LocalConfig::load(host)?;
-            let id = local
-                .repositories
-                .iter()
-                .find(|(_, record)| {
-                    record.root == repository
-                        || std::fs::canonicalize(&record.root).is_ok_and(|path| path == repository)
-                })
-                .map(|(id, _)| id.clone())
-                .ok_or_else(|| Error::Invalid("Choose a registered repository.".into()))?;
-            let handoff = handoff::preview(
-                host,
-                handoff::Request::TakeOver {
-                    repository: id,
-                    profiles: profiles.clone(),
-                    ids: blocked,
-                },
-            )?;
-            if !handoff.can_approve() {
-                return Err(Error::Invalid(
-                    "Some blocked links cannot be taken over. Resolve the other blockers and review Apply again."
-                        .into(),
-                ));
+            match selection.review(host) {
+                Ok(pending) => Ok(Output::Preview(pending)),
+                Err(error @ Error::RecoveryRequired(_)) => Err(error),
+                Err(error) => Ok(Output::ApplyTakeoverUnavailable(diagnostic(&error))),
             }
-            let apply = if remaining.is_empty() {
-                None
-            } else {
-                let snapshot = dort_core::batch::observe(
-                    host,
-                    &repository,
-                    &profiles,
-                    dort_core::batch::Request::Apply(remaining),
-                )?;
-                let plan = dort_core::batch::plan(snapshot);
-                if plan.has_blockers() {
-                    return Err(Error::Invalid(
-                        "Other Apply blockers remain. Resolve them before forcing takeover.".into(),
-                    ));
-                }
-                Some(plan)
-            };
-            Ok(Output::Preview(Pending::ApplyTakeover(Box::new(
-                ApplyTakeoverPreview { handoff, apply },
-            ))))
         }
         Task::Bootstrap(r, t, action) => {
             work_observer("Reviewing setup recovery", None);

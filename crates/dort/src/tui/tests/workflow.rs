@@ -2625,6 +2625,78 @@ fn apply_marked_forces_takeover_for_selected_blocked_rows_only() {
 }
 
 #[test]
+fn apply_does_not_offer_takeover_for_unrelated_blockers() {
+    for blocker in ["missing source", "directory", "unowned link"] {
+        let (f, _, new) = handoff_fixture(blocker == "missing source");
+        let target = f.host.home.join(".editor");
+        let marked = blocker != "missing source";
+        match blocker {
+            "missing source" => fs::remove_file(new.join("keep")).unwrap(),
+            "directory" => {
+                fs::remove_file(&target).unwrap();
+                fs::create_dir(&target).unwrap();
+            }
+            _ => {
+                fs::remove_file(&target).unwrap();
+                let unmanaged = f.host.home.join("unmanaged");
+                fs::write(&unmanaged, "local settings\n").unwrap();
+                std::os::unix::fs::symlink(unmanaged, &target).unwrap();
+            }
+        }
+        let mut app = onboarding_app(&f, false);
+        super::tests::destination(&mut app, super::app::Tab::Files, 80, 24);
+        if marked {
+            key(&mut app, KeyCode::Char(' '));
+        } else {
+            key(&mut app, KeyCode::Char('o'));
+        }
+        let task = key(&mut app, KeyCode::Char('a')).unwrap();
+        run_task(&mut app, &f, task);
+        assert!(app.preview.as_ref().unwrap().pending.blocked(), "{blocker}");
+        assert!(
+            !super::tests::has_action(&app, "Review force take over and apply"),
+            "{blocker}"
+        );
+        assert!(key(&mut app, KeyCode::Char('l')).is_none(), "{blocker}");
+        assert!(app.preview.is_some(), "{blocker}");
+    }
+}
+
+#[test]
+fn apply_keeps_original_review_if_link_ownership_changes_before_takeover_review() {
+    let (f, _, _) = handoff_fixture(false);
+    let mut app = onboarding_app(&f, false);
+    super::tests::destination(&mut app, super::app::Tab::Files, 80, 24);
+    key(&mut app, KeyCode::Char('o'));
+    let task = key(&mut app, KeyCode::Char('a')).unwrap();
+    run_task(&mut app, &f, task);
+    let original = app.preview.as_ref().unwrap().text.clone();
+    let target = f.host.home.join(".editor");
+    let unmanaged = f.host.home.join("unmanaged");
+    fs::remove_file(&target).unwrap();
+    std::os::unix::fs::symlink(&unmanaged, &target).unwrap();
+
+    let task = key(&mut app, KeyCode::Char('l')).unwrap();
+    run_task(&mut app, &f, task);
+    assert!(
+        app.error
+            .as_deref()
+            .unwrap()
+            .contains("Esc returns to the Apply review.")
+    );
+    assert!(key(&mut app, KeyCode::Esc).is_none());
+    let review = app.preview.as_ref().unwrap();
+    assert_eq!(review.text, original);
+    assert!(review.pending.blocked());
+    assert!(!super::tests::has_action(
+        &app,
+        "Review force take over and apply"
+    ));
+    assert_eq!(fs::read_link(&target).unwrap(), unmanaged);
+    assert!(!f.host.home.join(".keep").exists());
+}
+
+#[test]
 fn yazi_requires_a_loaded_repository_and_an_installed_program() {
     let fixture = Fixture::new(true);
     let mut app = App::new(false);

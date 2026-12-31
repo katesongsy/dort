@@ -125,16 +125,39 @@ pub(super) fn files_report(plan: &Plan) -> String {
     text
 }
 
+pub(super) fn shared_drift_choices(files: &[&FilePlan]) -> Vec<DriftPolicy> {
+    let mut blocked = files.iter().copied().filter(|f| !f.blockers.is_empty());
+    let Some(first) = blocked.next() else {
+        return vec![];
+    };
+    first
+        .drift_choices()
+        .iter()
+        .copied()
+        .filter(|choice| blocked.clone().all(|f| f.drift_choices().contains(choice)))
+        .collect()
+}
+
 pub(super) fn unmanage_batch_report(plan: &dort_core::batch::Plan) -> String {
-    let action = if plan.inputs.action == dort_core::batch::Action::Keep {
-        "Unmanage marked files"
+    let (action, key) = if plan.inputs.action == dort_core::batch::Action::Keep {
+        ("Unmanage", 'u')
     } else {
-        "Delete marked files"
+        ("Delete", 'd')
     };
     let mut text = format!(
-        "{action}\nSelected files: {}\nOne approval / one transaction\n\n",
+        "{action} marked files\nSelected files: {}\nOne approval / one transaction\n\n",
         plan.items.len()
     );
+    let files: Vec<_> = plan.items.iter().flat_map(|item| &item.files).collect();
+    if plan.blockers.is_empty()
+        && files.iter().any(|f| !f.drift_choices().is_empty())
+        && shared_drift_choices(&files).is_empty()
+    {
+        let _ = writeln!(
+            text,
+            "Review each file separately. Press Esc, then x to clear the marks.\nSelect a file and press {key} to review {action} for that file.\n"
+        );
+    }
     for blocker in &plan.blockers {
         let _ = writeln!(text, "Blocker: {blocker}");
     }

@@ -277,6 +277,7 @@ fn retained_preview() -> crate::tui::app::Preview {
             stage_inode: 2,
             action: dort_core::generated::UpdateAction::Update,
         }),
+        takeover: None,
         text: "Retained preview\n".repeat(20),
         reader: Default::default(),
         diff: None,

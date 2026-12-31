@@ -50,9 +50,10 @@ impl App {
     ) -> Option<Task> {
         self.shell.back();
         match incoming {
-            dort_core::sync::Incoming::Available { review } => self.accept_preview(Pending::Sync(
-                crate::services::sync::Preview::Change(review),
-            )),
+            dort_core::sync::Incoming::Available { review } => self.accept_preview(
+                Pending::Sync(crate::services::sync::Preview::Change(review)),
+                None,
+            ),
             other => {
                 let failed = matches!(other, dort_core::sync::Incoming::NeedsAttention { .. });
                 self.result.receipt = None;
@@ -89,7 +90,7 @@ impl App {
         } else {
             self.tools_view.declared.invalidate();
         }
-        let _ = self.accept_preview(Pending::Environment(preview));
+        let _ = self.accept_preview(Pending::Environment(preview), None);
         let operation = "Check environment";
         let mut activity = activity;
         if let Some(activity) = &mut activity {

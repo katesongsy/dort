@@ -426,6 +426,41 @@ fn same_named_files_adopt_into_preserved_subtrees_without_moving_existing_mappin
 }
 
 #[test]
+fn unmanage_with_opposite_choices_guides_users_to_separate_reviews() {
+    let f = Fixture::new(true);
+    fs::remove_file(f.repo.join("only-a")).unwrap();
+    let target = f.host.home.join(".config/editor/only-b");
+    fs::remove_file(&target).unwrap();
+    std::os::unix::fs::symlink(f.host.home.join("unmanaged"), &target).unwrap();
+    let mut app = f.app(false);
+    for id in ["only-a", "only-b"] {
+        select(&mut app, id);
+        key(&mut app, KeyCode::Char(' '));
+    }
+    let task = key(&mut app, KeyCode::Char('u')).unwrap();
+    f.run(&mut app, task);
+    let screen = render(&app, 110, 26);
+    assert!(screen.contains("Review each file separately. Press Esc, then x to clear the marks."));
+    assert!(app.preview.as_ref().unwrap().pending.blocked());
+    assert!(!super::tests::has_action(&app, "Keep local copy"));
+    assert!(!super::tests::has_action(&app, "Use source copy"));
+
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('x'));
+    for (id, offered, unavailable) in [
+        ("only-a", "Keep local copy", "Use source copy"),
+        ("only-b", "Use source copy", "Keep local copy"),
+    ] {
+        select(&mut app, id);
+        let task = key(&mut app, KeyCode::Char('u')).unwrap();
+        f.run(&mut app, task);
+        assert!(super::tests::has_action(&app, offered));
+        assert!(!super::tests::has_action(&app, unavailable));
+        key(&mut app, KeyCode::Esc);
+    }
+}
+
+#[test]
 fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
     for operation in ['u', 'd'] {
         let f = Fixture::new(true);
