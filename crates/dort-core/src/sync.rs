@@ -904,10 +904,11 @@ fn restore_group(
     }
     for (id, pin) in &next.pins {
         let path = next.retained(host, repository_id, pin)?;
-        retained.push(
-            pins::retained_entry(&path, &pin.blob)
-                .map_err(|error| invalid(format!("Cannot restore pinned file {id}. {error}")))?,
-        );
+        retained.push(pins::retained_entry(&path, &pin.blob).map_err(|_| {
+            invalid(format!(
+                "The saved copy for {id} is missing or changed. Choose another version."
+            ))
+        })?);
     }
     Ok((next, retained))
 }
@@ -915,6 +916,7 @@ fn restore_group(
 #[derive(Serialize)]
 pub struct PreviousVersion {
     pub commit: CommitOid,
+    pub copies_missing: bool,
 }
 
 #[derive(Serialize)]
@@ -943,11 +945,13 @@ impl Versions {
         if let Some(message) = self.empty_message() {
             lines.push(message.into());
         }
-        lines.extend(
-            self.previous
-                .iter()
-                .map(|version| version.commit.to_string()),
-        );
+        lines.extend(self.previous.iter().map(|version| {
+            if version.copies_missing {
+                format!("{} (saved files missing)", version.commit)
+            } else {
+                version.commit.to_string()
+            }
+        }));
         if let Some(next) = &self.next {
             lines.push(format!("Older versions: dort git versions --before {next}"));
         }
@@ -966,11 +970,16 @@ pub fn versions(
     let active = current.map(|group| group.active);
     let (commits, next) =
         crate::recovery_index::pin_versions(host, &scope.id, active.as_ref(), before)?;
+    let versions_root = pins::root(host, &scope.id)?.join("versions");
     Ok(Versions {
         active,
         previous: commits
             .into_iter()
-            .map(|commit| PreviousVersion { commit })
+            .map(|commit| PreviousVersion {
+                copies_missing: observation::inspect(&versions_root.join(commit.as_str()), false)
+                    .is_ok_and(|entry| entry.kind == Kind::Missing),
+                commit,
+            })
             .collect(),
         next,
     })
