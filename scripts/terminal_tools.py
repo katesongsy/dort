@@ -435,7 +435,7 @@ def blocked_operation_error(Session, binary, base, env):
         assert b'An earlier change needs attention' in session.screen.text()
         session.wait(b'Enter Done')
         session.click_action('Done')
-        session.press(b'r', b'Damaged')
+        session.press(b'r', b'Unverified')
         session.send(b'q')
         session.finish()
     assert (repo / 'dort.toml').read_bytes() == original
