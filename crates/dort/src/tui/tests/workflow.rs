@@ -2294,6 +2294,67 @@ fn commit_fixture(f: &Fixture) -> PathBuf {
 }
 
 #[test]
+fn managed_pinned_file_previews_only_its_verified_saved_content() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new(true);
+    let git = commit_fixture(&f);
+    let source = f.root.join("source");
+    let target = f.host.home.join(".editor");
+    std::os::unix::fs::symlink(&source, &target).unwrap();
+    let mut app = onboarding_app(&f, false);
+    app.git = Ok(git);
+    key(&mut app, KeyCode::Char('f'));
+    render(&app, 80, 24);
+    let pin = key(&mut app, KeyCode::Char('p')).unwrap();
+    run_task(&mut app, &f, pin);
+    let write = approve(&mut app);
+    app.invalidate_discovery_for_write(&write);
+    run_task(&mut app, &f, write);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    key(&mut app, KeyCode::Esc);
+    fs::write(&source, "different checkout settings\n").unwrap();
+
+    let retained = fs::read_link(&target).unwrap();
+    for path in [&target, &retained] {
+        assert_eq!(
+            dort_core::discovery::selected_content_path(&f.host, None, path).err(),
+            Some("Protected secret path; content withheld")
+        );
+    }
+    let draw_content = |app: &mut App| {
+        app.resize(80, 24);
+        app.resize(140, 40);
+        let read = super::discover_content::next(app).unwrap();
+        let output = actions::perform(read, &f.host, app.repository.clone(), |_| Ok(())).unwrap();
+        app.complete(Ok(output));
+        let screen = render(app, 140, 40);
+        screen.split_once("Selected content").unwrap().1.to_owned()
+    };
+    let pane = draw_content(&mut app);
+    assert!(pane.contains("ordinary settings"), "{pane}");
+    assert!(!pane.contains("different checkout settings"));
+
+    let replace_saved_copy = |bytes: &str| {
+        fs::set_permissions(&retained, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&retained, bytes).unwrap();
+        fs::set_permissions(&retained, fs::Permissions::from_mode(0o400)).unwrap();
+    };
+    replace_saved_copy("tampered settings\n");
+    let pane = draw_content(&mut app);
+    assert!(pane.contains("content withheld"), "{pane}");
+    assert!(!pane.contains("tampered settings"));
+    assert!(!pane.contains("different checkout settings"));
+
+    replace_saved_copy("ordinary settings\n");
+    fs::remove_file(&target).unwrap();
+    std::os::unix::fs::symlink(&source, &target).unwrap();
+    let pane = draw_content(&mut app);
+    assert!(pane.contains("content withheld"), "{pane}");
+    assert!(!pane.contains("ordinary settings"));
+    assert!(!pane.contains("different checkout settings"));
+}
+#[test]
 fn pin_and_switch_use_verified_results_without_reloading_the_repository() {
     let f = Fixture::new(true);
     let path = f.root.join("dort.toml");
