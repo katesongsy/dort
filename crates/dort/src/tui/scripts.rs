@@ -137,6 +137,9 @@ impl Review {
     }
 }
 impl Approval {
+    pub fn needs_terminal(&self) -> bool {
+        matches!(self, Self::Run(p) if p.execution_mode() == scripts::ExecutionMode::Terminal)
+    }
     pub fn label(&self) -> &'static str {
         match self {
             Self::Declaration(..) => "Save script declaration",
@@ -232,7 +235,7 @@ impl Approval {
                     service::result_text(&result),
                     failed,
                     Kind::Declared,
-                    Some(result.attempt.status),
+                    Some((result.attempt.status, result.attempt.execution)),
                 )
             }
             Self::Recovery(root, profiles, p) => {
@@ -258,7 +261,7 @@ fn finished(
     text: String,
     failed: bool,
     kind: Kind,
-    status: Option<Status>,
+    status: Option<(Status, scripts::ExecutionMode)>,
 ) -> Result<Output> {
     Ok(Output::ScriptFinished(
         Box::new(Page::load(host, root, profiles, kind, "")?),
@@ -1499,6 +1502,11 @@ impl Page {
                     return ("Script details", Text::default());
                 };
                 let mut lines = vec![section(&d.id)];
+                if d.execution == scripts::ExecutionMode::Terminal {
+                    lines.push(Line::raw(
+                        "Interactive terminal · output not captured or exported",
+                    ));
+                }
                 if let Some(description) = &d.description {
                     lines.push(Line::raw(ui::inline(description)));
                 }

@@ -184,18 +184,23 @@ impl App {
                 self.shell.overlay = Some(Overlay::Scripts(page));
                 self.result.receipt = None;
                 self.status = match status {
-                    Some(dort_core::scripts::Status::Succeeded) => "Script succeeded.".into(),
-                    Some(status) => {
+                    Some((dort_core::scripts::Status::Succeeded, _)) => "Script succeeded.".into(),
+                    Some((status, _)) => {
                         format!("{}. Review effects in Scripts / History.", status.label()).into()
                     }
                     None if failed => "Finished with a problem. Review the result.".into(),
                     None => "Finished.".into(),
                 };
-                self.result.message = Some(if status.is_some() {
-                    crate::tui::task_surfaces::ResultMessage::ScriptRun(text)
-                } else {
-                    crate::tui::task_surfaces::ResultMessage::Text(text)
-                });
+                self.result.message = Some(
+                    if matches!(
+                        status,
+                        Some((_, dort_core::scripts::ExecutionMode::Captured))
+                    ) {
+                        crate::tui::task_surfaces::ResultMessage::ScriptRun(text)
+                    } else {
+                        crate::tui::task_surfaces::ResultMessage::Text(text)
+                    },
+                );
                 self.result.activity = activity;
                 self.result.activity_failed = failed;
                 self.result.visible = true;

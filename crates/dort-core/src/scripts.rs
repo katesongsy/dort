@@ -31,6 +31,10 @@ pub use store::{
     history_page_filtered, latest_attempts, rebuild_history,
 };
 
+pub fn require_foreground_terminal(id: &str) -> Result<()> {
+    process::Terminal::prepare(id).map(drop)
+}
+
 pub(crate) const MAX_SOURCE: u64 = 1024 * 1024;
 pub const WARNING: &str = "This script runs with your ordinary filesystem and network access. It can read credentials and make irreversible changes. Dort does not sandbox or roll back scripts.";
 
@@ -57,6 +61,33 @@ pub enum Policy {
     OnChange,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "bool", into = "bool")]
+pub enum ExecutionMode {
+    #[default]
+    Captured,
+    Terminal,
+}
+impl ExecutionMode {
+    fn is_captured(&self) -> bool {
+        *self == Self::Captured
+    }
+}
+impl From<bool> for ExecutionMode {
+    fn from(interactive: bool) -> Self {
+        if interactive {
+            Self::Terminal
+        } else {
+            Self::Captured
+        }
+    }
+}
+impl From<ExecutionMode> for bool {
+    fn from(mode: ExecutionMode) -> Self {
+        mode == ExecutionMode::Terminal
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Declaration {
@@ -80,6 +111,12 @@ pub struct Declaration {
     pub after: Vec<String>,
     #[serde(default)]
     pub policy: Policy,
+    #[serde(
+        default,
+        rename = "interactive",
+        skip_serializing_if = "ExecutionMode::is_captured"
+    )]
+    pub execution: ExecutionMode,
     #[serde(default = "default_timeout")]
     pub timeout_seconds: u64,
 }
@@ -349,6 +386,9 @@ impl Review {
                     serde_json::to_string(arg).expect("string argument")
                 );
             }
+        }
+        if review.declaration.execution == ExecutionMode::Terminal {
+            text.push_str("Interactive terminal. Terminal output is not captured or exported. Prompts use your terminal. Ctrl-C stops the script and returns to Dort.\n");
         }
         if review.dirty_source {
             text.push_str("Source includes uncommitted changes.\n");
@@ -824,6 +864,11 @@ impl Approval {
         if old.review.declaration.policy == Policy::OnChange && change_fingerprint.is_none() {
             return Err(invalid("On-change scripts need verified change evidence."));
         }
+        let terminal = if old.review.declaration.execution == ExecutionMode::Terminal {
+            Some(process::Terminal::prepare(&old.review.declaration.id)?)
+        } else {
+            None
+        };
         let state = PrivateDir::open(&host.state_dir.join("scripts-attempts"), true)?
             .ok_or_else(|| invalid("Script history unavailable."))?;
         let id = crate::adoption::transaction_id();
@@ -841,6 +886,7 @@ impl Approval {
         }
         let mut attempt = Attempt {
             schema: 1,
+            execution: old.review.declaration.execution,
             id,
             repository: old.review.repository.clone(),
             repository_id: old.review.repository_id.clone(),
@@ -865,7 +911,7 @@ impl Approval {
         };
         store::Store::persist(host, &attempt, true)?;
         let snapshot = snapshot.keep();
-        let outcome = process::run(host, &old.review, &snapshot, &file, cancelled);
+        let outcome = process::run(host, &old.review, &snapshot, &file, terminal, cancelled);
         attempt.ended = Some(now());
         attempt.status = outcome.status;
         attempt.exit_code = outcome.exit_code;
@@ -968,6 +1014,12 @@ impl Status {
 #[serde(deny_unknown_fields)]
 pub struct Attempt {
     pub schema: u32,
+    #[serde(
+        default,
+        rename = "interactive",
+        skip_serializing_if = "ExecutionMode::is_captured"
+    )]
+    pub execution: ExecutionMode,
     pub id: String,
     pub repository: PathBuf,
     pub repository_id: String,
@@ -1027,6 +1079,10 @@ impl RunResult {
         }
         if a.stdout_truncated || a.stderr_truncated {
             text.push_str("Output truncated.\n");
+        }
+        if a.execution == ExecutionMode::Terminal {
+            text.push_str("Terminal output was not captured or exported.\n");
+            return text;
         }
         let _ = write!(
             text,

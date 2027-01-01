@@ -110,9 +110,33 @@ fn scripts_cli_read_only_and_noninteractive_run_refused() {
         serde_json::json!([])
     );
     cmd()
-        .args(["scripts", "add", "second", "scripts/setup.sh", "--yes"])
+        .args([
+            "scripts",
+            "add",
+            "second",
+            "scripts/setup.sh",
+            "--interactive",
+            "--yes",
+        ])
         .assert()
         .success();
+    let declared =
+        dort_core::Manifest::parse(&fs::read_to_string(repo.join("dort.toml")).unwrap()).unwrap();
+    assert_eq!(
+        declared
+            .scripts
+            .iter()
+            .find(|s| s.id == "second")
+            .unwrap()
+            .execution,
+        dort_core::scripts::ExecutionMode::Terminal
+    );
+    cmd()
+        .args(["scripts", "run", "second", "--yes"])
+        .assert()
+        .code(2);
+    assert!(!home.join("sentinel").exists());
+    assert!(!host.state_dir.join("scripts-attempts").exists());
     cmd()
         .args([
             "scripts",
@@ -121,6 +145,7 @@ fn scripts_cli_read_only_and_noninteractive_run_refused() {
             "scripts/setup.sh",
             "--timeout-seconds",
             "3",
+            "--interactive",
             "--yes",
         ])
         .assert()
@@ -138,6 +163,7 @@ fn scripts_cli_read_only_and_noninteractive_run_refused() {
             "scripts/setup.sh",
             "--policy",
             "on-change",
+            "--interactive",
             "--yes",
         ])
         .assert()

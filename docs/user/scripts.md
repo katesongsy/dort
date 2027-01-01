@@ -67,6 +67,20 @@ dort scripts run setup-local-bin
 
 Use Add in the TUI or the CLI declaration command, whichever you prefer. Actual execution needs the terminal and a fresh review.
 
+## Allow terminal prompts
+
+For scripts that ask questions, edit the declaration in **Scripts → 1 Declared**. Set **Execution** to **interactive terminal**, then review and save. Keep **captured** for scripts that need no input. This choice is independent of Manual or On-change.
+
+From the CLI, add `--interactive` to the complete Add or Edit declaration:
+
+```sh
+dort scripts edit setup-local-bin scripts/setup-local-bin.sh --interactive
+```
+
+Review and approve the run as usual. Dort temporarily leaves the TUI so the script can use your foreground terminal for input and output. If the reviewed script invokes `sudo`, respond to its normal prompt there. Dort runs as your normal user and does not elevate privileges itself. When the script finishes, fails, times out or receives Ctrl-C, Dort returns to the TUI. A stopped script is ended so Dort can reclaim the terminal.
+
+Terminal output is not captured, kept in history or available for output export. The result still shows the script's outcome. A foreground terminal is required. `--yes` never approves a script run, including an interactive on-change script.
+
 ## Choose when to run on change
 
 Edit the declaration and select the **On-change** policy. You can also edit the complete declaration from the CLI:
@@ -79,7 +93,7 @@ Under **Overview → Environment**, check and review the environment. Dort insta
 
 Dort considers an on-change script pending when no matching successful execution is recorded, or when its declared evidence changes:
 
-- Script contents, shell or literal arguments.
+- Script contents, shell, literal arguments or execution mode.
 - Declared input file contents.
 - Relevant installed tool versions.
 - Required deployed file contents, including valid pinned content.
@@ -106,7 +120,7 @@ Use the declaration pickers when a setup step depends on other parts of your rep
 
 See [Script manifest fields](manifest.md#scripts) for the available fields, types and limits.
 
-The shell runs with the temporary snapshot as its working directory, rather than the checkout. Use declared input paths, such as `scripts/settings.conf`, or deliberate paths under `$HOME`. The process receives HOME, PATH, account name when available, a private temporary directory and the C locale. Dort does not inherit other environment variables. Arguments are passed literally. Standard input is closed.
+The shell runs with the temporary snapshot as its working directory, rather than the checkout. Use declared input paths, such as `scripts/settings.conf`, or deliberate paths under `$HOME`. The process receives HOME, PATH, account name when available, a private temporary directory and the C locale. Dort does not inherit other environment variables. Arguments are passed literally. Captured scripts have closed standard input. Interactive scripts receive the terminal on all three standard streams.
 
 Scripts have your normal filesystem and network access. The private snapshot identifies reviewed code and inputs; it is not a sandbox. Review any commands that write files, retrieve remote code or start processes.
 
@@ -116,7 +130,7 @@ Open **Scripts → 3 History** to see attempts for the selected repository, orde
 
 Press `/` to search the indexed history. Enter applies the filter, Esc leaves it without changing the applied query, and Delete clears it. Search by exact script ID (for example `setup-local-bin`), any outcome (`status:failed`, `status:succeeded`, `status:spawn_failed`, `status:timed_out`, `status:cancelled` or `status:interrupted`), or UTC start date (`since:2026-01-01`). Combine criteria, for example `setup-local-bin status:failed since:2026-01-01`.
 
-A failed or interrupted script may have made changes. Ctrl-C requests cancellation, and the configured timeout stops the process group; deliberately detached children may survive. Dort limits output to 64 KiB per stream and does not keep the output in history. The result screen offers **Review output export** (`e`) for the current run. Review the exact destination and approve with `y` to create a private plaintext copy (mode 0600) under Dort local state, outside the repository. Output can contain credentials or personal data; no copy is saved unless you explicitly approve it, and existing copies are never overwritten. Remove the copy when no longer needed.
+A failed or interrupted script may have made changes. Ctrl-C requests cancellation, and the configured timeout stops the process group; deliberately detached children may survive. For captured scripts, Dort limits output to 64 KiB per stream and does not keep the output in history. The captured result screen offers **Review output export** (`e`) for the current run. Review the exact destination and approve with `y` to create a private plaintext copy (mode 0600) under Dort local state, outside the repository. Output can contain credentials or personal data; no copy is saved unless you explicitly approve it, and existing copies are never overwritten. Remove the copy when no longer needed.
 
 If a script stopped:
 

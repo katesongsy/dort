@@ -155,7 +155,7 @@ impl ResultMessage {
     pub(super) fn exportable_text(&self) -> Option<Cow<'_, str>> {
         match self {
             Self::ScriptRun(text) => Some(Cow::Borrowed(text)),
-            Self::EnvironmentRun(run) => run.script_output().map(Cow::Borrowed),
+            Self::EnvironmentRun(run) => run.exportable_script_output().map(Cow::Borrowed),
             Self::Text(_) => None,
         }
     }

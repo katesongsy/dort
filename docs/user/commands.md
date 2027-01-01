@@ -210,6 +210,7 @@ Add and Edit take a complete declaration. Remove deletes only the declaration, l
 | `--requires-file ID` | Required deployed file; repeat as needed |
 | `--arg VALUE` | Literal argument; repeat as needed |
 | `--policy manual\|on-change` | Run policy; default manual |
+| `--interactive` | Use the foreground terminal for prompts; output is not captured or exported |
 | `--input PATH` | Tracked text input under scripts/; repeat as needed |
 | `--after ID` | Preceding on-change script; repeat as needed |
 | `--timeout-seconds SECONDS` | 1 to 3600 seconds; default 300 |

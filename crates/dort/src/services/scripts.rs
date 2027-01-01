@@ -220,6 +220,9 @@ impl RunReview {
     }
 }
 impl RunApproval {
+    pub fn execution_mode(&self) -> scripts::ExecutionMode {
+        self.review.preview.review().declaration.execution
+    }
     pub fn root(&self) -> &Path {
         self.review.root()
     }

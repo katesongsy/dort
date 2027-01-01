@@ -1404,6 +1404,13 @@ fn record_output(output: &Output, action: HistoryAction) {
 }
 
 impl Approved {
+    pub fn needs_terminal(&self) -> bool {
+        match self {
+            Self::Scripts(p) => p.needs_terminal(),
+            Self::Environment(p) => p.needs_terminal(),
+            _ => false,
+        }
+    }
     pub fn execute(
         self,
         host: &HostContext,
@@ -1857,7 +1864,10 @@ pub enum Output {
         Box<super::scripts::Page>,
         String,
         bool,
-        Option<dort_core::scripts::Status>,
+        Option<(
+            dort_core::scripts::Status,
+            dort_core::scripts::ExecutionMode,
+        )>,
     ),
     Secrets(Box<super::secrets::Page>),
     SecretSaved(dort_core::secrets::SecretResult),
@@ -1987,7 +1997,6 @@ pub fn perform(
 ) -> Result<Output> {
     perform_scoped(task, host, repository, &[], observer)
 }
-#[cfg(test)]
 pub fn perform_scoped(
     task: Task,
     host: &HostContext,

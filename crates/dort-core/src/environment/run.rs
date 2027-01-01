@@ -51,6 +51,8 @@ pub struct Run {
     awaiting_script_review: bool,
     #[serde(skip)]
     script_output: Option<String>,
+    #[serde(skip)]
+    script_execution: crate::scripts::ExecutionMode,
     problem: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) abandoned: bool,
@@ -176,6 +178,12 @@ impl Run {
         self.awaiting_script_review
     }
 
+    pub fn exportable_script_output(&self) -> Option<&str> {
+        match self.script_execution {
+            crate::scripts::ExecutionMode::Captured => self.script_output.as_deref(),
+            crate::scripts::ExecutionMode::Terminal => None,
+        }
+    }
     pub fn script_output(&self) -> Option<&str> {
         self.script_output.as_deref()
     }
@@ -533,6 +541,12 @@ pub enum StepEvent {
 }
 
 impl Approval {
+    pub fn needs_terminal(&self) -> bool {
+        self.1
+            && self.0.scripts.review().is_some_and(|review| {
+                review.declaration.execution == crate::scripts::ExecutionMode::Terminal
+            })
+    }
     pub fn cancellation_handle(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
         self.2.clone()
     }
@@ -604,6 +618,7 @@ impl Approval {
                     .collect(),
                 awaiting_script_review: false,
                 script_output: None,
+                script_execution: crate::scripts::ExecutionMode::Captured,
                 problem: None,
                 abandoned: false,
                 stale_check: fresh.previous.and_then(|run| run.stale_check),
@@ -849,6 +864,9 @@ fn execute_script_phase(
                 .clone()
                 .ok_or_else(|| invalid("Git unavailable."))?,
         )?;
+        if preview.review().declaration.execution == crate::scripts::ExecutionMode::Terminal {
+            crate::scripts::require_foreground_terminal(&preview.review().declaration.id)?;
+        }
         run.scripts[index].progress = StepState::InProgress {
             check: fingerprint.clone(),
         };
@@ -871,6 +889,7 @@ fn execute_script_phase(
             cancelled,
         )?;
         // Output stays in memory for the current CLI/TUI result, never in the record.
+        run.script_execution = result.attempt.execution;
         run.script_output = Some(result.human());
         if result.attempt.status != crate::scripts::Status::Succeeded {
             return Err(invalid(format!(

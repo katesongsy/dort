@@ -292,6 +292,13 @@ fn suspend_for_foreground<T>(
     let result = match suspend {
         Ok(cooked) => {
             let result = run();
+            if rustix::termios::tcgetpgrp(tty_file).map_err(|error| terminal_error(error.into()))?
+                != rustix::process::getpgrp()
+            {
+                return Err(Error::Invalid(
+                    "Dort could not reclaim the foreground terminal.".into(),
+                ));
+            }
             rustix::termios::tcsetattr(tty_file, rustix::termios::OptionalActions::Now, &cooked)
                 .map_err(|error| terminal_error(error.into()))?;
             result
@@ -437,7 +444,24 @@ fn run_loop<'s>(
                 .is_some_and(|task| !waits_for_startup(&app, task))
             && let Some(task) = queued.take()
         {
-            launch(task, host, &mut app, worker)?;
+            if needs_terminal(&task) {
+                app.invalidate_discovery_for_write(&task);
+                let result = match std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open("/dev/tty")
+                {
+                    Ok(tty) => suspend_for_foreground(terminal, bracketed_paste, &tty, || {
+                        actions::perform_scoped(task, host, app.repository.clone(), &[], |_| Ok(()))
+                    })?,
+                    Err(error) => Err(terminal_error(error)),
+                };
+                if let Some(next) = app.complete_task(result) {
+                    queued = Some(next);
+                }
+            } else {
+                launch(task, host, &mut app, worker)?;
+            }
             dirty = true;
         }
         discover_content::sync(&mut app, size.width, size.height);
@@ -647,13 +671,16 @@ fn dispatch(
     worker: &mut Option<Worker>,
     queued: &mut Option<Task>,
 ) -> Result<()> {
-    if worker.is_some() || waits_for_startup(app, &task) {
+    if worker.is_some() || waits_for_startup(app, &task) || needs_terminal(&task) {
         app.start(writes(&task));
         *queued = Some(task);
         Ok(())
     } else {
         launch(task, host, app, worker)
     }
+}
+fn needs_terminal(task: &Task) -> bool {
+    matches!(task, Task::Execute(approved) if approved.needs_terminal())
 }
 fn writes(task: &Task) -> bool {
     match task {
