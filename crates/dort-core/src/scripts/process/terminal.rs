@@ -68,6 +68,21 @@ impl Terminal {
                 if libc::sigprocmask(libc::SIG_BLOCK, &signals, &mut previous) != 0 {
                     return Err(io::Error::last_os_error());
                 }
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = libc::SIG_DFL;
+                libc::sigemptyset(&mut action.sa_mask);
+                for signal in [
+                    libc::SIGINT,
+                    libc::SIGQUIT,
+                    libc::SIGTSTP,
+                    libc::SIGTTIN,
+                    libc::SIGTTOU,
+                ] {
+                    if libc::sigaction(signal, &action, std::ptr::null_mut()) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    libc::sigdelset(&mut previous, signal);
+                }
                 let handoff = libc::tcsetpgrp(fd, libc::getpgrp());
                 let error = if handoff != 0 {
                     Some(io::Error::last_os_error())

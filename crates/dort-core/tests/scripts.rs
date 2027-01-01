@@ -972,7 +972,7 @@ fn terminal_execution_child() {
         "input" => {
             "[ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 90\n[ -z \"${DORT_TEST_TERMINAL_CASE+x}\" ] || exit 91\nprintf 'INPUT READY\\n'\nread -r answer\nprintf '%s' \"$answer\" > \"$HOME/sentinel\"\nprintf 'private terminal output\\n'\n"
         }
-        "interrupt" => "printf 'INPUT READY\\n'; sleep 30\n",
+        "interrupt" | "interrupt-blocked" => "printf 'INPUT READY\\n'; sleep 30\n",
         "timeout" => "stty -echo; sleep 30\n",
         "stopped" => "stty -echo; kill -STOP $$\n",
         "failure" => "stty -echo; exit 7\n",
@@ -1002,6 +1002,23 @@ fn terminal_execution_child() {
     let before = rustix::termios::tcgetattr(&tty).unwrap();
     let foreground = unsafe { libc::tcgetpgrp(tty.as_raw_fd()) };
     let result = f.run(f.preview().unwrap(), false).unwrap();
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        assert_eq!(
+            libc::sigaction(libc::SIGINT, std::ptr::null(), &mut action),
+            0
+        );
+        assert_eq!(action.sa_sigaction, libc::SIG_IGN);
+        let mut signals = std::mem::zeroed();
+        assert_eq!(
+            libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &mut signals),
+            0
+        );
+        assert_eq!(
+            libc::sigismember(&signals, libc::SIGINT),
+            i32::from(case == "interrupt-blocked")
+        );
+    }
     assert_eq!(unsafe { libc::tcgetpgrp(tty.as_raw_fd()) }, foreground);
     assert_eq!(
         format!("{:?}", rustix::termios::tcgetattr(&tty).unwrap()),
@@ -1022,7 +1039,7 @@ fn terminal_execution_child() {
                 "typed secret"
             );
         }
-        "interrupt" => {
+        "interrupt" | "interrupt-blocked" => {
             assert_eq!(result.attempt.status, Status::Cancelled);
             assert_eq!(result.attempt.signal, Some(libc::SIGINT));
         }
@@ -1058,7 +1075,14 @@ fn terminal_process_restores_ownership_and_modes_on_all_outcomes() {
         process::Stdio,
         time::{Duration, Instant},
     };
-    for case in ["input", "interrupt", "timeout", "stopped", "failure"] {
+    for case in [
+        "input",
+        "interrupt",
+        "interrupt-blocked",
+        "timeout",
+        "stopped",
+        "failure",
+    ] {
         let (mut master, mut slave) = (-1, -1);
         assert_eq!(
             unsafe {
@@ -1087,6 +1111,23 @@ fn terminal_process_restores_ownership_and_modes_on_all_outcomes() {
                 if libc::setsid() < 0 || libc::ioctl(fd, libc::TIOCSCTTY as _, 0) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = libc::SIG_IGN;
+                libc::sigemptyset(&mut action.sa_mask);
+                if libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut()) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let mut signals = std::mem::zeroed();
+                libc::sigemptyset(&mut signals);
+                libc::sigaddset(&mut signals, libc::SIGINT);
+                let how = if case == "interrupt-blocked" {
+                    libc::SIG_BLOCK
+                } else {
+                    libc::SIG_UNBLOCK
+                };
+                if libc::sigprocmask(how, &signals, std::ptr::null_mut()) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
                 Ok(())
             });
         }
@@ -1104,7 +1145,7 @@ fn terminal_process_restores_ownership_and_modes_on_all_outcomes() {
             }
             if !replied && output.contains("INPUT READY") {
                 master
-                    .write_all(if case == "interrupt" {
+                    .write_all(if matches!(case, "interrupt" | "interrupt-blocked") {
                         b"\x03"
                     } else {
                         b"typed secret\n"
