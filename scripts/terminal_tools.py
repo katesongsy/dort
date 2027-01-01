@@ -149,7 +149,7 @@ def normal_installs(Session, binary, base, env):
             assert calls(home) == before, 'List Enter changed from Details to Install'
             session.send(b'i')
             session.wait(b'Review missing installs')
-            session.wait(b'Runs package-manager')
+            session.wait(b'Installs can run package-manager')
             session.settle()
             assert calls(home) == before, 'Installation preparation executed a package manager'
             assert b'root hooks' not in session.screen.text()
@@ -225,8 +225,8 @@ def batch_guards(Session, binary, base, env):
                 session.wait(b'Installation needs attention')
                 session.settle()
                 flat = b' '.join(session.screen.text().split())
-                assert b'The package name is outside the supported install scope.' in flat, flat
-                assert b'Runs package-manager' not in session.screen.text() and b'root hooks' not in session.screen.text()
+                assert b'The package is not a supported Homebrew core formula.' in flat, flat
+                assert b'Installs can run package-manager' not in session.screen.text() and b'root hooks' not in session.screen.text()
                 session.send(b'e')
                 session.wait(b'Edit tool')
                 session.escape()

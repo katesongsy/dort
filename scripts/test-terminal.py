@@ -1585,7 +1585,7 @@ def run():
             assert preview_row < details_row and rows[details_row].index(b"Git details") >= 50
             assert b"F3" not in rows[-1]
             session.send(b"/not-present\r")
-            session.wait(b"No matches")
+            session.wait(b"No Git changes match")
             assert b"PRIVATE-PATCH" not in session.screen.text()
             session.send(b"\x1b[3~\x1b[15~")
             session.wait(b"PRIVATE-PATCH\\x1b[31m")
@@ -1618,7 +1618,7 @@ def run():
             session.wait(b"PATH")
             session.send(b"/q?/\r")
             session.wait(b"0 displayed")
-            session.wait(b"No matches")
+            session.wait(b"No Git changes match")
             session.send(b"\x1b[3~\x1b[15~")
             session.settle()  # identical summaries can otherwise match the prior frame
             session.wait(b"1 entries")
