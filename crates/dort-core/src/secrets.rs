@@ -944,7 +944,7 @@ impl PreparedSecretDeployment {
         let destination = local.expect("deployment destination");
         let ciphertext = ciphertext.ok_or_else(|| {
             invalid(format!(
-                "Secret {id:?} has no encrypted copy to deploy. Return to Files / Secrets and choose Import existing file or Create new secret."
+                "Secret {id:?} has no encrypted copy to deploy. In Files / Secrets, choose Import existing file or Create new secret. If the local file already exists, you can also run `dort secrets import {id}`."
             ))
         })?;
         let proposed = decrypt(id, &identity, &ciphertext)?;

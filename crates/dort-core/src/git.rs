@@ -33,6 +33,20 @@ const FILTER_ATTRIBUTE: &str =
     "Git attributes declare an external content filter. Dort stops rather than risk running it.";
 const ATTRIBUTE_READ: &str = "Dort could not check the repository's Git attributes for external filters. Check that Git is up to date and the attributes are readable.";
 
+pub fn folder_open_error(path: &Path) -> Error {
+    let folder = if path
+        .to_str()
+        .is_some_and(|text| !text.chars().any(char::is_control))
+    {
+        format!("Git folder {path:?}")
+    } else {
+        "The selected Git folder".into()
+    };
+    Error::Invalid(format!(
+        "{folder} could not be opened. Check the path and permissions."
+    ))
+}
+
 fn failure(message: &'static str) -> Error {
     Error::Invalid(message.into())
 }
@@ -288,11 +302,9 @@ impl Git {
                 "Git folder {repository:?} is not an absolute path. Use the full path to the checkout."
             )));
         }
-        let root = repository.canonicalize().map_err(|_| {
-            Error::Invalid(format!(
-                "Git folder {repository:?} could not be opened. Check the path and permissions."
-            ))
-        })?;
+        let root = repository
+            .canonicalize()
+            .map_err(|_| folder_open_error(repository))?;
         if !root.is_dir() {
             return Err(Error::Invalid(format!(
                 "Git path {root:?} is not a folder. Choose the top-level folder of the checkout."

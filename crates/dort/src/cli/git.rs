@@ -16,9 +16,7 @@ pub(super) fn run(
     let root = local
         .select_repository(cli.repo.as_deref())
         .map_err(|error| match error {
-            Error::Io { path, .. } => Error::Invalid(format!(
-                "Git folder {path:?} could not be opened. Check the path and permissions."
-            )),
+            Error::Io { path, .. } => git::folder_open_error(&path),
             other => other,
         })?;
     match command {

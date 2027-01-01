@@ -699,7 +699,9 @@ fn protected_destinations_secret_contents_and_scope_blocks_do_not_offer_approval
     fs::write(f.repo.join("settings.tmpl"), b"password=do-not-display").unwrap();
     let error = f.blocked();
     assert!(
-        error.contains("Remove credentials or private keys") && !error.contains("do-not-display")
+        error.contains("template looks like it contains credentials")
+            && !error.contains("do-not-display"),
+        "{error}"
     );
     assert_eq!(fs::read_dir(&f.folder).unwrap().count(), 0);
 }
