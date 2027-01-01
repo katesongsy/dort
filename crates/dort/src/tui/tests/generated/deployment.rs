@@ -142,7 +142,7 @@ fn tracked_update_displays_exact_escaped_diff_and_requires_a_fresh_approval() {
     let screen = w.screen();
     assert!(screen.contains("Review update"), "{screen}");
     assert!(!screen.contains("Review deployment"));
-    let task = click_label(&mut w.app, w.width, w.height, "Review update").unwrap();
+    let task = click_label(&mut w.app, w.width, w.height, "Enter Review update").unwrap();
     w.run(task);
     let permissions = "Permissions: 0600 -> 0644";
     let mut screen = w.screen();
@@ -296,7 +296,7 @@ fn local_generated_reviews_keep_by_default_and_apply_only_the_named_action_at_th
             let screen = w.screen();
             assert!(screen.contains(label), "{screen}");
             assert!(!screen.contains("Review update") && !screen.contains("Review deployment"));
-            let task = click_label(&mut w.app, width, height, label).unwrap();
+            let task = click_label(&mut w.app, width, height, &format!("Enter {label}")).unwrap();
             w.run(task);
             let review = w.review();
             assert!(review.contains("NEW | proposed\\tend"));

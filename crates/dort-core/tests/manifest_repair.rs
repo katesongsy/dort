@@ -121,7 +121,7 @@ fn manifest_repair_never_guesses_a_new_schema_or_unsupported_install_rule() {
             .err()
             .unwrap()
             .to_string()
-            .contains("Unsupported manifest schema")
+            .contains("its configuration version is unsupported")
     );
     let apt = OLD.replace(
         "macos = { provider = \"brew\"",

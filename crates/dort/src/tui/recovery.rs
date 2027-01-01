@@ -351,9 +351,10 @@ fn recovery_options(app: &App, row: &Diagnosis, lines: &mut Vec<Line<'static>>, 
                 "Review Keep current files. It preserves the files on disk and saves the operation in an archive.",
             ));
         } else {
-            lines.push(Line::raw(
-                "Leave the saved files in place. Run `dort recovery list --json` for details.",
-            ));
+            lines.extend([
+                Line::raw("Leave the saved files in place. For details, run:"),
+                Line::raw("dort recovery list --json"),
+            ]);
         }
     } else if options
         .iter()
@@ -704,6 +705,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         return;
     }
     let show_time = page == Page::History && list.width >= 64;
+    let status_width = if page == Page::History { 11 } else { 12 };
     let widths = match (page, list.width) {
         (Page::History, ..=44) => [
             Constraint::Length(11),
@@ -711,16 +713,16 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             Constraint::Length(11),
             Constraint::Length(0),
         ],
-        (_, ..=38) => [
+        (_, ..=46) => [
             Constraint::Length(8),
             Constraint::Min(6),
-            Constraint::Length(11),
+            Constraint::Length(status_width),
             Constraint::Length(0),
         ],
         _ => [
             Constraint::Length(20),
             Constraint::Min(9),
-            Constraint::Length(11),
+            Constraint::Length(status_width),
             Constraint::Length(if show_time { 12 } else { 0 }),
         ],
     };

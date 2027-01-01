@@ -356,8 +356,9 @@ fn adoption_json_and_human_previews_do_not_write_any_files_or_print_contents() {
         .stdout
         .clone();
     let human = String::from_utf8(output).unwrap();
-    assert!(human.contains("Backup"));
-    assert!(human.contains("AddMapping"));
+    assert!(human.contains("Back up:"));
+    assert!(human.contains("Add file entry:"));
+    assert!(!human.contains("AddMapping"));
     assert!(human.contains("permissions"));
     assert!(!human.contains("ADOPTION-CONTENT-SENTINEL"));
     assert_eq!(fs::read_to_string(&manifest).unwrap(), "schema=1\n");

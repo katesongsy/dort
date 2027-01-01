@@ -205,9 +205,9 @@ pub(crate) fn validate_adoptions(
                 .any(|existing| overlap(existing, source))
         }) {
             let message = if index < existing_files {
-                "Source overlaps an existing mapping. Choose a different repository source."
+                planner::ADOPTION_PATH_IN_USE
             } else {
-                "batch adoption sources overlap"
+                "The repository paths for two selected files overlap. Give each file a separate path before adopting them."
             };
             return Err(Error::Invalid(message.into()));
         }

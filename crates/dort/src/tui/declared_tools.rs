@@ -550,7 +550,11 @@ fn review(frame: &mut Frame, area: Rect, app: &App) -> bool {
         for (tool, install) in &review.installations {
             body.push(ui::metadata(
                 tool,
-                &format!("{} {}", install.scope.package, install.scope.version),
+                &format!(
+                    "{} {}",
+                    install.scope.package,
+                    crate::services::presentation::install_version_label(&install.scope.version)
+                ),
             ));
             body.push(ui::metadata(
                 "Package manager",

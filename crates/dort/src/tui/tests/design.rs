@@ -623,7 +623,8 @@ fn recovery_table_has_typed_columns_selection_and_integrity_styles_at_all_sizes(
         assert_eq!(b[phase].bg, SELECTION);
         assert_eq!(b[phase].modifier, Modifier::BOLD);
         if w >= 140 {
-            locate(&b, "Unverified");
+            let screen = render(&app, w, h);
+            assert!(screen.contains("Unverified"), "{screen}");
         }
         let focus = report_title(&b);
         assert_eq!(b[focus].fg, HEADING);

@@ -225,9 +225,9 @@ impl WriteBlocker {
             Some(1) => "File adoption",
             Some(2 | 4) => "File changes",
             Some(3) => "Repository setup",
-            Some(5 | 6) => "Tool declaration change",
-            Some(crate::pin_journal::SCHEMA) => "Pinned version change",
-            Some(crate::handoff_journal::SCHEMA) => "Repository handoff",
+            Some(5 | 6) => "Tool list update",
+            Some(crate::pin_journal::SCHEMA) => "Pinned file change",
+            Some(crate::handoff_journal::SCHEMA) => "Link transfer between repositories",
             _ => "Unknown operation",
         }
     }

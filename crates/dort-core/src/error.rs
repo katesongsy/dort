@@ -41,7 +41,7 @@ pub fn parse_location(line: Option<usize>) -> String {
 
 pub fn parse_message(line: Option<usize>) -> String {
     format!(
-        "Dort could not read the configuration. {} Check the syntax and settings.",
+        "Dort could not read the configuration.\n{} Check the syntax and settings.",
         parse_location(line)
     )
 }

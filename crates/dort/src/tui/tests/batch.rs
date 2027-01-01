@@ -487,7 +487,7 @@ fn selected_apply_keep_delete_use_one_review_bound_to_every_selected_id() {
             report.contains(if operation == 'u' {
                 "Restore local copy:"
             } else {
-                "Delete local destination:"
+                "Delete local file:"
             }),
             "{report}"
         );

@@ -245,7 +245,7 @@ mod tests {
         });
         assert!(report.starts_with("Delete template file: templates/old.jinja\n"));
         assert!(
-            report.contains("The file moves to private Dort state."),
+            report.contains("Dort moves the template file to a private folder."),
             "{report}"
         );
         assert!(

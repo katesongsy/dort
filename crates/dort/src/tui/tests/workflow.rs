@@ -1170,7 +1170,8 @@ fn adoption_blockers_dry_run_and_back_never_write_or_lose_drafts() {
     run_task(&mut app, &fixture, task);
     let screen = render(&app, 80, 24);
     assert!(
-        screen.contains("Source overlaps an existing mapping") && !screen.contains("Try again"),
+        screen.contains("Dort already uses this repository path for another file")
+            && !screen.contains("Try again"),
         "{screen}"
     );
     assert!(app.error.is_none() && app.preview.is_none());

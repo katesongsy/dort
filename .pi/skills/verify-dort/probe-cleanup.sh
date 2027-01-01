@@ -95,7 +95,7 @@ if "$bin" --dry-run git restore-version "$first" > "$DORT_EVIDENCE/restore-old.t
 fi
 python3 "$driver" tui "$name" --label restore-after-cleanup --size 30 122 \
   "wait:loaded." "send:'g'" "wait:v Versions" "send:'v'" "wait:Previous versions" \
-  "send:'\x1b[F'" "wait:Saved files are missing. Choose another version." \
+  "send:'\x1b[F'" "wait:This version's saved files are missing." "wait:Choose a version" \
   "send:'\r'" "wait:Previous versions" "snap:unavailable" \
   "send:'\x1b[H\r'" "wait:Exact commit: $second" "snap:available" "send:'\x1b'"
 grep -F 'Choose another version.' "$DORT_EVIDENCE/restore-old.txt"

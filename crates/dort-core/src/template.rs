@@ -39,37 +39,49 @@ pub enum Input {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Issue {
-    #[error("Keep the template within 64 KiB.")]
+    #[error("The template is larger than 64 KiB. Shorten it or split it into smaller templates.")]
     SourceLimit,
-    #[error("Remove credentials or private keys from the template.")]
+    #[error(
+        "The template looks like it contains credentials or a private key. Remove them before saving it."
+    )]
     SensitiveSource,
-    #[error("Check the syntax at this line.")]
+    #[error("The template has a syntax error. Check the indicated line.")]
     JinjaSyntax,
-    #[error("Use substitutions, conditions, and simple loops with supported filters and tests.")]
+    #[error(
+        "This template uses a feature Dort does not support. Use substitutions, conditions or simple loops instead."
+    )]
     UnsupportedSyntax,
-    #[error("Name a value inside the namespace: use host.os, inputs.theme or local.editor.")]
+    #[error(
+        "The template names a group of values without choosing one. Use a name such as host.os, inputs.theme or local.editor."
+    )]
     Namespace,
-    #[error("Simplify the template or split it into smaller templates.")]
+    #[error(
+        "The template is too complex for Dort to read. Simplify it or split it into smaller templates."
+    )]
     SyntaxLimit,
     #[error(
-        "Check input names and types. Use text and lists, and maps only for host, inputs and local."
+        "An input has a name or value Dort cannot use. Use text or lists. Use named groups only for host, inputs and local."
     )]
     InvalidContext,
     #[error(
-        "Shorten the inputs. Use up to 256 KiB total, 16 KiB per string, and 32 items per list."
+        "The inputs exceed a size limit. Use up to 256 KiB total, 16 KiB per text value and 32 items per list."
     )]
     ContextLimit,
-    #[error("Remove credentials or private keys from the inputs.")]
+    #[error(
+        "A template input may contain credentials or a private key. Remove it before generating the file."
+    )]
     SensitiveInput,
-    #[error("A value this template uses has no value.")]
+    #[error("The template refers to a name that has no value.")]
     MissingInput,
-    #[error("Check input types at this line. Loops need lists and text filters need text.")]
+    #[error("A value on this line is the wrong type. Loops need lists and text filters need text.")]
     InvalidValue,
-    #[error("Reduce the work done by the template. Use fewer or smaller loops.")]
+    #[error("The template uses too many steps to generate the file. Use fewer or smaller loops.")]
     RenderLimit,
-    #[error("Keep the rendered text within 128 KiB.")]
+    #[error("The generated text is larger than 128 KiB. Shorten the output.")]
     OutputLimit,
-    #[error("Remove credentials or private keys from the rendered text.")]
+    #[error(
+        "The generated text may contain credentials or a private key. Remove them from the template or its inputs."
+    )]
     SensitiveOutput,
 }
 

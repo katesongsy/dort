@@ -813,7 +813,7 @@ impl InstallPreview {
             warning: if self.is_empty() {
                 "No missing packages are ready to install. If issues are listed, address them and choose Check installed again."
             } else {
-                "Installation can run package-manager and dependency code. Dort installs one tool at a time, stops on failure, and does not undo changes."
+                "Installs can run package-manager and dependency code. Dort stops on failure. Dort does not undo changes."
             },
         }
     }

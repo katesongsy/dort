@@ -560,6 +560,8 @@ impl<'a> FileObserver<'a> {
     }
 }
 
+pub(crate) const ADOPTION_PATH_IN_USE: &str = "Dort already uses this repository path for another file. Choose a different place to save the adopted file.";
+
 fn validate_adoption(
     manifest: &Manifest,
     mapping: &ManagedFile,
@@ -589,9 +591,7 @@ fn validate_adoption(
         .flat_map(ManagedFile::source_paths)
         .any(|existing| crate::manifest::paths_overlap(existing, source))
     {
-        return Err(Error::Invalid(
-            "Dort already uses this repository path for another file. Choose a different place to save the adopted file.".into(),
-        ));
+        return Err(Error::Invalid(ADOPTION_PATH_IN_USE.into()));
     }
     Ok(())
 }
@@ -801,6 +801,7 @@ fn ownership_problem(entry: &Entry, user_id: u32) -> Option<&'static str> {
     if metadata.uid != user_id {
         Some("belongs to another user. Choose a file you own.")
     } else if metadata.links != 1 && entry.kind != Kind::Directory {
+        // Directory link counts include subfolders.
         Some("is shared with another path. Use a separate copy of the file.")
     } else {
         None

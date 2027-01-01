@@ -1730,18 +1730,21 @@ fn blocker_text(blocker: &ListingBlocker) -> String {
         ListingBlocker::MissingRequiredFile(id) => format!("Required file {id} is not deployed"),
         ListingBlocker::RequiredScriptNotRun(id) => {
             format!(
-                "Dort has no verified successful run for required script {id}. Run that script first."
+                "Dort could not confirm a successful run of required script {id}. Run it first."
             )
         }
         ListingBlocker::MissingSource(path) => {
-            format!("Script file {} is missing. Open Sources.", path.display())
+            format!(
+                "A file this script needs is missing: {}. Open Sources.",
+                path.display()
+            )
         }
         ListingBlocker::InvalidSource(path) => format!(
-            "Script file {} is not an accessible regular file. Open Sources.",
+            "Dort could not read {} as a file for this script. Open Sources.",
             path.display()
         ),
         ListingBlocker::UntrackedSource(path) => format!(
-            "Git could not verify script file {}. Track it or resolve Git conflicts before running the script.",
+            "Git did not report {} as a tracked file without conflicts. Check Git status before running the script.",
             path.display()
         ),
         ListingBlocker::GitUnavailable => {
