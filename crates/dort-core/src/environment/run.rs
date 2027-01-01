@@ -114,7 +114,10 @@ impl Run {
             return vec!["The last run is complete. Review a new plan.".into()];
         }
         if self.input != plan.input.stamp || self.steps.len() != plan.rows.len() {
-            return vec!["Manifest or profile choices changed. Review a new plan.".into()];
+            return vec![
+                "Manifest or profile choices changed. Abandon this run before reviewing a new plan."
+                    .into(),
+            ];
         }
         let mut blockers: Vec<_> = self
             .steps
@@ -132,8 +135,7 @@ impl Run {
             .map(|s| &s.id)
             .ne(scripts.active_ids().iter())
         {
-            blockers
-                .push("Script declarations or active profiles changed. Review a new run.".into());
+            blockers.push("Script declarations or active profiles changed. Abandon this run before reviewing a new plan.".into());
         }
         for step in &self.scripts {
             let Some(row) = scripts.status(&step.id) else {
@@ -164,6 +166,10 @@ impl Run {
                 .scripts
                 .iter()
                 .all(|step| matches!(step.progress, StepState::Confirmed { .. }))
+    }
+
+    pub fn unfinished(&self) -> bool {
+        !self.abandoned() && !self.complete()
     }
 
     pub fn awaiting_script_review(&self) -> bool {
@@ -281,7 +287,7 @@ impl AbandonPreview {
             .map_err(|_| invalid("Cannot read the saved environment record."))?;
         let run: Run = serde_json::from_str(&original)
             .map_err(|_| invalid("Cannot read the saved environment record."))?;
-        if run.complete() || run.abandoned {
+        if !run.unfinished() {
             return Err(invalid("No unfinished environment run."));
         }
         let new_stale_check = match run.uncertain_tool_check() {
@@ -409,7 +415,12 @@ fn same_destination(old: &Entry, fresh: &Entry) -> bool {
 }
 
 fn verify(step: &Step, row: &PreparedRow, check: Option<&Check>) -> Result<()> {
-    let changed = || invalid(format!("{} changed. Review a new plan.", step.item.id()));
+    let changed = || {
+        invalid(format!(
+            "{} changed. Abandon this run before reviewing a new plan.",
+            step.item.id()
+        ))
+    };
     if step.item != row.row.item {
         return Err(changed());
     }

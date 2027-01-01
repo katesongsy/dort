@@ -84,6 +84,8 @@ In the TUI, press `g`, `v`, Down, then Enter to review the original commit. Pres
 
 The same script uses **Files / Managed**, selects the pin, and presses `s` for **Switch to live**. It cancels once, approves once, then exercises `dort files unpin ID`. It checks the target link and bytes each time. It also runs Git pull outside Dort and proves that only the live link changes until the pulled commit is approved in Dort.
 
+Run `bash .pi/skills/verify-dort/probe-blocked-pin.sh` to check **Repair pin**. The script changes the private saved copy, verifies that Dort names it without replacing it, then moves it aside. It checks that preview writes nothing and approval restores the bytes from the pinned commit without changing the Home link or checkout.
+
 ### Prove cleanup
 
 ```sh

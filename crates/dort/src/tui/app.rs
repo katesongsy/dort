@@ -35,6 +35,7 @@ pub enum Tab {
 }
 pub struct Preview {
     pub pending: Pending,
+    pub takeover: Option<super::actions::ApplyTakeoverSelection>,
     pub text: String,
     pub reader: ReviewScroll,
     pub diff: Option<super::compare::Comparison>,
@@ -1038,6 +1039,11 @@ impl App {
         })
     }
 
+    pub(super) fn environment_can_review_abandon(&self) -> bool {
+        self.preview.as_ref().is_some_and(
+            |review| matches!(&review.pending, Pending::Environment(plan) if plan.can_review_abandon()),
+        )
+    }
     pub(super) fn invalidate_discovery(&mut self) {
         if self.discovery.take().is_some() {
             super::discovery_tree::snapshot(self);

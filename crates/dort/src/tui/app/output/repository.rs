@@ -50,9 +50,10 @@ impl App {
     ) -> Option<Task> {
         self.shell.back();
         match incoming {
-            dort_core::sync::Incoming::Available { review } => self.accept_preview(Pending::Sync(
-                crate::services::sync::Preview::Change(review),
-            )),
+            dort_core::sync::Incoming::Available { review } => self.accept_preview(
+                Pending::Sync(crate::services::sync::Preview::Change(review)),
+                None,
+            ),
             other => {
                 let failed = matches!(other, dort_core::sync::Incoming::NeedsAttention { .. });
                 self.result.receipt = None;
@@ -89,7 +90,7 @@ impl App {
         } else {
             self.tools_view.declared.invalidate();
         }
-        let _ = self.accept_preview(Pending::Environment(preview));
+        let _ = self.accept_preview(Pending::Environment(preview), None);
         let operation = "Check environment";
         let mut activity = activity;
         if let Some(activity) = &mut activity {
@@ -111,10 +112,6 @@ impl App {
         run: Option<dort_core::environment::Run>,
         activity: Option<Activity>,
     ) -> Option<Task> {
-        self.result.next = run
-            .as_ref()
-            .filter(|run| !run.abandoned() && !run.complete())
-            .map(|_| ResultNext::RecoverRun);
         self.show_environment_result(run, activity, false);
         self.status = "Latest environment run for the selected repository.".into();
         None
@@ -128,6 +125,7 @@ impl App {
         let abandoned = run.abandoned();
         let complete = run.complete();
         let awaiting = run.awaiting_script_review();
+        let failed = run.unfinished() && !awaiting;
         if run.script_output().is_some()
             && let Some(summary) = self
                 .data
@@ -138,8 +136,7 @@ impl App {
             // Overview must not present the old count as current.
             summary.last_attempts = None;
         }
-        self.result.next = awaiting.then_some(ResultNext::RecoverRun);
-        self.show_environment_result(Some(run), activity, !complete && !abandoned && !awaiting);
+        self.show_environment_result(Some(run), activity, failed);
         self.status = if abandoned {
             "Environment run abandoned. Completed effects were kept.".into()
         } else if complete {
@@ -147,8 +144,7 @@ impl App {
         } else if awaiting {
             "Scripts pending. Resume to review the next script.".into()
         } else {
-            "Environment stopped. Open Environment run in History → 3 Interruptions to review it."
-                .into()
+            "Environment stopped. Review the remaining steps or abandon the run.".into()
         };
         self.tools_view.declared.invalidate();
         None
@@ -161,6 +157,10 @@ impl App {
         failed: bool,
     ) {
         self.result.receipt = None;
+        self.result.next = run
+            .as_ref()
+            .is_some_and(environment::Run::unfinished)
+            .then_some(ResultNext::RecoverRun);
         self.result.message = Some(run.map_or_else(
             || ResultMessage::Text("No environment run for this repository.".into()),
             ResultMessage::EnvironmentRun,

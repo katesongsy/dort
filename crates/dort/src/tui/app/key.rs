@@ -281,6 +281,14 @@ impl App {
             }
         }
         if self.error.is_some() || self.result.visible {
+            if key.code == KeyCode::Char('i')
+                && key.modifiers.is_empty()
+                && width >= 48
+                && height >= 14
+                && self.failure.as_ref().is_some_and(|f| f.recovery.is_some())
+            {
+                return self.open_blocking_operation();
+            }
             if self.error.is_none()
                 && !self.is_busy()
                 && key.modifiers.is_empty()
@@ -445,10 +453,14 @@ impl App {
         {
             return self.activate(Action::EnvironmentCheck);
         }
-        if key.modifiers == KeyModifiers::NONE && self.environment_blocked_by_unfinished_run() {
+        if key.modifiers == KeyModifiers::NONE {
             match key.code {
-                KeyCode::Char('s') => return self.activate(Action::EnvironmentResume),
-                KeyCode::Char('x') => return self.activate(Action::EnvironmentAbandon),
+                KeyCode::Char('s') if self.environment_blocked_by_unfinished_run() => {
+                    return self.activate(Action::EnvironmentResume);
+                }
+                KeyCode::Char('x') if self.environment_can_review_abandon() => {
+                    return self.activate(Action::EnvironmentAbandon);
+                }
                 _ => (),
             }
         }

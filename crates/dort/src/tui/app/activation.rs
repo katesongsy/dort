@@ -7,13 +7,6 @@ use dort_core::bootstrap::RecoveryAction;
 use dort_core::planner::{DriftPolicy, FilePlan, Request, UnmanageMode};
 use std::path::PathBuf;
 
-type ApplyTakeoverContext = (
-    PathBuf,
-    Vec<String>,
-    std::collections::BTreeSet<String>,
-    Vec<String>,
-);
-
 impl App {
     pub(super) fn intent(&mut self, intent: Intent) -> Option<Task> {
         if matches!(&intent, Intent::Submit(_)) {
@@ -221,63 +214,10 @@ impl App {
             }
         }
     }
-    pub(in crate::tui) fn apply_takeover_context(&self) -> Option<ApplyTakeoverContext> {
-        let pending = &self.preview.as_ref()?.pending;
-        match pending {
-            Pending::Files(plan) if matches!(plan.inputs.request, Request::Apply) => {
-                let blocked = plan
-                    .files
-                    .iter()
-                    .filter(|file| matches!(file.outcome, dort_core::planner::Outcome::Blocked))
-                    .map(|file| file.id.clone())
-                    .collect();
-                let remaining = plan
-                    .files
-                    .iter()
-                    .filter(|file| matches!(file.outcome, dort_core::planner::Outcome::Change))
-                    .map(|file| file.id.clone())
-                    .collect();
-                let blocked: std::collections::BTreeSet<_> = blocked;
-                (!blocked.is_empty()).then(|| {
-                    (
-                        plan.inputs.repository.clone(),
-                        plan.inputs.temporary_profiles.clone(),
-                        blocked,
-                        remaining,
-                    )
-                })
-            }
-            Pending::Batch(plan)
-                if plan.inputs.action == dort_core::batch::Action::Apply
-                    && plan.blockers.is_empty() =>
-            {
-                let first = plan.items.first()?;
-                let mut blocked = std::collections::BTreeSet::new();
-                let mut remaining = Vec::new();
-                for item in &plan.items {
-                    for file in &item.files {
-                        if matches!(file.outcome, dort_core::planner::Outcome::Blocked) {
-                            blocked.insert(file.id.clone());
-                        } else if matches!(file.outcome, dort_core::planner::Outcome::Change) {
-                            remaining.push(file.id.clone());
-                        }
-                    }
-                }
-                (!blocked.is_empty()).then(|| {
-                    (
-                        first.inputs.repository.clone(),
-                        first.inputs.temporary_profiles.clone(),
-                        blocked,
-                        remaining,
-                    )
-                })
-            }
-            _ => None,
-        }
-    }
-
     pub(in crate::tui) fn apply_takeover_available(&self) -> bool {
-        self.apply_takeover_context().is_some()
+        self.preview
+            .as_ref()
+            .is_some_and(|preview| preview.takeover.is_some())
     }
 
     pub(in crate::tui) fn drift_actions(&self) -> Vec<Action> {
@@ -301,16 +241,8 @@ impl App {
             }
             _ => return vec![],
         };
-        let blocked: Vec<_> = files
+        crate::tui::review::shared_drift_choices(&files)
             .into_iter()
-            .filter(|f| !f.blockers.is_empty())
-            .collect();
-        if blocked.is_empty() {
-            return vec![];
-        }
-        [DriftPolicy::KeepLocal, DriftPolicy::Replace]
-            .into_iter()
-            .filter(|choice| blocked.iter().all(|f| f.drift_choices().contains(choice)))
             .map(|choice| match (choice, keep) {
                 (DriftPolicy::KeepLocal, _) => Action::KeepLocalCopy,
                 (_, true) => Action::UseSourceCopy,
@@ -823,15 +755,9 @@ impl App {
                 return Some(task);
             }
             Action::TakeOverLinks => {
-                let (repository, profiles, blocked, remaining) = self.apply_takeover_context()?;
-                self.preview = None;
+                let selection = self.preview.as_ref()?.takeover.clone()?;
                 self.hits.invalidate_review();
-                return Some(Task::ReviewApplyTakeover {
-                    repository,
-                    profiles,
-                    blocked,
-                    remaining,
-                });
+                return Some(Task::ReviewApplyTakeover(selection));
             }
             Action::Keep | Action::Remove
                 if self.tab == Tab::Files && self.files_page == FilesPage::Managed =>

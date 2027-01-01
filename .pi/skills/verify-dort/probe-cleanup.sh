@@ -29,7 +29,7 @@ git -C "$DORT_REPO" remote add origin "$upstream"
 "$bin" --yes files apply
 python3 "$driver" tui "$name" --label pin --size 30 120 \
   "wait:loaded." "send:'f'" "wait:Managed" "send:'p'" "wait:y Pin version" \
-  "send:'y'" "wait:Pinned version change"
+  "send:'y'" "wait:Enter Done"
 state_repo=$(dirname "$(dirname "$(dirname "$(dirname "$(readlink "$HOME/.pin")")")")")
 second=$(commit "$upstream" 'second settings')
 "$bin" --yes --json git incoming > "$DORT_EVIDENCE/fetch-second.json"
@@ -93,6 +93,14 @@ if "$bin" --dry-run git restore-version "$first" > "$DORT_EVIDENCE/restore-old.t
   echo 'Cleaned version was still restorable.' >&2
   exit 1
 fi
+python3 "$driver" tui "$name" --label restore-after-cleanup --size 30 122 \
+  "wait:loaded." "send:'g'" "wait:v Versions" "send:'v'" "wait:Previous versions" \
+  "send:'\x1b[F'" "wait:Saved files are missing. Choose another version." \
+  "send:'\r'" "wait:Previous versions" "snap:unavailable" \
+  "send:'\x1b[H\r'" "wait:Exact commit: $second" "snap:available" "send:'\x1b'"
+grep -F 'Choose another version.' "$DORT_EVIDENCE/restore-old.txt"
+record_state restore-reviewed
+cmp "$DORT_EVIDENCE/cleaned-cli.txt" "$DORT_EVIDENCE/restore-reviewed.txt"
 "$bin" --yes --json git restore-version "$second" > "$DORT_EVIDENCE/restore-prior.json"
 [ "$(cat "$HOME/.pin")" = 'second settings' ]
 record_state restored

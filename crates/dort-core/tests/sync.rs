@@ -219,7 +219,7 @@ fn pin_marked_uses_one_commit_and_refuses_an_invalid_member_without_changes() {
     assert_eq!(fs::read(f.repo.join("dort.toml")).unwrap(), manifest);
 
     assert!(journal::diagnose(host).unwrap().iter().any(|operation| {
-        operation.transaction_id == applied.transaction_id
+        Some(operation.transaction_id.as_str()) == applied.transaction_id.as_deref()
             && operation.phase == Some(Phase::Completed)
     }));
 }
@@ -477,7 +477,9 @@ fn restores_a_completed_version_offline_without_changing_membership_or_checkout(
     assert_eq!(fs::read_link(&target).unwrap(), third_link);
     assert_eq!(fs::read(&target).unwrap(), b"third\n");
     let applied = f.restore(&first).unwrap().approve().execute().unwrap();
-    assert!(recovery::preview(host, &f.repo_id, &applied.transaction_id).is_err());
+    assert!(
+        recovery::preview(host, &f.repo_id, applied.transaction_id.as_deref().unwrap()).is_err()
+    );
     assert_eq!(fs::read_link(&target).unwrap(), first_link);
     assert_eq!(fs::read(&target).unwrap(), b"first\n");
     assert_eq!(fs::read_link(&live).unwrap(), checkout);
@@ -904,7 +906,10 @@ fn refuses_stale_target_missing_or_changed_bytes_and_removed_history() {
     fs::rename(&saved, &old).unwrap();
 
     let preview = f.restore(first_commit).unwrap();
-    let tx = f.state().join("transactions").join(&first.transaction_id);
+    let tx = f
+        .state()
+        .join("transactions")
+        .join(first.transaction_id.as_ref().unwrap());
     fs::rename(&tx, f.state().join("history-away")).unwrap();
     assert_eq!(&f.versions().previous[0].commit, first_commit);
     assert!(f.restore(first_commit).is_err());
@@ -988,7 +993,7 @@ fn version_list_uses_the_index_and_restore_checks_the_selected_journal() {
     let completed = f
         .state()
         .join("transactions")
-        .join(first.transaction_id)
+        .join(first.transaction_id.unwrap())
         .join("completed");
     let original = fs::read(&completed).unwrap();
     let mut damaged = original.clone();
@@ -1092,6 +1097,119 @@ fn conflicts_block_and_repair_only_recreates_a_missing_link() {
         .execute()
         .unwrap();
     assert_eq!(fs::read(f.target("pin")).unwrap(), b"first\n");
+}
+
+#[test]
+fn repair_preserves_changed_copy_and_restores_exact_commit_without_rewriting_home_link() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    let checkout = f.repo.join("settings");
+    fs::set_permissions(&checkout, fs::Permissions::from_mode(0o755)).unwrap();
+    f.run(&f.repo, &["add", "settings"]);
+    f.run(&f.repo, &["commit", "-m", "Make pin executable"]);
+    let commit = f.head(&f.repo);
+    f.pin().approve().execute().unwrap();
+    let home = f.target("pin");
+    let inode = fs::symlink_metadata(&home).unwrap().ino();
+    let record_inode = fs::metadata(f.pin_record()).unwrap().ino();
+    let retained = fs::read_link(&home).unwrap();
+    fs::write(&checkout, b"new checkout commit\n").unwrap();
+    f.run(&f.repo, &["add", "settings"]);
+    f.run(&f.repo, &["commit", "-m", "Advance checkout"]);
+    fs::write(&checkout, b"dirty checkout\n").unwrap();
+    fs::set_permissions(&retained, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(&retained, b"local\n").unwrap();
+    fs::set_permissions(&retained, fs::Permissions::from_mode(0o500)).unwrap();
+
+    let repair = || Preview::repair_with_git(host, &f.repo, Some(&f.git), "pin");
+    let Err(Error::Invalid(reason)) = repair() else {
+        panic!("accepted changed saved copy")
+    };
+    assert!(reason.contains("Move the changed saved copy to a safe location"));
+    assert!(reason.contains(retained.to_str().unwrap()));
+    assert_eq!(fs::read(&retained).unwrap(), b"local\n");
+    let aside = f.target("saved-changes");
+    fs::rename(&retained, &aside).unwrap();
+    let preview = repair().unwrap();
+    let review = preview.review().human();
+    assert!(review.contains("settings"));
+    assert!(review.contains(retained.to_str().unwrap()));
+    assert!(review.contains(&commit));
+    assert!(!retained.exists());
+    let applied = preview.approve().execute().unwrap();
+    assert!(applied.transaction_id.is_none());
+    assert_eq!(fs::read(&home).unwrap(), b"first\n");
+    assert_eq!(fs::metadata(&retained).unwrap().mode() & 0o7777, 0o500);
+    assert_eq!(fs::read_link(&home).unwrap(), retained);
+    assert_eq!(fs::symlink_metadata(&home).unwrap().ino(), inode);
+    assert_eq!(fs::metadata(f.pin_record()).unwrap().ino(), record_inode);
+    assert_eq!(fs::read(&checkout).unwrap(), b"dirty checkout\n");
+    assert_eq!(fs::read(&aside).unwrap(), b"local\n");
+    assert!(sync::status(host, &f.repo).unwrap()[0].problem.is_none());
+}
+
+#[test]
+fn repair_missing_copy_and_home_link_refuses_unexpected_entries_before_writing() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    f.pin().approve().execute().unwrap();
+    let commit = f.activate("from inbox\n");
+    let home = f.target("pin");
+    let retained = fs::read_link(&home).unwrap();
+    fs::remove_file(&home).unwrap();
+    fs::remove_file(&retained).unwrap();
+    let repair = || Preview::repair_with_git(host, &f.repo, Some(&f.git), "pin");
+
+    let preview = repair().unwrap();
+    fs::write(&home, b"unexpected Home file\n").unwrap();
+    assert!(preview.approve().execute().is_err());
+    assert!(repair().is_err());
+    assert_eq!(fs::read(&home).unwrap(), b"unexpected Home file\n");
+    assert!(!retained.exists());
+    fs::remove_file(&home).unwrap();
+
+    let preview = repair().unwrap();
+    fs::write(&retained, b"unexpected saved copy\n").unwrap();
+    assert!(preview.approve().execute().is_err());
+    assert!(!home.exists());
+    assert_eq!(fs::read(&retained).unwrap(), b"unexpected saved copy\n");
+    fs::remove_file(&retained).unwrap();
+
+    let applied = repair().unwrap().approve().execute().unwrap();
+    assert_eq!(applied.review.candidate, commit);
+    assert!(applied.transaction_id.is_some());
+    assert_eq!(fs::read_link(&home).unwrap(), retained);
+    assert_eq!(fs::read(&home).unwrap(), b"from inbox\n");
+    assert_eq!(fs::read(f.repo.join("settings")).unwrap(), b"first\n");
+}
+
+#[test]
+fn repair_when_exact_commit_is_unavailable_names_the_commit_and_saved_copy() {
+    let Some(f) = Fixture::new() else { return };
+    let host = &f.home.host;
+    let first = f.pin().approve().execute().unwrap().review.candidate;
+    let home = f.target("pin");
+    let retained = fs::read_link(&home).unwrap();
+    let aside = f.target("verified-backup");
+    fs::rename(&retained, &aside).unwrap();
+    let objects = f.repo.join(".git/objects");
+    fs::rename(&objects, objects.with_extension("away")).unwrap();
+    fs::create_dir(&objects).unwrap();
+    let repair = || Preview::repair_with_git(host, &f.repo, Some(&f.git), "pin");
+
+    let Err(Error::Invalid(reason)) = repair() else {
+        panic!("accepted unavailable commit")
+    };
+    assert!(reason.contains(first.as_str()));
+    assert!(reason.contains("Make that exact commit available locally"));
+    assert!(reason.contains(retained.to_str().unwrap()));
+    assert_eq!(fs::read_link(&home).unwrap(), retained);
+    assert!(!retained.exists());
+
+    fs::rename(&aside, &retained).unwrap();
+    fs::remove_file(&home).unwrap();
+    repair().unwrap().approve().execute().unwrap();
+    assert_eq!(fs::read(&home).unwrap(), b"first\n");
 }
 
 #[test]
@@ -1771,7 +1889,14 @@ fn interruption_after_home_or_record_exchange_rolls_back_and_reserves_the_target
             .unwrap();
         assert_eq!(pending.journal_schema, Some(9));
         assert!(sync::status(&f.home.host, &f.repo).is_err());
-        assert!(recovery::preview(&f.home.host, &f.repo_id, &initial.transaction_id).is_err());
+        assert!(
+            recovery::preview(
+                &f.home.host,
+                &f.repo_id,
+                initial.transaction_id.as_deref().unwrap()
+            )
+            .is_err()
+        );
         let intent_path = f
             .state()
             .join("transactions")

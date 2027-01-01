@@ -426,31 +426,62 @@ pub(crate) fn is_live_source(entry: &Entry) -> bool {
         })
 }
 
-pub(crate) fn retained_entry(path: &Path, blob: &Blob) -> Result<Entry> {
-    observation::checked_parent(path)?;
+pub(crate) enum Retained {
+    Valid(Entry),
+    Missing(Entry),
+    Changed,
+}
+
+pub(crate) const REPAIR_PIN: &str =
+    "Choose Repair pin in Files / Managed or run `dort files repair-pin <id>`.";
+
+pub(crate) fn changed_retained(path: &Path) -> Error {
+    invalid(format!(
+        "Move the changed saved copy to a safe location, then retry.\n{path:?}\n{REPAIR_PIN}"
+    ))
+}
+
+pub(crate) fn retained(path: &Path, blob: &Blob) -> Result<Retained> {
+    let handle = observation::checked_parent(path)?;
+    let mut entry = observation::inspect(path, false)?.stable_parents();
+    if !observation::same_parent_identity_and_access(&handle.parents, &entry.parents) {
+        return Err(invalid("Retained file folders changed. Review again."));
+    }
     for parent in path.ancestors().skip(1).take(3) {
-        if PrivateDir::open(parent, false)?.is_none() {
-            return Err(invalid(
-                "Retained file is missing. Restore it before using the pin.",
-            ));
+        if PrivateDir::open(parent, false)?.is_none() && entry.kind != Kind::Missing {
+            return Err(invalid("Retained file folders changed. Review again."));
         }
     }
-    let entry = observation::inspect(path, true)?.stable_parents();
-    if entry.kind != Kind::Regular
-        || entry.sensitive
-        || entry.sha256.as_ref() != Some(&blob.sha256)
-        || entry.fingerprint.as_ref().is_none_or(|fp| {
-            fp.size != blob.size as i64
-                || fp.links != 1
-                || fp.uid != rustix::process::geteuid().as_raw()
-                || fp.mode & 0o7777 != if blob.executable { 0o500 } else { 0o400 }
-        })
-    {
-        return Err(invalid(
-            "Retained file is missing or changed. Restore the verified retained file before proceeding.",
-        ));
+    if entry.kind == Kind::Missing {
+        return Ok(Retained::Missing(entry));
     }
-    Ok(entry)
+    let Some(fp) = entry.fingerprint.as_ref().filter(|fp| {
+        entry.kind == Kind::Regular
+            && !entry.sensitive
+            && fp.size == blob.size as i64
+            && fp.links == 1
+            && fp.uid == rustix::process::geteuid().as_raw()
+            && fp.mode & 0o7777 == if blob.executable { 0o500 } else { 0o400 }
+    }) else {
+        return Ok(Retained::Changed);
+    };
+    let bytes = observation::read_checked_bounded(&handle, path, fp, MAX_BLOB)?;
+    let sha256 = journal::digest(&bytes);
+    if sha256 != blob.sha256 || observation::sensitive_content(&bytes) {
+        return Ok(Retained::Changed);
+    }
+    entry.sha256 = Some(sha256);
+    Ok(Retained::Valid(entry))
+}
+
+pub(crate) fn retained_entry(path: &Path, blob: &Blob) -> Result<Entry> {
+    match retained(path, blob)? {
+        Retained::Valid(entry) => Ok(entry),
+        Retained::Missing(_) => Err(invalid(format!(
+            "Saved copy is missing. {REPAIR_PIN}\n{path:?}"
+        ))),
+        Retained::Changed => Err(changed_retained(path)),
+    }
 }
 
 pub(crate) fn owned_link(entry: &Entry, source: &Path) -> bool {

@@ -12,6 +12,7 @@ use dort_core::{
 };
 use ratatui::{
     Frame,
+    crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
     layout::Rect,
     text::{Line, Span, Text},
     widgets::Paragraph,
@@ -288,7 +289,7 @@ impl Activity {
             Task::Rollback(..) => "Review undo",
             Task::Resolve(..) => "Review keeping current files",
             Task::ReviewHandoff(request) => request.review_label(),
-            Task::ReviewApplyTakeover { .. } => "Review force take over and apply",
+            Task::ReviewApplyTakeover(_) => "Review force take over and apply",
             Task::Bootstrap(..) => "Preview repository setup recovery",
             Task::Git(_) => "Check Git status",
             Task::Versions(..) => "Read pinned versions",
@@ -488,19 +489,19 @@ impl Activity {
                     )),
                 }
             }
-            Task::ReviewApplyTakeover {
-                repository,
-                blocked,
-                remaining,
-                ..
-            } => {
-                scope.push(("Repository", repository.display().to_string()));
+            Task::ReviewApplyTakeover(selection) => {
+                scope.push(("Repository", selection.repository.display().to_string()));
                 scope.push((
                     "Take over links",
-                    blocked.iter().cloned().collect::<Vec<_>>().join(", "),
+                    selection
+                        .blocked
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", "),
                 ));
-                if !remaining.is_empty() {
-                    scope.push(("Then apply", remaining.join(", ")));
+                if !selection.remaining.is_empty() {
+                    scope.push(("Then apply", selection.remaining.join(", ")));
                 }
             }
             _ => {
@@ -1218,8 +1219,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             lines.extend([
                 ui::metadata("Repository ID", &blocker.transaction.repository_id),
                 ui::metadata("Operation ID", &blocker.transaction.transaction_id),
-                Line::raw(""),
-                Line::raw("Open History → 3 Interruptions to inspect the operation."),
             ]);
             panel(
                 frame,
@@ -1229,6 +1228,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 "An earlier change needs attention",
                 true,
                 lines,
+            );
+            app.presented(
+                "Inspect operation",
+                "i",
+                Target::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE)),
             );
             ui::done(&app.hits);
             return;
@@ -1337,7 +1341,6 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
     } else if app.result.visible
         && let Some(result) = &app.result.message
     {
-        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         let is_record = app.environment_record_open();
         let state = if app.result.activity_failed {
             RenderState::Failed

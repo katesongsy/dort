@@ -18,7 +18,17 @@ pub(super) fn init(cli: &Cli, host: &HostContext, path: &Path) -> dort_core::Res
         crate::services::resolve_root(path, &crate::environment::launch_directory()?, &host.home)
     };
     let git = crate::environment::resolve_git()?;
-    let preview = crate::services::BootstrapPreview::prepare(host, &root, &git)?;
+    let preview = crate::services::BootstrapPreview::prepare(host, &root, &git).map_err(|error| {
+        if matches!(error, Error::Parse(_) | Error::Validation(_))
+            && dort_core::manifest_edit::RepairDraft::open(host, &root, &git).is_ok()
+        {
+            Error::Invalid(format!(
+                "{error}\nOpen `dort tui`, choose Create or attach, and enter {root:?} to review a repair."
+            ))
+        } else {
+            error
+        }
+    })?;
     let report = &preview.report;
     if cli.dry_run {
         print_git_json(&report)?;

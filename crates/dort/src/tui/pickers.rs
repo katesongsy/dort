@@ -201,7 +201,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
             )];
             if let Some(version) = report.previous.get(*selected) {
                 lines.push(fact("Selected commit", version.commit.as_str()));
-                if report.active.is_some() {
+                if version.copies_missing {
+                    lines.push(Line::raw(
+                        "Saved files are missing. Choose another version.",
+                    ));
+                } else if report.active.is_some() {
                     lines.push(Line::raw(
                         "Review to check whether this version can be restored.",
                     ));
@@ -239,7 +243,12 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
                 });
             }
             Overlay::Versions { report, selected } => {
-                if report.active.is_some() && report.previous.get(*selected).is_some() {
+                if report.active.is_some()
+                    && report
+                        .previous
+                        .get(*selected)
+                        .is_some_and(|version| !version.copies_missing)
+                {
                     actions.push(ui::ActionButton {
                         label: "Review restore",
                         key: "Enter",
@@ -395,23 +404,32 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
             );
         }
         Overlay::Versions { report, selected } => {
-            let rows = report
-                .previous
-                .iter()
-                .map(|version| Row::new([version.commit.as_str()[..12].to_owned()]));
-            Collection::new([Constraint::Min(12)], Header::Heading(["COMMIT"]))
-                .titled(title, active == Region::Queue)
-                .draw(
-                    frame,
-                    list,
-                    rows.enumerate(),
-                    Selection::at(Some(*selected)),
-                    RowTargets {
-                        hits: &app.hits,
-                        wheel: Some(Wheel::Choices),
-                        target: |index| Target::Picker(index, false),
+            let rows = report.previous.iter().map(|version| {
+                Row::new([
+                    Cell::from(&version.commit.as_str()[..12]),
+                    if version.copies_missing {
+                        Cell::from("Missing").style(ui::note())
+                    } else {
+                        Cell::from("")
                     },
-                );
+                ])
+            });
+            Collection::new(
+                [Constraint::Min(12), Constraint::Length(7)],
+                Header::Heading(["COMMIT", "FILES"]),
+            )
+            .titled(title, active == Region::Queue)
+            .draw(
+                frame,
+                list,
+                rows.enumerate(),
+                Selection::at(Some(*selected)),
+                RowTargets {
+                    hits: &app.hits,
+                    wheel: Some(Wheel::Choices),
+                    target: |index| Target::Picker(index, false),
+                },
+            );
         }
         _ => unreachable!(),
     }

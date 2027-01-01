@@ -1,6 +1,6 @@
 use super::*;
 use crate::tui::{
-    actions::{Completion, Data, Diagnostics, Pending, Task},
+    actions::{ApplyTakeoverSelection, Completion, Data, Diagnostics, Pending, Task},
     task_surfaces::{Activity, ResultDetail},
 };
 use dort_core::journal;
@@ -481,7 +481,18 @@ impl App {
             {
                 None
             }
-            Ok(Output::Preview(pending)) => self.accept_preview(pending),
+            Ok(Output::Preview(pending)) => self.accept_preview(pending, None),
+            Ok(Output::ApplyReview(pending, takeover)) => {
+                self.accept_preview(pending, Some(takeover))
+            }
+            Ok(Output::ApplyTakeoverUnavailable(error)) => {
+                if let Some(preview) = &mut self.preview {
+                    preview.takeover = None;
+                }
+                self.status = "Takeover review unavailable.".into();
+                self.error = Some(format!("{error}\nEsc returns to the Apply review."));
+                None
+            }
             Ok(Output::MappingUnchanged) => self.accept_mapping_unchanged(),
             Ok(Output::InputRejected) => {
                 self.status = "".into();
@@ -696,37 +707,48 @@ impl App {
         generated_recovery: super::super::actions::GeneratedRecovery,
         conversion_recovery: super::super::actions::ConversionRecovery,
     ) -> Option<Task> {
-        let identity = self
-            .data
-            .as_ref()
-            .and_then(|d| d.history.get(self.selected))
-            .map(|r| (r.repository_id.clone(), r.transaction_id.clone()));
+        let target = self.history.interruption_target.take();
+        let opening_blocker = target.is_some();
+        let identity = target.or_else(|| {
+            let row = self.data.as_ref()?.history.get(self.selected)?;
+            Some(dort_core::history::JournalRef {
+                repository_id: row.repository_id.clone(),
+                transaction_id: row.transaction_id.clone(),
+            })
+        });
         let data = self.data.get_or_insert_with(Default::default);
         data.history = rows;
         data.history_error = error;
         data.generated_recovery = generated_recovery;
         data.conversion_recovery = conversion_recovery;
-        let position = identity.as_ref().and_then(|(r, t)| {
-            data.history
-                .iter()
-                .position(|row| &row.repository_id == r && &row.transaction_id == t)
+        let position = identity.as_ref().and_then(|key| {
+            data.history.iter().position(|row| {
+                row.repository_id == key.repository_id
+                    && row.transaction_id == key.transaction_id
+                    && (!opening_blocker || row.blocks_writes())
+            })
         });
-        if data.history_error.is_some() {
-            self.status = "Recovery unavailable. Write status unknown. Press F5 to refresh.".into();
+        let unavailable = data.history_error.is_some();
+        self.status = if unavailable {
+            "Recovery unavailable. Write status unknown. Press F5 to refresh."
+        } else if opening_blocker && position.is_none() {
+            "That operation no longer appears in Interruptions."
         } else if identity.is_some() && position.is_none() {
-            self.status = "Operation gone. Showing the nearest row.".into();
+            "Operation gone. Showing the nearest row."
+        } else if self.history.page == crate::tui::recovery::Page::History {
+            "History refreshed."
         } else {
-            self.status = if self.history.page == crate::tui::recovery::Page::History {
-                "History refreshed."
-            } else {
-                "Recovery refreshed. Previews recheck files."
-            }
-            .into();
+            "Recovery refreshed. Previews recheck files."
         }
+        .into();
+        let fallback = if opening_blocker { 0 } else { self.selected };
         self.selected = position
-            .unwrap_or(self.selected)
+            .unwrap_or(fallback)
             .min(data.history.len().saturating_sub(1));
         self.clamp_history_selection();
+        if opening_blocker && !unavailable && position.is_some() {
+            self.focus_history(crate::tui::workspace::Region::Details);
+        }
 
         None
     }
@@ -1054,7 +1076,11 @@ impl App {
         None
     }
 
-    pub(super) fn accept_preview(&mut self, pending: Pending) -> Option<Task> {
+    pub(super) fn accept_preview(
+        &mut self,
+        pending: Pending,
+        takeover: Option<ApplyTakeoverSelection>,
+    ) -> Option<Task> {
         match pending.report() {
             Ok(text) => {
                 let text = if pending.review_len().is_some() {
@@ -1084,6 +1110,7 @@ impl App {
                 .into();
                 self.preview = Some(Preview {
                     pending,
+                    takeover,
                     text,
                     reader: ReviewScroll::default(),
                     diff: None,

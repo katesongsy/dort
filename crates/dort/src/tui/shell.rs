@@ -688,7 +688,9 @@ impl Shell {
                     KeyCode::Home => *selected = 0,
                     KeyCode::End => *selected = last,
                     KeyCode::Enter if report.active.is_some() => {
-                        if let Some(version) = report.previous.get(*selected) {
+                        if let Some(version) = report.previous.get(*selected)
+                            && !version.copies_missing
+                        {
                             return Some(Intent::RestoreVersion(version.commit.clone()));
                         }
                     }

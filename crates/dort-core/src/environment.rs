@@ -572,7 +572,7 @@ impl Preview {
                 blockers.push("No run to resume. Review a new environment plan.".into())
             }
             (Some(run), true) => blockers.extend(run.review_resume(&plan, &scripts)),
-            (Some(run), false) if !run.complete() && !run.abandoned => {
+            (Some(run), false) if run.unfinished() => {
                 blockers.push("An unfinished run exists. Review Resume or Abandon environment run before starting another run.".into());
             }
             _ => (),
@@ -615,11 +615,11 @@ impl Preview {
     }
 
     pub fn blocked_by_unfinished_run(&self) -> bool {
-        !self.resume
-            && self
-                .previous
-                .as_ref()
-                .is_some_and(|run| !run.complete() && !run.abandoned())
+        !self.resume && self.previous.as_ref().is_some_and(Run::unfinished)
+    }
+
+    pub fn can_review_abandon(&self) -> bool {
+        self.previous.as_ref().is_some_and(Run::unfinished) && self.blocked()
     }
 
     pub fn blocked(&self) -> bool {
