@@ -403,7 +403,15 @@ fn edit_never_opens_a_blank_editor_for_an_existing_local_file() {
         .edit(&format!("touch '{}'", marker.display()))
         .err()
         .unwrap();
-    assert!(error.to_string().contains("dort secrets import settings"));
+    let reason = error.to_string();
+    assert!(
+        reason.starts_with("Secret \"settings\" already has a local file."),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("dort --dry-run secrets import settings"),
+        "{reason}"
+    );
     assert!(!marker.exists());
     assert!(!f.cipher().exists());
 

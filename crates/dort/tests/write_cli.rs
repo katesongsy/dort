@@ -302,9 +302,14 @@ fn secrets_import_previews_and_saves_only_the_encrypted_copy() {
         .args(["--yes", "secrets", "edit", "settings"])
         .assert()
         .code(2);
+    let reason = String::from_utf8_lossy(&refused.get_output().stderr);
     assert!(
-        String::from_utf8_lossy(&refused.get_output().stderr)
-            .contains("dort secrets import settings")
+        reason.contains("Secret \"settings\" already has a local file."),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("dort --dry-run secrets import settings"),
+        "{reason}"
     );
     for flags in [vec!["--json"], vec!["--json", "--dry-run", "--yes"]] {
         let assertion = s

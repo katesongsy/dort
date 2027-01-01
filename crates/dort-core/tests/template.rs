@@ -410,7 +410,7 @@ fn errors_carry_identity_line_and_action_but_no_template_or_input_content() {
         assert!(!formatted.contains(disallowed), "{formatted}");
     }
     assert!(formatted.contains("at line 2"));
-    assert!(formatted.contains("A value this template uses has no value."));
+    assert!(formatted.contains("The template refers to a name that has no value."));
 }
 
 #[test]
