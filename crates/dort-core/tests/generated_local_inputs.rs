@@ -101,7 +101,10 @@ fn only_declared_names_resolve_in_the_exact_registered_repository_and_mapping() 
         file("other", TEMPLATE, "'editor'")
     );
     fs::write(&path, &text).unwrap();
-    Fixture::error(f.preview(), "then preview again: editor");
+    Fixture::error(
+        f.preview(),
+        "local inputs have no values on this computer: editor",
+    );
     f.set("${EDITOR}/{{ inputs.editor }}");
     let p = f.preview().unwrap();
     assert_eq!(p.rendered, "common/${EDITOR}/{{ inputs.editor }}/linux");
@@ -339,7 +342,7 @@ fn bounds_and_no_follow_reads_reject_unsafe_private_material_without_leaking_val
         "{% for item in local.editor %}{{ item }}{% endfor %}",
         "'editor'",
     );
-    assert!(!Fixture::error(f.preview(), "Check input types").contains("safe-local-value"));
+    assert!(!Fixture::error(f.preview(), "wrong type").contains("safe-local-value"));
     f.write(TEMPLATE, "'editor'");
     let slot = fs::read_dir(&f.state)
         .unwrap()
