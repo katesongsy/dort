@@ -532,7 +532,7 @@ pub(crate) fn retained(path: &Path, blob: &Blob) -> Result<Retained> {
         }
         Some(fp) => fp,
     };
-    let bytes = observation::read_checked_bounded(&handle, path, fp, MAX_BLOB)?;
+    let bytes = observation::read_checked_bounded(&handle, path, fp, blob.size.min(MAX_BLOB))?;
     let sha256 = journal::digest(&bytes);
     if sha256 != blob.sha256 {
         return unusable(Problem::Contents);

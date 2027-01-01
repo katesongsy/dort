@@ -2,7 +2,9 @@
 use crate::{
     Result,
     context::HostContext,
+    local::LocalConfig,
     observation::{self, DiscoveryDirectory, Entry, Kind, LinkState},
+    pins::{self, CommitOid},
     secrets::protection::ProtectedPaths,
 };
 use serde::Serialize;
@@ -13,6 +15,8 @@ use std::{
 
 pub(crate) const MAX_DEPTH: usize = 8;
 pub(crate) const MAX_ENTRIES: usize = 100_000;
+const PREVIEW_LIMIT: u64 = 64 * 1024;
+const LARGE_CONTENT: &str = "Content withheld: exceeds 64 KiB preview limit";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Candidate {
@@ -51,14 +55,14 @@ fn preview(
     if fp.mode & 0o7000 != 0 {
         return Err("Special permission bits; content withheld");
     }
-    if fp.size < 0 || fp.size > 65536 {
-        return Err("Content withheld: exceeds 64 KiB preview limit");
+    if fp.size < 0 || fp.size as u64 > PREVIEW_LIMIT {
+        return Err(LARGE_CONTENT);
     }
     let handle = observation::parent_handle(path).map_err(|_| "Unsafe parent; content withheld")?;
     if !observation::same_parent_identity_and_access(&handle.parents, &entry.parents) {
         return Err("Parent changed; content withheld");
     }
-    let bytes = observation::read_checked_bounded(&handle, path, fp, 65536)
+    let bytes = observation::read_checked_bounded(&handle, path, fp, PREVIEW_LIMIT)
         .map_err(|_| "File changed or unavailable; content withheld")?;
     if observation::inspect(path, false).ok().is_none_or(|after| {
         after.kind != Kind::Regular
@@ -180,6 +184,75 @@ pub fn selected_content_path(
     }
 }
 
+pub fn selected_pinned_content(
+    host: &HostContext,
+    repository: &Path,
+    mapping_id: &str,
+    target: &Path,
+    commit: &CommitOid,
+) -> std::result::Result<SelectedContent, &'static str> {
+    const CHANGED: &str = "Pin or file settings changed; content withheld";
+    const HOME_LINK: &str = "Home link does not match the pin; content withheld";
+    const SAVED_COPY: &str = "Saved copy could not be verified; content withheld";
+    let (local, config) = LocalConfig::load_bound(host).map_err(|_| CHANGED)?;
+    let repository_id = local.repository_id(repository).ok_or(CHANGED)?;
+    let (group, record) = pins::active(host, repository_id).map_err(|_| CHANGED)?;
+    let group = group
+        .filter(|group| &group.active == commit)
+        .ok_or(CHANGED)?;
+    let pin = group
+        .pins
+        .get(mapping_id)
+        .filter(|pin| pin.target == target)
+        .ok_or(CHANGED)?;
+    let (manifest, declaration) =
+        observation::read_manifest(&repository.join("dort.toml")).map_err(|_| CHANGED)?;
+    if !manifest
+        .files
+        .iter()
+        .any(|mapping| mapping.id == mapping_id && pin.matches(host, repository, mapping))
+    {
+        return Err(CHANGED);
+    }
+    let protected =
+        ProtectedPaths::load_with_config(host, &local, Some((repository, Some(&manifest))))
+            .map_err(|_| "Could not check protected files; content withheld")?;
+    pins::guard_target_scope(target, &local, &protected).map_err(|_| SECRET_CONTENT)?;
+
+    let saved = group
+        .retained(host, repository_id, pin)
+        .map_err(|_| SAVED_COPY)?;
+    let parent = observation::checked_parent(target).map_err(|_| HOME_LINK)?;
+    let link = observation::inspect(target, false).map_err(|_| HOME_LINK)?;
+    if !pins::owned_link(&link, &saved)
+        || link.link_target.as_deref().map(Path::as_os_str) != Some(saved.as_os_str())
+        || !observation::same_parent_identity_and_access(&parent.parents, &link.parents)
+    {
+        return Err(HOME_LINK);
+    }
+    if pin.blob.size > PREVIEW_LIMIT {
+        return Err(LARGE_CONTENT);
+    }
+    let entry = pins::retained_entry(&saved, &pin.blob).map_err(|_| SAVED_COPY)?;
+    let mut content = preview(&saved, &entry)?;
+    if crate::journal::digest(content.text.as_bytes()) != pin.blob.sha256 {
+        return Err(SAVED_COPY);
+    }
+    for (mut before, reason) in [
+        (config, CHANGED),
+        (declaration, CHANGED),
+        (record, CHANGED),
+        (link, HOME_LINK),
+    ] {
+        let after = observation::inspect(&before.path, false).map_err(|_| reason)?;
+        before.sha256 = None;
+        if before.stable_parents() != after.stable_parents() {
+            return Err(reason);
+        }
+    }
+    content.followed = Some(saved);
+    Ok(content)
+}
 /// Only the selected eligible discovery entry may be read. Errors never contain bytes.
 pub fn selected_content(
     host: &HostContext,

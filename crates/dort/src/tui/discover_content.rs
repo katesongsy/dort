@@ -3,13 +3,19 @@ use super::{
     actions::Task,
     app::{App, Tab},
 };
-use dort_core::{discovery::SelectedContent, observation::Entry};
+use dort_core::{discovery::SelectedContent, observation::Entry, pins::CommitOid};
 use std::path::PathBuf;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Selection {
     Candidate(Entry, Option<PathBuf>),
     Path(PathBuf),
+    Pinned {
+        repository: PathBuf,
+        mapping_id: String,
+        target: PathBuf,
+        commit: CommitOid,
+    },
 }
 pub struct Read {
     token: u64,
@@ -26,6 +32,18 @@ impl Read {
                 dort_core::discovery::selected_content(host, repository.as_deref(), &entry)
             }
             Selection::Path(path) => dort_core::discovery::selected_content_path(host, None, &path),
+            Selection::Pinned {
+                repository,
+                mapping_id,
+                target,
+                commit,
+            } => dort_core::discovery::selected_pinned_content(
+                host,
+                &repository,
+                &mapping_id,
+                &target,
+                &commit,
+            ),
         };
         Report {
             token: self.token,
@@ -216,16 +234,22 @@ pub fn sync(app: &mut App, width: u16, height: u16) {
         && app.files_page == super::inventory::Page::Managed
         && (app.inventory.details || (width >= 110 && height >= 14))
     {
-        app.data
-            .as_ref()
-            .and_then(|data| {
-                data.managed.get(app.selected).filter(|row| {
-                    !data.file_declarations.iter().any(|file| {
-                        file.id == row.id && file.mode == dort_core::model::FileMode::Template
-                    })
+        app.data.as_ref().and_then(|data| {
+            let row = data.managed.get(app.selected).filter(|row| {
+                !data.file_declarations.iter().any(|file| {
+                    file.id == row.id && file.mode == dort_core::model::FileMode::Template
                 })
+            })?;
+            Some(match &row.pinned {
+                Some(commit) => Selection::Pinned {
+                    repository: data.repository.clone()?,
+                    mapping_id: row.id.clone(),
+                    target: row.target.clone(),
+                    commit: commit.clone(),
+                },
+                None => Selection::Path(row.target.clone()),
             })
-            .map(|row| Selection::Path(row.target.clone()))
+        })
     } else {
         None
     };
