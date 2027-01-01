@@ -852,9 +852,8 @@ fn failed_bootstrap_blocks_writes_until_explicit_abandon_and_dry_runs_stay_reado
     assert_eq!(blocked["kind"], "validation");
     let message = blocked["error"].as_str().unwrap();
     for fact in [
-        "An earlier operation did not finish",
+        "Repository setup did not finish.",
         "New changes are paused",
-        "Repository setup",
         rid,
         tid,
         "dort recovery list",
@@ -871,7 +870,7 @@ fn failed_bootstrap_blocks_writes_until_explicit_abandon_and_dry_runs_stay_reado
         .stderr
         .clone();
     let human = String::from_utf8(human).unwrap();
-    assert!(human.contains(tid) && human.contains("Open Recovery"));
+    assert!(human.contains(tid) && human.contains("Open History / Interruptions"));
     assert!(
         !human.contains("incomplete or malformed") && !human.contains("Possible partial effects")
     );

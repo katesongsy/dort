@@ -124,6 +124,9 @@ pub fn matches(search: &super::inventory::Search, row: &Diagnosis) -> bool {
         || search.matches(&row.repository_id)
         || search.matches(&row.transaction_id)
         || row
+            .verification_problem()
+            .is_some_and(|reason| search.matches(reason))
+        || row
             .problem
             .as_ref()
             .is_some_and(|reason| search.matches(reason))
@@ -192,13 +195,16 @@ fn phase_label(phase: Phase) -> &'static str {
 }
 
 fn status(row: &Diagnosis) -> (&'static str, Tone) {
+    if row.verification_deferred() {
+        return ("Not checked", Tone::Attention);
+    }
     if row.problem.is_some() {
-        return ("Damaged", Tone::Error);
+        return ("Unverified", Tone::Error);
     }
     match row.phase {
         Some(Phase::RolledBack) => ("Undone", Tone::Neutral),
         Some(Phase::Completed) => ("Completed", Tone::Success),
-        _ => ("Unfinished", Tone::Error),
+        _ => ("Interrupted", Tone::Error),
     }
 }
 
@@ -336,11 +342,17 @@ fn recovery_options(app: &App, row: &Diagnosis, lines: &mut Vec<Line<'static>>, 
             Action::ResolveOperation,
         ),
     ];
-    if let Some(reason) = &row.problem {
-        lines.push(field("Blocked", reason, Tone::Error));
-        if !row.actions.resolve.available() {
+    if let Some(reason) = row.verification_problem() {
+        lines.push(Line::styled(reason, Tone::Attention.style()));
+        if row.verification_deferred() {
+            lines.push(Line::raw("Refresh Interruptions to check again."));
+        } else if row.actions.resolve.available() {
             lines.push(Line::raw(
-                "Keep the saved files. Refresh to check recovery options.",
+                "Review Keep current files. It preserves the files on disk and saves the operation in an archive.",
+            ));
+        } else {
+            lines.push(Line::raw(
+                "Leave the saved files in place. Run `dort recovery list --json` for details.",
             ));
         }
     } else if options
@@ -354,7 +366,7 @@ fn recovery_options(app: &App, row: &Diagnosis, lines: &mut Vec<Line<'static>>, 
                 }
                 Some(Operation::Setup) => "Setup is complete.",
                 Some(Operation::Pin { .. }) if !row.blocks_writes() => {
-                    "Choose another version in Git to change the pin."
+                    "Open Versions in Git to review another pinned version."
                 }
                 _ => "Refresh Interruptions to check available actions.",
             },
@@ -482,9 +494,12 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
                 }
             }
             if history.events_unavailable && !history.legacy_unavailable {
-                status.push_str(" | Saved records only. See Diagnostics.");
-            } else if history.events_unavailable || history.legacy_unavailable {
-                status.push_str(" | Some history unavailable. See Diagnostics.");
+                status.push_str(" | Recent events could not be read. See Diagnostics.");
+            } else if history.skipped != 0
+                || history.events_unavailable
+                || history.legacy_unavailable
+            {
+                status.push_str(" | Some events could not be read. See Diagnostics.");
             }
         }
         if writes != "0" {
@@ -632,10 +647,10 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         ui::reader::Reader::new(&app.hits).report(
             frame,
             rows[5],
-            "Recovery unavailable",
+            "Could not load Interruptions",
             Text::from(vec![
                 field("Problem", error, Tone::Error),
-                Line::raw("Refresh Interruptions to check which operations need attention."),
+                Line::raw("Press F5 to check which operations need attention."),
             ]),
             app.details_scroll,
             true,
@@ -679,7 +694,9 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         let empty = match page {
             Page::History if app.is_busy() => "Loading history…",
             Page::History if app.history.event_query.is_some() => "No matches. Clear the search.",
-            Page::History => "No saved events.",
+            Page::History => {
+                "Dort has no saved events here. Open Interruptions to check for unfinished changes."
+            }
             _ if !app.history.search.query.is_empty() => "No matches. Clear the filter.",
             _ => "No interrupted file or setup operations. Open History for earlier changes.",
         };
@@ -697,7 +714,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         (_, ..=38) => [
             Constraint::Length(8),
             Constraint::Min(6),
-            Constraint::Length(10),
+            Constraint::Length(11),
             Constraint::Length(0),
         ],
         _ => [

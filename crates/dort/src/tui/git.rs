@@ -425,6 +425,7 @@ impl State {
                     preview: &self.preview,
                     scroll: self.scroll,
                     busy,
+                    reading_status: self.awaiting_summary,
                 },
             );
             self.page_rows.set(rows.max(1));

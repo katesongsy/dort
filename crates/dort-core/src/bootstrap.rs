@@ -57,7 +57,9 @@ impl Approval {
             || preview.schema != 1
             || !preview.preview_only
         {
-            return Err(invalid("initialization preview was modified"));
+            return Err(invalid(
+                "The repository setup review changed. Review Create or attach again.",
+            ));
         }
         Ok(Self(preview))
     }
@@ -111,16 +113,24 @@ fn config_entry(host: &HostContext) -> Result<(Entry, Option<Vec<u8>>)> {
 }
 pub(crate) fn root_scope(host: &HostContext, root: &Path) -> Result<()> {
     observation::validate_output_path(root)?;
-    if root == host.home
-        || root.parent().is_none()
-        || root.starts_with(&host.config_dir)
+    if root == host.home {
+        return Err(Error::Invalid(format!(
+            "Repository path {root:?} is your home folder. Choose a separate folder."
+        )));
+    }
+    if root.parent().is_none() {
+        return Err(Error::Invalid(format!(
+            "Repository path {root:?} is the filesystem root. Choose a separate folder."
+        )));
+    }
+    if root.starts_with(&host.config_dir)
         || host.config_dir.starts_with(root)
         || root.starts_with(&host.state_dir)
         || host.state_dir.starts_with(root)
     {
-        return Err(invalid(
-            "repository cannot be HOME/root or overlap Dort metadata",
-        ));
+        return Err(Error::Invalid(format!(
+            "Repository path {root:?} overlaps Dort's settings or saved files. Choose a separate folder."
+        )));
     }
     crate::pins::guard_target(host, root)?;
     Ok(())
@@ -226,7 +236,7 @@ impl CloneApproval {
         match self.execute_with_result(host)? {
             CloneResult::Registered(id) => Ok(id),
             CloneResult::InvalidManifest { repository, reason } => Err(Error::Invalid(format!(
-                "Clone kept at {repository:?}. Fix dort.toml, then attach this folder: {reason}"
+                "The clone remains at {repository:?} and is not registered.\n{reason}\nUse Create or attach to review a repair if one is available."
             ))),
         }
     }
@@ -316,29 +326,31 @@ pub fn preview(host: &HostContext, root: &Path, git: &Path) -> Result<Preview> {
     let root_entry = observation::inspect(root, false)?;
     let parent = observation::parent_handle(root)?;
     if parent.missing {
-        return Err(invalid("initialization requires an existing parent"));
+        return Err(Error::Invalid(format!(
+            "The parent folder for {root:?} does not exist. Create the parent folder or choose a different location."
+        )));
     }
     let stat =
         fs::fstat(&parent.directory).map_err(|e| io_error("inspect repository parent", root, e))?;
     if !observation::trusted_folder(&observation::Fingerprint::from_stat(&stat), true, false) {
-        return Err(invalid(
-            "repository parent must be owned and not writable by others",
-        ));
+        return Err(Error::Invalid(format!(
+            "The parent folder for {root:?} is not safe for setup. Choose a parent folder you own that others cannot write to."
+        )));
     }
     if root_entry
         .fingerprint
         .as_ref()
         .is_some_and(|f| !observation::trusted_folder(f, true, false))
     {
-        return Err(invalid(
-            "repository root must be owned and not writable by others",
-        ));
+        return Err(Error::Invalid(format!(
+            "Repository folder {root:?} is not safe for setup. Choose a folder you own that others cannot write to."
+        )));
     }
     let create = root_entry.kind == Kind::Missing;
     if !create && root_entry.kind != Kind::Directory {
-        return Err(invalid(
-            "repository destination must be absent or a valid repository directory",
-        ));
+        return Err(Error::Invalid(format!(
+            "Repository path {root:?} already exists and is not a folder. Choose a new path to create a repository or an existing Git folder to attach."
+        )));
     }
     let (manifest, git_marker) = if create {
         Manifest::parse("schema = 1\n")?;
@@ -349,9 +361,10 @@ pub fn preview(host: &HostContext, root: &Path, git: &Path) -> Result<Preview> {
         manifest.validate_local_selection(host, &[], Some(root))?;
         let marker = observation::inspect(&root.join(".git"), true)?;
         if !matches!(marker.kind, Kind::Directory | Kind::Regular) {
-            return Err(invalid(
-                "attachment requires a regular Git marker or metadata directory",
-            ));
+            return Err(Error::Invalid(format!(
+                "Git information at {:?} is missing or is not a regular file or folder. Choose an intact Git checkout.",
+                marker.path
+            )));
         }
         (Some(entry), Some(marker))
     };
@@ -515,10 +528,10 @@ impl Journal {
         let (d, record, hash) = scan(&directory, rid, tid);
         if d.problem.is_some() {
             return Err(invalid(
-                "malformed bootstrap journal; manual diagnosis required",
+                "Dort could not verify the saved setup information. Open Interruptions to review the available actions.",
             ));
         }
-        let record = record.ok_or_else(|| invalid("missing bootstrap intent"))?;
+        let record = record.ok_or_else(|| invalid("The saved setup information is missing. Open Interruptions to review the available actions."))?;
         validate_scope(host, &record)?;
         Ok(Self {
             directory,
@@ -780,7 +793,9 @@ fn tree_matches(j: &Journal, root: &Path) -> Result<()> {
         .tree;
     let actual = tree(root, false)?;
     if expected.len() != actual.len() {
-        return Err(invalid("bootstrap repository has new/missing entries"));
+        return Err(Error::Invalid(format!(
+            "Repository setup files at {root:?} were added or removed. Dort cannot continue setup safely."
+        )));
     }
     for (a, b) in expected.iter().zip(&actual) {
         let relative = a
@@ -788,7 +803,9 @@ fn tree_matches(j: &Journal, root: &Path) -> Result<()> {
             .strip_prefix(j.directory.path.join("repository"))
             .map_err(|_| invalid("invalid bootstrap tree path"))?;
         if b.path != root.join(relative) || !same(a, b, false) {
-            return Err(invalid("bootstrap repository edited or substituted"));
+            return Err(Error::Invalid(format!(
+                "Repository setup files at {root:?} were changed or replaced. Dort cannot continue setup safely."
+            )));
         }
     }
     Ok(())
@@ -799,16 +816,25 @@ fn repository_state(j: &Journal) -> Result<bool> {
     let i = &j.record.inputs;
     let current = observation::inspect(&i.root.path, false)?;
     if !parents_match(&i.root, &current) {
-        return Err(invalid("bootstrap repository parents changed"));
+        return Err(Error::Invalid(format!(
+            "A parent folder of {:?} changed after setup started. Check the folder before trying again.",
+            i.root.path
+        )));
     }
     if i.root.kind == Kind::Directory {
         if !same(&i.root, &current, false) {
-            return Err(invalid("attached repository identity changed"));
+            return Err(Error::Invalid(format!(
+                "The repository folder {:?} changed after setup started. Check the folder before trying again.",
+                i.root.path
+            )));
         }
         for e in [i.manifest.as_ref().unwrap(), i.git_marker.as_ref().unwrap()] {
             let now = observation::inspect(&e.path, e.kind == Kind::Regular)?;
             if !same(e, &now, true) || !parents_match(e, &now) {
-                return Err(invalid("attached repository manifest/Git marker changed"));
+                return Err(Error::Invalid(format!(
+                    "Repository file {:?} changed after setup started. Dort cannot finish attaching this folder safely.",
+                    e.path
+                )));
             }
         }
         return Ok(true);
@@ -821,7 +847,10 @@ fn repository_state(j: &Journal) -> Result<bool> {
         return Ok(false);
     }
     if j.record.prepared.is_none() || observation::inspect(&stage, false)?.kind != Kind::Missing {
-        return Err(invalid("unrecognized bootstrap publication"));
+        return Err(Error::Invalid(format!(
+            "Something else is at the planned repository path {:?}. Dort did not replace it.",
+            i.root.path
+        )));
     }
     tree_matches(j, &i.root.path)?;
     Ok(true)
@@ -879,7 +908,9 @@ fn config_state(host: &HostContext, j: &Journal) -> Result<bool> {
         }
         return Ok(true);
     }
-    Err(invalid("configuration changed; bootstrap recovery refused"))
+    Err(invalid(
+        "Dort's repository settings changed after setup started. Check Repositories before trying to recover this setup.",
+    ))
 }
 fn drive(
     host: &HostContext,
@@ -988,7 +1019,9 @@ pub fn execute(
     let approved = approval.0;
     let fresh = preview(host, &approved.repository, git)?;
     if fresh.binding != approved.binding {
-        return Err(invalid("initialization approval is stale"));
+        return Err(invalid(
+            "The repository folder or Dort settings changed after review. Review Create or attach again.",
+        ));
     }
     let tid = adoption::transaction_id();
     let directory = journal::allocate_transaction(host, &fresh.repository_id, &tid)?;
@@ -1096,7 +1129,9 @@ pub struct RecoveryApproval(RecoveryPreview);
 impl RecoveryApproval {
     pub fn from_preview(p: RecoveryPreview) -> Result<Self> {
         if journal::digest(journal::encode(&p)?.as_bytes()) != p.binding {
-            return Err(invalid("bootstrap recovery preview modified"));
+            return Err(invalid(
+                "The setup recovery review changed. Open a new review in Interruptions.",
+            ));
         }
         Ok(Self(p))
     }
@@ -1109,7 +1144,9 @@ pub fn recovery_preview(
 ) -> Result<RecoveryPreview> {
     let j = Journal::open(host, rid, tid)?;
     if j.record.step.terminal() {
-        return Err(invalid("bootstrap is already terminal"));
+        return Err(invalid(
+            "This repository setup is already complete or was abandoned. Open History to check the outcome.",
+        ));
     }
     if action == RecoveryAction::Resume && j.record.step == Step::Preparing {
         return Err(invalid(
@@ -1119,14 +1156,19 @@ pub fn recovery_preview(
     let repository_published = repository_state(&j)?;
     let registration_published = config_state(host, &j)?;
     if matches!(j.record.step, Step::Published | Step::RegisterIntent) && !repository_published {
-        return Err(invalid("published repository is no longer present"));
+        return Err(Error::Invalid(format!(
+            "The repository folder {:?} is missing. Leave the saved setup files in place.",
+            j.record.repository()
+        )));
     }
     if matches!(
         j.record.step,
         Step::Preparing | Step::PublishIntent | Step::Published
     ) && registration_published
     {
-        return Err(invalid("registration published before durable intent"));
+        return Err(invalid(
+            "The repository is already registered, but the saved setup information did not reach that step. Dort cannot continue setup safely.",
+        ));
     }
     let effects = if action == RecoveryAction::Abandon {
         vec!["mark abandoned; retain repository, registration and private artifacts unchanged"]
@@ -1162,7 +1204,9 @@ pub fn recover(
     lock.check_context(host)?;
     let p = approval.0;
     if recovery_preview(host, &p.repository_id, &p.transaction_id, p.action)?.binding != p.binding {
-        return Err(invalid("bootstrap recovery approval stale"));
+        return Err(invalid(
+            "The repository or its saved setup information changed after review. Open a new review in Interruptions.",
+        ));
     }
     let mut j = Journal::open(host, &p.repository_id, &p.transaction_id)?;
     crate::recovery_index::track(host, &p.repository_id, &p.transaction_id)?;

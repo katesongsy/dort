@@ -623,7 +623,7 @@ fn recovery_table_has_typed_columns_selection_and_integrity_styles_at_all_sizes(
         assert_eq!(b[phase].bg, SELECTION);
         assert_eq!(b[phase].modifier, Modifier::BOLD);
         if w >= 140 {
-            locate(&b, "Damaged");
+            locate(&b, "Unverified");
         }
         let focus = report_title(&b);
         assert_eq!(b[focus].fg, HEADING);
@@ -652,14 +652,14 @@ fn recovery_details_distinguish_sections_fields_and_status() {
         (
             Phase::Running,
             None,
-            "[Unfinished]",
+            "[Interrupted]",
             BLOCKER,
             Modifier::BOLD,
         ),
         (
             Phase::Running,
             Some("corrupt tail"),
-            "[Damaged]",
+            "[Unverified]",
             BLOCKER,
             Modifier::BOLD,
         ),
@@ -705,7 +705,7 @@ fn compact_recovery_shows_option_before_identifiers_and_keeps_it_during_scroll()
             .is_none()
     );
     let first = render(&app, w, h);
-    assert!(first.contains("Set up repository") && first.contains("[Unfinished]"));
+    assert!(first.contains("Set up repository") && first.contains("[Interrupted]"));
     assert!(super::tests::has_action(&app, "Abandon"));
     assert!(!first.contains("Repository ID:"));
     for _ in 0..20 {
@@ -1204,16 +1204,16 @@ fn git_metadata_unknown_empty_and_filter_caret_remain_distinct_at_the_floor() {
         let screen = render(&app, w, h);
         assert!(screen.contains("0 entries") && screen.contains("No changes"));
         key(&mut app, KeyCode::Enter);
-        assert!(render(&app, w, h).contains("No changes."));
+        assert!(render(&app, w, h).contains("No changes in this Git folder."));
         key(&mut app, KeyCode::Esc);
     }
     app.git_view.status = None;
     for (w, h) in [(48, 14), (80, 24), (140, 40)] {
         let screen = render(&app, w, h);
-        assert!(screen.contains("Unknown") && screen.contains("Status unavailable."));
+        assert!(screen.contains("Unknown") && screen.contains("Git status is unavailable"));
         assert!(!screen.contains("0 entries") && !screen.contains("No changes"));
         key(&mut app, KeyCode::F(3)); // Scope facts remain inspectable; Enter chooses a missing scope.
-        assert!(render(&app, w, h).contains("Status unavailable."));
+        assert!(render(&app, w, h).contains("Git status is unavailable"));
         key(&mut app, KeyCode::Esc);
     }
     app.git_view.search.editing = true;
@@ -1346,14 +1346,14 @@ fn recovery_outcome_and_interruption_status_cells_keep_their_tones() {
         generated_recovery: None,
     }));
     let b = buffer(&app, 100, 30);
-    assert_style(&b, "Unfinished", BLOCKER, Modifier::BOLD);
-    assert_style(&b, "Damaged", BLOCKER, Modifier::BOLD);
+    assert_style(&b, "Interrupted", BLOCKER, Modifier::BOLD);
+    assert_style(&b, "Unverified", BLOCKER, Modifier::BOLD);
 
     let outcomes = [
         (Outcome::Partial, "Partial", WARNING, Modifier::BOLD),
         (Outcome::Failed, "Failed", BLOCKER, Modifier::BOLD),
         (Outcome::Succeeded, "Succeeded", SUCCESS, Modifier::empty()),
-        (Outcome::Interrupted, "Unfinished", WARNING, Modifier::BOLD),
+        (Outcome::Interrupted, "Interrupted", WARNING, Modifier::BOLD),
         (Outcome::RolledBack, "Rolled back", INK, Modifier::empty()),
     ];
     let entries = outcomes

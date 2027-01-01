@@ -28,6 +28,18 @@ pub(super) struct View<'a> {
     pub preview: &'a preview::State,
     pub scroll: u16,
     pub busy: bool,
+    pub reading_status: bool,
+}
+impl View<'_> {
+    fn status_message(&self) -> &'static str {
+        if self.reading_status {
+            "Reading Git status…"
+        } else if self.root.is_none() {
+            "No Git folder is selected. Press w to choose a checkout."
+        } else {
+            "Git status is unavailable for this folder. Press F5 to refresh."
+        }
+    }
 }
 fn status_tone(kind: &str) -> Tone {
     match kind {
@@ -69,9 +81,9 @@ fn details(view: &View<'_>, fallback: Option<&str>) -> Text<'static> {
         }
     } else {
         lines.push(Line::raw(match view.status {
-            None => "Status unavailable. Choose a Git repository, then refresh.",
-            Some(status) if status.entries.is_empty() => "No changes.",
-            Some(_) => "No entry selected. Clear the filter or refresh.",
+            None => view.status_message(),
+            Some(status) if status.entries.is_empty() => "No changes in this Git folder.",
+            Some(_) => "No Git change is selected. Clear the filter or refresh.",
         }));
     }
     if let Some(reason) = fallback {
@@ -245,9 +257,9 @@ pub(super) fn draw(frame: &mut Frame, area: Rect, view: View<'_>) -> u16 {
         let inner = block.inner(list);
         frame.render_widget(block, list);
         let text = match view.status {
-            None => "Status unavailable. Choose a Git repository, then refresh.",
-            Some(status) if status.entries.is_empty() => "No changes.",
-            Some(_) => "No matches. Clear the filter.",
+            None => view.status_message(),
+            Some(status) if status.entries.is_empty() => "No changes in this Git folder.",
+            Some(_) => "No Git changes match the filter. Clear the filter.",
         };
         ui::text_view(frame, inner, Text::raw(text), 0);
     } else if let Some(status) = view.status {

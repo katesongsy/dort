@@ -292,7 +292,7 @@ fn unavailable_history_is_not_empty_or_an_actionable_stale_selection() {
         generated_recovery: None,
     }));
     let text = render(&app, 100, 24);
-    assert!(text.contains("Recovery unavailable"));
+    assert!(text.contains("Could not load Interruptions"));
     assert!(!text.contains("No retained transactions"));
     assert!(key(&mut app, KeyCode::Char('b')).is_none());
     assert!(matches!(key(&mut app, KeyCode::F(5)), Some(Task::History)));
@@ -306,8 +306,14 @@ fn unavailable_history_is_not_empty_or_an_actionable_stale_selection() {
     }));
     key(&mut app, KeyCode::Enter);
     let text = render(&app, 100, 40);
-    assert!(text.contains("\\u{1b}[31m"));
-    assert!(!text.contains('\u{1b}'));
+    assert!(text.contains("[Unverified]"), "{text}");
+    assert!(
+        text.contains("Dort could not verify the saved information"),
+        "{text}"
+    );
+    assert!(text.contains("dort recovery list --json"), "{text}");
+    assert!(!text.contains("unsafe"));
+    assert!(!text.contains("[31m") && !text.contains('\u{1b}'));
     let mut seen = String::new();
     for _ in 0..20 {
         seen.push_str(&render(&app, 48, 14));

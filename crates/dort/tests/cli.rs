@@ -131,7 +131,7 @@ fn invalid_manifest_returns_json_error_and_nonzero_exit() {
         json["error"]
             .as_str()
             .unwrap()
-            .contains("unsupported manifest schema")
+            .contains("Configuration version 99 is not supported")
     );
     sandbox.assert_readonly();
 }

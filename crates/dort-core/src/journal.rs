@@ -185,6 +185,19 @@ impl Diagnosis {
     pub fn blocks_writes(&self) -> bool {
         self.problem.is_some() || self.phase.is_none_or(|p| !p.terminal())
     }
+
+    pub fn verification_deferred(&self) -> bool {
+        self.problem.as_deref() == Some(recovery_index::UNCHECKED_OPERATIONS)
+    }
+
+    pub fn verification_problem(&self) -> Option<&'static str> {
+        self.problem.as_ref()?;
+        Some(if self.verification_deferred() {
+            recovery_index::UNCHECKED_OPERATIONS
+        } else {
+            "Dort could not verify the saved information for this operation."
+        })
+    }
 }
 
 /// A previous operation blocks new writes; no new recovery authority is granted.
@@ -194,11 +207,17 @@ pub struct WriteBlocker {
     pub repository_root: Option<std::path::PathBuf>,
 }
 impl WriteBlocker {
-    pub fn reason(&self) -> &'static str {
-        if self.transaction.problem.is_some() {
-            "Dort can't verify an earlier operation's recovery record."
+    pub fn reason(&self) -> String {
+        let operation = self.operation();
+        if self.transaction.verification_deferred() {
+            recovery_index::UNCHECKED_OPERATIONS.into()
+        } else if self.transaction.problem.is_some() {
+            format!(
+                "Dort could not verify the {} record.",
+                operation.to_lowercase()
+            )
         } else {
-            "An earlier operation did not finish."
+            format!("{operation} did not finish.")
         }
     }
     pub fn operation(&self) -> &'static str {
@@ -231,16 +250,15 @@ impl std::fmt::Display for WriteBlocker {
             "{} New changes are paused to protect your files.",
             self.reason()
         )?;
-        writeln!(f, "Operation: {}", self.operation())?;
+        writeln!(
+            f,
+            "Open History / Interruptions or run `dort recovery list` to review what you can do."
+        )?;
         if let Some(root) = &self.repository_root {
             writeln!(f, "Repository: {root:?}")?;
         }
         writeln!(f, "Repository ID: {}", self.transaction.repository_id)?;
-        writeln!(f, "Operation ID: {}", self.transaction.transaction_id)?;
-        write!(
-            f,
-            "Open Recovery, or run `dort recovery list`, to inspect it."
-        )
+        write!(f, "Operation ID: {}", self.transaction.transaction_id)
     }
 }
 
@@ -420,7 +438,8 @@ impl Journal {
         ] {
             if digest(&read_bytes(&self.directory, name)?) != *expected {
                 return Err(Error::Invalid(
-                    "backup integrity mismatch; recovery refused".into(),
+                    "A saved copy for this operation has changed. Dort cannot use it to undo safely."
+                        .into(),
                 ));
             }
         }
@@ -988,9 +1007,9 @@ pub(crate) fn write_blocker(host: &HostContext, transaction: Diagnosis) -> Error
 pub(crate) fn registered_root(host: &HostContext, id: &str, root: &Path) -> Result<()> {
     let local = LocalConfig::load(host)?;
     if local.repositories.get(id).is_none_or(|r| r.root != root) {
-        return Err(Error::Invalid(
-            "transaction repository is not registered at this root".into(),
-        ));
+        return Err(Error::Invalid(format!(
+            "Dort no longer has this operation's repository registered at {root:?}. Check the location in Repositories before continuing."
+        )));
     }
     Ok(())
 }

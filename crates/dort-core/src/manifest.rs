@@ -42,7 +42,10 @@ impl Manifest {
     pub fn validate(&self) -> Result<()> {
         let mut issues = vec![];
         if self.schema != 1 {
-            issues.push(format!("unsupported manifest schema: {}", self.schema));
+            issues.push(format!(
+                "Configuration version {} is not supported by this Dort version. Use a compatible version of Dort.",
+                self.schema
+            ));
         }
         let known = self.profiles.known();
         check_names("available profiles", &self.profiles.available, &mut issues);
@@ -100,12 +103,15 @@ impl Manifest {
             }
             for source in file.source_paths() {
                 if !valid_source(source) {
-                    issues.push(format!("{}: source must be repository-relative without traversal or reserved paths", file.id));
+                    issues.push(format!(
+                        "The source for {:?} is not an allowed path. Use a path inside the repository without '..' or reserved names.",
+                        file.id
+                    ));
                 }
             }
             if !valid_target(&file.target) {
                 issues.push(format!(
-                    "{}: target must be an absolute or ~/ path without traversal",
+                    "The destination for {:?} is not an allowed path. Use a full path or start it with ~/ and leave out '..'.",
                     file.id
                 ));
             }
@@ -119,7 +125,7 @@ impl Manifest {
                     && permissions.bytes().all(|b| (b'0'..=b'7').contains(&b));
                 if !valid {
                     issues.push(format!(
-                        "{}: permissions must be four octal digits (0000–0777)",
+                        "Permissions for {:?} are not in the right format. Use four digits from 0 to 7, starting with 0.",
                         file.id
                     ));
                 }
@@ -143,7 +149,7 @@ impl Manifest {
             }
             if !secret.target.starts_with("~") || !valid_target(&secret.target) {
                 issues.push(format!(
-                    "{}: secret target must start with ~/ and have no traversal",
+                    "The destination for secret {:?} is not an allowed path. Use a path that starts with ~/ and leave out '..'.",
                     secret.id
                 ));
             }
@@ -252,7 +258,7 @@ impl Manifest {
             for dependency in &file.requires {
                 if selected_tools.is_some_and(|tools| !tools.contains(dependency.as_str())) {
                     return Err(Error::Invalid(format!(
-                        "{}: required tool {dependency} is inactive",
+                        "File {:?} needs tool {dependency:?}, but that tool is inactive. Check the active profiles for the file and tool.",
                         file.id
                     )));
                 }
@@ -387,7 +393,11 @@ impl Manifest {
                 .iter()
                 .find(|(_, deps)| deps.is_empty())
                 .map(|(id, _)| id.clone())
-                .ok_or_else(|| Error::Invalid(format!("tool dependency cycle on {platform:?}")))?;
+                .ok_or_else(|| {
+                    Error::Invalid(format!(
+                        "Some tools have circular requirements on {platform:?}. Remove a requirement that creates the loop."
+                    ))
+                })?;
             remaining.remove(&next);
             for deps in remaining.values_mut() {
                 deps.remove(&next);

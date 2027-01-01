@@ -2005,7 +2005,8 @@ fn managed_edit_keeps_unchanged_files_and_away_from_generic_retry() {
     submit(&mut app);
     let screen = render(&app, 80, 24);
     assert!(
-        screen.contains("source must be repository-relative") && !screen.contains("Try again"),
+        screen.contains("The source for \"editor\" is not an allowed path")
+            && !screen.contains("Try again"),
         "{screen}"
     );
     assert!(app.preview.is_none() && app.error.is_none());
