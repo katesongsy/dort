@@ -455,7 +455,7 @@ fn earlier_operation_blocker_has_its_own_message_scope_and_recovery_action() {
             }
             assert!(!cells.contains("PRIVATE_RECORD_BODY"));
             assert!(app.failure.as_ref().unwrap().cause.contains(if damaged {
-                "can't verify"
+                "could not verify"
             } else {
                 "did not finish"
             }));

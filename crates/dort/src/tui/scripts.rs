@@ -1230,7 +1230,7 @@ impl Page {
                         ]
                     })
                     .collect(),
-                "No declared scripts. Add a declaration to run a source.",
+                "No scripts are set up for this repository. Choose Add declaration to select a source file and set up a script.",
                 "Declared scripts",
             ),
             Kind::Sources => (
@@ -1245,7 +1245,7 @@ impl Page {
                         ]
                     })
                     .collect(),
-                "No script sources. Create a file under scripts/.",
+                "No script sources found under scripts/. Choose New source to create one.",
                 "Script sources",
             ),
             Kind::History => (
@@ -1268,7 +1268,7 @@ impl Page {
                         ]
                     })
                     .collect(),
-                "No script attempts recorded. Review and run a declaration first.",
+                "No script runs recorded. Open Declared, select a script, and choose Review run.",
                 "Script history",
             ),
         };
@@ -1386,7 +1386,7 @@ impl Page {
                     frame,
                     body,
                     if error.is_some() {
-                        "Source inventory unavailable"
+                        "Could not list script sources"
                     } else {
                         title
                     },
@@ -1700,17 +1700,23 @@ fn blocker_short(blocker: &ListingBlocker) -> &'static str {
         ListingBlocker::InactiveProfile(_)
         | ListingBlocker::InactiveScript(_)
         | ListingBlocker::InactiveTool(_)
-        | ListingBlocker::InactiveFile(_) => "Inactive prerequisite or profile · open Profiles.",
-        ListingBlocker::MissingRequiredFile(_) => "Required file is not deployed · open Files.",
+        | ListingBlocker::InactiveFile(_) => {
+            "A script or required item is not active. Open Profiles."
+        }
+        ListingBlocker::MissingRequiredFile(_) => "A required file is not in place. Open Files.",
         ListingBlocker::RequiredScriptNotRun(_) => {
             "Run the required preceding script successfully first."
         }
         ListingBlocker::MissingSource(_) | ListingBlocker::InvalidSource(_) => {
-            "Source unavailable · open Sources."
+            "A script file is missing or unreadable. Open Sources."
         }
-        ListingBlocker::UntrackedSource(_) => "Track the source in Git before running.",
-        ListingBlocker::GitUnavailable => "Git unavailable · refresh after correcting setup.",
-        ListingBlocker::PrerequisitesUnavailable(_) => "Prerequisite declarations need attention.",
+        ListingBlocker::UntrackedSource(_) => "Git could not verify a script file. Open Git.",
+        ListingBlocker::GitUnavailable => {
+            "Dort cannot check Git. Check that Git is installed, then refresh."
+        }
+        ListingBlocker::PrerequisitesUnavailable(_) => {
+            "Dort could not check required tools. Open Tools."
+        }
     }
 }
 fn blocker_text(blocker: &ListingBlocker) -> String {
@@ -1723,18 +1729,27 @@ fn blocker_text(blocker: &ListingBlocker) -> String {
         ListingBlocker::InactiveFile(id) => format!("Required file {id} is inactive"),
         ListingBlocker::MissingRequiredFile(id) => format!("Required file {id} is not deployed"),
         ListingBlocker::RequiredScriptNotRun(id) => {
-            format!("Run required script {id} successfully first")
+            format!(
+                "Dort could not confirm a successful run of required script {id}. Run it first."
+            )
         }
-        ListingBlocker::MissingSource(path) => format!("Missing source/input: {}", path.display()),
+        ListingBlocker::MissingSource(path) => {
+            format!(
+                "A file this script needs is missing: {}. Open Sources.",
+                path.display()
+            )
+        }
         ListingBlocker::InvalidSource(path) => format!(
-            "Source/input is not an accessible regular file: {}",
+            "Dort could not read {} as a file for this script. Open Sources.",
             path.display()
         ),
         ListingBlocker::UntrackedSource(path) => format!(
-            "Source/input needs to be tracked or a Git conflict resolved: {}",
+            "Git did not report {} as a tracked file without conflicts. Check Git status before running the script.",
             path.display()
         ),
-        ListingBlocker::GitUnavailable => "Git is unavailable".into(),
+        ListingBlocker::GitUnavailable => {
+            "Dort cannot check Git. Check that Git is installed, then refresh.".into()
+        }
         ListingBlocker::PrerequisitesUnavailable(error) => error.clone(),
     }
 }

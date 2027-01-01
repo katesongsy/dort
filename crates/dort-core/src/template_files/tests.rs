@@ -163,7 +163,11 @@ fn template_files_nested_folder_without_templates_refuses_the_review() {
     let Some(Error::Invalid(message)) = f.create("templates/nested/new.jinja", "hi").err() else {
         panic!("a missing nested folder should block the preview");
     };
-    assert!(message.contains("Create templates/"), "{message}");
+    assert!(
+        message.contains("Template folder \"templates/nested\" is missing"),
+        "{message}"
+    );
+    assert!(message.contains("Create it in the repository"), "{message}");
     assert!(!f.root.join("templates").exists());
 }
 
@@ -555,8 +559,16 @@ overrides = { linux = "templates/shared.jinja" }
     let Some(Error::Invalid(message)) = f.delete("templates/shared.jinja").err() else {
         panic!("references should refuse the review");
     };
+    assert!(
+        message.contains("Template file \"templates/shared.jinja\" is still used"),
+        "{message}"
+    );
     assert!(message.contains("shared (source)"), "{message}");
     assert!(message.contains("theme (linux override)"), "{message}");
+    assert!(
+        message.contains("Change their template source"),
+        "{message}"
+    );
     assert_eq!(
         fs::read(f.root.join("templates/shared.jinja")).unwrap(),
         b"shared"

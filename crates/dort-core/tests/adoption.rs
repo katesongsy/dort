@@ -675,7 +675,8 @@ fn malformed_tail_preserves_earlier_intent_and_blocks_registry_and_recovery() {
     assert_eq!(blocker.repository_root.as_deref(), Some(f.repo.as_path()));
     assert_eq!(blocker.operation(), "File adoption");
     let message = blocker.to_string();
-    assert!(message.contains("can't verify an earlier operation's recovery record"));
+    assert!(message.starts_with("Dort could not verify the file adoption record."));
+    assert!(!message.contains("did not finish"));
     assert!(message.contains("New changes are paused"));
     assert!(message.contains("dort recovery list"));
     assert!(!message.contains("truncated") && !message.contains("malformed transaction"));
@@ -696,7 +697,13 @@ fn backup_corruption_refuses_rollback_and_does_not_touch_live_files() {
     )
     .unwrap();
     fs::write(f.txpath().join("destination.backup"), b"tampered").unwrap();
-    assert!(adoption::rollback(&f.home.host, &f.lock, &f.id, &tx, |_| Ok(())).is_err());
+    let error = adoption::rollback(&f.home.host, &f.lock, &f.id, &tx, |_| Ok(())).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("saved copy for this operation has changed")
+    );
+    assert!(error.to_string().contains("cannot use it to undo safely"));
     assert!(journal::diagnose(&f.home.host).unwrap()[0].blocks_writes());
     assert!(RepositoryRegistry::register(&f.home.host, &f.lock, &f.repo).is_err());
     assert_eq!(
@@ -731,7 +738,12 @@ fn partial_private_preparation_can_be_abandoned_without_live_changes() {
     else {
         panic!("unfinished operation must still block writes");
     };
-    assert_eq!(blocker.reason(), "An earlier operation did not finish.");
+    assert!(
+        blocker
+            .to_string()
+            .starts_with("File adoption did not finish.")
+    );
+    assert!(blocker.to_string().contains("Open History / Interruptions"));
     assert_eq!(blocker.transaction.transaction_id, f.transaction());
     assert!(blocker.transaction.problem.is_none());
     fs::write(f.txpath().join("destination.backup"), b"partial").unwrap();

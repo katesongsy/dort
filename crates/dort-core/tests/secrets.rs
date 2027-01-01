@@ -323,7 +323,15 @@ fn import_only_saves_ciphertext_and_leaves_local_file_unchanged() {
     assert_eq!(fs::read(f.target()).unwrap(), OLD);
     assert_eq!(mode(&f.target()), 0o644);
     assert_eq!(fs::read_dir(&f.host.config_dir).unwrap().count(), 1);
-    assert!(f.import().is_err());
+    let already_saved = f.import().err().unwrap().to_string();
+    assert!(
+        already_saved.contains("Secret \"settings\" already has an encrypted copy"),
+        "{already_saved}"
+    );
+    assert!(
+        already_saved.contains("Edit encrypted copy"),
+        "{already_saved}"
+    );
     assert_eq!(
         f.edit(":").unwrap().review().action,
         SecretAction::Unchanged
@@ -395,13 +403,21 @@ fn edit_never_opens_a_blank_editor_for_an_existing_local_file() {
         .edit(&format!("touch '{}'", marker.display()))
         .err()
         .unwrap();
-    assert!(error.to_string().contains("dort secrets import settings"));
+    let reason = error.to_string();
+    assert!(
+        reason.starts_with("Secret \"settings\" already has a local file."),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("dort --dry-run secrets import settings"),
+        "{reason}"
+    );
     assert!(!marker.exists());
     assert!(!f.cipher().exists());
 
     fs::remove_file(f.target()).unwrap();
     let error = f.edit(":").err().unwrap();
-    assert!(error.to_string().contains("No content entered"));
+    assert!(error.to_string().contains("Secret \"settings\" is empty"));
     assert!(!f.cipher().exists());
     let approved = f
         .edit("printf synthetic-two-05 > \"$1\"")
@@ -502,14 +518,19 @@ fn redact_edit_and_deployment_round_trip_with_encrypted_backups() {
 #[test]
 fn setup_errors_and_wrong_key_never_echo_input() {
     let f = Fixture::new();
-    secrets::init(&f.host).unwrap();
+    let missing_key = f.deploy().err().unwrap().to_string();
     assert!(
-        f.deploy()
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("Add this key")
+        missing_key.contains("This computer has no private key"),
+        "{missing_key}"
     );
+    assert!(missing_key.contains("dort secrets init"), "{missing_key}");
+    secrets::init(&f.host).unwrap();
+    let key_not_listed = f.deploy().err().unwrap().to_string();
+    assert!(
+        key_not_listed.contains("public key is not listed in secrets/recipients.txt"),
+        "{key_not_listed}"
+    );
+    assert!(key_not_listed.contains("Add this key"), "{key_not_listed}");
     let bad = secrets::add_recipient(&f.host, &f.repo, Some("never-echo-this"))
         .unwrap_err()
         .to_string();
@@ -532,7 +553,14 @@ fn setup_errors_and_wrong_key_never_echo_input() {
     );
     secrets::add_recipient(&f.host, &f.repo, None).unwrap();
     let error = f.deploy().err().unwrap().to_string();
-    assert!(error.contains("Could not decrypt"));
+    assert!(
+        error.contains("encrypted copy of secret \"settings\" could not be opened"),
+        "{error}"
+    );
+    assert!(
+        error.contains("restore a private key it was encrypted for"),
+        "{error}"
+    );
     assert!(!error.contains("synthetic-one-04"));
     assert!(!f.target().exists());
 }

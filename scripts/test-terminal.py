@@ -638,7 +638,7 @@ def unmanage_journey(binary, record=lambda name, screen: None):
                 session.send(b' ')
             session.wait(b'2 marked')
             session.send(b'd')
-            session.wait(b'One approval / one transaction')
+            session.wait(b'One approval covers all selected files.')
             confirm('delete-marked-shared')
             assert not any(os.path.lexists(home / name) for name in ('.shared-a', '.shared-b'))
             assert not (repo / 'shared').exists()
@@ -1585,7 +1585,7 @@ def run():
             assert preview_row < details_row and rows[details_row].index(b"Git details") >= 50
             assert b"F3" not in rows[-1]
             session.send(b"/not-present\r")
-            session.wait(b"No matches")
+            session.wait(b"No Git changes match")
             assert b"PRIVATE-PATCH" not in session.screen.text()
             session.send(b"\x1b[3~\x1b[15~")
             session.wait(b"PRIVATE-PATCH\\x1b[31m")
@@ -1618,7 +1618,7 @@ def run():
             session.wait(b"PATH")
             session.send(b"/q?/\r")
             session.wait(b"0 displayed")
-            session.wait(b"No matches")
+            session.wait(b"No Git changes match")
             session.send(b"\x1b[3~\x1b[15~")
             session.settle()  # identical summaries can otherwise match the prior frame
             session.wait(b"1 entries")
@@ -2191,7 +2191,7 @@ def run():
             session.click_label('Done')  # Return only; never review/adopt an individual item.
             session.wait(b'Review all')
             session.click_label('Review all')
-            session.wait(b'One approval / one transaction')
+            session.wait(b'One approval covers all selected files.')
             session.ready_review(b'y Adopt all')
             session.send(b'y')  # Adopt all consumes the real combined preview once.
             session.done()
@@ -2228,7 +2228,7 @@ def run():
                 session.click_label('[ ] only-a')
                 session.click_label('[ ] only-b')
                 session.send(b'/only-a\ra')
-                session.wait(b'One approval / one transaction')
+                session.wait(b'One approval covers all selected files.')
                 session.ready_review()
                 session.send(b'y')
                 session.wait(b'Results')
@@ -2238,7 +2238,7 @@ def run():
                 session.done()
                 session.wait(b'Files / Managed')
                 session.send(operation.encode())
-                session.wait(b'One approval / one transaction')
+                session.wait(b'One approval covers all selected files.')
                 if operation == 'd':
                     session.wait(b'only-a')
                     session.send(b'\x1b[F')
@@ -2294,7 +2294,7 @@ def run():
             session.press(b'j', '›   [v] bundle'.encode())
             session.press(b'j', '›     [ ] only-b'.encode())
             session.send(b' u')
-            session.wait(b'One approval / one transaction')
+            session.wait(b'One approval covers all selected files.')
             assert b'only-a' not in session.screen.text(), 'Completed Keep leaked into a later batch'
             session.ready_review()
             session.send(b'y')

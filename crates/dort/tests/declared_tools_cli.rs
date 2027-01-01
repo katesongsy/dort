@@ -559,7 +559,11 @@ fn environment_abandon_archives_and_requires_fresh_check_but_not_install_close()
     fs::remove_file(f.host.home.join("b")).unwrap();
     fs::remove_file(f.bin.join("b")).unwrap();
     let blocked = f.json(&["--json", "environment", "plan"], 4);
-    assert!(blocked["blockers"].to_string().contains("unfinished run"));
+    assert!(
+        blocked["blockers"]
+            .to_string()
+            .contains("The previous environment run did not finish")
+    );
     let manifest = f.repo.join("dort.toml");
     fs::write(
         &manifest,
@@ -576,7 +580,7 @@ fn environment_abandon_archives_and_requires_fresh_check_but_not_install_close()
         .code(4);
     let output = String::from_utf8_lossy(&resume.get_output().stdout);
     assert!(
-        output.contains("Manifest or profile choices changed. Abandon this run"),
+        output.contains("The manifest or active profiles changed"),
         "{output}"
     );
     assert!(
@@ -601,7 +605,7 @@ fn environment_abandon_archives_and_requires_fresh_check_but_not_install_close()
     assert!(
         blocked["blockers"]
             .to_string()
-            .contains("fresh Environment check")
+            .contains("Run Environment check again")
     );
     let resume = f.json(&["--json", "--dry-run", "environment", "resume"], 4);
     assert!(resume["blockers"].to_string().contains("run was abandoned"));
@@ -673,7 +677,7 @@ fn environment_review_blocks_inactive_dependency_without_enabling_it() {
     assert_eq!(review["rows"][0]["item"]["id"], "b");
     assert_eq!(
         review["rows"][0]["blockers"][0],
-        "Required tool a is off. Enable one of: work."
+        "Required tool a is not selected. In Profiles, enable one of these profiles: work."
     );
     assert_eq!(review["rows"][1]["status"], "Blocked");
     assert_eq!(f.calls(), "Q");

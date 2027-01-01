@@ -435,9 +435,12 @@ impl Preview {
             .iter()
             .find(|s| s.id == id)
             .cloned()
-            .ok_or_else(|| invalid("Script not found."))?;
+            .ok_or_else(|| invalid(format!("Script {id} is not listed in this repository. Check Scripts / Declared for the script ID.")))?;
         if !profiles::selected(&declaration.profiles, &active) {
-            return Err(invalid("Script profile is inactive."));
+            return Err(invalid(format!(
+                "Script {id} is not selected by the active profiles. Open Profiles and enable one of: {}.",
+                declaration.profiles.join(", ")
+            )));
         }
         for id in &declaration.after {
             if !manifest
@@ -445,13 +448,17 @@ impl Preview {
                 .iter()
                 .any(|s| &s.id == id && profiles::selected(&s.profiles, &active))
             {
-                return Err(invalid(format!("Required script {id} is inactive.")));
+                return Err(invalid(format!(
+                    "Required script {id} is not active. Check its profile in Scripts / Declared."
+                )));
             }
         }
         let tool_order = manifest.dependency_order(host.platform, &active)?;
         for id in &declaration.requires {
             if !tool_order.contains(id) {
-                return Err(invalid(format!("Required tool {id} is inactive.")));
+                return Err(invalid(format!(
+                    "Required tool {id} is not active. Check its profile and platform in Tools / Declared."
+                )));
             }
         }
         // An unfinished transition still needs recovery before using deployed links.
@@ -569,7 +576,7 @@ impl Preview {
                 let generated = crate::generated::Preview::prepare(host, root, id)?;
                 if generated.drift_status != Some(crate::generated::DriftStatus::UpToDate) {
                     return Err(invalid(format!(
-                        "Deploy the current generated file {id} before running this script."
+                        "The current generated file {id} is not deployed. Apply the file from Files, then review the script again."
                     )));
                 }
                 let target = observation::inspect(&generated.destination, true)?.stable_parents();
@@ -600,7 +607,7 @@ impl Preview {
             if !blockers.is_empty() || observation::link_path(&deployed).as_ref() != Some(&expected)
             {
                 return Err(invalid(format!(
-                    "Deploy required file {id} before running this script."
+                    "Required file {id} is not deployed as expected. Check the file in Files, apply it if needed, then review the script again."
                 )));
             }
             required_files.push(source);
@@ -810,7 +817,9 @@ impl Approval {
             .iter()
             .all(|id| verified_tools.contains(id))
         {
-            return Err(invalid("Check required tools before running this script."));
+            return Err(invalid(
+                "The required tools have not been verified for this script. Review the script again to check them before running it.",
+            ));
         }
         if old.review.declaration.policy == Policy::OnChange && change_fingerprint.is_none() {
             return Err(invalid("On-change scripts need verified change evidence."));
@@ -1011,7 +1020,7 @@ impl RunResult {
             let _ = writeln!(text, "Process signal: {signal}");
         }
         if a.status != Status::Succeeded {
-            text.push_str("Some effects may already have occurred. Dort does not roll them back. Review the attempt in Scripts → 3 History before retrying.\n");
+            text.push_str("The script may already have changed this machine. Dort does not undo those changes. Review the attempt in Scripts / History before retrying.\n");
         }
         if !a.snapshot_cleaned {
             text.push_str("Private snapshot may remain. Review cleanup in Scripts → 3 History.\n");

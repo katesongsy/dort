@@ -228,8 +228,15 @@ fn configured_helpers_do_not_execute_and_filters_partial_clones_fail_closed() {
             f.git.status(&f.root).unwrap_err(),
             f.git.diff(&f.root, false, true).unwrap_err(),
         ] {
-            assert!(error.to_string().contains("refused"));
-            assert!(!error.to_string().contains(program));
+            let error = error.to_string();
+            if key.starts_with("filter.") {
+                assert!(error.contains("configured content filter"), "{error}");
+                assert!(error.contains("rather than risk running it"), "{error}");
+            } else {
+                assert!(error.contains("fetch missing files on demand"), "{error}");
+                assert!(error.contains("Choose a full clone"), "{error}");
+            }
+            assert!(!error.contains(program));
         }
         assert_eq!(before, snapshot(&f.root));
         assert!(!marker.exists());
@@ -248,7 +255,7 @@ fn configured_helpers_do_not_execute_and_filters_partial_clones_fail_closed() {
             .status(&f.root)
             .unwrap_err()
             .to_string()
-            .contains("refused")
+            .contains("configured content filter")
     );
 }
 
@@ -519,7 +526,7 @@ fn binary_patches_unborn_index_and_linked_worktrees_remain_read_only() {
             .status(&f.root)
             .unwrap_err()
             .to_string()
-            .contains("refused")
+            .contains("settings to fetch missing files")
     );
 }
 
@@ -540,11 +547,15 @@ fn missing_git_invalid_protocol_and_stderr_are_safe() {
     for (body, expected) in [
         (
             "printf 'PRIVATE-ERROR' >&2; exit 5",
-            "configuration inspection failed",
+            "Dort could not read the Git configuration",
         ),
         (
             "for arg do case \"$arg\" in config|grep) exit 1;; --show-toplevel) pwd -P; exit 0;; --git-path) printf '.git/info/attributes\\n'; exit 0;; ls-files) exit 0;; status) printf 'bad'; exit 0;; esac; done",
             "NUL protocol",
+        ),
+        (
+            "for arg do case \"$arg\" in config|grep) exit 1;; --show-toplevel) pwd -P; exit 0;; --git-path) printf '.git/info/attributes\\n'; exit 0;; ls-files) exit 0;; status) printf 'PRIVATE-ERROR' >&2; exit 2;; esac; done",
+            "Git could not read status for",
         ),
     ] {
         fs::write(&fake, format!("#!/bin/sh\n{body}\n")).unwrap();

@@ -77,6 +77,66 @@ fn assert_complete(t: &TestHome) {
     );
 }
 #[test]
+fn setup_names_missing_parent_existing_file_and_missing_or_linked_configuration() {
+    let _process_test = process_test_guard();
+    let Some(git) = git() else {
+        return;
+    };
+    let t = TestHome::new();
+    let root = destination(&t);
+    let check = |path: &Path, reason: &str, next: &str| {
+        let Err(error) = bootstrap::preview(&t.host, path, &git) else {
+            panic!("unexpected setup review for {path:?}");
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains(reason) && message.contains(next),
+            "{message}"
+        );
+        assert!(message.contains(format!("{path:?}").as_str()), "{message}");
+    };
+    check(
+        &root.join("child"),
+        "does not exist",
+        "Create the parent folder",
+    );
+    let file = root.with_file_name("existing-file");
+    std::fs::write(&file, "data").unwrap();
+    check(
+        &file,
+        "already exists and is not a folder",
+        "Choose a new path",
+    );
+    assert!(
+        std::process::Command::new(&git)
+            .args(["init", "--quiet", "--template="])
+            .arg(&root)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let manifest = root.join("dort.toml");
+    let config_problem = |reason| {
+        let Err(error) = bootstrap::preview(&t.host, &root, &git) else {
+            panic!("unexpected attach review without a regular dort.toml");
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("dort.toml") && message.contains(reason),
+            "{message}"
+        );
+    };
+    config_problem("is missing");
+    let source = root.join("settings.toml");
+    std::fs::write(&source, "schema=1").unwrap();
+    std::os::unix::fs::symlink(source, manifest).unwrap();
+    config_problem("is a symbolic link");
+    assert!(!t.host.state_dir.exists() && !t.host.config_dir.exists());
+}
+
+#[test]
 fn preview_has_no_effects_and_creation_then_attach_preserves_sources() {
     let _process_test = process_test_guard();
     let Some(git) = git() else {

@@ -157,6 +157,10 @@ fn human_npm_inspection_is_readable_and_an_invalid_prefix_stays_unavailable() {
         .stdout
         .clone();
     let text = String::from_utf8(out).unwrap();
-    assert!(text.contains("unavailable") && !text.contains("PRIVATE_PREFIX"));
+    assert!(
+        text.contains("Dort could not read the package manager's results")
+            && !text.contains("PRIVATE_PREFIX"),
+        "{text}"
+    );
     assert_eq!(f.calls(), "PLP");
 }

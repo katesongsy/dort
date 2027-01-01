@@ -640,7 +640,9 @@ fn intent_guard_and_outcome_failure_never_claim_unpersisted_success() {
         }
     });
     let error = result.err().unwrap().to_string();
-    assert!(error.contains("no durable outcome"));
+    assert!(error.contains("could not save the result of install attempt"));
+    assert!(error.contains("may have made changes"));
+    assert!(error.contains("Check installed tools before retrying"));
     assert!(!error.contains("PRIVATE_PARTIAL_RECORD"));
     assert_eq!(f.calls(), "qqiq");
     let attempt = install::diagnose(&f.home.host).unwrap().remove(0);

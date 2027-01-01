@@ -103,7 +103,7 @@ impl Outcome {
             Self::Succeeded => "Succeeded",
             Self::Failed => "Failed",
             Self::Partial => "Partial",
-            Self::Interrupted => "Unfinished",
+            Self::Interrupted => "Interrupted",
             Self::RolledBack => "Rolled back",
         }
     }

@@ -40,7 +40,10 @@ pub fn parse_location(line: Option<usize>) -> String {
 }
 
 pub fn parse_message(line: Option<usize>) -> String {
-    format!("{} Check the file syntax.", parse_location(line))
+    format!(
+        "Dort could not read the configuration.\n{} Check the syntax and settings.",
+        parse_location(line)
+    )
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -54,7 +57,7 @@ pub enum Error {
     },
     #[error("{0}")]
     Parse(ParseError),
-    #[error("manifest validation failed:\n{}", .0.join("\n"))]
+    #[error("Dort found invalid settings:\n{}", .0.join("\n"))]
     Validation(Vec<String>),
     #[error("{0}")]
     Invalid(String),
@@ -62,7 +65,9 @@ pub enum Error {
     RecoveryRequired(Box<crate::journal::WriteBlocker>),
     #[error("{}", lock_message(*.0))]
     Locked(Option<u32>),
-    #[error("no active repository; use --repo or --manifest")]
+    #[error(
+        "Dort has no active repository. Select one in Repositories or pass its path with --repo."
+    )]
     NoRepository,
 }
 

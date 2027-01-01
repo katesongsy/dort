@@ -131,7 +131,7 @@ fn invalid_manifest_returns_json_error_and_nonzero_exit() {
         json["error"]
             .as_str()
             .unwrap()
-            .contains("unsupported manifest schema")
+            .contains("Configuration version 99 is not supported")
     );
     sandbox.assert_readonly();
 }
@@ -356,8 +356,9 @@ fn adoption_json_and_human_previews_do_not_write_any_files_or_print_contents() {
         .stdout
         .clone();
     let human = String::from_utf8(output).unwrap();
-    assert!(human.contains("Backup"));
-    assert!(human.contains("AddMapping"));
+    assert!(human.contains("Back up:"));
+    assert!(human.contains("Add file entry:"));
+    assert!(!human.contains("AddMapping"));
     assert!(human.contains("permissions"));
     assert!(!human.contains("ADOPTION-CONTENT-SENTINEL"));
     assert_eq!(fs::read_to_string(&manifest).unwrap(), "schema=1\n");
@@ -506,7 +507,7 @@ requires=['git']
     assert_eq!(
         file["blockers"],
         serde_json::json!([
-            "Requires git. Choose Review environment in Files, or run dort environment plan."
+            "This file needs these tools: git. Choose Review environment in Files or run `dort environment plan` to check them."
         ])
     );
     assert_eq!(file["effects"], serde_json::json!([]));

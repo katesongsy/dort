@@ -134,10 +134,24 @@ fn drift_distinguishes_proposed_changes_from_local_edits_permissions_and_deletio
     assert_eq!(f.status(), DriftStatus::UpdateAvailable);
     fs::remove_file(&path).unwrap();
     assert_eq!(f.status(), DriftStatus::LocallyDeleted);
-    assert!(f.blocked().contains("First deployment cannot recreate it"));
+    let missing = f.blocked();
+    assert!(
+        missing.contains("The previously deployed file"),
+        "{missing}"
+    );
+    assert!(missing.contains("Review recreation"), "{missing}");
     fs::remove_dir(&f.folder).unwrap();
     assert_eq!(f.status(), DriftStatus::MissingParent);
-    assert!(f.blocked().contains("First deployment cannot recreate it"));
+    let missing_folder = f.blocked();
+    assert!(
+        missing_folder.contains("Destination folder"),
+        "{missing_folder}"
+    );
+    assert!(missing_folder.contains("Create it"), "{missing_folder}");
+    assert!(
+        !missing_folder.contains("Review recreation"),
+        "{missing_folder}"
+    );
 }
 
 #[test]
@@ -685,7 +699,9 @@ fn protected_destinations_secret_contents_and_scope_blocks_do_not_offer_approval
     fs::write(f.repo.join("settings.tmpl"), b"password=do-not-display").unwrap();
     let error = f.blocked();
     assert!(
-        error.contains("Remove credentials or private keys") && !error.contains("do-not-display")
+        error.contains("template looks like it contains credentials")
+            && !error.contains("do-not-display"),
+        "{error}"
     );
     assert_eq!(fs::read_dir(&f.folder).unwrap().count(), 0);
 }

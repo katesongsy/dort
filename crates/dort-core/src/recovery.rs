@@ -75,7 +75,7 @@ pub struct Actions {
     pub resolve: Eligibility,
 }
 
-const HANDOFF_REQUIRED: &str = "Finish the interrupted repository handoff first.";
+const HANDOFF_REQUIRED: &str = "An earlier repository handoff is blocking this action. Inspect the handoff in Interruptions first.";
 
 fn handoff_allows(blocker: &journal::Diagnosis, row: &journal::Diagnosis) -> bool {
     row.journal_schema == Some(crate::handoff_journal::SCHEMA)
@@ -239,7 +239,9 @@ pub struct Approval(Preview);
 impl Approval {
     pub fn from_preview(preview: Preview) -> Result<Self> {
         if journal::digest(journal::encode(&preview)?.as_bytes()) != preview.binding {
-            return Err(Error::Invalid("rollback preview was modified".into()));
+            return Err(Error::Invalid(
+                "The Undo review changed. Open a new review in History or Interruptions.".into(),
+            ));
         }
         Ok(Self(preview))
     }
@@ -259,10 +261,10 @@ pub fn preview(host: &HostContext, repository_id: &str, transaction_id: &str) ->
 }
 
 fn preview_row(host: &HostContext, diagnosis: &journal::Diagnosis) -> Result<Preview> {
-    if diagnosis.problem.is_some() {
-        return Err(Error::Invalid(
-            "Dort can't verify this operation. No files were changed.".into(),
-        ));
+    if let Some(reason) = diagnosis.verification_problem() {
+        return Err(Error::Invalid(format!(
+            "{reason} Dort cannot undo it safely. Open Interruptions to review the available actions."
+        )));
     }
     let repository_id = diagnosis.repository_id.as_str();
     let transaction_id = diagnosis.transaction_id.as_str();
@@ -278,9 +280,16 @@ fn preview_row(host: &HostContext, diagnosis: &journal::Diagnosis) -> Result<Pre
             crate::pin_journal::rollback_preview(host, repository_id, transaction_id)?
         }
         5 | 6 => crate::tools::declaration::rollback_preview(host, repository_id, transaction_id)?,
+        3 => {
+            return Err(Error::Invalid(
+                "Undo is not available for repository setup. Open Interruptions to review the available actions."
+                    .into(),
+            ));
+        }
         _ => {
             return Err(Error::Invalid(
-                "use bootstrap resume/abandon for initialization history".into(),
+                "Dort does not recognize this operation type and cannot undo it safely. Leave the saved files in place."
+                    .into(),
             ));
         }
     };
@@ -334,7 +343,7 @@ pub fn execute_with_observer(
     let old = approval.0;
     let fresh = preview(host, &old.repository_id, &old.transaction_id)?;
     if fresh.binding != old.binding {
-        return Err(Error::Invalid("rollback approval is stale".into()));
+        return Err(Error::Invalid("The operation changed after the Undo review. Open a new review in History or Interruptions.".into()));
     }
     if crate::history::has_active() {
         let key = crate::history::JournalRef {

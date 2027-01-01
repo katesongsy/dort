@@ -25,6 +25,10 @@ retained=$(readlink "$home_file")
 cp "$retained" "$DORT_EVIDENCE/expected.txt"
 printf 'live settings\n' > "$DORT_REPO/config.fish"
 chmod u+w "$retained"
+permissions_status=0
+"$bin" --dry-run files repair-pin fish-config > "$DORT_EVIDENCE/repair-permissions.txt" 2>&1 || permissions_status=$?
+[ "$permissions_status" -eq 2 ]
+grep -F "The saved copy's permissions no longer match" "$DORT_EVIDENCE/repair-permissions.txt"
 printf 'local changes\n' > "$retained"
 chmod u-w "$retained"
 set +e
@@ -41,10 +45,16 @@ cat "$DORT_EVIDENCE/repair-changed.txt"
 python3 "$driver" tui "$name" --label blocked-pin --size 33 145 \
   "wait:loaded." "send:'f'" "wait:Managed" "send:'='" "wait:config.fish" \
   "send:'\x1b[B\x1b[B'" "wait:Status: Blocked" "wait:p Repair pin" \
-  "wait:Reason: Move the changed" "snap:blocked" "send:'p'" \
-  "wait:Could not finish" "wait:Move the changed" "snap:repair-blocked"
-grep -F 'Move' "$DORT_EVIDENCE/repair-changed.txt"
+  "wait:Reason: The saved copy has different contents" "snap:blocked" "send:'p'" \
+  "wait:Could not finish" "wait:The saved copy has different contents" \
+  "wait:Move the saved copy" "snap:repair-blocked"
+grep -Fx 'error: The saved copy has different contents from the pinned Git version.' "$DORT_EVIDENCE/repair-changed.txt"
+grep -F 'Move the saved copy' "$DORT_EVIDENCE/repair-changed.txt"
 mv "$retained" "$DORT_EVIDENCE/local-changes.txt"
+missing_status=0
+"$bin" status > "$DORT_EVIDENCE/missing.txt" 2>&1 || missing_status=$?
+[ "$missing_status" -eq 4 ]
+grep -F 'The saved copy for this pin is missing.' "$DORT_EVIDENCE/missing.txt"
 "$bin" --dry-run files repair-pin fish-config > "$DORT_EVIDENCE/repair-preview.txt" 2>&1
 [ ! -e "$retained" ]
 python3 "$driver" tui "$name" --label repair-pin --size 33 145 \

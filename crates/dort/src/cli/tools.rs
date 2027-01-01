@@ -80,7 +80,7 @@ pub(super) fn run_check(
     preview: CheckPreview,
 ) -> dort_core::Result<Checked> {
     if !cli.yes && !interactive(cli) {
-        return Err(Error::Invalid("Tool checks require terminal confirmation or --yes; use --dry-run for a process-free review.".into()));
+        return Err(Error::Invalid("The tool check needs approval. Review it in a terminal or pass --yes to approve. Use --dry-run to review without running package managers.".into()));
     }
     if !cli.json {
         print!(
@@ -93,7 +93,7 @@ pub(super) fn run_check(
             "Check declared tools? Package-manager configuration and plugins may run. [y/N] ",
         )?
     {
-        return Err(Error::Invalid("Tool checks were not approved.".into()));
+        return Err(Error::Invalid("The tool check was not approved. Run the command again when you are ready to review it.".into()));
     }
     preview.approve().check(host)
 }
@@ -189,7 +189,7 @@ pub(super) fn declared_tools(
         } else {
             if !cli.yes
                 && !confirmed(
-                    "Install the displayed missing tools? Partial effects are possible; no rollback. [y/N] ",
+                    "Install the displayed missing tools? If an install fails, Dort does not undo changes already made. [y/N] ",
                 )?
             {
                 return Err(Error::Invalid("Installation was not approved. Approved checks may already have changed package-manager caches.".into()));
@@ -299,7 +299,7 @@ fn installed_tools(
     }
     if !preview.is_empty() {
         if !cli.yes && !interactive(cli) {
-            return Err(Error::Invalid("Inspection requires terminal confirmation or --yes; use --dry-run for a process-free review.".into()));
+            return Err(Error::Invalid("The installed package check needs approval. Review it in a terminal or pass --yes to approve. Use --dry-run to review without running package managers.".into()));
         }
         if !cli.json {
             print!("{}", presentation::installed_review(&preview.review()));
@@ -424,7 +424,7 @@ pub(super) fn tools_command(
     }
     if cli.repo.is_some() || cli.confirm_remove.is_some() {
         return Err(Error::Invalid(
-            "Tools uses its explicit scope; omit --repo/--confirm-remove".into(),
+            "This Tools command does not accept --repo or --confirm-remove. Run it without those options.".into(),
         ));
     }
     if let ToolsCommand::Attempts { id, before, all } = command {

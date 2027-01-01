@@ -1117,15 +1117,29 @@ fn repair_preserves_changed_copy_and_restores_exact_commit_without_rewriting_hom
     f.run(&f.repo, &["add", "settings"]);
     f.run(&f.repo, &["commit", "-m", "Advance checkout"]);
     fs::write(&checkout, b"dirty checkout\n").unwrap();
+    let repair = || Preview::repair_with_git(host, &f.repo, Some(&f.git), "pin");
     fs::set_permissions(&retained, fs::Permissions::from_mode(0o700)).unwrap();
+    let Err(Error::Invalid(reason)) = repair() else {
+        panic!("accepted changed saved copy permissions")
+    };
+    assert!(reason.starts_with("The saved copy's permissions no longer match"));
+    assert_eq!(fs::read(&retained).unwrap(), b"first\n");
+
     fs::write(&retained, b"local\n").unwrap();
     fs::set_permissions(&retained, fs::Permissions::from_mode(0o500)).unwrap();
-
-    let repair = || Preview::repair_with_git(host, &f.repo, Some(&f.git), "pin");
     let Err(Error::Invalid(reason)) = repair() else {
         panic!("accepted changed saved copy")
     };
-    assert!(reason.contains("Move the changed saved copy to a safe location"));
+    assert!(
+        reason.starts_with("The saved copy has different contents from the pinned Git version.")
+    );
+    assert!(
+        reason
+            .lines()
+            .nth(1)
+            .unwrap()
+            .contains("Move the saved copy")
+    );
     assert!(reason.contains(retained.to_str().unwrap()));
     assert_eq!(fs::read(&retained).unwrap(), b"local\n");
     let aside = f.target("saved-changes");
@@ -1163,7 +1177,10 @@ fn repair_missing_copy_and_home_link_refuses_unexpected_entries_before_writing()
     let preview = repair().unwrap();
     fs::write(&home, b"unexpected Home file\n").unwrap();
     assert!(preview.approve().execute().is_err());
-    assert!(repair().is_err());
+    let Err(Error::Invalid(reason)) = repair() else {
+        panic!("accepted file in place of the pin link")
+    };
+    assert!(reason.starts_with("A file is in the place where Dort expects the link for this pin."));
     assert_eq!(fs::read(&home).unwrap(), b"unexpected Home file\n");
     assert!(!retained.exists());
     fs::remove_file(&home).unwrap();
@@ -1201,7 +1218,8 @@ fn repair_when_exact_commit_is_unavailable_names_the_commit_and_saved_copy() {
         panic!("accepted unavailable commit")
     };
     assert!(reason.contains(first.as_str()));
-    assert!(reason.contains("Make that exact commit available locally"));
+    assert!(reason.starts_with("The saved copy is missing."));
+    assert!(reason.contains("Make that exact commit available on this machine"));
     assert!(reason.contains(retained.to_str().unwrap()));
     assert_eq!(fs::read_link(&home).unwrap(), retained);
     assert!(!retained.exists());

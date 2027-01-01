@@ -185,7 +185,22 @@ impl Diagnosis {
     pub fn blocks_writes(&self) -> bool {
         self.problem.is_some() || self.phase.is_none_or(|p| !p.terminal())
     }
+
+    pub fn verification_deferred(&self) -> bool {
+        self.problem.as_deref() == Some(recovery_index::UNCHECKED_OPERATIONS)
+    }
+
+    pub fn verification_problem(&self) -> Option<&'static str> {
+        Some(match self.problem.as_deref()? {
+            recovery_index::UNCHECKED_OPERATIONS => recovery_index::UNCHECKED_OPERATIONS,
+            CHANGED_BACKUP => CHANGED_BACKUP,
+            _ => "Dort could not verify the saved information for this operation.",
+        })
+    }
 }
+
+const CHANGED_BACKUP: &str =
+    "A saved copy for this operation has changed. Dort cannot use it to undo safely.";
 
 /// A previous operation blocks new writes; no new recovery authority is granted.
 pub struct WriteBlocker {
@@ -194,11 +209,19 @@ pub struct WriteBlocker {
     pub repository_root: Option<std::path::PathBuf>,
 }
 impl WriteBlocker {
-    pub fn reason(&self) -> &'static str {
-        if self.transaction.problem.is_some() {
-            "Dort can't verify an earlier operation's recovery record."
+    pub fn reason(&self) -> String {
+        let operation = self.operation();
+        if let Some(problem @ (recovery_index::UNCHECKED_OPERATIONS | CHANGED_BACKUP)) =
+            self.transaction.verification_problem()
+        {
+            problem.into()
+        } else if self.transaction.problem.is_some() {
+            format!(
+                "Dort could not verify the {} record.",
+                operation.to_lowercase()
+            )
         } else {
-            "An earlier operation did not finish."
+            format!("{operation} did not finish.")
         }
     }
     pub fn operation(&self) -> &'static str {
@@ -206,9 +229,9 @@ impl WriteBlocker {
             Some(1) => "File adoption",
             Some(2 | 4) => "File changes",
             Some(3) => "Repository setup",
-            Some(5 | 6) => "Tool declaration change",
-            Some(crate::pin_journal::SCHEMA) => "Pinned version change",
-            Some(crate::handoff_journal::SCHEMA) => "Repository handoff",
+            Some(5 | 6) => "Tool list update",
+            Some(crate::pin_journal::SCHEMA) => "Pinned file change",
+            Some(crate::handoff_journal::SCHEMA) => "Link transfer between repositories",
             _ => "Unknown operation",
         }
     }
@@ -231,16 +254,15 @@ impl std::fmt::Display for WriteBlocker {
             "{} New changes are paused to protect your files.",
             self.reason()
         )?;
-        writeln!(f, "Operation: {}", self.operation())?;
+        writeln!(
+            f,
+            "Open History / Interruptions or run `dort recovery list` to review what you can do."
+        )?;
         if let Some(root) = &self.repository_root {
             writeln!(f, "Repository: {root:?}")?;
         }
         writeln!(f, "Repository ID: {}", self.transaction.repository_id)?;
-        writeln!(f, "Operation ID: {}", self.transaction.transaction_id)?;
-        write!(
-            f,
-            "Open Recovery, or run `dort recovery list`, to inspect it."
-        )
+        write!(f, "Operation ID: {}", self.transaction.transaction_id)
     }
 }
 
@@ -395,9 +417,12 @@ impl Journal {
         let record = latest
             .filter(|_| diagnosis.problem.is_none())
             .ok_or_else(|| {
-                Error::Invalid(
-                    "malformed transaction; read-only diagnosis/manual repair required".into(),
-                )
+                let reason = diagnosis
+                    .verification_problem()
+                    .unwrap_or("Dort could not find the saved information for this operation.");
+                Error::Invalid(format!(
+                    "{reason} Open History / Interruptions to review the available actions."
+                ))
             })?;
         Ok(Self {
             directory,
@@ -419,9 +444,7 @@ impl Journal {
             ),
         ] {
             if digest(&read_bytes(&self.directory, name)?) != *expected {
-                return Err(Error::Invalid(
-                    "backup integrity mismatch; recovery refused".into(),
-                ));
+                return Err(Error::Invalid(CHANGED_BACKUP.into()));
             }
         }
         Ok(())
@@ -686,7 +709,7 @@ fn scan(
                 ),
             ] {
                 if digest(&read_bytes(directory, name)?) != *expected {
-                    return Err(Error::Invalid("backup integrity mismatch".into()));
+                    return Err(Error::Invalid(CHANGED_BACKUP.into()));
                 }
             }
         }
@@ -988,9 +1011,9 @@ pub(crate) fn write_blocker(host: &HostContext, transaction: Diagnosis) -> Error
 pub(crate) fn registered_root(host: &HostContext, id: &str, root: &Path) -> Result<()> {
     let local = LocalConfig::load(host)?;
     if local.repositories.get(id).is_none_or(|r| r.root != root) {
-        return Err(Error::Invalid(
-            "transaction repository is not registered at this root".into(),
-        ));
+        return Err(Error::Invalid(format!(
+            "Dort no longer has this operation's repository registered at {root:?}. Check the location in Repositories before continuing."
+        )));
     }
     Ok(())
 }

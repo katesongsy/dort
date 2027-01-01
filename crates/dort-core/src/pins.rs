@@ -429,46 +429,116 @@ pub(crate) fn is_live_source(entry: &Entry) -> bool {
 pub(crate) enum Retained {
     Valid(Entry),
     Missing(Entry),
-    Changed,
+    Unusable(SavedCopyProblem),
+}
+
+pub(crate) enum SavedCopyProblem {
+    Contents,
+    Permissions,
+    Type,
+    Owner,
+    Shared,
+    NotVerified,
 }
 
 pub(crate) const REPAIR_PIN: &str =
     "Choose Repair pin in Files / Managed or run `dort files repair-pin <id>`.";
 
-pub(crate) fn changed_retained(path: &Path) -> Error {
+pub(crate) const PIN_SETTINGS_CHANGED: &str =
+    "The file settings no longer match the repository file and home path recorded for this pin.";
+
+impl SavedCopyProblem {
+    pub(crate) fn error(self, path: &Path) -> Error {
+        let reason = match self {
+            Self::Contents => "The saved copy has different contents from the pinned Git version.",
+            Self::Permissions => {
+                "The saved copy's permissions no longer match the private, read-only copy Dort made for this pin."
+            }
+            Self::Type => {
+                "The saved copy is no longer an ordinary file. Dort cannot use it for this pin."
+            }
+            Self::Owner => {
+                "The saved copy belongs to another user. Dort cannot use it for this pin."
+            }
+            Self::Shared => {
+                "Another path shares the saved file. Dort won't use a copy that can be edited through another path."
+            }
+            Self::NotVerified => {
+                "Dort could not verify the saved copy against the pinned Git version."
+            }
+        };
+        invalid(format!(
+            "{reason}\nMove the saved copy below to a safe place before restoring the pinned version. {REPAIR_PIN}\nSaved copy: {path:?}"
+        ))
+    }
+}
+
+pub(crate) fn home_link_problem(entry: &Entry, saved_copy: &Path) -> Error {
+    let reason = match entry.kind {
+        Kind::Missing => "The link for this pin is missing from your home folder.",
+        Kind::Symlink if entry.link_target.as_deref() != Some(saved_copy) => {
+            "The link in your home folder points somewhere else instead of to the saved copy."
+        }
+        Kind::Symlink => {
+            "Dort could not confirm that this link belongs to you and is safe to replace."
+        }
+        Kind::Regular => "A file is in the place where Dort expects the link for this pin.",
+        Kind::Directory => "A folder is in the place where Dort expects the link for this pin.",
+        Kind::Special => {
+            "Dort found an unsupported file type where it expects a link for this pin."
+        }
+    };
+    let move_existing = if entry.kind == Kind::Missing {
+        ""
+    } else {
+        "Move the item at the home path below to a safe place first. "
+    };
     invalid(format!(
-        "Move the changed saved copy to a safe location, then retry.\n{path:?}\n{REPAIR_PIN}"
+        "{reason}\n{move_existing}{REPAIR_PIN}\nHome path: {:?}",
+        entry.path
     ))
 }
 
 pub(crate) fn retained(path: &Path, blob: &Blob) -> Result<Retained> {
     let handle = observation::checked_parent(path)?;
     let mut entry = observation::inspect(path, false)?.stable_parents();
+    let folder_changed = || {
+        invalid("The folder for the saved copy changed while Dort checked it. Open a fresh review.")
+    };
     if !observation::same_parent_identity_and_access(&handle.parents, &entry.parents) {
-        return Err(invalid("Retained file folders changed. Review again."));
+        return Err(folder_changed());
     }
     for parent in path.ancestors().skip(1).take(3) {
         if PrivateDir::open(parent, false)?.is_none() && entry.kind != Kind::Missing {
-            return Err(invalid("Retained file folders changed. Review again."));
+            return Err(folder_changed());
         }
     }
     if entry.kind == Kind::Missing {
         return Ok(Retained::Missing(entry));
     }
-    let Some(fp) = entry.fingerprint.as_ref().filter(|fp| {
-        entry.kind == Kind::Regular
-            && !entry.sensitive
-            && fp.size == blob.size as i64
-            && fp.links == 1
-            && fp.uid == rustix::process::geteuid().as_raw()
-            && fp.mode & 0o7777 == if blob.executable { 0o500 } else { 0o400 }
-    }) else {
-        return Ok(Retained::Changed);
+    use SavedCopyProblem as Problem;
+    let unusable = |problem| Ok(Retained::Unusable(problem));
+    let fp = match entry.fingerprint.as_ref() {
+        _ if entry.kind != Kind::Regular => return unusable(Problem::Type),
+        _ if entry.sensitive => return unusable(Problem::NotVerified),
+        None => return unusable(Problem::NotVerified),
+        Some(fp) if fp.uid != rustix::process::geteuid().as_raw() => {
+            return unusable(Problem::Owner);
+        }
+        Some(fp) if fp.links != 1 => return unusable(Problem::Shared),
+        Some(fp) if fp.size != blob.size as i64 => return unusable(Problem::Contents),
+        Some(fp) if fp.mode & 0o7777 != if blob.executable { 0o500 } else { 0o400 } => {
+            return unusable(Problem::Permissions);
+        }
+        Some(fp) => fp,
     };
     let bytes = observation::read_checked_bounded(&handle, path, fp, MAX_BLOB)?;
     let sha256 = journal::digest(&bytes);
-    if sha256 != blob.sha256 || observation::sensitive_content(&bytes) {
-        return Ok(Retained::Changed);
+    if sha256 != blob.sha256 {
+        return unusable(Problem::Contents);
+    }
+    if observation::sensitive_content(&bytes) {
+        return unusable(Problem::NotVerified);
     }
     entry.sha256 = Some(sha256);
     Ok(Retained::Valid(entry))
@@ -478,9 +548,9 @@ pub(crate) fn retained_entry(path: &Path, blob: &Blob) -> Result<Entry> {
     match retained(path, blob)? {
         Retained::Valid(entry) => Ok(entry),
         Retained::Missing(_) => Err(invalid(format!(
-            "Saved copy is missing. {REPAIR_PIN}\n{path:?}"
+            "The saved copy for this pin is missing. {REPAIR_PIN}\nSaved copy: {path:?}"
         ))),
-        Retained::Changed => Err(changed_retained(path)),
+        Retained::Unusable(problem) => Err(problem.error(path)),
     }
 }
 

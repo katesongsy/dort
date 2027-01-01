@@ -159,20 +159,22 @@ impl DriftStatus {
         match self {
             Self::Missing => "Review first deployment to create the file.",
             Self::MissingParent => "Create the destination folder, then preview again.",
-            Self::UnrecordedExisting => "Keep the existing file or review a replacement.",
+            Self::UnrecordedExisting => "Keep the existing file or choose Review replacement.",
             Self::UpToDate => "No action needed.",
             Self::UpdateAvailable => {
-                "The template output or permissions changed. Dort leaves the deployed file alone."
+                "The template output or permissions changed. Choose Review update to compare them before replacing the file."
             }
             Self::LocallyEdited
             | Self::LocalPermissionsChanged
             | Self::LocallyEditedAndPermissionsChanged => {
-                "Keep your local changes or review a replacement."
+                "Keep your local changes or choose Review replacement."
             }
-            Self::LocallyDeleted => "Leave the file missing or review recreation.",
-            Self::Unsafe => "Check the destination path and access. Dort leaves it alone.",
+            Self::LocallyDeleted => "Leave the file missing or choose Review recreation.",
+            Self::Unsafe => {
+                "Dort leaves the destination alone. Check where it points and who can access it."
+            }
             Self::Unverifiable => {
-                "Check file access, size and Dort's local state, then preview again."
+                "Dort leaves the destination alone. Check that you can read the file, then preview again."
             }
         }
     }
@@ -259,7 +261,14 @@ impl Preview {
             ),
             Some(FileContent::Source(path)) => {
                 let (text, entry) =
-                    read_template(&repository.join(path), repository, &manifest.files)?;
+                    read_template(&repository.join(path), repository, &manifest.files).map_err(
+                        |error| match error {
+                            Error::Invalid(message) => {
+                                Error::Invalid(format!("Generated file {:?}: {message}", file.id))
+                            }
+                            other => other,
+                        },
+                    )?;
                 (Some(entry), Cow::Owned(text))
             }
             Some(FileContent::Template(text)) => (None, Cow::Borrowed(text)),
@@ -502,7 +511,7 @@ fn inspect_template(path: &Path) -> Result<Entry> {
     })?;
     if entry.kind == Kind::Missing {
         return Err(Error::Invalid(
-            "Template source is missing. Check its path in dort.toml.".into(),
+            "Template source is missing. Restore the source file or check which source the mapping uses.".into(),
         ));
     }
     let expected = entry
@@ -645,13 +654,13 @@ fn missing_jinja_inputs(
     }
     if !missing.is_empty() {
         message.push_str(&format!(
-            " This template needs manifest inputs that are not set: {}. Add them to inputs in dort.toml, or remove the reference.",
+            " These template inputs have no values: {}. Set them in the generated file editor or remove the references from the template.",
             missing.join(", ")
         ));
     }
     if !undeclared.is_empty() {
         message.push_str(&format!(
-            " Declare these names in the generated file editor or local_inputs in dort.toml: {}.",
+            " These local inputs are not declared: {}. Add them in the generated file editor.",
             undeclared.join(", ")
         ));
     }
@@ -659,9 +668,9 @@ fn missing_jinja_inputs(
         return Err(Error::Invalid(message));
     }
     message.push_str(&format!(
-        " Check Local inputs in Files / Generated, or run `dort files local-inputs {:?}`. Set the values the template uses, then preview again: {}.",
-        file.id,
-        unset.join(", ")
+        " These local inputs have no values on this computer: {}. Set them in Local inputs in Files / Generated, or run `dort files set-local-input {:?} <name> <value>`. Then preview again.",
+        unset.join(", "),
+        file.id
     ));
     Ok(LocalInputSetup {
         names: unset,
@@ -681,7 +690,7 @@ fn resolved_name(name: &str) -> Cow<'_, str> {
 fn renderer_error(error: TemplateError) -> Error {
     let mut message = error.to_string();
     if error.issue == Issue::MissingInput {
-        message.push_str(" Declare manifest inputs in inputs in dort.toml.");
+        message.push_str(" Set the template inputs in the generated file editor.");
     }
     Error::Invalid(message)
 }

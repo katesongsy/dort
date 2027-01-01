@@ -302,9 +302,14 @@ fn secrets_import_previews_and_saves_only_the_encrypted_copy() {
         .args(["--yes", "secrets", "edit", "settings"])
         .assert()
         .code(2);
+    let reason = String::from_utf8_lossy(&refused.get_output().stderr);
     assert!(
-        String::from_utf8_lossy(&refused.get_output().stderr)
-            .contains("dort secrets import settings")
+        reason.contains("Secret \"settings\" already has a local file."),
+        "{reason}"
+    );
+    assert!(
+        reason.contains("dort --dry-run secrets import settings"),
+        "{reason}"
     );
     for flags in [vec!["--json"], vec!["--json", "--dry-run", "--yes"]] {
         let assertion = s
@@ -852,9 +857,8 @@ fn failed_bootstrap_blocks_writes_until_explicit_abandon_and_dry_runs_stay_reado
     assert_eq!(blocked["kind"], "validation");
     let message = blocked["error"].as_str().unwrap();
     for fact in [
-        "An earlier operation did not finish",
+        "Repository setup did not finish.",
         "New changes are paused",
-        "Repository setup",
         rid,
         tid,
         "dort recovery list",
@@ -871,7 +875,7 @@ fn failed_bootstrap_blocks_writes_until_explicit_abandon_and_dry_runs_stay_reado
         .stderr
         .clone();
     let human = String::from_utf8(human).unwrap();
-    assert!(human.contains(tid) && human.contains("Open Recovery"));
+    assert!(human.contains(tid) && human.contains("Open History / Interruptions"));
     assert!(
         !human.contains("incomplete or malformed") && !human.contains("Possible partial effects")
     );
@@ -1359,7 +1363,7 @@ fn template_files_cli_delete_reviews_moves_and_refuses_referenced_files() {
     let refused = delete("templates/used.jinja", &["--dry-run"]).code(2);
     assert!(
         String::from_utf8_lossy(&refused.get_output().stderr)
-            .contains("Mappings still use this template file: used (source)"),
+            .contains("Template file \"templates/used.jinja\" is still used"),
         "{}",
         String::from_utf8_lossy(&refused.get_output().stderr)
     );
@@ -1380,7 +1384,7 @@ fn template_files_cli_delete_reviews_moves_and_refuses_referenced_files() {
     let text = String::from_utf8_lossy(&text.get_output().stdout).to_string();
     assert!(
         text.starts_with("Delete template file: templates/unused.jinja\n")
-            && text.contains("Retained copy: ")
+            && text.contains("Removed file kept at: ")
             && text.contains("|keep me\\n|"),
         "{text}"
     );

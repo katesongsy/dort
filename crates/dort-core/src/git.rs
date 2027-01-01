@@ -27,11 +27,25 @@ const DIFF_ARGS: &[&str] = &[
     "--submodule=short",
 ];
 const PATCH_ARGS: &[&str] = &["--patch", "--unified=3", "--"];
-const FILTER_CONFIG: &str = "Git operation refused: configured content filters are not supported";
+const FILTER_CONFIG: &str =
+    "Git has a configured content filter. Dort stops rather than risk running it.";
 const FILTER_ATTRIBUTE: &str =
-    "Git operation refused: attributes declare an external content filter";
-const ATTRIBUTE_READ: &str =
-    "Git attribute inspection failed (unsupported Git or unreadable attributes)";
+    "Git attributes declare an external content filter. Dort stops rather than risk running it.";
+const ATTRIBUTE_READ: &str = "Dort could not check the repository's Git attributes for external filters. Check that Git is up to date and the attributes are readable.";
+
+pub fn folder_open_error(path: &Path) -> Error {
+    let folder = if path
+        .to_str()
+        .is_some_and(|text| !text.chars().any(char::is_control))
+    {
+        format!("Git folder {path:?}")
+    } else {
+        "The selected Git folder".into()
+    };
+    Error::Invalid(format!(
+        "{folder} could not be opened. Check the path and permissions."
+    ))
+}
 
 fn failure(message: &'static str) -> Error {
     Error::Invalid(message.into())
@@ -182,7 +196,7 @@ impl Git {
 
     pub fn status(&self, repository: &Path) -> Result<Status> {
         let root = self.guard_review_inputs(repository, false)?;
-        let bytes = self.checked(
+        let output = self.run(
             &root,
             &[
                 "status",
@@ -193,7 +207,12 @@ impl Git {
                 "--ignore-submodules=all",
             ],
         )?;
-        parse_status(&bytes)
+        if output.code != Some(0) {
+            return Err(Error::Invalid(format!(
+                "Git could not read status for {root:?}. Check access to the folder and your Git installation, then refresh."
+            )));
+        }
+        parse_status(&output.stdout)
     }
 
     pub fn diff(&self, repository: &Path, staged: bool, patch: bool) -> Result<Diff> {
@@ -279,24 +298,33 @@ impl Git {
 
     pub(crate) fn preflight(&self, repository: &Path) -> Result<PathBuf> {
         if !repository.is_absolute() {
-            return Err(failure("Git repository must be an absolute path"));
+            return Err(Error::Invalid(format!(
+                "Git folder {repository:?} is not an absolute path. Use the full path to the checkout."
+            )));
         }
         let root = repository
             .canonicalize()
-            .map_err(|_| failure("Git repository is not an accessible directory"))?;
+            .map_err(|_| folder_open_error(repository))?;
         if !root.is_dir() {
-            return Err(failure("Git repository is not a directory"));
+            return Err(Error::Invalid(format!(
+                "Git path {root:?} is not a folder. Choose the top-level folder of the checkout."
+            )));
         }
         self.guard_config(&root, None)?;
-        let top = self.checked(&root, &["rev-parse", "--show-toplevel"])?;
+        let top = self.run(&root, &["rev-parse", "--show-toplevel"])?;
+        if top.code != Some(0) {
+            return Err(Error::Invalid(format!(
+                "Git could not find an accessible checkout at {root:?}. Choose an existing checkout with working files."
+            )));
+        }
         // Strip exactly Git's terminating LF, not whitespace in the actual path.
-        let top = top
-            .strip_suffix(b"\n")
-            .ok_or_else(|| failure("invalid Git root response"))?;
+        let top = top.stdout.strip_suffix(b"\n").ok_or_else(|| {
+            failure("Git did not return a readable checkout path. Check your Git installation.")
+        })?;
         if top != root.as_os_str().as_bytes() {
-            return Err(failure(
-                "--repo must name the exact non-bare Git working-tree root",
-            ));
+            return Err(Error::Invalid(format!(
+                "Git folder {root:?} is not the top-level folder of the checkout. Choose the top-level folder."
+            )));
         }
         Ok(root)
     }
@@ -360,11 +388,13 @@ impl Git {
                     if keys.iter().any(|key| key.starts_with(b"filter.")) {
                         FILTER_CONFIG
                     } else {
-                        "Git operation refused: partial clone/promisor settings are not supported"
+                        "Git has settings to fetch missing files on demand. Dort stops to avoid an automatic fetch. Choose a full clone without those settings."
                     },
                 ))
             }
-            _ => Err(failure("Git configuration inspection failed")),
+            _ => Err(failure(
+                "Dort could not read the Git configuration to check it for external filters and automatic fetches. Check the repository and your Git installation.",
+            )),
         }
     }
 
@@ -834,9 +864,11 @@ fn run_bounded_with_input(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
-    let mut child = command
-        .spawn()
-        .map_err(|_| failure("Git executable unavailable or could not start"))?;
+    let mut child = command.spawn().map_err(|_| {
+        failure(
+            "The Git executable is unavailable or could not start. Check your Git installation.",
+        )
+    })?;
     let result = (|| {
         let mut stdout = child
             .stdout

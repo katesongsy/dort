@@ -114,7 +114,7 @@ pub(super) fn run(
         } else {
             if preview.has_on_change_scripts() && (cli.yes || skip_scripts) && !cli.json {
                 println!(
-                    "--yes applies tools and files only. Pending scripts require a separate terminal review."
+                    "Pending scripts need their own approval. Use `dort environment resume` in a terminal without `--yes` or `--skip-scripts` to review them."
                 );
             }
             approve(cli)?;
@@ -161,6 +161,6 @@ pub(super) fn run(
 
 fn print_abandon_hint() {
     println!(
-        "To start over, review `dort --dry-run environment abandon`, then confirm with `dort environment abandon`. Completed effects stay in place."
+        "To start over, review `dort --dry-run environment abandon`, then confirm with `dort environment abandon`. Dort does not undo changes already made."
     );
 }

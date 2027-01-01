@@ -233,7 +233,7 @@ pub fn outcome(outcome: &UpdateOutcome) -> String {
             )
         }
         UpdateOutcome::Updated { location } => format!(
-            "{status}\n{}\nThe previous file was retained in the private folder.\nNext: Preview the generated file for current status.",
+            "{status}\n{}\nDort kept the previous file at the private path above.\nNext: Preview the generated file for current status.",
             locations(location),
         ),
         UpdateOutcome::NotExchanged { location, reason } => format!(
@@ -256,7 +256,7 @@ pub fn outcome(outcome: &UpdateOutcome) -> String {
                 }
             };
             format!(
-                "{status}\n{effect}\n{}\nReason: {}\nNext: Keep any files and check the paths. If recovery cannot finish, choose Review update archive in Recovery or run `dort recovery archive-generated update --dry-run`.",
+                "{status}\n{effect}\n{}\nReason: {}\nNext: Keep any files at the paths above. To see what Dort can finish, open Recovery or run `dort recovery recover-update --dry-run`. If recovery stops again, choose Review update archive or run `dort recovery archive-generated update --dry-run`.",
                 locations(location),
                 super::presentation::inline(reason),
             )

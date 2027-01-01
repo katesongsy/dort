@@ -38,14 +38,7 @@ impl Report {
                 _ => Tone::Attention,
             };
             lines.push(field("Status", status.label(), tone));
-            lines.push(Line::styled(
-                if status == DriftStatus::UpdateAvailable {
-                    "Review the new contents and permissions. The deployed file stays in place until approval."
-                } else {
-                    status.guidance()
-                },
-                ui::muted(),
-            ));
+            lines.push(Line::styled(status.guidance(), ui::muted()));
         }
         lines.extend([
             Line::default(),

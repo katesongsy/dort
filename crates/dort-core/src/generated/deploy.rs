@@ -1,4 +1,4 @@
-use super::{DestinationStatus, DriftStatus, Mode, Preview, find_file, record};
+use super::{DestinationStatus, Mode, Preview, find_file, record};
 #[cfg(target_os = "macos")]
 use crate::observation::acl;
 pub(super) use crate::observation::checked_parent;
@@ -152,12 +152,12 @@ impl Approval {
         let path = &p.preview.destination;
         let reviewed_parent = || {
             let handle = checked_parent(path)?;
-            require_missing(path, &handle, false)?;
+            require_missing(path, &handle, false, &p.preview.id)?;
             if !observation::same_parent_identity_and_access(
                 &handle.parents,
                 &p.scope.destination_parents,
             ) {
-                return Err(stale());
+                return Err(stale(path));
             }
             Ok(handle)
         };
@@ -169,13 +169,13 @@ impl Approval {
                 &p.preview.id,
                 &deployment.temporary_profiles,
             )
-            .map_err(|_| stale())?;
+            .map_err(|_| stale(path))?;
             if current.scope != p.scope
                 || current.mode != p.mode
                 || current.preview.destination != *path
                 || !current.preview.same_render(&p.preview)
             {
-                return Err(stale());
+                return Err(stale(path));
             }
             Ok(())
         };
@@ -196,8 +196,10 @@ impl Approval {
     }
 }
 
-fn stale() -> Error {
-    invalid("Deployment changed. Open a new review. No generated file was written.")
+fn stale(path: &Path) -> Error {
+    invalid(format!(
+        "The deployment for {path:?} no longer matches your review. Dort did not write the file. Open a new review."
+    ))
 }
 
 fn prepare(
@@ -212,10 +214,10 @@ fn prepare(
         .load()
         .map_err(|_| record::invalid())?
         .is_some();
-    require_missing(&declaration.destination, &declaration.handle, recorded)?;
+    require_missing(&declaration.destination, &declaration.handle, recorded, id)?;
     let prepared = declaration.render(host)?;
     if prepared.preview.destination_status != DestinationStatus::Missing {
-        return Err(stale());
+        return Err(stale(&prepared.preview.destination));
     }
     Ok(prepared)
 }
@@ -372,7 +374,7 @@ pub(super) fn destination_handle(
     Ok(handle)
 }
 
-fn require_missing(path: &Path, handle: &ParentHandle, recorded: bool) -> Result<()> {
+fn require_missing(path: &Path, handle: &ParentHandle, recorded: bool, id: &str) -> Result<()> {
     let stat = if handle.missing {
         Err(Errno::NOENT)
     } else {
@@ -383,18 +385,17 @@ fn require_missing(path: &Path, handle: &ParentHandle, recorded: bool) -> Result
         )
     };
     match stat {
-        Err(Errno::NOENT) if recorded => Err(invalid(format!(
-            "{}. First deployment cannot recreate it. Open the generated preview.",
-            DriftStatus::LocallyDeleted.label(),
-        ))),
         Err(Errno::NOENT) if handle.missing => Err(invalid(format!(
-            "Destination folder {} is missing. Create it, then review again.",
-            path.parent().expect("destination parent").display()
+            "Destination folder {:?} is missing. Create it, then preview {id:?} again.",
+            path.parent().expect("destination parent")
+        ))),
+        Err(Errno::NOENT) if recorded => Err(invalid(format!(
+            "The previously deployed file at {path:?} is missing. Choose Review recreation in Generated files or run `dort --dry-run files recreate-generated {id}`."
         ))),
         Err(Errno::NOENT) => Ok(()),
-        Ok(_) => Err(invalid(
-            "Destination already exists. Choose a missing destination; Dort will not replace it.",
-        )),
+        Ok(_) => Err(invalid(format!(
+            "A file already exists at {path:?}. First deployment will not replace it. Preview {id:?} in Generated files or run `dort files preview-generated {id}` to check its status."
+        ))),
         Err(error) => Err(io_error("inspect destination", path, error)),
     }
 }
@@ -437,7 +438,7 @@ fn publish(
             .map_err(|error| io_error("recheck staged generated file", path, error))?;
         let staged = observation::Fingerprint::from_stat(&staged);
         if staged.mode & 0o7777 != mode.0 || observation::Fingerprint::from_stat(&named) != staged {
-            return Err(stale());
+            return Err(stale(path));
         }
         fs::renameat_with(
             directory,
@@ -447,9 +448,9 @@ fn publish(
             fs::RenameFlags::NOREPLACE,
         )
         .map_err(|error| match error {
-            Errno::EXIST => {
-                invalid("Destination appeared during deployment. Dort did not replace it.")
-            }
+            Errno::EXIST => invalid(format!(
+                "A file appeared at {path:?} during first deployment. Dort did not replace it. Preview the generated file again."
+            )),
             other => io_error(
                 "publish generated file without replacing a destination",
                 path,
@@ -485,7 +486,7 @@ mod tests {
         let root = root.path().canonicalize().unwrap();
         let path = root.join("generated");
         let handle = checked_parent(&path).unwrap();
-        require_missing(&path, &handle, false).unwrap();
+        require_missing(&path, &handle, false, "settings").unwrap();
         let result = publish(&handle, &path, Mode(0o600), b"reviewed", || {
             std::fs::write(&path, b"existing").unwrap();
             Ok(())
@@ -530,7 +531,9 @@ syntax = "jinja"
         assert_eq!(arch.provenance, InputProvenance::Host(HostInput::Arch));
         deploy.host.architecture = Architecture::Aarch64;
         let error = deploy.approve().execute().err().unwrap();
-        assert!(error.to_string().contains("Deployment changed"));
+        let message = error.to_string();
+        assert!(message.contains(".editor"), "{message}");
+        assert!(message.contains("Open a new review"), "{message}");
         assert!(!host.home.join(".editor").exists());
     }
 }

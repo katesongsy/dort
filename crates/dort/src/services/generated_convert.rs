@@ -157,7 +157,7 @@ pub fn outcome(outcome: &ConvertOutcome) -> String {
             completed,
             reason,
         } => format!(
-            "{status}\nFinished steps\n{}\nDestination: {:?}\nTemplate file: {:?}\nReason: {}\nNext: Keep any files and check the paths. If recovery cannot finish, choose Review conversion archive in Recovery or run `dort recovery archive-generated conversion --dry-run`.",
+            "{status}\nFinished steps\n{}\nDestination: {:?}\nTemplate file: {:?}\nReason: {}\nNext: Keep any files at the paths above. To see what Dort can finish, open Recovery or run `dort recovery recover-conversion --dry-run`. If recovery stops again, choose Review conversion archive or run `dort recovery archive-generated conversion --dry-run`.",
             steps(completed),
             location.destination,
             location.template,

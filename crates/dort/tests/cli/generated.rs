@@ -236,7 +236,15 @@ permissions = "0644"
         0o644
     );
     let blocked = command().arg("--yes").assert().code(2);
-    assert!(String::from_utf8_lossy(&blocked.get_output().stderr).contains("already exists"));
+    let error = String::from_utf8_lossy(&blocked.get_output().stderr);
+    assert!(
+        error.contains(&format!("A file already exists at {destination:?}")),
+        "{error}"
+    );
+    assert!(
+        error.contains("dort files preview-generated settings"),
+        "{error}"
+    );
     assert_eq!(fs::read(&destination).unwrap(), expected.as_bytes());
     fs::write(root.join("file.tmpl"), "changed").unwrap();
     assert_eq!(status(), "update_available");
@@ -245,9 +253,16 @@ permissions = "0644"
     fs::remove_file(&destination).unwrap();
     assert_eq!(status(), "locally_deleted");
     let blocked = command().arg("--yes").assert().code(2);
+    let error = String::from_utf8_lossy(&blocked.get_output().stderr);
     assert!(
-        String::from_utf8_lossy(&blocked.get_output().stderr)
-            .contains("First deployment cannot recreate it")
+        error.contains(&format!(
+            "The previously deployed file at {destination:?} is missing"
+        )),
+        "{error}"
+    );
+    assert!(
+        error.contains("dort --dry-run files recreate-generated settings"),
+        "{error}"
     );
     assert!(!destination.exists());
 }
@@ -628,7 +643,10 @@ inputs = { theme = "a\u001bb\n" }
 
     fs::write(&template, format!("{source}{{{{ host.nonexistent }}}}")).unwrap();
     let rejected = command("update-generated").arg("--yes").assert().code(2);
-    assert!(String::from_utf8_lossy(&rejected.get_output().stderr).contains("This template needs"));
+    assert!(
+        String::from_utf8_lossy(&rejected.get_output().stderr)
+            .contains("refers to a name that has no value")
+    );
     assert_eq!(fs::read(&destination).unwrap(), expected.as_bytes());
     fs::write(&template, format!("{source}updated")).unwrap();
     let original = fs::read_to_string(&manifest).unwrap();

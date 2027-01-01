@@ -103,8 +103,10 @@ fn all_providers_use_one_real_review_show_exact_scope_and_revalidate_without_rep
         assert_eq!(f.calls(), before, "Review preparation is process-free");
         for (w, h) in [(48, 14), (80, 24), (140, 40)] {
             let text = render(&app, w, h);
+            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(
-                text.contains("Runs package-manager") && text.contains("no rollback"),
+                flat.contains("can run package-manager and dependency code")
+                    && flat.contains("does not undo changes"),
                 "{provider:?}: {text}"
             );
             assert!(text.lines().last().unwrap().contains("F1 Help"));

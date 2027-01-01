@@ -543,8 +543,11 @@ pub(crate) fn read_manifest_in(
     snapshot: Option<&PrivateDirectorySnapshot>,
 ) -> Result<(crate::Manifest, Entry)> {
     let (bytes, entry) = read_manifest_bytes_in(path, snapshot)?;
-    let text =
-        std::str::from_utf8(&bytes).map_err(|_| Error::Invalid("manifest must be UTF-8".into()))?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| {
+        Error::Invalid(format!(
+            "Configuration file {path:?} is not UTF-8 text. Save it as UTF-8 and try again."
+        ))
+    })?;
     Ok((crate::Manifest::parse(text)?, entry))
 }
 
@@ -570,12 +573,27 @@ fn read_manifest_bytes_in(
                 && f.uid == rustix::process::geteuid().as_raw()
         })
         .ok_or_else(|| {
-            Error::Invalid("manifest must be an owned regular file without hard links".into())
+            Error::Invalid(match entry.kind {
+                Kind::Missing => format!(
+                    "Configuration file {path:?} is missing. Check that you chose a Dort repository."
+                ),
+                Kind::Symlink => format!(
+                    "Configuration file {path:?} is a symbolic link. Dort only reads a regular file at this path."
+                ),
+                Kind::Regular => format!(
+                    "Dort could not verify that {path:?} is a file you own with no hard links to it. Check its ownership and links."
+                ),
+                _ => format!(
+                    "Configuration file {path:?} is not a regular file. Check that you chose the right repository."
+                ),
+            })
         })?;
     let bytes = with_entry_parent(path, snapshot, |directory, name, parents| {
         let directory = directory
             .filter(|_| same_parent_identity_and_access(parents, &entry.parents))
-            .ok_or_else(|| Error::Invalid("manifest folder changed during read".into()))?;
+            .ok_or_else(|| Error::Invalid(format!(
+                "The folder for {path:?} changed while Dort read it. Check the folder before trying again."
+            )))?;
         read_at_checked(directory, name, path, fp, MAX_CONTENT)
     })?;
     entry.sha256 = Some(format!("{:x}", Sha256::digest(&bytes)));

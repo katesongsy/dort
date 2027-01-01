@@ -75,7 +75,7 @@ fn versioned_example_is_valid_on_both_platforms() {
 
 #[test]
 fn strict_schema_and_nested_fields() {
-    invalid("schema=2", "unsupported manifest schema");
+    invalid("schema=2", "Configuration version 2 is not supported");
     invalid("schema=1\nsurprise=true", "Invalid TOML");
     invalid("schema=1\n[profiles]\nunknown=[]", "Invalid TOML");
     invalid(
@@ -261,7 +261,7 @@ fn source_and_target_paths_and_permissions_are_validated() {
     ] {
         invalid(
             &format!("schema=1\n{FILE}").replace("files/zshrc", source),
-            "source must be repository-relative",
+            "Use a path inside the repository",
         );
     }
     for target in ["relative", "~/../outside", "~", "/"] {
@@ -322,7 +322,7 @@ target = "~/.config//demo/"
     assert_eq!(
         issues,
         [
-            "container: target must be an absolute or ~/ path without traversal",
+            "The destination for \"container\" is not an allowed path. Use a full path or start it with ~/ and leave out '..'.",
             "conflicting destinations: z-child and container",
             "conflicting destinations: a-child and container",
             "Conflicting destinations: z-child and credential",

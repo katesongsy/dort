@@ -189,23 +189,35 @@ pub(super) fn list(
         )?;
     } else {
         for transaction in &transactions {
-            println!(
-                "{} / {}: {:?} ({}; {} saved steps)",
-                transaction.repository_id,
-                transaction.transaction_id,
-                transaction.phase,
-                operation_type(transaction.journal_schema),
-                transaction.valid_checkpoints
-            );
-            if let Some(problem) = &transaction.problem {
-                println!("  BLOCKED: {problem}");
+            use dort_core::journal::Phase;
+            let operation = operation_type(transaction.journal_schema);
+            println!("{operation}");
+            if let Some(reason) = transaction.verification_problem() {
+                println!("  {reason}");
+            } else {
+                let outcome = match transaction.phase {
+                    Some(Phase::Completed) => "Completed.",
+                    Some(Phase::RolledBack) => "Undone or abandoned.",
+                    _ => "The operation did not finish.",
+                };
+                println!("  {outcome}");
             }
-            if recovery::can_resolve(transaction) {
+            if transaction.verification_deferred() {
+                println!("  Open History / Interruptions to check again.");
+            } else if recovery::can_resolve(transaction) {
                 println!(
                     "  Review keeping current files: dort recovery resolve {} {} --dry-run",
                     transaction.repository_id, transaction.transaction_id
                 );
+            } else if transaction.problem.is_some() {
+                println!(
+                    "  Leave the saved files in place. Run `dort recovery list --json` for details."
+                );
+            } else if transaction.blocks_writes() {
+                println!("  Open History / Interruptions to review the available actions.");
             }
+            println!("  Repository ID: {}", transaction.repository_id);
+            println!("  Operation ID: {}", transaction.transaction_id);
         }
         if let Some(location) = generated {
             println!(
@@ -235,9 +247,13 @@ pub(super) fn list(
             );
             archive_hint(ArchiveKind::Conversion);
         }
-        println!(
-            "Read-only history. Writes blocked: {write_blocked}. Recovery needs a preview and approval."
-        );
+        if write_blocked {
+            println!(
+                "New changes are paused to protect your files. Review and approve a recovery action before making more changes."
+            );
+        } else {
+            println!("No operations are blocking new changes.");
+        }
     }
     if write_blocked {
         return Ok(ExitCode::from(4));
@@ -326,14 +342,13 @@ fn pending_status<T>(pending: dort_core::Result<Option<T>>) -> (Option<T>, Optio
 
 fn operation_type(schema: Option<u32>) -> &'static str {
     match schema {
-        Some(1) => "file adoption",
-        Some(2) => "file change",
-        Some(3) => "repository setup",
-        Some(4) => "file batch",
-        Some(5 | 6) => "tool declaration",
-        Some(7 | 9) => "pinned version change",
-        Some(8) => "repository handoff",
-        _ => "unknown",
+        Some(1) => "File adoption",
+        Some(2 | 4) => "File changes",
+        Some(3) => "Repository setup",
+        Some(5 | 6) => "Tool declaration change",
+        Some(7 | 9) => "Pinned version change",
+        Some(8) => "Repository handoff",
+        _ => "Unknown operation",
     }
 }
 fn recover_generated_conversion(cli: &Cli, host: &HostContext) -> dort_core::Result<ExitCode> {

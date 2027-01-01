@@ -293,7 +293,7 @@ impl Store {
                     journal_schema: None,
                     phase: None,
                     valid_checkpoints: 0,
-                    problem: Some(unchecked_operations().to_string()),
+                    problem: Some(UNCHECKED_OPERATIONS.into()),
                     summary: None,
                     actions: Default::default(),
                 });
@@ -668,10 +668,11 @@ fn bounded_repository_live(store: &Store, repository: &str) -> Result<Vec<Live>>
     Ok(live)
 }
 
+pub(crate) const UNCHECKED_OPERATIONS: &str = "Dort has not checked all earlier operations.";
 fn unchecked_operations() -> Error {
-    Error::Invalid(
-        "More interrupted operations need to be checked. Open Recovery before writing.".into(),
-    )
+    Error::Invalid(format!(
+        "{UNCHECKED_OPERATIONS} Open History / Interruptions before trying again."
+    ))
 }
 
 fn version(db: &Connection, path: &Path) -> Result<i32> {
@@ -679,5 +680,8 @@ fn version(db: &Connection, path: &Path) -> Result<i32> {
 }
 
 fn invalid() -> Error {
-    Error::Invalid("Could not read the recovery index. Check Recovery before writing.".into())
+    Error::Invalid(
+        "Dort could not read its saved list of operations. Open History / Interruptions before trying again."
+            .into(),
+    )
 }

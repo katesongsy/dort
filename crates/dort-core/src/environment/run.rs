@@ -115,7 +115,7 @@ impl Run {
         }
         if self.input != plan.input.stamp || self.steps.len() != plan.rows.len() {
             return vec![
-                "Manifest or profile choices changed. Abandon this run before reviewing a new plan."
+                "The manifest or active profiles changed since this run started. Review abandon before starting a new environment run."
                     .into(),
             ];
         }
@@ -135,7 +135,7 @@ impl Run {
             .map(|s| &s.id)
             .ne(scripts.active_ids().iter())
         {
-            blockers.push("Script declarations or active profiles changed. Abandon this run before reviewing a new plan.".into());
+            blockers.push("The list of active scripts changed since this run started. Review abandon before starting a new environment run.".into());
         }
         for step in &self.scripts {
             let Some(row) = scripts.status(&step.id) else {
@@ -145,7 +145,7 @@ impl Run {
                 StepState::Confirmed { proof, .. } if row.fingerprint.as_deref() != Some(proof) || row.status != crate::scripts::ChangeStatus::UpToDate =>
                     blockers.push(format!("Completed script {} changed. Abandon this run and review a new plan.", step.id)),
                 StepState::InProgress { check } | StepState::Uncertain { check } if row.status != crate::scripts::ChangeStatus::UpToDate && row.reconciliation.as_ref() != Some(&(self.id.clone(), check.clone())) =>
-                    blockers.push(format!("Script {} may have changed this machine. Reconcile its effects in Scripts History, then review Resume, or abandon the run.", step.id)),
+                    blockers.push(format!("Dort could not confirm that script {} finished successfully. The script may have changed this machine. Open Scripts / History to review the attempt before resuming, or choose Review abandon.", step.id)),
                 _ => {}
             }
         }
@@ -312,7 +312,7 @@ impl AbandonPreview {
 
     pub fn human(&self) -> String {
         format!(
-            "Repository: {:?}\n\n{}\n\nKeep the old record at {:?} and mark this run abandoned.\nKeep completed effects in place. No file or package is changed.\nBefore retrying an uncertain install, run Environment check, then review a new plan.",
+            "Repository: {:?}\n\n{}\n\nKeep the old record at {:?} and mark this run abandoned.\nKeep any file and package changes already made. Abandoning the run does not change files or packages in the plan.\nBefore retrying an uncertain install, run Environment check, then review a new plan.",
             self.repository,
             self.run.human(),
             self.archive
@@ -693,7 +693,7 @@ impl Approval {
                             && !outcome.outcome.is_some_and(install::Outcome::succeeded)
                         {
                             return Err(invalid(
-                                "Install result is uncertain. Check or repair the tool before resuming.",
+                                "Dort could not confirm the package was installed. Check the tool in Tools and correct any install problem before resuming.",
                             ));
                         }
                         outcome.attempt_id
@@ -830,7 +830,7 @@ fn execute_script_phase(
             .ok_or_else(|| invalid("Script was not part of the reviewed run."))?;
         if !matches!(run.scripts[index].progress, StepState::Pending) {
             return Err(invalid(
-                "Reconcile the previous script attempt before retrying.",
+                "The previous attempt may have changed this machine. Review it in Scripts / History before retrying.",
             ));
         }
         let fingerprint = candidate
@@ -874,7 +874,7 @@ fn execute_script_phase(
         run.script_output = Some(result.human());
         if result.attempt.status != crate::scripts::Status::Succeeded {
             return Err(invalid(format!(
-                "Script {}: {}. Some effects may already have occurred. Review Scripts → 3 History before retrying.",
+                "Script {}: {}. The script may already have changed this machine. Review the attempt in Scripts / History before retrying.",
                 result.attempt.script,
                 result.attempt.status.label()
             )));
@@ -914,7 +914,7 @@ fn execute_script_phase(
             Some("Scripts pending. Resume the environment to review the next script.".into());
     } else {
         run.awaiting_script_review = false;
-        run.problem = Some("Scripts blocked. Review the environment plan and resolve prerequisites before resuming.".into());
+        run.problem = Some("One or more scripts are not ready to run. Review the script rows in the environment plan and fix the listed problems before resuming.".into());
     }
     save(dir, "run.json", run)
 }
@@ -954,7 +954,7 @@ fn settle_scripts(run: &mut Run, plan: &ScriptPlan) -> Result<()> {
             step.progress = StepState::Pending;
         } else if !matches!(step.progress, StepState::Pending) {
             return Err(invalid(format!(
-                "Script {} changed or has uncertain effects. Reconcile it before continuing.",
+                "Script {} changed, or Dort could not confirm its result. Review the attempt in Scripts / History before resuming.",
                 step.id
             )));
         }

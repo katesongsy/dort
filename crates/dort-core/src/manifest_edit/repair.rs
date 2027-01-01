@@ -95,7 +95,7 @@ fn legacy_draft(original: &str) -> Result<String> {
         .is_some_and(|schema| schema.as_integer() != Some(1))
     {
         return Err(invalid(
-            "Unsupported manifest schema. Use a compatible Dort version or migrate the manifest externally.",
+            "Dort cannot repair dort.toml because its configuration version is unsupported. Use a compatible version of Dort.",
         ));
     }
     rename_ubuntu(
@@ -159,7 +159,7 @@ impl RepairDraft {
             .is_none_or(|f| f.mode & 0o7000 != 0)
         {
             return Err(invalid(
-                "Edit manifests with special file permissions externally.",
+                "dort.toml has special file permissions. Dort cannot safely edit it. Check the file permissions before trying again.",
             ));
         }
         let original_text = text(&original)?;
@@ -197,7 +197,7 @@ impl RepairDraft {
             &observation::read_manifest_bytes(&self.manifest.path)?.1,
         ) {
             return Err(invalid(
-                "Manifest or registration changed. Open a new repair draft.",
+                "dort.toml or the repository registration changed. Open a new repair draft.",
             ));
         }
         let next = text(replacement.as_bytes())?;

@@ -734,7 +734,13 @@ fn generated_local_inputs_from_empty_repository_to_deploy_and_update() {
         );
         w.press(KeyCode::Esc);
         w.press(KeyCode::Char('v'));
-        assert!(w.app.error.as_ref().unwrap().contains("Check Local inputs"));
+        assert!(
+            w.app
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("These local inputs have no values on this computer: editor")
+        );
         w.press(KeyCode::Esc);
         let label = if width < 80 {
             "l Inputs"

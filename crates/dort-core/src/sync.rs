@@ -495,7 +495,7 @@ impl Preview {
         id: &str,
     ) -> Result<Self> {
         Self::prepare(host, repository, git, Request::Repair(id.into()))?
-            .ok_or_else(|| invalid("No pin repair needed"))
+            .ok_or_else(|| invalid("The saved copy and home link already match this pin."))
     }
     pub fn switch_to_live(host: &HostContext, repository: &Path, id: &str) -> Result<Self> {
         Self::prepare(
@@ -677,10 +677,7 @@ impl Preview {
                 let path = next.retained(host, &scope.id, pin)?;
                 let link_missing = entry.kind == Kind::Missing;
                 if !link_missing && !pins::owned_link(&entry, &path) {
-                    return Err(invalid(format!(
-                        "Move the changed Home entry to a safe location, then retry.\n{:?}",
-                        pin.target
-                    )));
+                    return Err(pins::home_link_problem(&entry, &path));
                 }
                 match pins::retained(&path, &pin.blob)? {
                     pins::Retained::Valid(retained) => {
@@ -689,11 +686,11 @@ impl Preview {
                         }
                         watched.push(retained);
                     }
-                    pins::Retained::Changed => return Err(pins::changed_retained(&path)),
+                    pins::Retained::Unusable(problem) => return Err(problem.error(&path)),
                     pins::Retained::Missing(retained) => {
                         if protected.pin_path(&repository.join(&pin.source)) {
                             return Err(invalid(
-                                "Protected sources cannot be restored as pinned files",
+                                "The repository file for this pin is in a protected location. Dort cannot rebuild the saved copy from it.",
                             ));
                         }
                         let (program, config, bytes) = recover_blob(
@@ -701,7 +698,7 @@ impl Preview {
                         )
                         .map_err(|error| {
                             invalid(format!(
-                                "Cannot restore {:?} from pinned commit {}. {error}\nMake that exact commit available locally and retry, or restore the verified saved copy at:\n{path:?}",
+                                "The saved copy is missing. Dort could not restore {:?} from pinned commit {}. {error}\nMake that exact commit available on this machine, then retry. If you have a backup of the original saved copy, restore it to {path:?}.",
                                 pin.source, next.active
                             ))
                         })?;
@@ -735,9 +732,7 @@ impl Preview {
                     let entry = target_entry(&pin.target)?;
                     let retained = next.retained(host, &scope.id, &pin)?;
                     if !pins::owned_link(&entry, &retained) {
-                        return Err(invalid(
-                            "Restore the pinned Home link before switching to live. Dort will not replace a different Home entry.",
-                        ));
+                        return Err(pins::home_link_problem(&entry, &retained));
                     }
                     let source =
                         pins::live_source(repository, &repository.join(&pin.source), &protected)?;
@@ -834,7 +829,7 @@ impl Preview {
                 {
                     continue;
                 }
-                watched.extend(check_pin(host, &scope.id, old, id, pin)?);
+                watched.extend(check_pin(host, &scope.id, old, pin)?);
             }
         }
         if action == Action::Activate
@@ -923,16 +918,13 @@ fn check_pin(
     host: &HostContext,
     repository_id: &str,
     group: &PinGroup,
-    id: &str,
     pin: &Pin,
 ) -> Result<[Entry; 2]> {
     let path = group.retained(host, repository_id, pin)?;
     let retained = pins::retained_entry(&path, &pin.blob)?;
     let entry = target_entry(&pin.target)?;
     if !pins::owned_link(&entry, &path) {
-        return Err(invalid(format!(
-            "Pinned Home link {id} changed. Move unexpected entries aside and repair the link in Files."
-        )));
+        return Err(pins::home_link_problem(&entry, &path));
     }
     Ok([retained, entry])
 }
@@ -1334,15 +1326,13 @@ pub fn status_for(
                         mapping.id == *file && pin.matches(host, repository, mapping)
                     })
                 }) {
-                    return Err(invalid("Pin no longer matches its file mapping"));
+                    return Err(invalid(pins::PIN_SETTINGS_CHANGED));
                 }
                 let path = group.retained(host, id, pin)?;
                 pins::retained_entry(&path, &pin.blob)?;
-                if !pins::owned_link(&target_entry(&pin.target)?, &path) {
-                    return Err(invalid(format!(
-                        "Pinned Home link needs repair. {}",
-                        pins::REPAIR_PIN
-                    )));
+                let entry = target_entry(&pin.target)?;
+                if !pins::owned_link(&entry, &path) {
+                    return Err(pins::home_link_problem(&entry, &path));
                 }
                 Ok(())
             })();

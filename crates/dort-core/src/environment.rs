@@ -305,18 +305,20 @@ impl Plan {
             let mut proof = None;
             if row.blockers.is_empty() {
                 match &tool.package {
-                    planning::PackageFinding::NotObserved | planning::PackageFinding::Unavailable { .. } => {
+                    finding @ (planning::PackageFinding::NotObserved | planning::PackageFinding::Unavailable { .. }) => {
                         row.status = "Unknown";
                         if declaration.provider == Provider::Npm && scope.is_none() {
-                            row.blockers.push("Choose Node and an npm install location in Tool settings, then run Environment check. If Node needs installation, install its declared prerequisite first from Tools.".into());
+                            row.blockers.push("Dort could not check this npm package with the current Node and npm settings. Choose Node and an npm install location in Tools / Settings, then run Environment check. If Node is missing, review its installation in Tools first.".into());
+                        } else if matches!(finding, planning::PackageFinding::NotObserved) {
+                            row.blockers.push("This package has not been checked for this plan. Run Environment check, then review the plan again.".into());
                         } else {
-                            row.blockers.push("Run Environment check again.".into());
+                            row.blockers.push("The package manager could not check this package. Review the check result and Tools / Settings, then run Environment check again.".into());
                         }
                     }
                     planning::PackageFinding::Present { versions } => {
                         let matching: Vec<_> = versions.iter().filter(|v| v.policy_match == VersionMatch::Satisfied).map(|v| v.version.as_str()).collect();
                         if matching.is_empty() {
-                            row.blockers.push("Installed version differs or cannot be verified. Use the package manager outside Dort to select the declared version, or correct the declaration, then run Environment check.".into());
+                            row.blockers.push("The installed version does not match the version set in Dort, or Dort could not verify it. Set the version in Tools or install the required version separately, then run Environment check.".into());
                         } else {
                             row.status = "Already correct";
                             if let Detail::Tool { version, .. } = &mut row.detail {
@@ -338,7 +340,7 @@ impl Plan {
                         }
                         Err(error) => row.blockers.push(error.to_string()),
                     },
-                    _ => row.blockers.push("Package identity is unverified. Check the declaration and run Environment check.".into()),
+                    _ => row.blockers.push("Dort could not confirm which package the manager reported. Review the package name in Tools, then run Environment check.".into()),
                 }
             }
             rows.push(PreparedRow {
@@ -403,9 +405,11 @@ impl Plan {
 fn dependency_block(rows: &[PreparedRow], manifest: &Manifest, tool: &str) -> Option<String> {
     match rows.iter().find(|r| r.row.item == Item::Tool(tool.into())) {
         Some(row) if row.row.blockers.is_empty() => None,
-        Some(_) => Some(format!("Required tool {tool} is blocked.")),
+        Some(_) => Some(format!(
+            "Required tool {tool} is not ready. See that tool's row for the reason and next step."
+        )),
         None => Some(format!(
-            "Required tool {tool} is off. Enable one of: {}.",
+            "Required tool {tool} is not selected. In Profiles, enable one of these profiles: {}.",
             manifest
                 .tools
                 .iter()
@@ -568,12 +572,13 @@ impl Preview {
             .flatten();
         let mut blockers = vec![];
         match (&previous, resume) {
-            (None, true) => {
-                blockers.push("No run to resume. Review a new environment plan.".into())
-            }
+            (None, true) => blockers.push(
+                "There is no saved environment run to resume. Review a new environment plan."
+                    .into(),
+            ),
             (Some(run), true) => blockers.extend(run.review_resume(&plan, &scripts)),
             (Some(run), false) if run.unfinished() => {
-                blockers.push("An unfinished run exists. Review Resume or Abandon environment run before starting another run.".into());
+                blockers.push("The previous environment run did not finish. Choose Review resume to continue or Review abandon to start over.".into());
             }
             _ => (),
         }
@@ -585,7 +590,7 @@ impl Preview {
                 .as_ref()
                 .is_some_and(|run| run.needs_check_after_abandonment(plan.check.as_ref()))
         {
-            blockers.push("Run a fresh Environment check after abandonment before reviewing tools in a new plan.".into());
+            blockers.push("The last tool check cannot be reused after an abandoned run. Run Environment check again before reviewing tools in a new plan.".into());
         }
         Ok(Self {
             plan,
@@ -664,6 +669,9 @@ impl Preview {
         }
         for blocker in &self.blockers {
             let _ = writeln!(text, "\nBlocked: {blocker}");
+        }
+        if self.plan.rows.is_empty() && self.scripts.rows().is_empty() {
+            text.push_str("\nNo tools, files, or scripts are selected for this plan. Review the active profiles or add items in Tools, Files, or Scripts.\n");
         }
         if self.has_script_review() {
             text.push_str(&self.scripts.human());
@@ -744,7 +752,9 @@ impl Preview {
 
     pub fn approve(self) -> Result<Approval> {
         if self.blocked() {
-            return Err(invalid("Fix the blocked rows and review again."));
+            return Err(invalid(
+                "The environment plan has items that cannot continue. Follow the advice beside each blocked item, then review the plan again.",
+            ));
         }
         Ok(Approval::new(self, false))
     }

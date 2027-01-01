@@ -162,6 +162,15 @@ pub fn repository_details(app: &App, selected: usize) -> Text<'static> {
     }
     Text::from(lines)
 }
+fn versions_message(report: &dort_core::sync::Versions) -> Option<&'static str> {
+    if report.active.is_none() {
+        Some("This repository has no active pin. Pin a file in Files to start saving versions.")
+    } else if report.previous.is_empty() {
+        Some("This repository has an active pin but no earlier pinned versions to restore.")
+    } else {
+        None
+    }
+}
 pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
     if let Overlay::Versions { report, .. } = overlay
         && report.previous.is_empty()
@@ -170,11 +179,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
             frame,
             area,
             "Previous versions",
-            Text::raw(
-                report
-                    .empty_message()
-                    .expect("empty versions have an explanation"),
-            ),
+            Text::raw(versions_message(report).expect("empty versions have an explanation")),
             0,
             true,
         );
@@ -202,12 +207,23 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
             if let Some(version) = report.previous.get(*selected) {
                 lines.push(fact("Selected commit", version.commit.as_str()));
                 if version.copies_missing {
-                    lines.push(Line::raw(
-                        "Saved files are missing. Choose another version.",
-                    ));
+                    lines.push(Line::raw("This version's saved files are missing."));
+                    if report.active.is_some() {
+                        if report
+                            .previous
+                            .iter()
+                            .any(|version| !version.copies_missing)
+                        {
+                            lines.push(Line::raw(
+                                "Choose a version that still has its saved files.",
+                            ));
+                        } else if report.next.is_some() {
+                            lines.push(Line::raw("Load older to look for another version."));
+                        }
+                    }
                 } else if report.active.is_some() {
                     lines.push(Line::raw(
-                        "Review to check whether this version can be restored.",
+                        "Choose Review restore to check whether Dort can restore this version.",
                     ));
                 }
             }
@@ -286,7 +302,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App, overlay: &Overlay) {
                     tone: Tone::Attention,
                 }),
                 Overlay::Versions { report, .. } => {
-                    report.empty_message().map(|text| ui::Feedback {
+                    versions_message(report).map(|text| ui::Feedback {
                         text,
                         tone: Tone::Attention,
                     })

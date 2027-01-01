@@ -63,7 +63,9 @@ impl Identity {
 
     fn load(host: &HostContext) -> Result<(Self, Snapshot)> {
         Self::find(host)?
-            .ok_or_else(|| invalid("Set up a key on this computer first (dort secrets init)."))
+            .ok_or_else(|| {
+                invalid("This computer has no private key. Open Keys in Files / Secrets and choose Set up key, or run `dort secrets init`.")
+            })
     }
 
     fn find(host: &HostContext) -> Result<Option<(Self, Snapshot)>> {
@@ -140,11 +142,11 @@ impl Recipients {
     }
 }
 
-fn decrypt(identity: &Identity, ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+fn decrypt(id: &str, identity: &Identity, ciphertext: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     let error = || {
-        invalid(
-            "Could not decrypt this secret. Check the encrypted file or restore a key it was saved for.",
-        )
+        invalid(format!(
+            "The encrypted copy of secret {id:?} could not be opened. Check that the file is intact or restore a private key it was encrypted for."
+        ))
     };
     let mut reader = age::Decryptor::new_buffered(ciphertext)
         .map_err(|_| error())?
@@ -286,7 +288,7 @@ fn configured_entry<'a>(manifest: &'a Manifest, id: &str) -> Result<&'a SecretEn
 
 fn import_required(id: &str) -> Error {
     invalid(format!(
-        "A local file already exists. Choose Import existing file or run dort secrets import {id}."
+        "Secret {id:?} already has a local file. Choose Import existing file or run `dort --dry-run secrets import {id}` to review saving an encrypted copy."
     ))
 }
 
@@ -486,16 +488,16 @@ impl Inputs {
             }
             (SecretOperation::Edit, true) => None,
             (SecretOperation::Import, true) => {
-                return Err(invalid(
-                    "An encrypted copy already exists. Choose Edit encrypted copy.",
-                ));
+                return Err(invalid(format!(
+                    "Secret {id:?} already has an encrypted copy. Choose Edit encrypted copy or run `dort secrets edit {id}`."
+                )));
             }
             (SecretOperation::Import, false) => {
                 let local = Slot::observe(local_parent)?;
                 if local.snapshot.file.is_none() {
-                    return Err(invalid(
-                        "No local file to import. Choose Create new secret instead.",
-                    ));
+                    return Err(invalid(format!(
+                        "Secret {id:?} has no local file to import. Restore the local file or choose Create new secret."
+                    )));
                 }
                 Some(local)
             }
@@ -508,7 +510,7 @@ impl Inputs {
         let recipient_path = public_keys_path(repo);
         let missing_recipients = || {
             invalid(
-                "Choose Add this key or run dort secrets recipients add so this computer can unlock new saves.",
+                "This computer's public key is not listed in secrets/recipients.txt. Choose Add this key or run `dort secrets recipients add`. This lets the key unlock new saves.",
             )
         };
         if observation::checked_parent(&recipient_path)?.missing {
@@ -618,6 +620,12 @@ fn require_outside_git(handle: &ParentHandle) -> Result<()> {
 
 impl Scope {
     fn verify(&self) -> Result<()> {
+        let changed = || {
+            invalid(format!(
+                "Secret {:?} no longer matches your review. Review the secret again before writing.",
+                self.review.id,
+            ))
+        };
         let live = Inputs::open(
             &self.host,
             &self.repo,
@@ -625,12 +633,12 @@ impl Scope {
             self.review.operation,
             false,
         )
-        .map_err(|_| stale())?;
+        .map_err(|_| changed())?;
         if live.scope.binding != self.binding
             || live.scope.review.source != self.review.source
             || live.scope.review.destination != self.review.destination
         {
-            return Err(stale());
+            return Err(changed());
         }
         Ok(())
     }
@@ -808,15 +816,15 @@ impl PreparedSecretEdit {
         } = Inputs::open(host, repo, id, SecretOperation::Edit, true)?;
         let original = ciphertext
             .as_deref()
-            .map(|bytes| decrypt(&identity, bytes))
+            .map(|bytes| decrypt(id, &identity, bytes))
             .transpose()?
             .unwrap_or_default();
         let edited = edit(host, editor, &original)?;
         scope.verify()?;
         if ciphertext.is_none() && edited.is_empty() {
-            return Err(invalid(
-                "No content entered. Nothing was saved. Add content to create the secret.",
-            ));
+            return Err(invalid(format!(
+                "Secret {id:?} is empty. Dort did not save it. Open the editor again and add content."
+            )));
         }
         scope.review.action = match &ciphertext {
             Some(_) if original == edited => SecretAction::Unchanged,
@@ -935,9 +943,11 @@ impl PreparedSecretDeployment {
         } = Inputs::open(host, repo, id, SecretOperation::Deploy, true)?;
         let destination = local.expect("deployment destination");
         let ciphertext = ciphertext.ok_or_else(|| {
-            invalid("No encrypted copy yet. Import the local file or create a new secret first.")
+            invalid(format!(
+                "Secret {id:?} has no encrypted copy to deploy. In Files / Secrets, choose Import existing file or Create new secret. If the local file already exists, you can also run `dort secrets import {id}`."
+            ))
         })?;
-        let proposed = decrypt(&identity, &ciphertext)?;
+        let proposed = decrypt(id, &identity, &ciphertext)?;
         let existing = destination.read(LIMIT, false)?;
         scope.review.action = match &existing {
             None => SecretAction::Create,

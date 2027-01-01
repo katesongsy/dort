@@ -154,8 +154,8 @@ fn errors_guide_missing_inputs_and_reject_expressions_without_echoing_text() {
     let f = Fixture::new();
     f.template("{{ absent }}");
     assert!(
-        f.error("manifest inputs that are not set: absent")
-            .contains("dort.toml")
+        f.error("These template inputs have no values: absent")
+            .contains("Set them in the generated file editor")
     );
     for (expression, expected) in [
         ("{{ env.HOME }}", "Use substitutions, conditions"),
@@ -212,7 +212,8 @@ fn limits_count_utf8_bytes_and_allow_the_exact_boundary() {
 #[test]
 fn unsafe_and_sensitive_sources_never_render() {
     let f = Fixture::new();
-    f.error("source is missing");
+    let missing = f.error("Generated file \"settings\": Template source is missing");
+    assert!(missing.contains("Restore the source file"), "{missing}");
     let source = f.repo.join("templates/settings");
     let alternate = f.repo.join("other");
     fs::write(&alternate, "private configuration").unwrap();
@@ -313,7 +314,7 @@ fn inline_template_needs_no_source_and_uses_the_same_render_rules() {
         (
             "{{ missing }}",
             "",
-            "manifest inputs that are not set: missing",
+            "These template inputs have no values: missing",
         ),
         (
             "password=never-show",
@@ -725,14 +726,17 @@ fn bare_names_and_the_inputs_namespace_read_the_same_manifest_value() {
 
     for (text, expected) in [
         ("{{ host.name }}", "Check the names the template uses"),
-        ("{{ local.theme }}", "local_inputs in dort.toml"),
+        (
+            "{{ local.theme }}",
+            "These local inputs are not declared: theme",
+        ),
         (
             "{{ undeclared }}",
-            "manifest inputs that are not set: undeclared",
+            "These template inputs have no values: undeclared",
         ),
         (
             "{{ inputs.absent }}",
-            "manifest inputs that are not set: absent",
+            "These template inputs have no values: absent",
         ),
         ("{{ inputs['theme'] }}", "Use substitutions, conditions"),
         (

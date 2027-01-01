@@ -272,6 +272,7 @@ fn lazygit_shortcut_uses_the_git_scope_and_respects_filter_and_dry_run() {
 fn summary_refusals_empty_and_missing_git_are_handled() {
     let f = Fixture::new();
     let mut app = f.app();
+    assert!(render(&app, 100, 30).contains("No Git folder is selected."));
     app.git = Err("Git unavailable".into());
     key(&mut app, KeyCode::Char('g'));
     text(&mut app, "git-only");
@@ -282,12 +283,16 @@ fn summary_refusals_empty_and_missing_git_are_handled() {
     key(&mut app, KeyCode::Esc);
     let task = key(&mut app, KeyCode::Enter).unwrap();
     f.run(&mut app, task);
-    for refusal in ["refuse", "bad-root"] {
+    for (refusal, reason) in [
+        ("refuse", "Git has a configured content filter"),
+        ("bad-root", "is not the top-level folder of the checkout"),
+    ] {
         fs::write(f.root.join(refusal), "").unwrap();
         let task = key(&mut app, KeyCode::F(5)).unwrap();
         f.run(&mut app, task);
-        assert!(app.error.is_some());
+        assert!(app.error.as_ref().unwrap().contains(reason));
         key(&mut app, KeyCode::Esc);
+        assert!(render(&app, 100, 30).contains("Git status is unavailable for this folder."));
         fs::remove_file(f.root.join(refusal)).unwrap();
     }
     fs::write(f.root.join("empty"), "").unwrap();
@@ -295,6 +300,52 @@ fn summary_refusals_empty_and_missing_git_are_handled() {
     f.run(&mut app, task);
     assert!(render(&app, 100, 30).contains("No changes"));
     f.readonly();
+}
+#[test]
+fn versions_distinguish_no_pin_no_earlier_version_and_missing_files() {
+    use super::{actions::Output, shell::Overlay};
+    use dort_core::{
+        pins::CommitOid,
+        sync::{PreviousVersion, Versions},
+    };
+
+    let mut app = Fixture::new().app();
+    let oid = |digit: &str| CommitOid::parse(&digit.repeat(40)).unwrap();
+    for (report, expected) in [
+        (
+            Versions {
+                active: None,
+                previous: vec![],
+                next: None,
+            },
+            "This repository has no active pin.",
+        ),
+        (
+            Versions {
+                active: Some(oid("1")),
+                previous: vec![],
+                next: None,
+            },
+            "This repository has an active pin but no earlier pinned versions",
+        ),
+        (
+            Versions {
+                active: Some(oid("1")),
+                previous: vec![PreviousVersion {
+                    commit: oid("2"),
+                    copies_missing: true,
+                }],
+                next: None,
+            },
+            "This version's saved files are missing.",
+        ),
+    ] {
+        app.complete(Ok(Output::Versions(report, false)));
+        assert!(matches!(app.shell.overlay, Some(Overlay::Versions { .. })));
+        let screen = render(&app, 140, 40);
+        assert!(screen.contains(expected), "{screen}");
+        assert!(!screen.contains("Review restore"), "{screen}");
+    }
 }
 #[test]
 fn git_root_default_and_independent_selection_do_not_require_healthy_file_observation() {
