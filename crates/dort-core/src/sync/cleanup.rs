@@ -345,9 +345,9 @@ fn validate_current(
     Inventory::load(host)?.verify_manifest(host, repository, Some(&scope.id), &scope.manifest)?;
     let local = LocalConfig::load(host)?;
     let protected = ProtectedPaths::load(host, Some(repository))?;
-    for (id, pin) in &current.pins {
+    for pin in current.pins.values() {
         pins::guard_target_scope(&pin.target, &local, &protected)?;
-        check_pin(host, &scope.id, current, id, pin)?;
+        check_pin(host, &scope.id, current, pin)?;
     }
     Ok(())
 }

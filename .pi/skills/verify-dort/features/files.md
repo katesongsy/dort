@@ -29,6 +29,8 @@ dort --repo "$DORT_REPO" files remove tmux-conf --mode keep
 
 ## Driving it with drive.py (PTY harness)
 
+Run `bash .pi/skills/verify-dort/probe-file-blockers.sh` to check that Managed and CLI Apply explain a missing repository file and a folder at the destination separately. The preview must leave both destinations unchanged.
+
 Run `python3 scripts/test-terminal.py --manifest-reload` to edit `dort.toml` while Dort is open in a disposable HOME. The check watches Managed update without a keypress, confirms the view stays stable across unchanged polls, tests stale Apply approval, and switches repositories before editing the new manifest.
 
 Seed `.tmux.conf` in the disposable HOME as shown in the [verification skill](../SKILL.md). Discover lists hidden HOME entries and skips Dort's own config. `discover --json` returns `{"candidates": [{"entry": {...}, "link_state", "supported_for_adoption"}]}`, so the path lives at `candidates[].entry.path`, not `candidates[].path`.

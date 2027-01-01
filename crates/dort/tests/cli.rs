@@ -506,7 +506,7 @@ requires=['git']
     assert_eq!(
         file["blockers"],
         serde_json::json!([
-            "Requires git. Choose Review environment in Files, or run dort environment plan."
+            "This file needs these tools: git. Choose Review environment in Files or run `dort environment plan` to check them."
         ])
     );
     assert_eq!(file["effects"], serde_json::json!([]));

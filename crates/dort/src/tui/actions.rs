@@ -576,7 +576,9 @@ fn changed_status(
                 None => {
                     files.push((
                         pin.id.clone(),
-                        "Pin no longer matches its file mapping.".into(),
+                        pin.problem.clone().unwrap_or_else(|| {
+                            "Dort could not show the file settings for this pin.".into()
+                        }),
                     ));
                     managed.push(ManagedRow {
                         outcome: None,
@@ -585,7 +587,7 @@ fn changed_status(
                         source: None,
                         target: pin.target.clone(),
                         state: "Blocked",
-                        source_kind: "Retained file",
+                        source_kind: "Saved copy",
                         target_kind: "Not checked",
                         blockers: vec![],
                         pinned: None,

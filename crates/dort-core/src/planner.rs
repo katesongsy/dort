@@ -479,23 +479,18 @@ impl<'a> FileObserver<'a> {
             let result: Result<()> = (|| {
                 if !apply {
                     return Err(Error::Invalid(
-                        "Pinned links cannot be adopted or unmanaged. Use Files to review the pin."
+                        "This file is pinned to a Git version. Switch to live in Files / Managed before changing how Dort manages it."
                             .into(),
                     ));
                 }
                 if !pin.matches(self.host, self.repository, &mapping) {
-                    return Err(Error::Invalid(
-                        "Pin no longer matches its file mapping.".into(),
-                    ));
+                    return Err(Error::Invalid(crate::pins::PIN_SETTINGS_CHANGED.into()));
                 }
                 source = Some(crate::pins::retained_entry(&source_path, &pin.blob)?);
                 observation::checked_parent(&target_path)?;
                 let entry = observation::inspect(&target_path, false)?;
                 if !crate::pins::owned_link(&entry, &source_path) {
-                    return Err(Error::Invalid(format!(
-                        "Pinned Home link needs repair. {}",
-                        crate::pins::REPAIR_PIN
-                    )));
+                    return Err(crate::pins::home_link_problem(&entry, &source_path));
                 }
                 destination = Some(entry);
                 Ok(())
@@ -548,7 +543,11 @@ impl<'a> FileObserver<'a> {
     }
 
     fn capture(&self, path: &Path, hash: bool, review_sensitive_name: bool) -> Result<Entry> {
-        let blocked = || Error::Invalid("Path overlaps a protected secret file.".into());
+        let blocked = || {
+            Error::Invalid(format!(
+                "The path {path:?} overlaps a file Dort protects as a secret. Manage it in Files / Secrets or choose a different path."
+            ))
+        };
         if self.protected.path(path) {
             return Err(blocked());
         }
@@ -572,18 +571,18 @@ fn validate_adoption(
     candidate.files.push(mapping.clone());
     candidate.validate_selection(host, active, Some(repository))?;
     if !selected(&mapping.profiles, active) {
-        return Err(Error::Invalid("adoption mapping must be active".into()));
+        return Err(Error::Invalid("This file's profiles are not selected. Select a profile for this file before adopting it.".into()));
     }
     if !mapping.overrides.is_empty() {
         return Err(Error::Invalid(
-            "adoption cannot create platform overrides".into(),
+            "Adopting a file needs one repository path. Adopt it first, then edit its settings to add a path for another platform.".into(),
         ));
     }
     let source = mapping
         .source
         .as_deref()
         .filter(|_| mapping.mode == FileMode::Link)
-        .ok_or_else(|| Error::Invalid("Adoption requires a link and repository source.".into()))?;
+        .ok_or_else(|| Error::Invalid("Adopting a file saves it in the repository and leaves a link here. Choose a repository path for the file.".into()))?;
     if manifest
         .files
         .iter()
@@ -591,7 +590,7 @@ fn validate_adoption(
         .any(|existing| crate::manifest::paths_overlap(existing, source))
     {
         return Err(Error::Invalid(
-            "Source overlaps an existing mapping. Choose a different repository source.".into(),
+            "Dort already uses this repository path for another file. Choose a different place to save the adopted file.".into(),
         ));
     }
     Ok(())
@@ -635,6 +634,53 @@ pub enum Effect {
     RemoveSource {
         path: PathBuf,
     },
+}
+
+impl std::fmt::Display for Effect {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Backup { path } => write!(out, "Back up: {path:?}"),
+            Self::EnsureParents { path, permissions } => write!(
+                out,
+                "Create missing parent folders for: {path:?}\n  Permissions: {permissions}"
+            ),
+            Self::CopySource {
+                from,
+                to,
+                permissions,
+            } => write!(
+                out,
+                "Copy into repository: {from:?} to {to:?} (permissions: {permissions})"
+            ),
+            Self::AddMapping { manifest, mapping } => write!(
+                out,
+                "Add file entry: {} in {manifest:?}\n  Profiles: {}\n  Required tools: {}",
+                mapping.id,
+                mapping.profiles.join(", "),
+                if mapping.requires.is_empty() {
+                    "None".into()
+                } else {
+                    mapping.requires.join(", ")
+                },
+            ),
+            Self::RemoveMapping { manifest, id } => {
+                write!(out, "Remove file entry: {id} from {manifest:?}")
+            }
+            Self::Link { target, source } => {
+                write!(out, "Link: {target:?}\n  Points to: {source:?}")
+            }
+            Self::Materialize {
+                source,
+                target,
+                permissions,
+            } => write!(
+                out,
+                "Restore local copy: {source:?} to {target:?} (permissions: {permissions})"
+            ),
+            Self::RemoveDestination { target } => write!(out, "Delete local file: {target:?}"),
+            Self::RemoveSource { path } => write!(out, "Remove repository file: {path:?}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -718,28 +764,46 @@ fn check_regular(
     require_content_fingerprint: bool,
     blockers: &mut Vec<String>,
 ) {
-    if entry.kind != Kind::Regular {
-        blockers.push(format!(
-            "{label} must be a regular file (found {:?})",
-            entry.kind
-        ));
+    let reason = match entry.kind {
+        Kind::Regular => None,
+        Kind::Missing => Some("is missing. Restore it or choose another file."),
+        Kind::Directory => Some("is a folder. Choose a file instead."),
+        Kind::Symlink => Some("is a link. Choose the file itself instead."),
+        Kind::Special => Some("is not an ordinary file. Choose a different file."),
+    };
+    if let Some(reason) = reason {
+        blockers.push(format!("{label} {reason}"));
         return;
     }
-    if entry
-        .fingerprint
-        .as_ref()
-        .is_none_or(|f| f.links != 1 || f.uid != user_id || f.mode & 0o7000 != 0)
-    {
-        blockers.push(format!(
-            "{label} must be owned by this user, single-link, without special permission bits. Fix ownership or permissions, or choose another path."
-        ));
+    let access = match &entry.fingerprint {
+        None => Some("could not be checked. Open a fresh review."),
+        Some(fp) if fp.mode & 0o7000 != 0 => {
+            Some("has special permissions that Dort cannot preserve. Choose another file.")
+        }
+        Some(_) => ownership_problem(entry, user_id),
+    };
+    if let Some(reason) = access {
+        blockers.push(format!("{label} {reason}"));
     }
     if entry.sha256.is_none() {
         if entry.sensitive {
-            blockers.push(format!("{label} appears sensitive; use Secrets in Files"));
-        } else if require_content_fingerprint {
-            blockers.push(format!("{label} has no safe content fingerprint"));
+            blockers.push(format!(
+                "{label} may contain a secret. Use Files / Secrets to keep it encrypted."
+            ));
+        } else if require_content_fingerprint && access.is_none() {
+            blockers.push(format!("Dort could not verify the contents of {}. Check that you can read it, then try again.", entry.path.display()));
         }
+    }
+}
+
+fn ownership_problem(entry: &Entry, user_id: u32) -> Option<&'static str> {
+    let metadata = entry.fingerprint.as_ref()?;
+    if metadata.uid != user_id {
+        Some("belongs to another user. Choose a file you own.")
+    } else if metadata.links != 1 && entry.kind != Kind::Directory {
+        Some("is shared with another path. Use a separate copy of the file.")
+    } else {
+        None
     }
 }
 
@@ -802,7 +866,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
         let prerequisites_blocked = requires_environment_review(&file.mapping, environment);
         if prerequisites_blocked {
             result.blockers.push(format!(
-                "Requires {}. Choose Review environment in Files, or run dort environment plan.",
+                "This file needs these tools: {}. Choose Review environment in Files or run `dort environment plan` to check them.",
                 file.mapping.requires.join(", ")
             ));
         }
@@ -826,24 +890,19 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
             {
                 result
                     .blockers
-                    .push("destination appears sensitive; use Secrets in Files".into());
+                    .push("The local file may contain a secret. Use Files / Secrets to keep it encrypted.".into());
             }
-            // A folder's link count counts its subfolders; folders get their own blocker.
-            if destination.fingerprint.as_ref().is_some_and(|f| {
-                (f.links != 1 && destination.kind != Kind::Directory) || f.uid != snapshot.user_id
-            }) {
-                result
-                    .blockers
-                    .push("destination must be owned by this user and not hard-linked. Fix ownership or permissions, or choose another path.".into());
+            if let Some(reason) = ownership_problem(destination, snapshot.user_id) {
+                result.blockers.push(format!("The local file {reason}"));
             }
             match &snapshot.request {
                 Request::Adopt { .. } => {
                     if source.kind != Kind::Missing {
                         result
                             .blockers
-                            .push("adoption source must not exist".into());
+                            .push("Something already exists at the repository path for this file. Choose a new path so Dort can save it without replacing anything.".into());
                     }
-                    regular(destination, "destination", &mut result.blockers);
+                    regular(destination, "The local file", &mut result.blockers);
                     if file
                         .mapping
                         .source_for(snapshot.host.platform)
@@ -851,7 +910,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                     {
                         result
                             .blockers
-                            .push("adoption source path appears sensitive".into());
+                            .push("The repository path looks like a place for a secret. Use Files / Secrets if this file contains passwords or keys, or choose another path.".into());
                     }
                     result.destructive = true;
                     result.requires_plain_text_confirmation = destination.sensitive;
@@ -882,7 +941,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                     ];
                 }
                 Request::Apply => {
-                    regular(source, "source", &mut result.blockers);
+                    regular(source, "The repository file", &mut result.blockers);
                     if destination.kind == Kind::Symlink
                         && observation::link_path(destination).as_ref() == Some(source_path)
                     {
@@ -892,11 +951,13 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                         match destination.kind {
                             Kind::Missing => {},
                             Kind::Regular => {
-                                regular(destination, "destination", &mut result.blockers);
+                                regular(destination, "The local file", &mut result.blockers);
                                 result.effects.push(Effect::Backup { path: file.target_path.clone() });
                                 result.destructive = true;
                             }
-                            _ => result.blockers.push("destination is a foreign/broken link, directory or special file; replacement is refused".into()),
+                            Kind::Symlink => result.blockers.push("A link already exists at the destination and points somewhere else. Review a takeover if offered, or move the existing link aside before applying.".into()),
+                            Kind::Directory => result.blockers.push("A folder already exists at the destination. Choose another destination for the link.".into()),
+                            Kind::Special => result.blockers.push("The destination is not a file Dort can back up safely. Choose another destination for the link.".into()),
                         }
                         result.effects.push(Effect::EnsureParents {
                             path: file.target_path.clone(),
@@ -917,11 +978,11 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                     let mut source_problems = vec![];
                     if source_missing {
                         source_problems.push(format!(
-                            "The repository source {} is missing, so Dort cannot restore a local copy. Restore it (for example with git restore), then review Unmanage again.",
+                            "The repository file {} is missing, so Dort cannot restore a local copy. Restore the repository file, then review Unmanage again.",
                             source_path.display()
                         ));
                     } else {
-                        regular(source, "source", &mut source_problems);
+                        regular(source, "The repository file", &mut source_problems);
                     }
                     let source_ok = source_problems.is_empty();
                     let source_usable = source_ok || (source_missing && !keep);
@@ -938,7 +999,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                         Kind::Regular | Kind::Symlink => {
                             let mut problems = vec![];
                             if destination.kind == Kind::Regular {
-                                regular(destination, "destination", &mut problems);
+                                regular(destination, "The local file", &mut problems);
                             }
                             let mut choices = vec![];
                             if clean && problems.is_empty() {
@@ -1015,7 +1076,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                     {
                         let Some(entry) = &declared.entry else {
                             if file.blockers.is_empty() {
-                                result.blockers.push("incomplete observation".into());
+                                result.blockers.push(format!("Dort could not check the repository file for another platform: {:?}. Open a fresh review.", declared.path));
                             }
                             continue;
                         };
@@ -1090,7 +1151,7 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
                 }
             }
         } else if result.blockers.is_empty() {
-            result.blockers.push("incomplete observation".into());
+            result.blockers.push("Dort could not check the repository file or destination. Refresh and open a fresh review.".into());
         }
         if !result.blockers.is_empty() {
             result.outcome = Outcome::Blocked;
@@ -1102,7 +1163,17 @@ fn plan_inner(snapshot: Snapshot, environment: bool) -> Plan {
         }
         files.push(result);
     }
-    Plan { schema: 1, preview_only: true, inputs: snapshot, files, warnings: vec!["Preview only: planning creates no backups or journals. Core execution requires explicit approval, the writer lock and independent re-observation.".into(), "Backups must be durable and transaction intent persisted before destructive effects. Adoption's source copy, manifest edit and link replacement are one recoverable transaction, not independent writes.".into(), "Sensitivity checks are heuristic. Review content privately before adoption. Comparisons show file contents only on request.".into()] }
+    Plan {
+        schema: 1,
+        preview_only: true,
+        inputs: snapshot,
+        files,
+        warnings: vec![
+            "Preview only: planning creates no backups or journals. Core execution requires explicit approval, the writer lock and independent re-observation.".into(),
+            "Backups must be durable and transaction intent persisted before destructive effects. Adoption's source copy, manifest edit and link replacement are one recoverable transaction, not independent writes.".into(),
+            "Sensitivity checks are heuristic. Review content privately before adoption. Comparisons show file contents only on request.".into(),
+        ],
+    }
 }
 
 pub(crate) fn confirm_sensitive_names<'a>(
@@ -1146,7 +1217,7 @@ impl Plan {
 
     pub fn human(&self) -> String {
         use std::fmt::Write;
-        let mut text = String::from("Read-only plan (schema 1; not executable)\n");
+        let mut text = String::from("File review. No changes made.\n");
         for row in &self.inputs.profiles {
             let _ = writeln!(text, "Profile {}", row.label());
         }
@@ -1160,7 +1231,12 @@ impl Plan {
             );
         }
         for file in &self.files {
-            let _ = writeln!(text, "{}: {:?}", file.id, file.outcome);
+            let status = match file.outcome {
+                Outcome::Change => "Needs changes",
+                Outcome::NoOp => "No change",
+                Outcome::Blocked => "Blocked",
+            };
+            let _ = writeln!(text, "{}: {status}", file.id);
             if let Some(input) = self
                 .inputs
                 .files
@@ -1227,16 +1303,26 @@ impl Plan {
                 text.push_str("  Keep the local file unchanged.\n");
             }
             for blocker in &file.blockers {
-                let _ = writeln!(text, "  BLOCKED: {blocker}");
+                let mut lines = blocker.lines();
+                if let Some(reason) = lines.next() {
+                    let _ = writeln!(text, "  BLOCKED: {reason}");
+                }
+                for line in lines {
+                    let _ = writeln!(text, "  {line}");
+                }
             }
             for effect in &file.effects {
-                let _ = writeln!(text, "  {effect:?}");
+                for line in effect.to_string().lines() {
+                    let _ = writeln!(text, "  {line}");
+                }
             }
-            if file.destructive {
-                text.push_str("  Destructive replacement or removal; durable backup required.\n");
+            if file.destructive && !file.effects.is_empty() {
+                text.push_str(
+                    "  Dort backs up existing files before replacing or removing them.\n",
+                );
             }
             if file.requires_removal_acknowledgement {
-                text.push_str("  Separate destructive-removal acknowledgement required.\n");
+                text.push_str("  Deleting requires a separate confirmation.\n");
             }
             if let Request::Unmanage { mode, .. } = self.inputs.request
                 && let Some(input) = self.inputs.files.iter().find(|i| i.mapping.id == file.id)
@@ -1268,8 +1354,8 @@ impl Plan {
                 }
             }
         }
-        for warning in &self.warnings {
-            let _ = writeln!(text, "Warning: {warning}");
+        if matches!(self.inputs.request, Request::Adopt { .. }) {
+            text.push_str("Review the file privately before adopting it. If it contains passwords or keys, use Files / Secrets instead.\n");
         }
         text
     }

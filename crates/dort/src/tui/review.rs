@@ -145,7 +145,7 @@ pub(super) fn unmanage_batch_report(plan: &dort_core::batch::Plan) -> String {
         ("Delete", 'd')
     };
     let mut text = format!(
-        "{action} marked files\nSelected files: {}\nOne approval / one transaction\n\n",
+        "{action} marked files\nSelected files: {}\nOne approval covers all selected files.\n\n",
         plan.items.len()
     );
     let files: Vec<_> = plan.items.iter().flat_map(|item| &item.files).collect();
@@ -219,50 +219,9 @@ fn unmanage_notes(text: &mut String, plan: &Plan, file: &FilePlan) {
 }
 
 fn describe_effect(text: &mut String, effect: &Effect) {
-    let _ = match effect {
-        Effect::Backup { path } => writeln!(text, "  Back up: {path:?}"),
-        Effect::EnsureParents { path, permissions } => writeln!(
-            text,
-            "  Create missing parent folders for: {path:?}\n    Permissions: {permissions}"
-        ),
-        Effect::CopySource {
-            from,
-            to,
-            permissions,
-        } => writeln!(
-            text,
-            "  Copy into repository: {from:?} to {to:?} (permissions: {permissions})"
-        ),
-        Effect::AddMapping { manifest, mapping } => writeln!(
-            text,
-            "  Add file entry: {} in {manifest:?}\n    Profiles: {}\n    Required tools: {}",
-            mapping.id,
-            mapping.profiles.join(", "),
-            if mapping.requires.is_empty() {
-                "None".into()
-            } else {
-                mapping.requires.join(", ")
-            }
-        ),
-        Effect::RemoveMapping { manifest, id } => {
-            writeln!(text, "  Remove file entry: {id} from {manifest:?}")
-        }
-        Effect::Link { target, source } => {
-            writeln!(text, "  Link: {target:?}\n    Points to: {source:?}")
-        }
-        Effect::Materialize {
-            source,
-            target,
-            permissions,
-        } => writeln!(
-            text,
-            "  Restore local copy: {source:?} to {target:?} (permissions: {permissions})"
-        ),
-        Effect::RemoveDestination { target } => {
-            writeln!(text, "  Delete local destination: {target:?}")
-        }
-        Effect::RemoveSource { path } => writeln!(text, "  Remove repository file: {path:?}"),
-    };
+    for line in effect.to_string().lines() {
+        let _ = writeln!(text, "  {line}");
+    }
 }
 
 fn path_or_unavailable(path: Option<&std::path::Path>) -> String {

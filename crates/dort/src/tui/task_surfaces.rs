@@ -1266,11 +1266,11 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         if actions {
             lines.push(Line::raw(""));
         }
-        lines.push(Line::raw(if app.failed_write {
-            "Open History → 3 Interruptions before trying another write."
-        } else {
-            "Choose Done, correct the problem, then start the action again."
-        }));
+        if app.failed_write {
+            lines.push(Line::raw(
+                "Open History → 3 Interruptions before trying another write.",
+            ));
+        }
         panel(
             frame,
             area,

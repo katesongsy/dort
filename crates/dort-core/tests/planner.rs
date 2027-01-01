@@ -91,6 +91,35 @@ fn correct_absolute_and_relative_links_are_noops_but_foreign_links_block() {
 }
 
 #[test]
+fn apply_explains_missing_repository_file_and_existing_local_folder_separately() {
+    let home = TestHome::new();
+    let repo = home.repository("repo");
+    manifest(&repo, &[("settings", "settings", "~/.settings")]);
+    let target = home.host.home.join(".settings");
+    let review =
+        || planner::plan(planner::observe(&home.host, &repo, &[], Request::Apply).unwrap());
+
+    let missing = review();
+    assert!(missing.has_blockers());
+    assert!(
+        missing
+            .human()
+            .contains("The repository file is missing. Restore it or choose another file.")
+    );
+    assert!(!target.exists());
+
+    fs::write(repo.join("settings"), "new").unwrap();
+    fs::create_dir(&target).unwrap();
+    let folder = review();
+    assert!(folder.has_blockers());
+    assert!(folder.human().contains(
+        "A folder already exists at the destination. Choose another destination for the link."
+    ));
+    assert!(!folder.human().contains("The repository file is missing"));
+    assert!(target.is_dir());
+}
+
+#[test]
 fn apply_existing_regular_destination_requires_backup_and_shows_permissions() {
     let home = TestHome::new();
     let repo = home.repository("repo");
@@ -124,7 +153,11 @@ fn adoption_plans_one_transaction_without_changing_source_manifest_or_destinatio
     assert!(
         matches!(plan.files[0].effects.as_slice(), [Effect::Backup { .. }, Effect::EnsureParents { .. }, Effect::CopySource { permissions, .. }, Effect::AddMapping { .. }, Effect::Backup { .. }, Effect::Link { .. }] if permissions == "0600")
     );
-    assert!(plan.human().contains("recoverable transaction"));
+    let review = plan.human();
+    assert!(review.contains("Dort backs up existing files before replacing or removing them."));
+    assert!(review.contains("Copy into repository:"));
+    assert!(review.contains("Points to:"));
+    assert!(!review.contains("CopySource {"));
     assert!(!plan.human().contains("ADOPTION-CONTENT-SENTINEL"));
     assert!(!format!("{plan:?}").contains("ADOPTION-CONTENT-SENTINEL"));
     assert!(!repo.join("files").exists());
