@@ -231,14 +231,23 @@ impl<'a> Repository<'a> {
             ));
         }
         let handle = trusted_parent(self.root, &absolute)?;
-        let fingerprint =
-            entry(&handle, &absolute)?.ok_or_else(|| invalid("Template file is missing."))?;
-        if !(0..=self.kind.limit() as i64).contains(&fingerprint.size) {
-            return Err(invalid(if self.kind == SourceKind::Template {
-                "Template exceeds 64 KiB."
+        let fingerprint = entry(&handle, &absolute)?.ok_or_else(|| {
+            if self.kind == SourceKind::Template {
+                invalid(&format!(
+                    "Template file {path:?} is missing. Restore it in the repository or check the path."
+                ))
             } else {
-                "Script exceeds 1 MiB."
-            }));
+                invalid("Template file is missing.")
+            }
+        })?;
+        if !(0..=self.kind.limit() as i64).contains(&fingerprint.size) {
+            return Err(if self.kind == SourceKind::Template {
+                invalid(&format!(
+                    "Template file {path:?} exceeds 64 KiB. Shorten it before opening it in Dort."
+                ))
+            } else {
+                invalid("Script exceeds 1 MiB.")
+            });
         }
         Ok((
             Row {
@@ -609,12 +618,17 @@ impl Preview {
                 path: PathBuf::from(kind.directory()),
                 permissions: FOLDER_PERMISSIONS,
             }),
-            (true, _) => {
-                return Err(invalid(if kind == SourceKind::Script {
-                    "Create scripts/ and any needed subfolder before reviewing this source."
+            (true, parent) => {
+                return Err(if kind == SourceKind::Script {
+                    invalid(
+                        "Create scripts/ and any needed subfolder before reviewing this source.",
+                    )
                 } else {
-                    "Template folder is missing. Create templates/ and any needed subfolder in the repository, then review again."
-                }));
+                    let folder = parent.unwrap_or_else(|| Path::new(kind.directory()));
+                    invalid(&format!(
+                        "Template folder {folder:?} is missing. Create it in the repository, then review again."
+                    ))
+                });
             }
         };
         check_entry(&repo, &change, &handle, &absolute)?;
@@ -793,6 +807,9 @@ fn check_entry(
 ) -> Result<()> {
     match change {
         Change::Create(_) if entry(handle, absolute)?.is_none() => Ok(()),
+        Change::Create(path) if repo.kind == SourceKind::Template => Err(invalid(&format!(
+            "A file already exists at {path:?}. Choose a different path."
+        ))),
         Change::Create(_) => Err(invalid(
             "A file already exists at this path. Choose a different path.",
         )),
@@ -803,7 +820,14 @@ fn check_entry(
                 || !observation::same_parent_identity_and_access(&before.parents, &current.parents)
                 || !observation::same_parent_identity_and_access(&before.parents, &handle.parents)
             {
-                return Err(stale());
+                return Err(if repo.kind == SourceKind::Template {
+                    invalid(&format!(
+                        "Template file {:?} or its folder changed. Reopen the template and review again.",
+                        before.row.path,
+                    ))
+                } else {
+                    stale()
+                });
             }
             Ok(())
         }
@@ -822,7 +846,7 @@ fn unreferenced(repo: &Repository<'_>, path: &Path) -> Result<()> {
         return Ok(());
     }
     Err(invalid(&format!(
-        "Mappings still use this template file: {}. Remove those references first.",
+        "Template file {path:?} is still used by these generated file mappings: {}. Change their template source or remove those mappings in Files / Generated, then review deletion again.",
         referencing.join(", ")
     )))
 }

@@ -275,7 +275,7 @@ fn template_files_delete_refuses_referenced_files_and_leaves_read_only_rows_alon
     f.run_key(KeyCode::Char('d'));
     let screen = f.screen();
     assert!(
-        screen.contains("Mappings still use this template file: used (source)"),
+        screen.contains("Template file \"templates/used.jinja\" is still used"),
         "{screen}"
     );
     assert!(f.repo.join("templates/used.jinja").exists());
@@ -415,7 +415,7 @@ fn template_source_pane_offers_edit_and_delete_at_narrow_and_wide_widths() {
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")
-                .contains("Mappings still use this template file: used (source)"),
+                .contains("Template file \"templates/used.jinja\" is still used"),
             "{w}: {screen}"
         );
         f.press(KeyCode::Esc);

@@ -236,7 +236,8 @@ fn tracked_update_rejects_stale_input_and_live_edits() {
         }
         w.approve();
         let screen = w.screen();
-        assert!(screen.contains("Open a new review"), "{screen}");
+        let text = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(text.contains("Open a new review"), "{screen}");
         assert_eq!(
             fs::read_to_string(&target).unwrap(),
             if change_live {
@@ -374,7 +375,7 @@ fn unrecorded_existing_preview_opens_replacement_review_and_retains_the_file() {
     w.press(KeyCode::Enter);
     let screen = w.screen();
     assert!(screen.contains("Unrecorded existing file"), "{screen}");
-    assert!(screen.contains("review a replacement"), "{screen}");
+    assert!(screen.contains("Keep the existing file"), "{screen}");
     assert!(screen.contains("Review replacement"), "{screen}");
     w.press(KeyCode::Enter);
     let screen = w.screen();

@@ -142,7 +142,7 @@ fn only_declared_names_resolve_in_the_exact_registered_repository_and_mapping() 
     f.write(TEMPLATE, "'optional'");
     Fixture::error(
         f.preview(),
-        "Declare these names in the generated file editor",
+        "These local inputs are not declared: editor. Add them in the generated file editor.",
     );
     Fixture::error(f.setting("editor", Some("other")), "Declare the input");
     f.write(TEMPLATE, "'editor'");

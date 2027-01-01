@@ -1359,7 +1359,7 @@ fn template_files_cli_delete_reviews_moves_and_refuses_referenced_files() {
     let refused = delete("templates/used.jinja", &["--dry-run"]).code(2);
     assert!(
         String::from_utf8_lossy(&refused.get_output().stderr)
-            .contains("Mappings still use this template file: used (source)"),
+            .contains("Template file \"templates/used.jinja\" is still used"),
         "{}",
         String::from_utf8_lossy(&refused.get_output().stderr)
     );
@@ -1380,7 +1380,7 @@ fn template_files_cli_delete_reviews_moves_and_refuses_referenced_files() {
     let text = String::from_utf8_lossy(&text.get_output().stdout).to_string();
     assert!(
         text.starts_with("Delete template file: templates/unused.jinja\n")
-            && text.contains("Retained copy: ")
+            && text.contains("Removed file kept at: ")
             && text.contains("|keep me\\n|"),
         "{text}"
     );

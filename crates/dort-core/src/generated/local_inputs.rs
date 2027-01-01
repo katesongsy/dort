@@ -72,9 +72,10 @@ impl Preview {
     ) -> Result<Self> {
         let (slot, manifest, file) = read_scope(host, repository, id)?;
         if !file.local_inputs.iter().flatten().any(|key| key == name) {
-            return Err(Error::Invalid(
-                "Declare the input in local_inputs in dort.toml before setting it here.".into(),
-            ));
+            return Err(Error::Invalid(format!(
+                "Generated file {:?} has no local input with that name. Declare the input in the generated file editor before setting it.",
+                file.id,
+            )));
         }
         if let Some(value) = value {
             validate_value(value)?;

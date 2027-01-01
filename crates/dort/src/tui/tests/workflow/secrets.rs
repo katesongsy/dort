@@ -124,7 +124,12 @@ fn secrets_add_keeps_the_draft_until_the_review_is_approved() {
         run_task(&mut app, &fixture, task);
         let screen = render(&app, 80, 24);
         assert!(
-            screen.contains("app-token") && screen.contains("Choose Keys to set up a key"),
+            screen.contains("app-token")
+                && screen
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .contains("Open Keys and choose Set up key"),
             "{screen}"
         );
         let saved = fs::read_to_string(path).unwrap();

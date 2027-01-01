@@ -264,7 +264,7 @@ impl Update {
             &self.temporary_profiles,
             self.action(),
         )
-        .map_err(|_| stale())?;
+        .map_err(|_| stale(&p.preview.destination))?;
         if now.scope != p.scope
             || now.slot.identity != p.slot.identity
             || now.mode != p.mode
@@ -273,7 +273,7 @@ impl Update {
             || now.old != p.old
             || now.bytes != p.bytes
         {
-            return Err(stale());
+            return Err(stale(&p.preview.destination));
         }
         Ok(())
     }
@@ -383,7 +383,7 @@ fn prepare(
     let path = &declaration.destination;
     let handle = &declaration.handle;
     if handle.missing {
-        return Err(ineligible(DriftStatus::MissingParent));
+        return Err(ineligible(path, DriftStatus::MissingParent));
     }
     let stat = match fs::statat(
         &handle.directory,
@@ -401,10 +401,11 @@ fn prepare(
         path,
         stat.as_ref(),
     ) {
-        return Err(ineligible(DriftStatus::Unsafe));
+        return Err(ineligible(path, DriftStatus::Unsafe));
     }
     let file = if let Some(stat) = stat {
-        let (fingerprint, bytes) = record::read_tracked(path, handle, &stat).map_err(ineligible)?;
+        let (fingerprint, bytes) =
+            record::read_tracked(path, handle, &stat).map_err(|status| ineligible(path, status))?;
         Some((fingerprint, bytes))
     } else {
         None
@@ -444,10 +445,10 @@ fn prepare(
             )
         }
         (None, None) => (Preimage::Missing, Vec::new(), DriftStatus::Missing),
-        _ => return Err(stale()),
+        _ => return Err(stale(&preview.destination)),
     };
     if UpdateAction::for_drift(detected) != Some(action) {
-        return Err(ineligible(detected));
+        return Err(ineligible(&preview.destination, detected));
     }
     Ok(Prepared {
         repository,
@@ -462,14 +463,18 @@ fn prepare(
     })
 }
 
-fn ineligible(status: DriftStatus) -> Error {
-    Error::Invalid(format!("{}. {}", status.label(), status.guidance()))
+fn ineligible(path: &Path, status: DriftStatus) -> Error {
+    Error::Invalid(format!(
+        "{path:?}: {}. {}",
+        status.label(),
+        status.guidance()
+    ))
 }
 
-fn stale() -> Error {
-    Error::Invalid(
-        "The review changed. Open a new review. Dort did not change the destination.".into(),
-    )
+fn stale(path: &Path) -> Error {
+    Error::Invalid(format!(
+        "The generated file change for {path:?} no longer matches your review. Dort did not change the destination. Open a new review."
+    ))
 }
 
 fn open_destination(path: &Path, parents: &[Parent]) -> Result<ParentHandle> {

@@ -256,10 +256,12 @@ impl Page {
                 let guidance = if self.entries.is_empty() || app.dry_run {
                     guidance
                 } else if self.local.is_none() {
-                    format!("{guidance}\nChoose Keys to set up a key.")
+                    format!(
+                        "{guidance}\nThis computer has no private key. Open Keys and choose Set up key."
+                    )
                 } else if !self.ready() {
                     format!(
-                        "{guidance}\nChoose Add this key so this computer can unlock new saves."
+                        "{guidance}\nThis repository does not list this computer's public key. Choose Add this key to unlock new saves."
                     )
                 } else {
                     guidance

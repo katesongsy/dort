@@ -75,13 +75,13 @@ pub fn review(change: Review<'_>) -> String {
     match change.action {
         Action::Delete => {
             text.push_str(
-                "The file moves to private Dort state. Mappings and Home files stay unchanged.\n",
+                "Dort moves the template file to a private folder. Mappings and Home files stay unchanged.\n",
             );
         }
         _ => text.push_str("Mappings and Home files stay unchanged.\n"),
     }
     if let Some(removed) = &change.removed {
-        let _ = writeln!(text, "Retained copy: {}", path(removed));
+        let _ = writeln!(text, "Removed file kept at: {}", path(removed));
     }
     if let Some(retained) = change.retained {
         backups(&mut text, &retained);
@@ -147,13 +147,15 @@ pub fn outcome(outcome: &Outcome) -> String {
             if *folder_created {
                 text.push_str("Created templates/ with permissions 0755.\n");
             }
-            text.push_str("The template change ran. Inspect the file before retrying.\n");
             if *competing_change {
-                text.push_str("Another change overlapped the save. Dort did not undo the save.\n");
+                text.push_str("The template file changed during this operation. Dort did not undo the operation.\n");
             }
             if *durability_unknown {
-                text.push_str("Dort could not confirm the save reached disk.\n");
+                text.push_str("Dort could not confirm the template change reached disk.\n");
             }
+            text.push_str(
+                "Check the template path and keep any copies listed below before retrying.\n",
+            );
             if let Some(retained) = retained {
                 backups(&mut text, retained);
             }
@@ -166,7 +168,7 @@ pub fn outcome(outcome: &Outcome) -> String {
 }
 
 fn kept(text: &mut String, removed: &Removed) {
-    let _ = writeln!(text, "Retained copy: {}", path(&removed.path));
+    let _ = writeln!(text, "Removed file kept at: {}", path(&removed.path));
 }
 
 fn backups(text: &mut String, retained: &Retained) {
@@ -247,7 +249,7 @@ mod tests {
             "{report}"
         );
         assert!(
-            report.contains("Retained copy: /state/removed\n"),
+            report.contains("Removed file kept at: /state/removed\n"),
             "{report}"
         );
         assert!(
@@ -274,7 +276,7 @@ mod tests {
             outcome(&Outcome::Deleted(Removed {
                 path: "/state/removed".into()
             })),
-            "Deleted template file.\nRetained copy: /state/removed\n"
+            "Deleted template file.\nRemoved file kept at: /state/removed\n"
         );
     }
 
@@ -290,8 +292,8 @@ mod tests {
             competing_change: true,
             durability_unknown: false,
         });
-        assert!(report.contains("Inspect the file before retrying."));
-        assert!(report.contains("Dort did not undo the save."));
+        assert!(report.contains("Check the template path and keep any copies listed below"));
+        assert!(report.contains("The template file changed during this operation."));
         assert!(
             report.contains("Reviewed copy: /state/reviewed\nReplaced entry: /state/replaced\n")
         );
