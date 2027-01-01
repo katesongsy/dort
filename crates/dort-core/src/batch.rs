@@ -320,9 +320,14 @@ impl Plan {
     }
 
     pub fn human(&self) -> String {
+        let action = match self.inputs.action {
+            Action::Adopt => "Adopt selected files",
+            Action::Apply => "Apply selected files",
+            Action::Keep => "Unmanage selected files",
+            Action::Remove => "Delete selected files",
+        };
         let mut text = format!(
-            "Combined {:?} preview · {} selected files\nOne approval / one transaction; partial effects are possible on failure.\nFiltering and folding do not change this exact set.\n",
-            self.inputs.action,
+            "{action}\nSelected files: {}\nOne approval covers all selected files.\nIf Dort stops partway through, some files may already have changed.\nThe review includes selected files even when filters or folded folders hide them.\n",
             self.items.len()
         );
         for b in &self.blockers {

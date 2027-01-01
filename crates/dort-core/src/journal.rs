@@ -191,14 +191,16 @@ impl Diagnosis {
     }
 
     pub fn verification_problem(&self) -> Option<&'static str> {
-        self.problem.as_ref()?;
-        Some(if self.verification_deferred() {
-            recovery_index::UNCHECKED_OPERATIONS
-        } else {
-            "Dort could not verify the saved information for this operation."
+        Some(match self.problem.as_deref()? {
+            recovery_index::UNCHECKED_OPERATIONS => recovery_index::UNCHECKED_OPERATIONS,
+            CHANGED_BACKUP => CHANGED_BACKUP,
+            _ => "Dort could not verify the saved information for this operation.",
         })
     }
 }
+
+const CHANGED_BACKUP: &str =
+    "A saved copy for this operation has changed. Dort cannot use it to undo safely.";
 
 /// A previous operation blocks new writes; no new recovery authority is granted.
 pub struct WriteBlocker {
@@ -209,8 +211,10 @@ pub struct WriteBlocker {
 impl WriteBlocker {
     pub fn reason(&self) -> String {
         let operation = self.operation();
-        if self.transaction.verification_deferred() {
-            recovery_index::UNCHECKED_OPERATIONS.into()
+        if let Some(problem @ (recovery_index::UNCHECKED_OPERATIONS | CHANGED_BACKUP)) =
+            self.transaction.verification_problem()
+        {
+            problem.into()
         } else if self.transaction.problem.is_some() {
             format!(
                 "Dort could not verify the {} record.",
@@ -413,9 +417,12 @@ impl Journal {
         let record = latest
             .filter(|_| diagnosis.problem.is_none())
             .ok_or_else(|| {
-                Error::Invalid(
-                    "malformed transaction; read-only diagnosis/manual repair required".into(),
-                )
+                let reason = diagnosis
+                    .verification_problem()
+                    .unwrap_or("Dort could not find the saved information for this operation.");
+                Error::Invalid(format!(
+                    "{reason} Open History / Interruptions to review the available actions."
+                ))
             })?;
         Ok(Self {
             directory,
@@ -437,10 +444,7 @@ impl Journal {
             ),
         ] {
             if digest(&read_bytes(&self.directory, name)?) != *expected {
-                return Err(Error::Invalid(
-                    "A saved copy for this operation has changed. Dort cannot use it to undo safely."
-                        .into(),
-                ));
+                return Err(Error::Invalid(CHANGED_BACKUP.into()));
             }
         }
         Ok(())
@@ -705,7 +709,7 @@ fn scan(
                 ),
             ] {
                 if digest(&read_bytes(directory, name)?) != *expected {
-                    return Err(Error::Invalid("backup integrity mismatch".into()));
+                    return Err(Error::Invalid(CHANGED_BACKUP.into()));
                 }
             }
         }
