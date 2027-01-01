@@ -288,7 +288,7 @@ pub fn installed(current: &super::installed_tools::Current) -> String {
                 }
             }
             inspection::Observation::Unavailable { reason } => {
-                text.push_str(&format!("  Check unavailable: {reason}\n"))
+                text.push_str(&format!("  Could not list installed packages: {reason}\n"))
             }
         }
     }
@@ -321,6 +321,9 @@ pub fn check_scope(review: &super::declared_tools::CheckReview<'_>) -> String {
             .join(", "),
         review.warning
     );
+    if review.inspections.is_empty() && review.needs_setup.is_empty() {
+        text.push_str("No package-manager checks are ready. Review the active profiles and the package-manager paths in Tools / Settings.\n");
+    }
     for scope in &review.inspections {
         text.push_str(&format!(
             "Tools: {}\n",
@@ -474,7 +477,7 @@ pub fn attempt(attempt: &install::Attempt) -> String {
                 inline(&s.executable.display().to_string())
             )
         })
-        .unwrap_or_else(|| "Original scope unavailable.\n".into());
+        .unwrap_or_else(|| "Could not read the original package and install settings.\n".into());
     format!(
         "Installation {}: {}\n{}{}\n",
         inline(&attempt.id),

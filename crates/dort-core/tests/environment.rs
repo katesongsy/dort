@@ -222,6 +222,9 @@ fn checks_need_explicit_evidence_and_never_open_legacy_files() {
     let no_evidence = f.preview(false, None);
     assert!(no_evidence.blocked());
     assert_eq!(review(&no_evidence)["rows"][0]["status"], "Unknown");
+    let text = no_evidence.human();
+    assert!(text.contains("This package has not been checked"), "{text}");
+    assert!(text.contains("Run Environment check"), "{text}");
     let in_memory = f.preview(false, Some(&check));
     assert!(!in_memory.blocked(), "{}", in_memory.human());
     assert_eq!(review(&in_memory)["rows"][0]["status"], "Install");
@@ -331,7 +334,7 @@ fn abandoning_uncertain_install_archives_run_and_invalidates_current_evidence() 
         assert!(
             review(&f.preview(false, stale))["blockers"]
                 .to_string()
-                .contains("fresh Environment check")
+                .contains("Run Environment check again")
         );
     }
     assert!(!f.preview(false, Some(&f.check())).blocked());
@@ -382,7 +385,7 @@ fn plan_blocker_is_shown_before_long_rows() {
     assert!(preview.blocked());
     let text = preview.human();
     let blocker = text
-        .find("Blocked: An unfinished run exists.")
+        .find("Blocked: The previous environment run did not finish.")
         .unwrap_or_else(|| panic!("{text}"));
     let first_row = text.find("1. file-0:").unwrap_or_else(|| panic!("{text}"));
     assert!(blocker < first_row, "{text}");

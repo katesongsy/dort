@@ -97,6 +97,18 @@ fn scripts_cli_read_only_and_noninteractive_run_refused() {
     cmd().args(["scripts", "run", "setup"]).assert().code(2);
     assert!(!home.join("sentinel").exists());
     assert!(!host.state_dir.join("scripts-attempts").exists());
+    let empty_history = cmd().args(["scripts", "history"]).assert().success();
+    let text = String::from_utf8_lossy(&empty_history.get_output().stdout);
+    assert!(text.contains("No script runs recorded"), "{text}");
+    assert!(text.contains("dort scripts list"), "{text}");
+    let json_history = cmd()
+        .args(["--json", "scripts", "history"])
+        .assert()
+        .success();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&json_history.get_output().stdout).unwrap(),
+        serde_json::json!([])
+    );
     cmd()
         .args(["scripts", "add", "second", "scripts/setup.sh", "--yes"])
         .assert()

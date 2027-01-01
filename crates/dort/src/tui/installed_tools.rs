@@ -63,7 +63,7 @@ impl State {
                 .retain(|r| r.provider != dort_core::tools::inspection::Query::NpmGlobals);
             current.unavailable.push(discovery::Unavailable {
                 provider: dort_core::tools::inspection::Query::NpmGlobals,
-                reason: "Runtime scope changed. Check installed packages again.".into(),
+                reason: "The npm settings changed since the last check. Choose Check installed to see packages for the new settings.".into(),
             });
             self.clear_review();
             self.details = false;
@@ -336,7 +336,7 @@ impl State {
             ui::design::notice(
                 frame,
                 area,
-                "Declaration unavailable",
+                "Could not read tools from the manifest",
                 error,
                 ui::design::Tone::Attention,
             );
@@ -381,11 +381,13 @@ impl State {
         );
         if rows.is_empty() {
             let mut lines = vec![Line::raw(if !self.filter.is_empty() {
-                "No packages match this filter."
+                "No packages match this filter. Press Delete to clear it."
             } else if self.current.as_ref().is_some_and(|c| c.available()) {
-                "The checked package managers reported no installed packages."
+                "The checked package managers reported no installed packages. Check Tools / Settings if you expected packages in another location."
+            } else if self.current.is_some() {
+                "Dort could not list packages from every package manager. Review the reasons below, then choose Check installed again."
             } else {
-                "Check unavailable. Review the reasons, then check again."
+                "Installed packages have not been checked. Choose Check installed."
             })];
             if let Some(current) = &self.current {
                 for report in &current.reports {

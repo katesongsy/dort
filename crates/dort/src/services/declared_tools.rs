@@ -380,14 +380,13 @@ impl Input {
                         issues.push(Issue {
                             tool: tool.id.clone(),
                             reason: if ambiguous {
-                                "Existing npm settings use different runtimes. Choose one in Tools / Settings.".into()
+                                "The saved npm settings use different Node or npm paths.".into()
                             } else if saved.is_some() || override_request.is_some() {
                                 "Saved package-manager paths are unavailable or invalid.".into()
                             } else {
                                 choice.reason.into()
                             },
-                            next_step: "Open Tools / Settings, then check installed again."
-                                .into(),
+                            next_step: "Open Tools / Settings, then check installed again.".into(),
                         });
                     }
                 }
@@ -395,13 +394,13 @@ impl Input {
         }
         if scopes.len() > reconciliation::MAX_SNAPSHOTS {
             return Err(invalid(
-                "Too many package-manager scopes for one check; select fewer profiles.",
+                "There are too many package-manager setups to check at once. Select fewer profiles, then check again.",
             ));
         }
         let (_, after) = observation::read_manifest(&self.manifest)?;
         if source != Source::capture(host, &after)? {
             return Err(invalid(
-                "Declarations or local settings changed; check again.",
+                "The manifest or local settings changed while Dort prepared the check. Review the check again.",
             ));
         }
         Ok(CheckPreview {
@@ -620,7 +619,7 @@ impl Checked {
         let (_, entry) = observation::read_manifest(&self.reconciliation.scope.manifest)?;
         if self.source != Source::capture(host, &entry)? {
             return Err(invalid(
-                "Declarations changed; check installed again before installation.",
+                "The tools in the manifest changed since the last check. Choose Check installed before reviewing installs again.",
             ));
         }
         let total = self
@@ -696,10 +695,10 @@ pub fn install_issues(row: &dort_core::tools::planning::Row) -> Vec<Issue> {
             };
             add(
                 format!(
-                    "{} installation needs an exact version; this declaration uses {policy}.",
+                    "The version is set to {policy}. Dort needs an exact version to install this {} package.",
                     provider_label(d.provider)
                 ),
-                "Edit this declaration to choose an exact version, then check again.",
+                "Set an exact version in Tools / Declared, then choose Check installed.",
             );
         } else if d.provider == Provider::Brew
             && !matches!(
@@ -708,13 +707,13 @@ pub fn install_issues(row: &dort_core::tools::planning::Row) -> Vec<Issue> {
             )
         {
             add(
-                "This package manager installs only its current package; the declaration pins a version."
+                "This tool specifies an exact version. Dort can only install the current Homebrew formula."
                     .into(),
-                "Edit the declaration to use default/latest, or install the pinned version separately and check again.",
+                "Set the version to default or latest in Tools / Declared, or install the exact version separately. Then choose Check installed.",
             );
         } else if d.provider == Provider::Brew && !install::brew::formula(&d.package) {
             add(
-                "The package name is outside the supported install scope.".into(),
+                "The package is not a supported Homebrew core formula.".into(),
                 "Edit the package to a supported Homebrew core formula, then check again.",
             );
         }
@@ -730,7 +729,8 @@ pub fn install_issues(row: &dort_core::tools::planning::Row) -> Vec<Issue> {
                 "Open tool details, fix Tool settings and check again.",
             ),
             Blocker::ProviderScopeMismatch => (
-                "Tool settings do not match this declaration.".into(),
+                "The last check used different package-manager settings than this tool requires."
+                    .into(),
                 "Review Tool settings, then check again.",
             ),
             Blocker::AmbiguousPackageIdentity => (
@@ -742,20 +742,20 @@ pub fn install_issues(row: &dort_core::tools::planning::Row) -> Vec<Issue> {
                 "Fix Tool settings and check again.",
             ),
             Blocker::VersionMismatch => (
-                "Installed version differs from the declaration.".into(),
-                "Edit the declaration or install that version separately. Dort does not upgrade automatically.",
+                "The installed version does not match the version set for this tool.".into(),
+                "Edit the tool in Tools / Declared or install the required version separately. Dort does not upgrade automatically.",
             ),
             Blocker::VersionUnverifiable => (
-                "The version cannot be verified.".into(),
+                "Dort could not verify the installed version.".into(),
                 "Review the declaration and Tool settings, then check again.",
             ),
             Blocker::DependencyInactive { tool } => (
-                format!("Required tool {tool} is outside the active profiles."),
+                format!("Required tool {tool} is not selected by the active profiles."),
                 "Enable the required profile or edit the dependency, then check again.",
             ),
             Blocker::DependencyBlocked { tool } => (
                 format!("Required tool {tool} needs attention."),
-                "Resolve the required tool first, then check installed again.",
+                "Open that tool for the reason and next step, then choose Check installed again.",
             ),
             Blocker::DependencyNeedsReview { tool } => (
                 format!("Required tool {tool} needs its own installation review."),
@@ -811,15 +811,17 @@ impl InstallPreview {
                 .collect(),
             deferred: &self.deferred,
             warning: if self.is_empty() {
-                "No installs are ready. Fix the listed issues, then check again."
+                "No missing packages are ready to install. If issues are listed, address them and choose Check installed again."
             } else {
-                "Runs package-manager and dependency code. Installs one tool at a time; stops on failure. Partial effects; no rollback."
+                "Installation can run package-manager and dependency code. Dort installs one tool at a time, stops on failure, and does not undo changes."
             },
         }
     }
     pub fn approve(self) -> Result<InstallApproval> {
         if self.items.is_empty() {
-            return Err(invalid("No eligible missing tools to install."));
+            return Err(invalid(
+                "No missing packages are ready to install. Review any issues in Tools / Declared, then choose Check installed again.",
+            ));
         }
         let scope = self.items[0].preview.review();
         let manifest = self.manifest;

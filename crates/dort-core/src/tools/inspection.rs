@@ -64,19 +64,29 @@ pub enum Failure {
     InvalidSearchPath,
     #[error("npm inspection requires Node, npm CLI and install location")]
     InvalidNpmBinding,
-    #[error("provider executable unavailable or could not start")]
+    #[error(
+        "Dort could not find or start the package manager. Check Tools / Settings and try again."
+    )]
     Unavailable,
     #[error("provider pipe setup/read failed")]
     Pipe,
     #[error("provider wait failed")]
     Wait,
-    #[error("provider query exceeded time limit")]
+    #[error(
+        "The package manager did not finish in time. Check that the package manager responds, then try again."
+    )]
     Timeout,
-    #[error("provider query exceeded output limit")]
+    #[error(
+        "The package manager returned too much data. Check the selected package manager and install location in Tools / Settings."
+    )]
     OutputLimit,
-    #[error("provider query failed; raw output withheld")]
+    #[error(
+        "The package manager check failed. Dort does not show raw output. Check the package manager before trying again."
+    )]
     QueryFailed,
-    #[error("provider returned malformed or unsupported metadata; raw output withheld")]
+    #[error(
+        "Dort could not read the package manager's results. Dort does not show raw output. Check the package manager version in Tools / Settings."
+    )]
     Malformed,
     #[error("package database contains incomplete or repair-required packages")]
     IncompletePackages,

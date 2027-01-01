@@ -500,6 +500,9 @@ fn review(frame: &mut Frame, area: Rect, app: &App) -> bool {
             Line::raw("Check the tools declared for your active profiles."),
             ui::metadata("Manifest", &review.scope.manifest.display().to_string()),
         ];
+        if review.inspections.is_empty() && review.needs_setup.is_empty() {
+            body.push(Line::raw("No package-manager checks are ready. Review the active profiles and the package-manager paths in Tools / Settings."));
+        }
         for scope in &review.inspections {
             body.push(ui::metadata("Tools", &scope.tools.join(", ")));
             body.push(ui::metadata(
@@ -598,7 +601,7 @@ fn review(frame: &mut Frame, area: Rect, app: &App) -> bool {
             body.push(Line::raw("Needs attention (not included):"));
         } else if preview.is_empty() {
             body.push(Line::raw(
-                "No missing packages. Open a tool for version or check problems.",
+                "No packages were confirmed missing. Open a tool to see any version or check problems.",
             ));
         }
         for issue in review.deferred {
@@ -744,9 +747,9 @@ fn draw_tool(
                         "Installed version differs. Dort does not upgrade automatically.".into()
                     }
                     Blocker::VersionUnverifiable => {
-                        "Reported version does not match this declaration.".into()
+                        "Dort could not verify the installed version. Review the version set for this tool, then choose Check installed again.".into()
                     }
-                    _ => "Package manager data is unavailable. Check Tools / Settings.".into(),
+                    _ => "Dort could not verify this package. Review Tools / Settings, then choose Check installed again.".into(),
                 };
                 lines.push(ui::metadata("Needs attention", &reason));
             }
@@ -809,7 +812,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             ui::design::notice(
                 frame,
                 area,
-                "Declarations unavailable",
+                "Could not read tools from the manifest",
                 error,
                 ui::design::Tone::Attention,
             );
@@ -844,7 +847,7 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
             frame,
             rows,
             "No declared tools",
-            "Add a declaration to record a tool you want. Saving it does not install packages.",
+            "Choose Add declaration to set up a tool. Saving it does not install packages.",
             ui::design::Tone::Neutral,
         );
         return;
@@ -869,8 +872,8 @@ pub fn draw(frame: &mut Frame, area: Rect, app: &App) {
         ui::design::notice(
             frame,
             rows,
-            "No matching declarations",
-            "No tools match this filter. Delete clears it.",
+            "No tools match this filter",
+            "Press Delete to clear the filter.",
             Tone::Neutral,
         );
         return;

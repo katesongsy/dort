@@ -245,7 +245,9 @@ fn list(host: &HostContext, root: &Path, profiles: &[String], json: bool) -> Res
         return print_git_json(&rows);
     }
     if rows.is_empty() {
-        println!("No scripts declared.");
+        println!(
+            "No scripts are set up for this repository. Open Scripts / Declared in Dort and choose Add declaration."
+        );
     }
     for row in rows {
         println!(
@@ -267,13 +269,18 @@ fn history(host: &HostContext, root: &Path, id: Option<&str>, json: bool) -> Res
     let rows = if let Some(id) = id {
         vec![
             scripts::history_attempt(host, root, id)?
-                .ok_or_else(|| invalid("Attempt not found."))?,
+                .ok_or_else(|| invalid(format!("No script attempt {id} was found in this repository. Run `dort scripts history` to see attempt IDs.")))?,
         ]
     } else {
         scripts::history(host, root)?
     };
     if json {
         return print_git_json(&rows);
+    }
+    if rows.is_empty() {
+        println!(
+            "No script runs recorded. Use `dort scripts list` to see the scripts you can review and run."
+        );
     }
     for row in rows {
         println!(

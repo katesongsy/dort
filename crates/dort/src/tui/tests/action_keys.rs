@@ -527,7 +527,7 @@ fn declared_tools_filter_never_edits_a_hidden_declaration() {
         assert!(key(&mut app, KeyCode::Char('x')).is_none());
         assert!(key(&mut app, KeyCode::Esc).is_none());
         let screen = render(&app, width, height);
-        assert!(screen.contains("No matching declarations"), "{screen}");
+        assert!(screen.contains("No tools match this filter"), "{screen}");
         assert!(key(&mut app, KeyCode::Char('e')).is_none());
         assert!(!app.tools_view.declaration_open);
         assert!(key(&mut app, KeyCode::Char('d')).is_none());

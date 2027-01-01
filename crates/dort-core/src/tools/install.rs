@@ -121,7 +121,7 @@ impl Preview {
             .map(|(c, report)| {
                 let preview = c.preview(&scope.home)?;
                 if !report.description.same_brew_launch(preview.description()) {
-                    return Err(invalid("Homebrew launcher changed; check installed again"));
+                    return Err(invalid("The Homebrew executable changed. Check installed tools again before reviewing the install."));
                 }
                 Ok(preview)
             })
@@ -305,7 +305,7 @@ fn sources(
         .tools
         .iter()
         .find(|t| t.id == request.tool && crate::profiles::selected(&t.profiles, &active))
-        .ok_or_else(|| invalid("selected tool is not active in this scope"))?;
+        .ok_or_else(|| invalid("The selected tool is not active with these profiles and this platform. Check the tool and profile settings before reviewing the install again."))?;
     let spec = &tool.install;
     let provider = if brew.is_some() {
         Provider::Brew
@@ -590,7 +590,7 @@ fn revalidate(host: &HostContext, old: &Preview) -> Result<(Manifest, Scope, Sou
         }
     {
         return Err(invalid(
-            "installation scope changed; request a fresh review",
+            "The tool, package manager, or settings no longer match the install review. Check installed tools and review the install again.",
         ));
     }
     Ok((manifest, scope, fresh))
@@ -643,7 +643,7 @@ pub fn execute(
     }
     if row.action != planning::PackageAction::ReviewMissingPackage || !row.blockers.is_empty() {
         return Err(invalid(
-            "fresh inspection refused installation; inspect current scope and review again",
+            "The latest package check did not confirm this install can proceed. Check installed tools for the reason, then review the install again.",
         ));
     }
     fresh.brew_probe = brew_probe;
@@ -658,7 +658,7 @@ pub fn execute(
     let ready = evaluate_catalogs(host, &manifest, &scope, &before_refs)?;
     if ready.action != planning::PackageAction::ReviewMissingPackage || !ready.blockers.is_empty() {
         return Err(invalid(
-            "prerequisite scope changed before installation; inspect the current scope and review again",
+            "A required tool no longer meets the install requirements. Check installed tools and review the install again.",
         ));
     }
     if let Some(bound) = &old.sources.npm {
@@ -674,7 +674,7 @@ pub fn execute(
     let ready = evaluate_catalogs(host, &manifest, &scope, &before_refs)?;
     if ready.action != planning::PackageAction::ReviewMissingPackage || !ready.blockers.is_empty() {
         return Err(invalid(
-            "prerequisite scope changed before spawn; inspect the current scope and review again",
+            "A required tool no longer meets the install requirements. Check installed tools and review the install again.",
         ));
     }
     let launcher_current = || {
@@ -682,7 +682,9 @@ pub fn execute(
             .is_none_or(inspection::Description::brew_current)
     };
     if !launcher_current() {
-        return Err(invalid("Homebrew launcher changed before installation"));
+        return Err(invalid(
+            "The Homebrew executable changed before the install. Check installed tools and review the install again.",
+        ));
     }
     let process = process::run(
         &scope,
@@ -731,7 +733,7 @@ pub fn execute(
         binary: None,
     };
     attempts::finish(host, lock, &attempt, outcome, observed_versions.clone()).map_err(|_| crate::Error::Invalid(format!(
-        "Tools attempt {} has no durable outcome; check the tool state before retrying (possible partial effects)", attempt.id
+        "Dort could not save the result of install attempt {}. The install may have made changes. Check installed tools before retrying.", attempt.id
     )))?;
     observer(Event::OutcomeDurable);
     Ok(Report {

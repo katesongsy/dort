@@ -62,7 +62,12 @@ fn declaration_list_checks_and_installs_without_internal_choices_or_contextual_e
     for (w, h) in [(48, 14), (80, 24), (140, 40)] {
         let text = render(&app, w, h);
         assert!(text.contains("2 ready to install"));
-        assert!(text.contains("Runs package-manager") && text.contains("no rollback"));
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains("can run package-manager and dependency code"),
+            "{text}"
+        );
+        assert!(flat.contains("does not undo changes"), "{text}");
         assert!(!text.contains("root hooks"));
     }
     let task = super::tests::approve_ready(&mut app, 80, 24).unwrap();
@@ -100,11 +105,11 @@ fn empty_review_explains_why_and_opens_affected_details_or_edit_without_executio
             let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(text.contains("Installation needs attention"));
             assert!(
-                flat.contains("The package name is outside the supported install scope."),
+                flat.contains("not a supported Homebrew core formula"),
                 "{text}"
             );
             assert!(
-                !text.contains("Runs package-manager")
+                !flat.contains("can run package-manager and dependency code")
                     && !text.contains("root hooks")
                     && !text.contains("0 missing")
             );
@@ -626,9 +631,7 @@ fn blocked_environment_plan_fixture() -> (Fixture, super::app::App) {
     run(&f, &mut app, task);
     let blocked = render(&app, 300, 50);
     assert!(
-        blocked.contains(
-            "Blocked: An unfinished run exists. Review Resume or Abandon environment run before starting another run."
-        ),
+        blocked.contains("The previous environment run did not finish"),
         "{blocked}"
     );
     assert!(!blocked.contains("e Environment run"), "{blocked}");
@@ -716,7 +719,7 @@ fn stopped_environment_run_can_be_abandoned_from_blocked_resume() {
     run(&f, &mut app, resume);
     let blocked = render(&app, 150, 35);
     assert!(
-        blocked.contains("Manifest or profile choices changed"),
+        blocked.contains("The manifest or active profiles changed"),
         "{blocked}"
     );
     assert!(blocked.contains("x Review abandon"), "{blocked}");
@@ -769,11 +772,12 @@ fn blocked_environment_plan_abandons_and_refreshes() {
     run(&f, &mut app, task);
     let refreshed = render(&app, 300, 50);
     assert!(
-        !refreshed.contains("An unfinished run exists"),
+        !refreshed.contains("The previous environment run did not finish"),
         "{refreshed}"
     );
     assert!(
-        refreshed.contains("Run a fresh Environment check after abandonment"),
+        refreshed.contains("The last tool check cannot be reused after an abandoned run")
+            && refreshed.contains("Run Environment check again"),
         "{refreshed}"
     );
 }
@@ -905,7 +909,10 @@ fn environment_review_and_resume_check_tools_before_touching_editor() {
     assert!(field(&screen, "a", "Confirmed"), "{screen}");
     assert!(field(&screen, "b", "Uncertain"), "{screen}");
     assert!(field(&screen, "editor", "Pending"), "{screen}");
-    assert!(screen.contains("Install result is uncertain."), "{screen}");
+    assert!(
+        screen.contains("could not confirm the package was installed"),
+        "{screen}"
+    );
     assert!(!f.host.home.join(".editor").exists());
     key(&mut app, KeyCode::Esc);
     key(&mut app, KeyCode::Char('r'));
@@ -916,7 +923,10 @@ fn environment_review_and_resume_check_tools_before_touching_editor() {
     assert!(field(&record, "a", "Confirmed"), "{record}");
     assert!(field(&record, "b", "Uncertain"), "{record}");
     assert!(field(&record, "editor", "Pending"), "{record}");
-    assert!(record.contains("Install result is uncertain."), "{record}");
+    assert!(
+        record.contains("could not confirm the package was installed"),
+        "{record}"
+    );
     assert!(record.contains("s Review resume"), "{record}");
     assert!(record.contains("x Review abandon"), "{record}");
     let task = super::tests::click_label(&mut app, 80, 24, "s Review resume").unwrap();

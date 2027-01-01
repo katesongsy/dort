@@ -285,7 +285,9 @@ impl RecoveryPreview {
             return Err(invalid("Attempt does not belong to this repository."));
         }
         if reconcile && (attempt.status == Status::Succeeded || attempt.reconciled_at.is_some()) {
-            return Err(invalid("This attempt does not need reconciliation."));
+            return Err(invalid(
+                "This attempt either succeeded or was already reviewed for changes. If a private snapshot remains, review its cleanup instead.",
+            ));
         }
         let mut snapshot = None;
         let mut tree = vec![];
@@ -293,7 +295,7 @@ impl RecoveryPreview {
             if attempt.status != Status::Succeeded && attempt.reconciled_at.is_none() && !reconcile
             {
                 return Err(invalid(
-                    "Reconcile the unsuccessful attempt before cleaning its snapshot.",
+                    "The script did not succeed and may have changed this machine. Review and acknowledge any changes before cleaning up its private snapshot.",
                 ));
             }
             let reference = attempt.snapshot.as_ref().ok_or_else(|| invalid("This older attempt has no verified snapshot identity. Inspect old leftovers manually."))?;
@@ -310,7 +312,7 @@ impl RecoveryPreview {
             snapshot,
             entries: tree.iter().map(|r| r.path.clone()).collect(),
             cleanup: clean,
-            warning: "Confirm that the script and any detached children have stopped and you have reconciled its effects. This does not roll back changes or record success. Cleanup removes only the reviewed private snapshot.",
+            warning: "Confirm the script and any processes it left running have stopped. Check and address any changes the script made before approving. Dort does not undo changes or mark the run successful. Cleanup removes only the reviewed private snapshot.",
         };
         Ok(Self {
             root: root.to_owned(),

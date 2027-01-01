@@ -283,7 +283,7 @@ pub fn recovery_text(review: &scripts::RecoveryReview) -> String {
         review.attempt
     );
     if review.reconcile {
-        text.push_str("Acknowledge the effects of this attempt.\n");
+        text.push_str("Record that you checked and addressed any changes from this attempt.\n");
     }
     if review.cleanup {
         text.push_str("Remove only the reviewed private snapshot.\n");
@@ -299,7 +299,7 @@ pub fn recovery_text(review: &scripts::RecoveryReview) -> String {
 }
 pub fn recovery_result(result: &scripts::RecoveryResult) -> String {
     format!(
-        "Attempt {}: {}.\nEffects acknowledged: {}.\nSnapshot removed: {}.{}",
+        "Attempt {}: {}.\nChanges acknowledged: {}.\nSnapshot removed: {}.{}",
         result.attempt.id,
         result.attempt.status.label(),
         if result.attempt.reconciled_at.is_some() {

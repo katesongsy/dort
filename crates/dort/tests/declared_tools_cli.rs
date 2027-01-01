@@ -576,7 +576,7 @@ fn environment_abandon_archives_and_requires_fresh_check_but_not_install_close()
         .code(4);
     let output = String::from_utf8_lossy(&resume.get_output().stdout);
     assert!(
-        output.contains("Manifest or profile choices changed. Abandon this run"),
+        output.contains("The manifest or active profiles changed"),
         "{output}"
     );
     assert!(
@@ -601,7 +601,7 @@ fn environment_abandon_archives_and_requires_fresh_check_but_not_install_close()
     assert!(
         blocked["blockers"]
             .to_string()
-            .contains("fresh Environment check")
+            .contains("Run Environment check again")
     );
     let resume = f.json(&["--json", "--dry-run", "environment", "resume"], 4);
     assert!(resume["blockers"].to_string().contains("run was abandoned"));
