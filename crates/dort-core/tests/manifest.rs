@@ -164,7 +164,7 @@ fn dependencies_must_exist_and_be_acyclic() {
     );
     invalid(
         &format!("schema=1\n{TOOL}").replace("id = \"node\"", "id = \"node\"\nrequires=[\"node\"]"),
-        "dependency cycle",
+        "circular requirements",
     );
 }
 
@@ -199,7 +199,7 @@ runtime_tool="missing"
     );
     invalid(
         &both.replace("id=\"pi\"", "id=\"pi\"\nrequires=[\"node\"]"),
-        "dependency cycle",
+        "circular requirements",
     );
 }
 
@@ -267,7 +267,7 @@ fn source_and_target_paths_and_permissions_are_validated() {
     for target in ["relative", "~/../outside", "~", "/"] {
         invalid(
             &format!("schema=1\n{FILE}").replace("~/.zshrc", target),
-            "target must be",
+            "Use a full path or start it with ~/",
         );
     }
     invalid(
@@ -275,7 +275,7 @@ fn source_and_target_paths_and_permissions_are_validated() {
             "mode = \"link\"",
             "mode = \"template\"\npermissions=\"0999\"",
         ),
-        "four octal",
+        "four digits from 0 to 7, starting with 0",
     );
     invalid(
         &format!("schema=1\n{FILE}")

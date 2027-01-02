@@ -634,6 +634,7 @@ mod tests {
 
     fn attempt(host: &HostContext, n: u64, status: Status) -> Attempt {
         Attempt {
+            execution: super::super::ExecutionMode::Captured,
             schema: 1,
             id: format!("{n:064x}"),
             repository: host.home.join("repo"),

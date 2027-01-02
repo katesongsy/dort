@@ -195,6 +195,7 @@ timeout_seconds = 300
 - `requires`: installed tool IDs; Dort checks package-manager evidence before a run.
 - `requires_files`: active, deployed file IDs. Secret files are excluded.
 - `args`: up to 64 literal arguments, without shell expansion.
+- `interactive`: `true` for terminal input and output. Omitted or `false` captures output with closed standard input. Independent of policy. Terminal output is not captured or exported. Select **Execution** in the TUI declaration form.
 - `policy`: `manual` (default) or `on-change`. Automatic selection happens only in an explicitly reviewed environment run.
 - `inputs`: up to 16 tracked UTF-8 text files under `scripts/` to copy into the private run snapshot. Changes to their contents make an on-change script pending. Each file is limited to 1 MiB; the combined script and input size is limited to 16 MiB.
 - `after`: script IDs that must be up to date before this on-change script can run. Dependencies must also use `on-change`; cycles and missing IDs are invalid.

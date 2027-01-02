@@ -160,8 +160,8 @@ fn errors_guide_missing_inputs_and_reject_expressions_without_echoing_text() {
     for (expression, expected) in [
         ("{{ env.HOME }}", "Use substitutions, conditions"),
         ("{{ name | unsafe }}", "Use substitutions, conditions"),
-        ("{{ unsafe\x1b[31m }}", "Check the syntax at this line"),
-        ("{{ unsafe", "Check the syntax at this line"),
+        ("{{ unsafe\x1b[31m }}", "syntax error"),
+        ("{{ unsafe", "syntax error"),
         ("{{ {{ unsafe }} }}", "Use substitutions, conditions"),
     ] {
         f.template(expression);
@@ -206,7 +206,7 @@ fn limits_count_utf8_bytes_and_allow_the_exact_boundary() {
     f.template("{{ v }}".repeat(8));
     assert_eq!(f.preview().unwrap().rendered.len(), 128 * 1024);
     f.template(format!("{}x", "{{ v }}".repeat(8)));
-    f.error("Keep the rendered text within 128 KiB");
+    f.error("generated text is larger than 128 KiB");
 }
 
 #[test]
@@ -232,7 +232,7 @@ fn unsafe_and_sensitive_sources_never_render() {
     fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
     f.template("password=never-show-this");
     assert!(
-        !f.error("Remove credentials or private keys from the template")
+        !f.error("template looks like it contains credentials or a private key")
             .contains("never-show-this")
     );
     fs::write(
@@ -319,17 +319,17 @@ fn inline_template_needs_no_source_and_uses_the_same_render_rules() {
         (
             "password=never-show",
             "",
-            "Remove credentials or private keys",
+            "template looks like it contains credentials or a private key",
         ),
         (
             "{{ v }}",
             "inputs = { v = 'Bearer never-show' }",
-            "Remove credentials or private keys",
+            "template input may contain credentials or a private key",
         ),
         (
             "{{ key }} = never-show",
             "inputs = { key = 'password' }",
-            "Remove credentials or private keys",
+            "generated text may contain credentials or a private key",
         ),
     ] {
         save(template, extra);
@@ -339,7 +339,7 @@ fn inline_template_needs_no_source_and_uses_the_same_render_rules() {
     save(&"é".repeat(32 * 1024), "");
     assert_eq!(f.preview().unwrap().rendered.len(), 64 * 1024);
     save(&"é".repeat(32 * 1024 + 1), "");
-    f.error("Keep the template within 64 KiB");
+    f.error("template is larger than 64 KiB");
     save("{{ v }}", &format!("inputs = {{ v = '{large_value}x' }}"));
     f.error("exceeds 16 KiB");
     save(
@@ -351,7 +351,7 @@ fn inline_template_needs_no_source_and_uses_the_same_render_rules() {
         &"{{ v }}".repeat(9),
         &format!("inputs = {{ v = '{large_value}' }}"),
     );
-    f.error("Keep the rendered text within 128 KiB");
+    f.error("generated text is larger than 128 KiB");
 }
 
 #[test]
@@ -775,7 +775,7 @@ fn text_that_looked_literal_now_follows_jinja_rules() {
     f.template("{# text with a comment marker #}\n");
     assert_eq!(f.preview().unwrap().rendered, "\n");
     f.template("{{ host }}");
-    f.error("Name a value inside the namespace");
+    f.error("group of values without choosing one");
 }
 
 #[test]
@@ -957,7 +957,7 @@ fn jinja_uses_the_same_source_value_and_output_limits() {
     f.template("{{ inputs.v }}".repeat(8));
     assert_eq!(f.preview().unwrap().rendered.len(), 128 * 1024);
     f.template("{{ inputs.v }}".repeat(9));
-    f.error("Keep the rendered text within 128 KiB");
+    f.error("generated text is larger than 128 KiB");
 }
 
 #[test]
@@ -1096,7 +1096,7 @@ fn unreferenced_manifest_inputs_count_toward_the_context_limit() {
     assert_eq!(f.preview().unwrap().rendered, "visible");
     extra.push_str(&format!("unused_15 = '{value}'\nextra = '{value}'\n"));
     f.manifest(&extra);
-    f.error("Shorten the inputs");
+    f.error("inputs exceed a size limit");
 }
 
 /// A repository with one template-file mapping, one inline mapping and one link

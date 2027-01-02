@@ -1,4 +1,5 @@
 //! Run a private snapshot with bounded, nonblocking output.
+mod terminal;
 use super::{Review, Status};
 use crate::context::HostContext;
 use std::{
@@ -8,6 +9,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+pub(crate) use terminal::Terminal;
 
 const LIMIT: usize = 64 * 1024;
 #[derive(Default)]
@@ -52,11 +54,23 @@ pub(super) struct Outcome {
     pub stdout: Capture,
     pub stderr: Capture,
 }
+impl Default for Outcome {
+    fn default() -> Self {
+        Self {
+            status: Status::SpawnFailed,
+            exit_code: None,
+            signal: None,
+            stdout: Capture::default(),
+            stderr: Capture::default(),
+        }
+    }
+}
 pub(super) fn run(
     host: &HostContext,
     review: &Review,
     root: &Path,
     file: &Path,
+    terminal: Option<Terminal>,
     cancelled: impl Fn() -> bool,
 ) -> Outcome {
     let mut result = Outcome {
@@ -90,6 +104,13 @@ pub(super) fn run(
         .process_group(0);
     if let Some(user) = crate::generated::inputs::account_name() {
         command.env("USER", &user).env("LOGNAME", user);
+    }
+    if let Some(terminal) = terminal {
+        return terminal.run(
+            command,
+            Duration::from_secs(review.declaration.timeout_seconds),
+            cancelled,
+        );
     }
     if cancelled() {
         result.status = Status::Cancelled;

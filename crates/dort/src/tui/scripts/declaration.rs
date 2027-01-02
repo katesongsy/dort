@@ -3,13 +3,13 @@ use super::super::line_edit::LineEdit;
 use dort_core::{
     Error, Manifest, Result,
     model::FileMode,
-    scripts::{Declaration, Interpreter, Policy},
+    scripts::{Declaration, ExecutionMode, Interpreter, Policy},
     template_files,
 };
 use ratatui::crossterm::event::KeyEvent;
 use std::{collections::BTreeSet, path::PathBuf};
 
-pub(super) const LABELS: [&str; 12] = [
+pub(super) const LABELS: [&str; 13] = [
     "Script ID (required)",
     "Source (required)",
     "Description (optional)",
@@ -22,8 +22,9 @@ pub(super) const LABELS: [&str; 12] = [
     "Input files (optional)",
     "After (optional)",
     "Timeout seconds",
+    "Execution",
 ];
-pub(super) const PICKER_ROWS: &[usize] = &[1, 3, 4, 5, 6, 7, 9, 10];
+pub(super) const PICKER_ROWS: &[usize] = &[1, 3, 4, 5, 6, 7, 9, 10, 12];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
@@ -35,6 +36,7 @@ enum Field {
     Files,
     Inputs,
     After,
+    Execution,
 }
 impl Field {
     fn at(index: usize) -> Option<Self> {
@@ -47,6 +49,7 @@ impl Field {
             7 => Self::Files,
             9 => Self::Inputs,
             10 => Self::After,
+            12 => Self::Execution,
             _ => return None,
         })
     }
@@ -60,14 +63,22 @@ impl Field {
             Self::Files => "Choose required files",
             Self::Inputs => "Choose input files",
             Self::After => "Choose preceding scripts",
+            Self::Execution => "Choose script execution",
         }
     }
     fn multiple(self) -> bool {
-        !matches!(self, Self::Source | Self::Shell | Self::Policy)
+        !matches!(
+            self,
+            Self::Source | Self::Shell | Self::Policy | Self::Execution
+        )
     }
     fn current(self, d: &Declaration) -> Vec<String> {
         let paths = |p: &[PathBuf]| p.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         match self {
+            Self::Execution => vec![match d.execution {
+                ExecutionMode::Captured => "captured".into(),
+                ExecutionMode::Terminal => "interactive terminal".into(),
+            }],
             Self::Source => (!d.source.as_os_str().is_empty())
                 .then(|| d.source.to_string_lossy().into_owned())
                 .into_iter()
@@ -95,6 +106,13 @@ impl Field {
     }
     fn apply(self, d: &mut Declaration, values: Vec<String>) {
         match self {
+            Self::Execution => {
+                d.execution = if values.first().is_some_and(|v| v == "interactive terminal") {
+                    ExecutionMode::Terminal
+                } else {
+                    ExecutionMode::Captured
+                }
+            }
             Self::Source => d.source = values.first().map(PathBuf::from).unwrap_or_default(),
             Self::Shell => {
                 d.interpreter = if values.first().is_some_and(|v| v == "bash") {
@@ -161,6 +179,7 @@ impl Catalog {
         match field {
             Field::Source | Field::Inputs => source_paths(),
             Field::Shell => vec!["sh".into(), "bash".into()],
+            Field::Execution => vec!["captured".into(), "interactive terminal".into()],
             Field::Policy if d.after.is_empty() => vec!["manual".into(), "on-change".into()],
             Field::Policy => vec!["on-change".into()],
             Field::Profiles => self.profiles.clone(),
@@ -313,6 +332,7 @@ impl Draft {
             description: None,
             interpreter: Interpreter::Sh,
             policy: Policy::Manual,
+            execution: ExecutionMode::Captured,
             profiles: vec!["base".into()],
             requires: vec![],
             requires_files: vec![],
@@ -341,6 +361,9 @@ impl Draft {
         let pending = field.current(&self.values);
         let mut options = catalog.choices(field, self, sources);
         let note = match field {
+            Field::Execution => {
+                "Interactive terminal supports prompts. Terminal output is not captured or exported."
+            }
             Field::Source if options.is_empty() => {
                 "Choose Create source to add a file, then return to this declaration."
             }
@@ -631,6 +654,22 @@ source = "scripts/manual.sh"
         picker.apply(draft, row);
     }
 
+    #[test]
+    fn execution_picker_is_opt_in_and_independent_of_policy() {
+        let (catalog, sources) = fixture();
+        let mut draft = Draft::new(None);
+        assert_eq!(draft.values.execution, ExecutionMode::Captured);
+        choose(&mut draft, &catalog, &sources, 12, "interactive terminal");
+        assert_eq!(draft.values.execution, ExecutionMode::Terminal);
+        assert_eq!(draft.values.policy, Policy::Manual);
+        choose(&mut draft, &catalog, &sources, 4, "on-change");
+        assert_eq!(draft.values.execution, ExecutionMode::Terminal);
+        draft.focus = 12;
+        assert!(draft.paste("arbitrary mode").is_err());
+        choose(&mut draft, &catalog, &sources, 12, "captured");
+        assert_eq!(draft.values.execution, ExecutionMode::Captured);
+        assert_eq!(draft.values.policy, Policy::OnChange);
+    }
     #[test]
     fn pickers_preserve_exact_paths_and_multiple_references() {
         let (catalog, sources) = fixture();

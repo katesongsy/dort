@@ -1523,10 +1523,8 @@ def run():
             session.send(b"a")  # Direct adoption action.
             session.edit_fields('TARGET')
             session.click_label('Review read-only preview')
-            session.wait(b"Could not finish")
-            session.wait(b'Enter Done')
-            footer = session.screen.text().splitlines()[-1]
-            assert footer.split() == [b'Enter', b'Done', b'F1', b'Help'], footer
+            session.wait(b"Dort / Could not finish")
+            session.wait(b" Enter Done   F1 Help".ljust(session.screen.columns))
             session.click_action('Done')
             session.settle()
             session.wait(b".q?config")

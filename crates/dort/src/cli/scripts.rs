@@ -79,6 +79,8 @@ pub(super) struct Draft {
     after: Vec<String>,
     #[arg(long, default_value_t = 300)]
     timeout_seconds: u64,
+    #[arg(long)]
+    interactive: bool,
 }
 impl Draft {
     fn declaration(&self) -> Declaration {
@@ -101,6 +103,7 @@ impl Draft {
                 RunPolicy::OnChange => Policy::OnChange,
             },
             timeout_seconds: self.timeout_seconds,
+            execution: self.interactive.into(),
         }
     }
 }

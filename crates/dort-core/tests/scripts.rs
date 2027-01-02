@@ -893,3 +893,302 @@ fn indexed_history_and_on_change_ignore_unindexed_files_until_explicit_rebuild()
     fs::remove_file(poison).unwrap();
     assert_eq!(scripts::rebuild_history(&f.home.host).unwrap(), 1);
 }
+
+#[test]
+fn interactive_is_opt_in_independent_of_policy_and_strictly_boolean() {
+    use scripts::{ExecutionMode, Policy};
+    let original = Manifest::parse(SCRIPT).unwrap();
+    assert_eq!(original.scripts[0].execution, ExecutionMode::Captured);
+    let captured = serde_json::to_string(&original.scripts[0]).unwrap();
+    assert!(!captured.contains("interactive"));
+    for policy in ["manual", "on-change"] {
+        let manifest =
+            Manifest::parse(&format!("{SCRIPT}interactive=true\npolicy='{policy}'\n")).unwrap();
+        let d = &manifest.scripts[0];
+        assert_eq!(d.execution, ExecutionMode::Terminal);
+        assert_eq!(
+            d.policy,
+            if policy == "manual" {
+                Policy::Manual
+            } else {
+                Policy::OnChange
+            }
+        );
+        let encoded = toml::to_string(d).unwrap();
+        assert!(encoded.contains("interactive = true"));
+        assert_eq!(
+            toml::from_str::<scripts::Declaration>(&encoded).unwrap(),
+            *d
+        );
+    }
+    for value in ["'true'", "1", "'terminal'"] {
+        assert!(Manifest::parse(&format!("{SCRIPT}interactive={value}\n")).is_err());
+    }
+}
+
+#[test]
+fn execution_mode_changes_invalidate_approval_and_on_change_evidence() {
+    let Some(f) = Fixture::new("touch \"$HOME/sentinel\"\n", "policy='on-change'\n") else {
+        return;
+    };
+    let preview = f.preview().unwrap();
+    let old = preview
+        .change_fingerprint(&scripts::ToolFacts::new(), &Default::default())
+        .unwrap();
+    let path = f.root.join("dort.toml");
+    fs::write(
+        &path,
+        format!("{}interactive=true\n", fs::read_to_string(&path).unwrap()),
+    )
+    .unwrap();
+    let interactive = f.preview().unwrap();
+    let new = interactive
+        .change_fingerprint(&scripts::ToolFacts::new(), &Default::default())
+        .unwrap();
+    assert_ne!(old, new);
+    assert!(
+        interactive
+            .review()
+            .human()
+            .contains("Terminal output is not captured or exported")
+    );
+    assert!(
+        f.run(preview, false)
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("Script review changed")
+    );
+    assert!(!f.home.host.home.join("sentinel").exists());
+    assert!(scripts::history(&f.home.host, &f.root).unwrap().is_empty());
+}
+
+#[test]
+fn terminal_execution_child() {
+    let Ok(case) = std::env::var("DORT_TEST_TERMINAL_CASE") else {
+        return;
+    };
+    let body = match case.as_str() {
+        "input" => {
+            "[ -t 0 ] && [ -t 1 ] && [ -t 2 ] || exit 90\n[ -z \"${DORT_TEST_TERMINAL_CASE+x}\" ] || exit 91\nprintf 'INPUT READY\\n'\nread -r answer\nprintf '%s' \"$answer\" > \"$HOME/sentinel\"\nprintf 'private terminal output\\n'\n"
+        }
+        "interrupt" | "interrupt-blocked" => "printf 'INPUT READY\\n'; sleep 30\n",
+        "timeout" => "stty -echo; sleep 30\n",
+        "stopped" => "stty -echo; kill -STOP $$\n",
+        "failure" => "stty -echo; exit 7\n",
+        "no-tty" => "touch \"$HOME/sentinel\"\n",
+        _ => panic!("unknown terminal case"),
+    };
+    let Some(f) = Fixture::new(body, "interactive=true\ntimeout_seconds=1\n") else {
+        return;
+    };
+    if case == "no-tty" {
+        let error = f.run(f.preview().unwrap(), false).err().unwrap();
+        assert!(
+            error
+                .to_string()
+                .contains("Script setup needs a foreground terminal")
+        );
+        assert!(!f.home.host.state_dir.join("scripts-attempts").exists());
+        assert!(!f.home.host.home.join("sentinel").exists());
+        return;
+    }
+    use std::os::fd::AsRawFd;
+    let tty = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .unwrap();
+    let before = rustix::termios::tcgetattr(&tty).unwrap();
+    let foreground = unsafe { libc::tcgetpgrp(tty.as_raw_fd()) };
+    let result = f.run(f.preview().unwrap(), false).unwrap();
+    unsafe {
+        let mut action: libc::sigaction = std::mem::zeroed();
+        assert_eq!(
+            libc::sigaction(libc::SIGINT, std::ptr::null(), &mut action),
+            0
+        );
+        assert_eq!(action.sa_sigaction, libc::SIG_IGN);
+        let mut signals = std::mem::zeroed();
+        assert_eq!(
+            libc::pthread_sigmask(libc::SIG_BLOCK, std::ptr::null(), &mut signals),
+            0
+        );
+        assert_eq!(
+            libc::sigismember(&signals, libc::SIGINT),
+            i32::from(case == "interrupt-blocked")
+        );
+    }
+    assert_eq!(unsafe { libc::tcgetpgrp(tty.as_raw_fd()) }, foreground);
+    assert_eq!(
+        format!("{:?}", rustix::termios::tcgetattr(&tty).unwrap()),
+        format!("{before:?}")
+    );
+    assert!(result.stdout.is_empty() && result.stderr.is_empty());
+    assert_eq!(result.attempt.execution, scripts::ExecutionMode::Terminal);
+    assert!(
+        result
+            .human()
+            .contains("Terminal output was not captured or exported")
+    );
+    match case.as_str() {
+        "input" => {
+            assert_eq!(result.attempt.status, Status::Succeeded);
+            assert_eq!(
+                fs::read_to_string(f.home.host.home.join("sentinel")).unwrap(),
+                "typed secret"
+            );
+        }
+        "interrupt" | "interrupt-blocked" => {
+            assert_eq!(result.attempt.status, Status::Cancelled);
+            assert_eq!(result.attempt.signal, Some(libc::SIGINT));
+        }
+        "timeout" => assert_eq!(result.attempt.status, Status::TimedOut),
+        "stopped" => assert_eq!(result.attempt.status, Status::Interrupted),
+        "failure" => {
+            assert_eq!(result.attempt.status, Status::Failed);
+            assert_eq!(result.attempt.exit_code, Some(7));
+        }
+        _ => unreachable!(),
+    }
+    let record = fs::read_to_string(
+        f.home
+            .host
+            .state_dir
+            .join(format!("scripts-attempts/{}.json", result.attempt.id)),
+    )
+    .unwrap();
+    assert!(!record.contains("typed secret") && !record.contains("private terminal output"));
+}
+
+#[test]
+fn terminal_process_restores_ownership_and_modes_on_all_outcomes() {
+    if rustix::process::geteuid().as_raw() == 0 {
+        return;
+    }
+    use std::{
+        io::{Read, Write},
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::process::CommandExt,
+        },
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+    for case in [
+        "input",
+        "interrupt",
+        "interrupt-blocked",
+        "timeout",
+        "stopped",
+        "failure",
+    ] {
+        let (mut master, mut slave) = (-1, -1);
+        assert_eq!(
+            unsafe {
+                libc::openpty(
+                    &mut master,
+                    &mut slave,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            },
+            0
+        );
+        let mut master = unsafe { fs::File::from_raw_fd(master) };
+        let slave = unsafe { fs::File::from_raw_fd(slave) };
+        let fd = slave.as_raw_fd();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "terminal_execution_child", "--nocapture"])
+            .env("DORT_TEST_TERMINAL_CASE", case)
+            .stdin(Stdio::from(slave.try_clone().unwrap()))
+            .stdout(Stdio::from(slave.try_clone().unwrap()))
+            .stderr(Stdio::from(slave.try_clone().unwrap()));
+        unsafe {
+            command.pre_exec(move || {
+                if libc::setsid() < 0 || libc::ioctl(fd, libc::TIOCSCTTY as _, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let mut action: libc::sigaction = std::mem::zeroed();
+                action.sa_sigaction = libc::SIG_IGN;
+                libc::sigemptyset(&mut action.sa_mask);
+                if libc::sigaction(libc::SIGINT, &action, std::ptr::null_mut()) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                let mut signals = std::mem::zeroed();
+                libc::sigemptyset(&mut signals);
+                libc::sigaddset(&mut signals, libc::SIGINT);
+                let how = if case == "interrupt-blocked" {
+                    libc::SIG_BLOCK
+                } else {
+                    libc::SIG_UNBLOCK
+                };
+                if libc::sigprocmask(how, &signals, std::ptr::null_mut()) != 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let mut child = command.spawn().unwrap();
+        drop(slave);
+        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+        fcntl_setfl(&master, fcntl_getfl(&master).unwrap() | OFlags::NONBLOCK).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let mut output = String::new();
+        let mut replied = false;
+        loop {
+            let mut bytes = [0; 8192];
+            if let Ok(count) = master.read(&mut bytes) {
+                output.push_str(&String::from_utf8_lossy(&bytes[..count]));
+            }
+            if !replied && output.contains("INPUT READY") {
+                master
+                    .write_all(if matches!(case, "interrupt" | "interrupt-blocked") {
+                        b"\x03"
+                    } else {
+                        b"typed secret\n"
+                    })
+                    .unwrap();
+                replied = true;
+            }
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "{case}: {output}");
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{case} hung: {output}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+#[test]
+fn terminal_mode_refuses_missing_controlling_tty_without_an_attempt() {
+    if rustix::process::geteuid().as_raw() == 0 {
+        return;
+    }
+    use std::os::unix::process::CommandExt;
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "terminal_execution_child", "--nocapture"])
+        .env("DORT_TEST_TERMINAL_CASE", "no-tty");
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}

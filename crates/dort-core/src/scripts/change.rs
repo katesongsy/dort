@@ -139,7 +139,7 @@ pub(super) fn fingerprint(
         })
         .collect();
     // Stable across unrelated manifest edits, commits, timestamps and snapshot paths.
-    hash(&(
+    let captured = hash(&(
         1u32,
         &d.id,
         &d.source,
@@ -155,7 +155,11 @@ pub(super) fn fingerprint(
         targets,
         required_tools,
         required_scripts,
-    ))
+    ))?;
+    match d.execution {
+        ExecutionMode::Captured => Ok(captured),
+        ExecutionMode::Terminal => hash(&(captured, d.execution)),
+    }
 }
 
 /// Validate dependency declarations independent of host selection.

@@ -249,8 +249,8 @@ policy="on-change"
             assert exports[0].stat().st_mode & 0o777 == 0o600
             assert "Cancelled" in exports[0].read_text()
             session.done()
-            session.wait(b"1 Declared")
-            session.press(b"3", b"Scripts / History")
+            session.wait(b"Dort / Scripts / Declared")
+            session.press(b"3", b"Dort / Scripts / History")
             session.wait(b"Cancelled")
             session.send(b"\r")
             session.wait(b"Script attempt")
@@ -267,7 +267,7 @@ policy="on-change"
             session.send(b"\x1b")
             session.press(b"2", b"Scripts / Sources")
             session.wait(b"scripts/new.sh")
-            session.press(b"3", b"Scripts / History")
+            session.press(b"3", b"Dort / Scripts / History")
             session.wait(b"Cancelled")
             session.send(b"q")
             session.finish()
@@ -292,7 +292,7 @@ policy="on-change"
         with Session([binary, "tui"], env, size=(50, 150)) as session:
             session.wait(b"loaded.")
             session.press(b"k", b"Scripts / Declared")
-            session.press(b"3", b"Scripts / History")
+            session.press(b"3", b"Dort / Scripts / History")
             session.wait(b"Load older attempts")
             assert b"archived-100" not in session.screen.text()
             session.send(b"\x1b[17~")  # F6: load the next indexed page.
